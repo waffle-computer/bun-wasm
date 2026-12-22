@@ -6,7 +6,7 @@ phase="${1:-all}"
 case "$phase" in --setup|--unit|--browser|--smoke|all) ;; *) echo "usage: $0 [--setup|--unit|--browser|--smoke]" >&2; exit 2 ;; esac
 
 if [[ "$phase" != --browser && "$phase" != --smoke ]]; then
-  # Release archives already contain prepared Node modules and network assets.
+  # Release archives already contain prepared Node modules.
   (cd "$root" && bun "$root/scripts/ci-install.ts" --frozen-lockfile --ignore-scripts)
   (cd "$root/web" && bun "$root/scripts/ci-install.ts" --frozen-lockfile --ignore-scripts)
   (cd "$root/sandbox" && bun "$root/scripts/ci-install.ts" --frozen-lockfile --ignore-scripts)

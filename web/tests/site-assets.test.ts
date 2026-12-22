@@ -24,7 +24,6 @@ const guest = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x02]), Buffer.al
 const guestBrotli = brotliCompressSync(guest);
 const guestGzip = gzipSync(guest);
 const guestPaths = ["/bun-browser.wasm", "/playground/bun-browser.wasm", "/profiles/shared-group/bun.wasm", "/playground/profiles/shared-group/quickjs.wasm"];
-const networkPaths = ["/network.wasm", "/__bunwasm/chunks/network.wasm"];
 let root: string;
 let origin: string;
 let nativeOrigin: string;
@@ -105,11 +104,6 @@ beforeAll(async () => {
   for (const path of guestPaths) {
     await Bun.write(join(assets, path + ".br"), guestBrotli);
     await Bun.write(join(assets, path + ".gz"), guestGzip);
-  }
-  // Waffle's network.wasm stays on native routing, so even a stray twin beside it is never selected.
-  for (const path of networkPaths) {
-    await Bun.write(join(assets, path), wasm);
-    await Bun.write(join(assets, path + ".br"), "not the network module");
   }
   const immutable = "  Cache-Control: public, max-age=31536000, immutable\n";
   await Bun.write(join(assets, "_headers"), await Bun.file(join(import.meta.dir, "../_headers")).text()
@@ -306,14 +300,6 @@ test.each(["/bun-jsc.wasm", "/playground/jsc-engine.wasm"])("a guest with no rep
     expect(response.headers["content-type"]).toBe(native.headers["content-type"]);
     expect((await get(path, "br, gzip", { origin: response === worker ? origin : publicOrigin })).status).toBe(native.status);
   }
-});
-
-test.each(networkPaths)("public routing leaves Waffle's %s on native asset handling", async path => {
-  const [publicHost, native] = await Promise.all([get(path, "br, gzip", { origin: publicOrigin }), get(path, "br, gzip", { origin: nativeOrigin })]);
-  expect(publicHost.status).toBe(200);
-  expect(publicHost.headers["content-encoding"]).toBe(native.headers["content-encoding"]);
-  expect(publicHost.headers["vary"]).toBe(native.headers["vary"]);
-  expect(publicHost.body).toEqual(native.body);
 });
 
 test.each(["br,gzip", "br;q=0,gzip"])("raw-only programs retain native compression for %s", async accept => {

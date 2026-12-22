@@ -14,7 +14,7 @@ import { guestProvenance } from "./app-matrix/product-provenance";
 import { createProductCleanup, exitAfterDeadline, foregroundCycle, liveServer, requireLiveServer, settleResources, withProgress, type Pending } from "../tests/shell-product/lifecycle";
 import { PreparationFlow } from "../tests/shell-product/prepare-flow";
 import * as preparation from "../tests/shell-product/prepare-flow";
-import { assertInstalledWaffle, assertWafflePeer, networkFiles, readWaffleSelection, unifyRuntimeSpecifiers, waffleCommits, waffleSelectionFile, waffleSourcePlan, writeWaffleSelection } from "../tests/shell-product/waffle-stage";
+import { assertInstalledWaffle, assertWafflePeer, readWaffleSelection, unifyRuntimeSpecifiers, waffleCommits, waffleSelectionFile, waffleSourcePlan, writeWaffleSelection } from "../tests/shell-product/waffle-stage";
 import { parseHostInterface } from "./waffle-release-inputs";
 import release from "./waffle-release-inputs.json";
 import { writeInstalledWaffleFixture } from "./fixtures/waffle-host-interface";
@@ -988,20 +988,17 @@ test("progress names the stage and pending operation before awaiting", async () 
   expect(await result).toBe("ready");
 });
 
-test("Waffle staging names selected Git source and verifies borrowed network before fresh JS with rebuild forbidden", () => {
+test("Waffle staging names selected Git source before fresh JS", () => {
   const commit = "c1cb67c300439af24335d0b2ec481bfb52f79a01";
-  const env = { WAFFLE_NETWORK_PREBUILT: "0", CARGO_TARGET_DIR: "/owned/cargo" };
+  const env = { CARGO_TARGET_DIR: "/owned/cargo" };
   const plan = waffleSourcePlan("/read-only/repository", commit, "/owned/source.tar", "/owned/waffle", env);
   expect(plan.map(step => step.command)).toEqual([
     ["git", "-C", "/read-only/repository", "archive", "--format=tar", "--output", "/owned/source.tar", commit],
     ["tar", "-xf", "/owned/source.tar", "-C", "/owned/waffle"],
-    [process.execPath, "tooling/build-network.ts", "--verify"],
     [process.execPath, "prepare.ts"],
   ]);
-  expect(plan.slice(2).map(step => step.cwd)).toEqual(["/owned/waffle", "/owned/waffle"]);
-  for (const step of plan) expect(step.env.WAFFLE_NETWORK_PREBUILT).toBe("1");
-  expect(env.WAFFLE_NETWORK_PREBUILT).toBe("0");
-  expect(networkFiles).toEqual(["network.wasm", "network.sha256", "network.input-hash"]);
+  expect(plan.at(-1)?.cwd).toBe("/owned/waffle");
+  for (const step of plan) expect(step.env).toEqual(env);
   expect(() => waffleSourcePlan("/repo", "not-a-commit", "/archive", "/destination", {})).toThrow();
 });
 
@@ -1018,7 +1015,7 @@ test("Waffle host source defaults to the explicit package peer and requires full
   }
 });
 
-test("Retained Waffle selection checks Shell, peer, host, and network provenance", async () => {
+test("Retained Waffle selection checks Shell, peer, and host provenance", async () => {
   const directory = await mkdtemp(join(tmpdir(), "bw-sp-selection-"));
   const commits = {
     wafflePeer: "git+https://github.com/waffle-computer/kernel.git#c1cb67c300439af24335d0b2ec481bfb52f79a01",
@@ -1026,24 +1023,17 @@ test("Retained Waffle selection checks Shell, peer, host, and network provenance
     wafflePeerCommit: "c1cb67c300439af24335d0b2ec481bfb52f79a01",
     waffleHostCommit: "e177e356cb9c32cac0a7baf3a85ec33849b5c409",
   };
-  const networkInputHash = "b".repeat(64);
-  const networkPath = join(directory, "node_modules/waffle/browser/net/network.input-hash");
   const selectionPath = join(directory, waffleSelectionFile);
   try {
     await writeInstalledWaffleFixture(directory, commits.wafflePeer);
-    await mkdir(join(directory, "node_modules/waffle/browser/net"), { recursive: true });
-    await Bun.write(networkPath, networkInputHash);
     await expect(readWaffleSelection(directory, commits)).rejects.toThrow();
     const expected = await writeWaffleSelection(directory, commits);
-    expect(expected).toEqual({ ...commits, hostInterface: parseHostInterface(release.hostInterface, "fixture"), networkInputHash });
+    expect(expected).toEqual({ ...commits, hostInterface: parseHostInterface(release.hostInterface, "fixture") });
     expect(await readWaffleSelection(directory, commits)).toEqual(expected);
     expect(await Bun.file(selectionPath).json()).toEqual(expected);
     await expect(readWaffleSelection(directory, { ...commits, shellCommit: "c".repeat(40) })).rejects.toThrow("Retained Waffle selection");
     await expect(readWaffleSelection(directory, { ...commits, wafflePeerCommit: "d".repeat(40) })).rejects.toThrow("Retained Waffle selection");
     await expect(readWaffleSelection(directory, { ...commits, waffleHostCommit: "e".repeat(40) })).rejects.toThrow("Retained Waffle selection");
-    await Bun.write(networkPath, "f".repeat(64));
-    await expect(readWaffleSelection(directory, commits)).rejects.toThrow("Retained Waffle selection");
-    await Bun.write(networkPath, networkInputHash);
     await Bun.write(selectionPath, JSON.stringify({ ...expected, waffleHostCommit: "main" }));
     await expect(readWaffleSelection(directory, commits)).rejects.toThrow("Set full retained waffleHostCommit");
   } finally { await rm(directory, { recursive: true, force: true }); }

@@ -71,7 +71,7 @@ export function baseEnvironment(authenticated: Authenticated, staging: Staging, 
     WASI_SDK_PATH: manifest.native.sdk.root, BUN_WASM_SYSROOT: manifest.native.sysroot.root, JSC_BUILD_DIR: manifest.native.jsc.root,
     BASH_WEB_GUESTS_DIR: manifest.native.shell.root, BASH_WEB_GUESTS: "required", PLAYWRIGHT_BROWSERS_PATH: manifest.consumers.browsers.path,
     BUN_WASM_CACHE_DIR: join(root, "wasmtime-cache"), CARGO_TARGET_DIR: join(root, "targets"), TMPDIR: join(root, "t"), TMP: join(root, "t"), TEMP: join(root, "t"),
-    CARGO_NET_OFFLINE: "true", WAFFLE_NETWORK_PREBUILT: "1", CARGO_BUILD_JOBS: jobs, JOBS: jobs, CAGE: "", ...extra };
+    CARGO_NET_OFFLINE: "true", CARGO_BUILD_JOBS: jobs, JOBS: jobs, CAGE: "", ...extra };
 }
 
 async function sourced(script: string, env: Readonly<Record<string, string>>, staging: Staging, owner: ProcessOwner, signal: AbortSignal, name: string): Promise<Record<string, string>> {

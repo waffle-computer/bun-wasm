@@ -16,7 +16,7 @@ const commits = waffleCommits(process.env, await peer(root));
 const { shellCommit, wafflePeer: waffle, waffleHostCommit } = commits;
 const gitPeer = waffle.startsWith("git+");
 const sourceVariant = gitPeer || waffleHostCommit !== commits.wafflePeerCommit
-  ? { repository: directory("SHELL_PRODUCT_WAFFLE_REPOSITORY"), prepared: directory("SHELL_PRODUCT_PREPARED_WAFFLE") }
+  ? { repository: directory("SHELL_PRODUCT_WAFFLE_REPOSITORY") }
   : undefined;
 const flow = new PreparationFlow();
 let temporary: string | undefined;
@@ -50,7 +50,7 @@ async function prepareConsumer() {
   assert.deepEqual(await readdir(destination), [], "Never overwrite an existing consumer installation");
   ownsDestination = true;
   temporary = await mkdtemp(join(tmpdir(), "bw-sp-pack-"));
-  console.log(JSON.stringify({ created: [destination, temporary, "package installation", "Shell guest build processes"], borrowed: sourceVariant ? [sourceVariant.repository, sourceVariant.prepared] : [], retainedOnSuccess: destination }));
+  console.log(JSON.stringify({ created: [destination, temporary, "package installation", "Shell guest build processes"], borrowed: sourceVariant ? [sourceVariant.repository] : [], retainedOnSuccess: destination }));
   await flow.execute([process.execPath, "pm", "pack", "--destination", temporary, "--quiet"], root);
   const archive = (await readdir(temporary)).find(name => /^bun-wasm-.*\.tgz$/.test(name));
   assert.ok(archive, "Public Bun package archive");
