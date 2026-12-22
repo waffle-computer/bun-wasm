@@ -180,22 +180,17 @@ Ordinary release preparation verifies and extracts the packed runtime directly,
 without rebuilding it or requiring a Waffle checkout. For a source host variant
 or a historical Git peer, it archives the actual package subtree from
 `SHELL_PRODUCT_WAFFLE_REPOSITORY`, a
-read-only local Git repository, into the owned Waffle package directory. Only
-`network.wasm`, `network.sha256`, and `network.input-hash` are borrowed. The
-selected tree's `tooling/build-network.ts --verify` checks network source inputs
-and WASM integrity before `prepare.ts` emits fresh JS from that tree. Both
-subprocesses receive `WAFFLE_NETWORK_PREBUILT=1`, so invalid network inputs are
-fatal and never trigger a network build. No borrowed `dist` is used. This binds
-exact network inputs and integrity, not a historical producer receipt. Build outputs
-use the installation's own Cargo target. Failed or interrupted preparation
-sets cancellation before stopping its process groups, refuses new subprocesses,
-waits for the main flow to finish, then removes the owned installation.
+read-only local Git repository, into the owned Waffle package directory. The
+selected tree's `prepare.ts` then emits fresh JS from that tree, and no borrowed
+`dist` is used. Build outputs use the installation's own Cargo target. Failed or
+interrupted preparation sets cancellation before stopping its process groups,
+refuses new subprocesses, waits for the main flow to finish, then removes the
+owned installation.
 
 Set the inputs above. Only source variants also need
-`SHELL_PRODUCT_WAFFLE_REPOSITORY` pointing to the read-only Waffle Git repository
-and `SHELL_PRODUCT_PREPARED_WAFFLE` pointing to the read-only package containing
-the three network files. Choose an empty `SHELL_PRODUCT_INSTALL` under
-`/work/tmp`, then run through the host's canonical build queue:
+`SHELL_PRODUCT_WAFFLE_REPOSITORY` pointing to the read-only Waffle Git repository.
+Choose an empty `SHELL_PRODUCT_INSTALL` under `/work/tmp`, then run through the
+host's canonical build queue:
 
 ```sh
 bun /work/platform-production/heavy/current/run.js --class build shell-product-prepare -- \

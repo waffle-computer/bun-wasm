@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { waffleRuntimeName, waffleRuntimePin } from "./waffle-release-inputs";
 import release from "./waffle-release-inputs.json";
 import bashRelease from "./bash-web-release-inputs.json";
@@ -103,27 +103,26 @@ function git(repository: string, ...args: string[]) {
 async function sourceFixture(root: string, child: boolean) {
   const repository = join(root, child ? "monorepo # source" : "historical # source");
   const packageRoot = child ? join(repository, "packages/waffle") : repository;
-  await mkdir(join(packageRoot, "tooling"), { recursive: true });
+  await mkdir(packageRoot, { recursive: true });
   await Bun.write(join(repository, "package.json"), JSON.stringify({ name: "waffle-monorepo", private: true, workspaces: ["packages/*"] }));
   await Bun.write(join(packageRoot, "package.json"), JSON.stringify({ name: child ? waffleRuntimeName : "waffle", version: release.version, waffleHostInterface: release.hostInterface, private: child }));
   await Bun.write(join(packageRoot, "scripts/build-wasi-libc.sh"), "selected child builder");
   await Bun.write(join(packageRoot, "patches/wasi-libc/preopen-scan.patch"), "selected child patch");
   await Bun.write(join(packageRoot, "prepare.ts"), 'await Bun.write("prepared.txt", "canonical package root");');
-  await Bun.write(join(packageRoot, "tooling/build-network.ts"), 'if (process.env.WAFFLE_NETWORK_PREBUILT !== "1" || !await Bun.file("browser/net/network.wasm").exists()) throw new Error("Unverified network");');
   git(repository, "init", "--quiet");
   git(repository, "add", ".");
   git(repository, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "fixture");
   return { repository, packageRoot, commit: git(repository, "rev-parse", "HEAD") };
 }
 
-async function checkSourceVariant(root: string, child: boolean, prepared: string, flow: PreparationFlow) {
+async function checkSourceVariant(root: string, child: boolean, flow: PreparationFlow) {
   const f = await sourceFixture(root, child);
   expect(waffleSourceRoot(f.repository, f.commit)).toBe(child ? "packages/waffle" : "");
   if (child) expect(() => waffleSourceRoot(f.repository, f.commit, true)).toThrow("not an installable Waffle peer");
   else expect(waffleSourceRoot(f.repository, f.commit, true)).toBe("");
   await Bun.write(join(f.packageRoot, "package.json"), JSON.stringify({ name: "uncommitted-wrong-package" }));
   const destination = join(root, child ? "child # installed" : "old # installed");
-  await stageWaffle(flow, { repository: f.repository, commit: f.commit, archive: join(root, "source # archive.tar"), destination, prepared, env: process.env });
+  await stageWaffle(flow, { repository: f.repository, commit: f.commit, archive: join(root, "source # archive.tar"), destination, env: process.env });
   expect(await readFile(join(destination, "prepared.txt"), "utf8")).toBe("canonical package root");
   expect(await Bun.file(join(destination, "packages/waffle/package.json")).exists()).toBe(false);
   expect(await Bun.file(join(destination, "package.json")).json()).toEqual({ name: child ? waffleRuntimeName : "waffle", version: release.version, waffleHostInterface: release.hostInterface, private: child });
@@ -141,11 +140,8 @@ test("real Git staging selects public historical roots and private monorepo chil
   const root = await mkdtemp(join(tmpdir(), "bw-sp-source-"));
   const flow = new PreparationFlow();
   try {
-    const prepared = join(root, "borrowed # package");
-    for (const name of ["network.wasm", "network.sha256", "network.input-hash"])
-      await Bun.write(join(prepared, "browser/net", name), `borrowed ${name}`);
     for (const child of [false, true]) {
-      await checkSourceVariant(root, child, prepared, flow);
+      await checkSourceVariant(root, child, flow);
     }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -195,7 +191,7 @@ async function checkInstalledRelease(root: string) {
   await symlink(resolve(import.meta.dir, "../node_modules/waffle"), join(modules, "waffle"), "dir");
   const entries = [join(root, "main.ts"), join(root, "worker.ts")];
   for (const [index, entry] of entries.entries())
-    await Bun.write(entry, `import { createRuntime } from "waffle"; import { createWorkerProcessTransport } from "waffle/adapter/host"; import { loadNetworkModule } from "waffle/network"; globalThis.realm${index} = { createRuntime, createWorkerProcessTransport, loadNetworkModule };`);
+    await Bun.write(entry, `import { createRuntime } from "waffle"; import { createWorkerProcessTransport } from "waffle/adapter/host"; globalThis.realm${index} = { createRuntime, createWorkerProcessTransport };`);
   const main = entries[0];
   if (!main) throw new Error("Missing main fixture");
   const runtime = resolveRuntimePackage(main);
@@ -206,31 +202,23 @@ async function checkInstalledRelease(root: string) {
     const specifier = key === "." ? "waffle" : "waffle" + key.slice(1);
     expect(await Bun.file(runtime.source(specifier)).exists()).toBe(true);
   }
-  for (const member of ["browser/net/network.wasm", "browser/net/network.sha256", "browser/net/network.input-hash", "LICENSE", "LICENSES/Apache-2.0.txt"])
+  for (const member of ["LICENSE", "LICENSES/Apache-2.0.txt"])
     expect(await Bun.file(join(runtime.path, member)).exists()).toBe(true);
   const output = join(root, "bundled");
   const result = await Bun.build(browserBuildConfig(entries, output));
   expect(result.success).toBe(true);
   if (!result.metafile) throw new Error("Missing bundle inputs");
   const inputs = Object.keys(result.metafile.inputs);
-  for (const module of ["proc/worker-client.ts", "browser/net/namespace.ts", "browser/net/module.ts"]) {
+  for (const module of ["proc/worker-client.ts", "browser/net/namespace.ts"]) {
     const selected = inputs.filter(input => input.endsWith("/" + module));
     expect(selected).toHaveLength(1);
     const input = selected[0];
     if (!input) throw new Error(`Missing runtime module: ${module}`);
     expect(runtime.relativeInput(input)).toBe(module);
   }
-  const loaders = result.outputs.filter(file => file.path.endsWith(".js"));
-  const networkAssets = new Set<string>();
-  for (const file of loaders) {
-    if ((await file.text()).includes("./network.wasm")) networkAssets.add(join(dirname(file.path), "network.wasm"));
-  }
-  expect(networkAssets.size).toBeGreaterThan(0);
-  for (const path of networkAssets)
-    expect(await Bun.file(path).bytes()).toEqual(await Bun.file(join(runtime.path, "browser/net/network.wasm")).bytes());
 }
 
-test("installed release exports, network assets and shared worker imports resolve to one physical package", async () => {
+test("installed release exports and shared worker imports resolve to one physical package", async () => {
   const root = await mkdtemp(join(tmpdir(), "bw-sp-exports-"));
   try {
     await checkInstalledRelease(root);

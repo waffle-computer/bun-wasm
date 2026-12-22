@@ -20,8 +20,6 @@ for (const failRoot of [false, true]) {
     const directory = mkdtempSync(join(tmpdir(), "bun-wasm-host-setup-"));
     try {
       for (const name of ["bin", "scripts", "web", "sandbox", "package"]) mkdirSync(join(directory, name));
-      for (const name of ["wasm", "input-hash", "sha256"])
-        writeFileSync(join(directory, "package", `network.${name}`), `prepared-${name}`);
       writeFileSync(join(directory, "package/index.js"), "export const prepared = true;\n");
       writeFileSync(join(directory, "scripts/test-web-host.sh"), readFileSync(new URL("./test-web-host.sh", import.meta.url)));
       writeFileSync(join(directory, "bin/bun"), `#!/usr/bin/env bash
@@ -29,8 +27,7 @@ set -euo pipefail
 printf '%s|%s\n' "$PWD" "$*" >> "$INSTALL_TRACE"
 [[ "$PWD" != "$FAIL_ROOT" ]] || exit 23
 [[ "$*" == "$INSTALLER_ADAPTER --frozen-lockfile --ignore-scripts" ]] || exit 24
-mkdir -p node_modules/waffle/browser/net node_modules/waffle/dist
-for part in wasm input-hash sha256; do ln "$PREPARED_WAFFLE/network.$part" "node_modules/waffle/browser/net/network.$part"; done
+mkdir -p node_modules/waffle/dist
 ln "$PREPARED_WAFFLE/index.js" node_modules/waffle/dist/index.js
 `, { mode: 0o755 });
       expect(existsSync(join(directory, "node_modules"))).toBe(false);
@@ -48,9 +45,9 @@ ln "$PREPARED_WAFFLE/index.js" node_modules/waffle/dist/index.js
       expect(readFileSync(join(directory, "installs"), "utf8").trim().split("\n")).toEqual(installs);
       expect(existsSync(join(directory, "node_modules"))).toBe(!failRoot);
       if (!failRoot) {
-        const relative = "node_modules/waffle/browser/net/network.wasm";
+        const relative = "node_modules/waffle/dist/index.js";
         expect(statSync(join(directory, relative)).ino).toBe(statSync(join(directory, "web", relative)).ino);
-        expect(readFileSync(join(directory, "node_modules/waffle/dist/index.js"), "utf8")).toBe("export const prepared = true;\n");
+        expect(readFileSync(join(directory, relative), "utf8")).toBe("export const prepared = true;\n");
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });
