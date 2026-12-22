@@ -55,8 +55,8 @@ for a host variant. Preparation resolves its package root explicitly, either the
 historical repository root or `packages/waffle` in the monorepo. This never
 changes the installed peer identity or qualifies adoption of that host variant.
 Preparation retains `.shell-product-host.json` beside `bun.lock`, recording the
-exact peer URL, Shell, peer source, host and network inputs. The browser checks
-that record, the host-interface integer, and all consumers' physical runtime
+exact peer URL, Shell, peer source and host commits. The browser checks that
+record, the host-interface integer, and all consumers' physical runtime
 resolution before bundling. Missing, malformed, or mismatched package metadata
 fails before any fixture build. Never add metadata to installed old packages.
 
