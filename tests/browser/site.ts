@@ -19,6 +19,10 @@ export interface SiteFolders {
   readonly programs: string;
   /** `bun-browser.wasm` and the programs beside it. */
   readonly guests: string;
+  /** The script of the page. */
+  readonly page?: string;
+  /** What names in that script lead to, beside the runtime. */
+  readonly imports?: Readonly<Record<string, string>>;
 }
 
 /** What the runtime asks an app to serve, with the sources in its package. */
@@ -30,25 +34,26 @@ const WORKERS = {
   "runner.js": "kernel/lane/runner.ts",
 } as const;
 
-const runtimeAt = (folder: string): BunPlugin => ({
+const runtimeAt = (folder: string, imports: Readonly<Record<string, string>>): BunPlugin => ({
   name: "waffle runtime",
   setup(build) {
+    build.onResolve({ filter: /^[^./]/ }, ({ path }) => Object.hasOwn(imports, path) ? { path: imports[path]! } : undefined);
     build.onResolve({ filter: /^@waffle-os\/runtime$/ }, () => ({ path: join(folder, "index.ts") }));
     build.onResolve({ filter: /^#prepared-receipt$/ }, () => ({ path: join(folder, "interrupt/prepared.ts") }));
   },
 });
 
-async function bundle(source: string, runtime: string): Promise<Blob> {
-  const built = await Bun.build({ entrypoints: [source], target: "browser", format: "esm", plugins: [runtimeAt(runtime)] });
+async function bundle(source: string, { runtime, imports = {} }: SiteFolders): Promise<Blob> {
+  const built = await Bun.build({ entrypoints: [source], target: "browser", format: "esm", plugins: [runtimeAt(runtime, imports)] });
   const [output] = built.outputs;
   if (!built.success || !output) throw new AggregateError(built.logs, `cannot build ${source}`);
   return new Blob([await output.arrayBuffer()], { type: "text/javascript" });
 }
 
-async function buildScripts({ runtime }: SiteFolders): Promise<Map<string, Blob>> {
-  const sources: [string, string][] = Object.entries(WORKERS).map(([name, source]) => [`/${name}`, join(runtime, source)]);
-  sources.push(["/page.js", join(import.meta.dir, "page.ts")], [Served.Adapter, join(ROOT, "web/src/program-adapter.ts")]);
-  return new Map(await Promise.all(sources.map(async ([path, source]) => [path, await bundle(source, runtime)] as const)));
+async function buildScripts(folders: SiteFolders): Promise<Map<string, Blob>> {
+  const sources: [string, string][] = Object.entries(WORKERS).map(([name, source]) => [`/${name}`, join(folders.runtime, source)]);
+  sources.push(["/page.js", folders.page ?? join(import.meta.dir, "page.ts")], [Served.Adapter, join(ROOT, "web/src/program-adapter.ts")]);
+  return new Map(await Promise.all(sources.map(async ([path, source]) => [path, await bundle(source, folders)] as const)));
 }
 
 /** Without an entry for the folder itself, which isn't the user's in the guest. */
