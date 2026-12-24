@@ -89,6 +89,11 @@
       if (a.additionalData !== undefined) params.additionalData = helpers.buffer(a.additionalData);
       return params;
     }
+    // Browsers have no SHA-3. For ECDSA only the call names the hash, and its rejection looks like a failed signature.
+    function canSign(plan: Plan) {
+      const { name } = plan.a;
+      return signatures.has(name) && (name !== "ECDSA" || digests.has(plan.out.hash?.name ?? ""));
+    }
     function signParams(plan: Plan) {
       const name = plan.a.name;
       if (name === "RSA-PSS") return { name, saltLength: plan.a.saltLength };
@@ -108,12 +113,12 @@
         return offload(plan, data, (key, input) => operation(params, key, input));
       },
       sign(plan, data) {
-        if (!signatures.has(plan.a.name)) return undefined;
+        if (!canSign(plan)) return undefined;
         const params = signParams(plan);
         return offload(plan, data, (key, input) => host.sign(params, key, input));
       },
       verify(plan, signature, data) {
-        if (!signatures.has(plan.a.name)) return undefined;
+        if (!canSign(plan)) return undefined;
         const params = signParams(plan);
         return offload(plan, data, (key, input) => host.verify(params, key, signature, input));
       },
