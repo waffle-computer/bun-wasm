@@ -1,0 +1,6 @@
+before the other commits: 
+SQLITE_BUSY
+after: other writer
+status 0
+status 0
+[ "ok" ]
