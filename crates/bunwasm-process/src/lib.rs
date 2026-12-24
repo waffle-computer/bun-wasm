@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::ffi::{CString, NulError};
 use std::io;
 use std::mem::MaybeUninit;
+use std::time::Instant;
 
 /// A positive error number of the platform.
 pub type Errno = i32;
@@ -64,7 +65,7 @@ pub enum Keep {
 }
 
 /// A pipe as `(read, write)`. The end this process keeps never waits. No child gets either end
-/// unless a [`Binding`] names it.
+/// unless [`Program::descriptors`] names it.
 pub fn pipe(keep: Keep) -> Result<(i32, i32), Errno> {
     let mut ends = [0; 2];
     // SAFETY: room for both descriptors.
@@ -131,6 +132,77 @@ pub fn write(fd: i32, bytes: &[u8]) -> Result<usize, Errno> {
     Ok(count as usize)
 }
 
+/// How long and how much [`read_to_end`] reads.
+#[derive(Clone, Copy)]
+pub struct Bounds {
+    pub deadline: Option<Instant>,
+    /// Of all pipes together.
+    pub bytes: usize,
+}
+
+impl Bounds {
+    pub const NONE: Bounds = Bounds {
+        deadline: None,
+        bytes: usize::MAX,
+    };
+
+    fn timeout_ms(self) -> i32 {
+        let Some(deadline) = self.deadline else {
+            return -1;
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        // Rounded up, so that a wait does not end just before the deadline.
+        left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
+    }
+}
+
+/// Why [`read_to_end`] stopped before the end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unfinished {
+    TooLate,
+    TooLong,
+    Failed(Errno),
+}
+
+/// What comes from each of `pipes` until all of them have ended. They stay open.
+pub fn read_to_end(pipes: &[i32], bounds: Bounds) -> Result<Vec<Vec<u8>>, Unfinished> {
+    let mut contents = vec![Vec::new(); pipes.len()];
+    let mut open: Vec<usize> = (0..pipes.len()).collect();
+    while !open.is_empty() {
+        let timeout = bounds.timeout_ms();
+        if timeout == 0 {
+            return Err(Unfinished::TooLate);
+        }
+        let watched: Vec<_> = open.iter().map(|&at| Watch::Read(pipes[at])).collect();
+        poll(&watched, timeout).map_err(Unfinished::Failed)?;
+        let mut left = Vec::with_capacity(open.len());
+        for at in open {
+            if !append(pipes[at], &mut contents[at]).map_err(Unfinished::Failed)? {
+                left.push(at);
+            }
+        }
+        open = left;
+        if contents.iter().map(Vec::len).sum::<usize>() > bounds.bytes {
+            return Err(Unfinished::TooLong);
+        }
+    }
+    Ok(contents)
+}
+
+/// Adds what is there now to `contents`. Answers whether the pipe has ended.
+fn append(pipe: i32, contents: &mut Vec<u8>) -> Result<bool, Errno> {
+    match read(pipe, READ_BYTES) {
+        Ok(bytes) => {
+            contents.extend_from_slice(&bytes);
+            Ok(bytes.is_empty())
+        }
+        Err(libc::EAGAIN) => Ok(false),
+        Err(errno) => Err(errno),
+    }
+}
+
+const READ_BYTES: usize = 64 * 1024;
+
 fn is_ready(fd: i32, events: i16) -> Result<bool, Errno> {
     let mut asked = [libc::pollfd {
         fd,
@@ -161,14 +233,18 @@ pub enum Source {
     Nothing,
 }
 
-/// Makes `source` descriptor `child` of a child.
-#[derive(Clone, Copy, Debug)]
-pub struct Binding {
-    pub child: i32,
-    pub source: Source,
+impl Source {
+    /// The descriptor behind it, if descriptor `child` of `children` is another one and may take
+    /// its number first.
+    fn overwritten(self, child: i32, children: i32) -> Option<i32> {
+        match self {
+            Source::Descriptor(fd) if fd != child && fd < children => Some(fd),
+            _ => None,
+        }
+    }
 }
 
-/// A program to start. It gets the descriptors in `bindings` and no others.
+/// A program to start.
 pub struct Program<'a> {
     /// A path, or a bare name to look for in the directories of `search`.
     pub file: &'a str,
@@ -177,7 +253,8 @@ pub struct Program<'a> {
     /// Each as `NAME=value`.
     pub env: &'a [String],
     pub cwd: &'a str,
-    pub bindings: &'a [Binding],
+    /// The descriptors that it gets, from 0 on. It gets no others.
+    pub descriptors: &'a [Source],
     /// Begins a session of its own, so signals for this process's group don't reach it.
     pub detached: bool,
 }
@@ -232,46 +309,26 @@ impl Actions {
         succeeded(unsafe { posix_spawn_file_actions_addclosefrom_np(&mut *self.0, lowest) })
     }
 
-    /// The children's numbers begin at 0 without gaps, so closing all above them leaves the
-    /// child with nothing but `bindings`.
-    fn bind(&mut self, bindings: &[Binding]) -> Result<(), Errno> {
-        let children = bindings
-            .iter()
-            .map(|each| each.child + 1)
-            .max()
-            .unwrap_or(0);
-        let own = bindings.iter().filter_map(Binding::descriptor);
-        let mut spare = own.map(|fd| fd + 1).fold(children, i32::max);
-        let mut moved = Vec::with_capacity(bindings.len());
-        for binding in bindings {
-            let Some(parent) = binding.overwritten(children) else {
-                moved.push(*binding);
+    fn give(&mut self, sources: &[Source]) -> Result<(), Errno> {
+        let children = sources.len() as i32;
+        let mut spare = sources.iter().fold(children, |spare, source| match source {
+            Source::Descriptor(fd) => spare.max(fd + 1),
+            Source::Nothing => spare,
+        });
+        let mut moved = Vec::with_capacity(sources.len());
+        for (child, &source) in (0..).zip(sources) {
+            let Some(fd) = source.overwritten(child, children) else {
+                moved.push(source);
                 continue;
             };
-            self.duplicate(parent, spare)?;
-            let source = Source::Descriptor(spare);
-            moved.push(Binding { source, ..*binding });
+            self.duplicate(fd, spare)?;
+            moved.push(Source::Descriptor(spare));
             spare += 1;
         }
-        for Binding { child, source } in moved {
+        for (child, source) in (0..).zip(moved) {
             self.supply(source, child)?;
         }
         self.close_from(children)
-    }
-}
-
-impl Binding {
-    fn descriptor(&self) -> Option<i32> {
-        match self.source {
-            Source::Descriptor(fd) => Some(fd),
-            Source::Nothing => None,
-        }
-    }
-
-    /// The descriptor behind this binding, if another one may put its own at that number first.
-    fn overwritten(&self, children: i32) -> Option<i32> {
-        self.descriptor()
-            .filter(|&fd| fd != self.child && fd < children)
     }
 }
 
@@ -341,7 +398,7 @@ pub fn spawn(program: &Program<'_>) -> Result<i32, Errno> {
     let (argv, env) = (strings(program.argv)?, strings(program.env)?);
     let mut actions = Actions::new()?;
     actions.change_directory(&cwd)?;
-    actions.bind(program.bindings)?;
+    actions.give(program.descriptors)?;
     let attributes = Attributes::new(program.detached)?;
     let mut pid = 0;
     // SAFETY: strings, lists and records that all outlive the call.
@@ -361,7 +418,7 @@ pub fn spawn(program: &Program<'_>) -> Result<i32, Errno> {
     Ok(pid)
 }
 
-/// `posix_spawnp` with a search path of its own.
+// `posix_spawnp` with a search path of its own.
 #[cfg(target_os = "wasi")]
 unsafe extern "C" {
     #[link_name = "__waffle_spawnp_with_path"]
@@ -398,11 +455,36 @@ pub enum Exit {
     Signal(i32),
 }
 
+impl Exit {
+    /// The status that a shell gives for it.
+    pub fn status(self) -> i32 {
+        match self {
+            Exit::Code(code) => code,
+            Exit::Signal(signal) => 128 + signal,
+        }
+    }
+}
+
 /// Collects child `pid` if it has ended. A second time is ECHILD.
 pub fn collect(pid: i32) -> Result<Option<Exit>, Errno> {
+    wait_for(pid, libc::WNOHANG)
+}
+
+/// Waits for the end of child `pid` and collects it.
+pub fn wait(pid: i32) -> Result<Exit, Errno> {
+    loop {
+        match wait_for(pid, 0) {
+            Ok(Some(exit)) => return Ok(exit),
+            Ok(None) | Err(libc::EINTR) => {}
+            Err(errno) => return Err(errno),
+        }
+    }
+}
+
+fn wait_for(pid: i32, options: i32) -> Result<Option<Exit>, Errno> {
     let mut status = 0;
     // SAFETY: room for the status.
-    if checked(unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) })? == 0 {
+    if checked(unsafe { libc::waitpid(pid, &mut status, options) })? == 0 {
         return Ok(None);
     }
     if libc::WIFSIGNALED(status) {
@@ -527,6 +609,10 @@ impl Inbox {
     fn handle(&mut self, signal: i32) -> Result<(), Errno> {
         if self.handled.contains(&signal) {
             return Ok(());
+        }
+        // Asked for one of these, the mask below would stay as it is and say nothing.
+        if matches!(signal, libc::SIGKILL | libc::SIGSTOP) {
+            return Err(libc::EINVAL);
         }
         self.watched.add(signal)?;
         Signals::only(signal)?.change_mask(libc::SIG_BLOCK)?;

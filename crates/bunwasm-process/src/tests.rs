@@ -1,35 +1,30 @@
 use super::*;
+use std::time::Duration;
 
 fn text(value: &str) -> String {
     value.to_owned()
 }
 
-fn shell(script: &str, bindings: &[Binding]) -> Result<i32, Errno> {
+fn shell(script: &str, descriptors: &[Source]) -> Result<i32, Errno> {
     spawn(&Program {
         file: "/bin/sh",
         search: None,
         argv: &[text("sh"), text("-c"), text(script)],
         env: &[text("PATH=/bin:/usr/bin"), text("GREETING=hello")],
         cwd: "/",
-        bindings,
+        descriptors,
         detached: false,
     })
 }
 
-const OUTPUT: i32 = 1;
+const STREAMS: [Source; 3] = [
+    Source::Descriptor(0),
+    Source::Descriptor(1),
+    Source::Descriptor(2),
+];
 
-fn to_child(child: i32, parent: i32) -> Binding {
-    let source = Source::Descriptor(parent);
-    Binding { child, source }
-}
-
-fn wait_for(pid: i32) -> Exit {
-    loop {
-        if let Some(exit) = collect(pid).expect("a child of this test") {
-            return exit;
-        }
-        poll(&[Watch::Exit(pid)], 10).expect("a wait");
-    }
+fn end_of(pid: i32) -> Exit {
+    wait(pid).expect("a child of this test")
 }
 
 /// Everything until the end of the file.
@@ -51,9 +46,13 @@ fn drain(fd: i32) -> String {
 
 fn output_of(script: &str) -> (String, Exit) {
     let (output, childs) = pipe(Keep::Read).expect("a pipe");
-    let pid = shell(script, &[to_child(OUTPUT, childs)]).expect("a shell");
+    let pid = shell(
+        script,
+        &[STREAMS[0], Source::Descriptor(childs), STREAMS[2]],
+    )
+    .expect("a shell");
     close(childs).expect("an open pipe");
-    (drain(output), wait_for(pid))
+    (drain(output), end_of(pid))
 }
 
 #[test]
@@ -71,8 +70,8 @@ fn a_signal_that_ends_a_child_is_told_apart_from_a_status() {
 
 #[test]
 fn a_child_is_collected_once() {
-    let pid = shell("exit 0", &[]).expect("a shell");
-    assert_eq!(wait_for(pid), Exit::Code(0));
+    let pid = shell("exit 0", &STREAMS).expect("a shell");
+    assert_eq!(end_of(pid), Exit::Code(0));
     assert_eq!(collect(pid), Err(libc::ECHILD));
     assert!(poll(&[Watch::Exit(pid)], 0).expect("a look"));
 }
@@ -85,7 +84,7 @@ fn a_missing_program_and_a_missing_directory_are_errors_of_the_start() {
         argv: &[],
         env: &[],
         cwd,
-        bindings: &[],
+        descriptors: &[],
         detached: false,
     };
     assert_eq!(spawn(&program("/no/such/program", "/")), Err(libc::ENOENT));
@@ -93,7 +92,7 @@ fn a_missing_program_and_a_missing_directory_are_errors_of_the_start() {
         spawn(&program("/bin/sh", "/no/such/place")),
         Err(libc::ENOENT)
     );
-    assert_eq!(spawn(&program("/etc", "/")), Err(libc::EACCES));
+    assert_eq!(spawn(&program("/bin", "/")), Err(libc::EACCES));
     assert_eq!(spawn(&program("/bin/\0sh", "/")), Err(libc::EINVAL));
 }
 
@@ -102,11 +101,11 @@ fn a_missing_program_and_a_missing_directory_are_errors_of_the_start() {
 fn descriptors_that_trade_places_do_not_get_lost() {
     let (first, first_end) = pipe(Keep::Read).expect("a pipe");
     let (second, second_end) = pipe(Keep::Read).expect("a pipe");
-    let bindings: Vec<_> = (0..=first_end.max(second_end))
+    let descriptors: Vec<_> = (0..=first_end.max(second_end))
         .map(|child| match child {
-            _ if child == first_end => to_child(child, second_end),
-            _ if child == second_end => to_child(child, first_end),
-            _ => to_child(child, 0),
+            _ if child == first_end => Source::Descriptor(second_end),
+            _ if child == second_end => Source::Descriptor(first_end),
+            _ => Source::Nothing,
         })
         .collect();
     let script = format!("echo one >&{first_end}; echo two >&{second_end}");
@@ -116,7 +115,7 @@ fn descriptors_that_trade_places_do_not_get_lost() {
         argv: &[text("bash"), text("-c"), script],
         env: &[],
         cwd: "/",
-        bindings: &bindings,
+        descriptors: &descriptors,
         detached: false,
     })
     .expect("a shell");
@@ -124,11 +123,11 @@ fn descriptors_that_trade_places_do_not_get_lost() {
     close(second_end).expect("open");
     assert_eq!(drain(first), "two\n");
     assert_eq!(drain(second), "one\n");
-    assert_eq!(wait_for(pid), Exit::Code(0));
+    assert_eq!(end_of(pid), Exit::Code(0));
 }
 
 #[test]
-fn a_child_gets_no_descriptor_that_is_not_bound() {
+fn a_child_gets_no_descriptor_that_is_not_named() {
     let (kept, kept_end) = pipe(Keep::Read).expect("a pipe");
     // SAFETY: an inheritable copy, as a file that some library opened.
     let leaked = unsafe { libc::dup(kept_end) };
@@ -143,17 +142,13 @@ fn a_child_gets_no_descriptor_that_is_not_bound() {
 
 #[test]
 fn a_stream_that_leads_to_nothing_is_empty_and_takes_everything() {
-    let nothing = |child| Binding {
-        child,
-        source: Source::Nothing,
-    };
     let (output, childs) = pipe(Keep::Read).expect("a pipe");
     let script = "read line || echo end >&2; echo lost";
-    let bindings = [nothing(0), nothing(OUTPUT), to_child(2, childs)];
-    let pid = shell(script, &bindings).expect("a shell");
+    let descriptors = [Source::Nothing, Source::Nothing, Source::Descriptor(childs)];
+    let pid = shell(script, &descriptors).expect("a shell");
     close(childs).expect("open");
     assert_eq!(drain(output), "end\n");
-    assert_eq!(wait_for(pid), Exit::Code(0));
+    assert_eq!(end_of(pid), Exit::Code(0));
 }
 
 #[test]
@@ -182,6 +177,47 @@ fn the_kept_end_of_a_pipe_never_waits() {
 }
 
 #[test]
+fn two_pipes_are_read_together_within_their_bounds() {
+    let (first, first_end) = pipe(Keep::Read).expect("a pipe");
+    let (second, second_end) = pipe(Keep::Read).expect("a pipe");
+    let limited = |deadline, bytes| {
+        let bounds = Bounds { deadline, bytes };
+        read_to_end(&[first, second], bounds)
+    };
+    let soon = Some(Instant::now() + Duration::from_millis(20));
+    assert_eq!(limited(soon, usize::MAX), Err(Unfinished::TooLate));
+    // More than a pipe holds, so the child waits until somebody has read the first one.
+    let script = "head -c 200000 /dev/zero; echo two >&2";
+    let descriptors = [first_end, first_end, second_end].map(Source::Descriptor);
+    let pid = shell(script, &descriptors).expect("a shell");
+    for end in [first_end, second_end] {
+        close(end).expect("open");
+    }
+    let contents = limited(None, usize::MAX).expect("both ends");
+    assert_eq!(contents[0].len(), 200_000);
+    assert_eq!(contents[1], b"two\n");
+    assert_eq!(end_of(pid), Exit::Code(0));
+    for end in [first, second] {
+        close(end).expect("open");
+    }
+}
+
+#[test]
+fn a_pipe_that_gives_too_much_is_not_read_to_its_end() {
+    let (output, childs) = pipe(Keep::Read).expect("a pipe");
+    let descriptors = [Source::Nothing, Source::Descriptor(childs), STREAMS[2]];
+    let pid = shell("exec cat /dev/zero", &descriptors).expect("a shell");
+    close(childs).expect("open");
+    let bounds = Bounds {
+        deadline: None,
+        bytes: 100_000,
+    };
+    assert_eq!(read_to_end(&[output], bounds), Err(Unfinished::TooLong));
+    close(output).expect("open");
+    assert_eq!(end_of(pid), Exit::Signal(libc::SIGPIPE));
+}
+
+#[test]
 fn only_a_file_that_may_run_can_run() {
     assert!(can_run("/bin/sh"));
     assert!(!can_run("/etc"));
@@ -191,15 +227,22 @@ fn only_a_file_that_may_run_can_run() {
 
 #[test]
 fn a_process_can_ask_for_another_one() {
-    let pid = shell("exec sleep 100", &[]).expect("a shell");
+    let pid = shell("exec sleep 100", &STREAMS).expect("a shell");
     assert_eq!(kill(pid, 0), Ok(()));
     assert_eq!(kill(pid, libc::SIGKILL), Ok(()));
-    assert_eq!(wait_for(pid), Exit::Signal(libc::SIGKILL));
+    assert_eq!(end_of(pid), Exit::Signal(libc::SIGKILL));
     assert_eq!(kill(pid, 0), Err(libc::ESRCH));
+}
+
+/// A guest has one thread, and its tests run one after the other.
+#[cfg(target_os = "wasi")]
+fn alone(test: fn()) {
+    test();
 }
 
 /// Runs `test` in a process with one thread, as a guest has. Signals for the whole process would
 /// otherwise go to another test's thread, which does not block them.
+#[cfg(not(target_os = "wasi"))]
 fn alone(test: fn()) {
     // SAFETY: the child runs only `test` and leaves without the parent's exit handlers.
     let pid = unsafe { libc::fork() };
@@ -208,17 +251,17 @@ fn alone(test: fn()) {
         // SAFETY: ends the child.
         unsafe { libc::_exit(i32::from(failed)) };
     }
-    assert_eq!(wait_for(pid), Exit::Code(0));
+    assert_eq!(end_of(pid), Exit::Code(0));
 }
 
 #[test]
 fn the_end_of_a_child_ends_a_wait_for_anything_else() {
     alone(|| {
         let (input, _output) = pipe(Keep::Read).expect("a pipe");
-        let pid = shell("sleep 0.05", &[]).expect("a shell");
+        let pid = shell("sleep 0.05", &STREAMS).expect("a shell");
         assert_eq!(poll(&[Watch::Read(input), Watch::Exit(pid)], -1), Ok(true));
         assert_eq!(collect(pid), Ok(Some(Exit::Code(0))));
-        shell("sleep 0.05", &[]).expect("a shell");
+        shell("sleep 0.05", &STREAMS).expect("a shell");
         assert_eq!(poll(&[Watch::Read(input)], -1), Ok(false));
     });
 }
@@ -237,10 +280,13 @@ fn a_handled_signal_waits_for_its_turn() {
         set_disposition(libc::SIGUSR1, Disposition::Ignore).expect("no handler");
         assert_eq!(next_signal(), None);
         kill(id(), libc::SIGUSR1).expect("ignored");
+        let refused = set_disposition(libc::SIGSTOP, Disposition::Handle);
+        assert_eq!(refused, Err(libc::EINVAL));
     });
 }
 
 /// It was read together with another one, and its handler went away before it ran.
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_signal_whose_handler_is_gone_does_its_default() {
     // SAFETY: the child only changes its own signals and ends.
@@ -255,7 +301,7 @@ fn a_signal_whose_handler_is_gone_does_its_default() {
         // SAFETY: ends the child.
         unsafe { libc::_exit(0) };
     }
-    assert_eq!(wait_for(pid), Exit::Signal(libc::SIGTERM));
+    assert_eq!(end_of(pid), Exit::Signal(libc::SIGTERM));
 }
 
 #[test]
