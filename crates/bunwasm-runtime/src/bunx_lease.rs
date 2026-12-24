@@ -66,21 +66,36 @@ pub(crate) fn bunx_dir(cache: &Path) -> PathBuf {
 /// The right to add and remove entries. Waits for whoever has it.
 pub(crate) fn lock_entries(bunx: &Path) -> io::Result<Lock> {
     let path = bunx.join(LOCK_FILE);
+    if let Some(cache) = bunx.parent() {
+        fs::create_dir_all(cache)?;
+    }
     loop {
-        fs::create_dir_all(bunx)?;
-        let opened = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path);
-        let file = match opened {
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            opened => opened?,
+        let Some(file) = open_entries(bunx, &path)? else {
+            continue;
         };
         flock(&file, libc::LOCK_EX)?;
         if is_at(&file, &path)? {
             return Ok(Lock(file));
         }
+    }
+}
+
+/// Opens the lock file at `path` in the directory of `bun x`, and makes both if they are not there.
+/// None when somebody removed the directory in between.
+fn open_entries(bunx: &Path, path: &Path) -> io::Result<Option<File>> {
+    match fs::create_dir(bunx) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    let opened = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path);
+    match opened {
+        // A link to nowhere stays one.
+        Err(error) if error.kind() == ErrorKind::NotFound && !bunx.is_symlink() => Ok(None),
+        opened => opened.map(Some),
     }
 }
 
@@ -246,8 +261,11 @@ pub fn clear_cache_dir_preserving_live_bunx(cache: &Path) -> io::Result<()> {
         }
         remove(&child.path())?;
     }
-    let is_empty = children(&bunx)?.is_some_and(|left| left.len() == 1);
-    if entries.is_some() && is_empty {
+    if entries.is_none() {
+        // Whatever is there now began after this.
+        return Ok(());
+    }
+    if children(&bunx)?.is_some_and(|left| left.len() == 1) {
         remove_empty(&bunx)?;
     }
     Ok(())
