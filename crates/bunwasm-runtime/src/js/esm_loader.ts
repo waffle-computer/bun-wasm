@@ -45,7 +45,16 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     asyncParents: Mod[];
     pendingAsync: number;
     capability: Capability | null;
-    error: { value: unknown } | null;
+    error: Failure | null;
+    /** What the body declared with `using` and `await using` outside of blocks, if it has an `await using` there. */
+    resources: Resource[];
+  };
+  type Failure = { value: unknown };
+  type Resource = {
+    value: unknown;
+    isAsync: boolean;
+    /** Nothing for `await using x = null`, which only awaits. */
+    dispose: (() => unknown) | undefined;
   };
   // A resolved export: the module and local binding that hold it, or the
   // module itself for `export * as ns`.
@@ -73,6 +82,10 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   const NativeNumber = Number;
   const min = Math.min;
   const { toStringTag, iterator: iteratorSymbol, asyncIterator: asyncIteratorSymbol } = Symbol;
+  const { dispose: disposeSymbol, asyncDispose: asyncDisposeSymbol } = Symbol as unknown as { dispose: symbol; asyncDispose: symbol };
+  const NativeTypeError = TypeError;
+  // Hermes has no `using` and no SuppressedError.
+  const { SuppressedError: NativeSuppressedError } = globalThis as { SuppressedError?: new (error: unknown, suppressed: unknown, message: string) => Error };
   // oxlint-disable-next-line no-eval -- A module's `arguments` is resolved in the global scope (ModuleApi.ga).
   const globalEval = eval;
   const rejectPromise = Promise.reject.bind(Promise) as (error: unknown) => Promise<never>;
@@ -160,6 +173,12 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     import(specifier: unknown, options?: unknown): Promise<object> {
       return dynamicImport(specifier, this.mod.name, options);
     }
+    // A resource of the module's own `using` or `await using`, disposed once the body has ended.
+    u(value: unknown, isAsync: 0 | 1): unknown {
+      const resource = resourceOf(value, isAsync === 1);
+      if (resource !== null) arrayPush(this.mod.resources, resource);
+      return value;
+    }
     // A module's `arguments` is the global binding, read in the global scope.
     ga(): unknown {
       return globalEval("arguments");
@@ -176,6 +195,56 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       const close = iterator.return;
       return close === undefined ? undefined : apply(close, iterator, []);
     }
+  }
+
+  // CreateDisposableResource. `await using` falls back to a sync method, whose result it doesn't await.
+  function resourceOf(value: unknown, isAsync: boolean): Resource | null {
+    if (value === null || value === undefined) return isAsync ? { value, isAsync, dispose: undefined } : null;
+    if (typeof value !== "object" && typeof value !== "function") throw new NativeTypeError("Object expected to be assigned to \"using\" declaration");
+    const own = isAsync ? disposer(value, asyncDisposeSymbol) : undefined;
+    if (own !== undefined) return { value, isAsync, dispose: own };
+    const sync = disposer(value, disposeSymbol);
+    if (sync === undefined) throw new NativeTypeError("Object not disposable");
+    return { value, isAsync, dispose: isAsync ? function (this: unknown) { apply(sync, this, []); } : sync };
+  }
+
+  function disposer(value: object, symbol: symbol): (() => unknown) | undefined {
+    const method = reflectGet(value, symbol) as unknown;
+    if (method === null || method === undefined) return undefined;
+    if (typeof method !== "function") throw new NativeTypeError("Object not disposable");
+    return method as () => unknown;
+  }
+
+  // DisposeResources after a body that ended with `failure`, if any: a body of its own, which throws the last error.
+  function* disposal(resources: Resource[], failure: Failure | null): RecordBody {
+    let needsAwait = false;
+    let hasAwaited = false;
+    for (let resource = arrayPop(resources); resource !== undefined; resource = arrayPop(resources)) {
+      const { value, isAsync, dispose } = resource;
+      if (!isAsync && needsAwait && !hasAwaited) {
+        yield;
+        needsAwait = false;
+      }
+      if (dispose === undefined) {
+        needsAwait = true;
+        continue;
+      }
+      try {
+        const result = apply(dispose, value, []);
+        if (!isAsync) continue;
+        hasAwaited = true;
+        yield result;
+      } catch (error) {
+        failure = { value: failure === null ? error : suppressed(error, failure.value) };
+      }
+    }
+    if (needsAwait && !hasAwaited) yield;
+    if (failure !== null) throw failure.value;
+  }
+
+  function suppressed(error: unknown, earlier: unknown): unknown {
+    const message = "An error was suppressed during disposal";
+    return NativeSuppressedError === undefined ? error : new NativeSuppressedError(error, earlier, message);
   }
 
   function fromSyncIterator(iterator: Iterator<unknown>): AsyncIterator<unknown> {
@@ -210,6 +279,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       pendingAsync: 0,
       capability: null,
       error: null,
+      resources: [],
     };
     return mod;
   }
@@ -611,17 +681,25 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     mod.body = null;
     const done = capability();
     then(done.promise, () => asyncFulfilled(mod), error => asyncRejected(mod, error));
+    const settle = (failure: Failure | null) => failure === null ? done.resolve() : done.reject(failure.value);
+    drive(body, failure => {
+      if (mod.resources.length === 0) settle(failure);
+      else drive(disposal(mod.resources, failure), settle);
+    });
+  }
+
+  function drive(body: RecordBody, ended: (failure: Failure | null) => void): void {
     const step = (resume: () => IteratorResult<unknown, void>) => {
       if (!active()) return;
       let result: IteratorResult<unknown, void>;
       try {
         result = resume();
       } catch (error) {
-        done.reject(error);
+        ended({ value: error });
         return;
       }
       if (result.done) {
-        done.resolve();
+        ended(null);
         return;
       }
       then(resolvePromise(result.value), value => step(() => generatorNext(body, value)), error => step(() => generatorThrow(body, error)));
