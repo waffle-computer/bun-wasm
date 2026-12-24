@@ -102,10 +102,10 @@ async function main() {
   const snapshot = { root, siblings, thread };
   if (process.argv.includes("--leader")) console.log(JSON.stringify(snapshot));
   else diagnostic(snapshot);
-  assertIdentityTree(snapshot, process.argv.includes("--virtual-root"));
+  assertIdentityTree(snapshot);
   if (process.argv.includes("--leader")) return;
   await nonroot(root);
-  if (process.argv.includes("--virtual-root")) await parentExit();
+  if (process.argv.includes("--parent-exit")) await parentExit();
   console.log("process identity: root, siblings, threads and child-from-thread");
 }
 

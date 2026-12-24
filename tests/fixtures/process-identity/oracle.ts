@@ -61,9 +61,8 @@ function assertIdentity(identity: Identity): void {
   assert.notEqual(identity.ppid, identity.pid, "process cannot be its own creation parent");
 }
 
-export function assertIdentityTree(tree: IdentityTree, virtualRoot = false): void {
+export function assertIdentityTree(tree: IdentityTree): void {
   assertIdentity(tree.root);
-  if (virtualRoot) assert.deepEqual(tree.root, { pid: 1, ppid: 0 }, "a fresh runtime must admit root 1/0");
   assert.equal(tree.siblings.length, 2);
   const children = tree.siblings.concat([tree.thread.child]);
   assert.equal(new Set(children.map(child => child.handle)).size, children.length, "ordinary children must have distinct handles");

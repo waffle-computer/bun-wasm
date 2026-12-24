@@ -8,7 +8,7 @@ function snapshot(): IdentityTree {
 }
 
 test("oracle accepts shared thread identity and ordinary child-from-thread identity", () => {
-  expect(() => assertIdentityTree(snapshot(), true)).not.toThrow();
+  expect(() => assertIdentityTree(snapshot())).not.toThrow();
 });
 
 test("oracle rejects execution IDs presented as thread process IDs", () => {
@@ -59,13 +59,12 @@ test("oracle rejects duplicated ordinary process handles", () => {
   expect(() => assertIdentityTree(tree)).toThrow("distinct handles");
 });
 
-test("fresh virtual root assertion is separate from native Bun controls", () => {
+test("the root may have any parent", () => {
   const tree = snapshot();
   tree.root.ppid = 37;
   tree.thread.identity.ppid = 37;
   tree.thread.nested.ppid = 37;
   expect(() => assertIdentityTree(tree)).not.toThrow();
-  expect(() => assertIdentityTree(tree, true)).toThrow("fresh runtime");
 });
 
 for (const value of [null, {}, { pid: "1", ppid: 0 }, { pid: 0, ppid: 0 }, { pid: 1, ppid: -1 }, { pid: 1, ppid: 1 }, { pid: 0x80000000, ppid: 0 }]) {

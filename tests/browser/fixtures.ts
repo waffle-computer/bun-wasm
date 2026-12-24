@@ -34,11 +34,17 @@ const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").fil
 /** Without the folders that other tests use. */
 export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES))
   .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).sort();
-interface Check { readonly engines?: readonly string[]; readonly profile?: string }
-const checkOf = (name: string): Check => {
-  const path = join(CHECKS, `native-${name}.json`);
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Check : {};
-};
+interface Check { readonly path?: string; readonly engines?: readonly string[]; readonly profile?: string }
+/** By the folder that each is about. */
+let checks: Map<string | undefined, Check> | undefined;
+function readChecks(): Map<string | undefined, Check> {
+  const files = readdirSync(CHECKS).filter(file => file.endsWith(".json"));
+  return new Map(files.map(file => {
+    const check = JSON.parse(readFileSync(join(CHECKS, file), "utf8")) as Check;
+    return [check.path, check];
+  }));
+}
+const checkOf = (name: string): Check => (checks ??= readChecks()).get(`tests/fixtures/${name}`) ?? {};
 /** Why the engine of a browser doesn't run it. */
 export function reasonToSkip(name: string): string | undefined {
   const [reason] = linesOf(read(name, "skip-browser"));

@@ -57,10 +57,7 @@ assert.equal(await text(decoder(), [new Uint8Array([0xf0, 0x9f]), new Uint8Array
 assert.equal(await text(decoder(), [new Uint8Array([0xc3])]), "�");
 const shadowed = Uint8Array.of(65);
 Object.defineProperty(shadowed, "byteLength", { value: 0 });
-assert.equal(
-  await text(decoder(), [shadowed]),
-  process.env.BUNWASM_TEST_HOST === "browser" ? "" : "A",
-);
+assert.equal(await text(decoder(), [shadowed]), "A");
 const detachedAb = new ArrayBuffer(4);
 const detachedDv = new DataView(detachedAb);
 detachedAb.transfer();
@@ -78,8 +75,7 @@ console.log("surrogates and string coercion");
 
 for (const constructor of [TextDecoderStream, TextEncoderStream]) {
   const instance = new constructor();
-  const expectedBrand = process.env.BUNWASM_TEST_HOST === "browser" ? "[object Object]" : `[object ${constructor.name}]`;
-  assert.equal(Object.prototype.toString.call(instance), expectedBrand);
+  assert.equal(Object.prototype.toString.call(instance), `[object ${constructor.name}]`);
   for (const member of ["encoding", "readable", "writable"]) {
     const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, member);
     assert.equal(descriptor?.enumerable, true);
