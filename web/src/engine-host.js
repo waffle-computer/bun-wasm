@@ -432,17 +432,18 @@ class ExitSignal {
  * @returns {Promise<number>} the exit code (if onExit returns)
  */
 export function startEngineHost(o) {
-  return new Promise((resolve, reject) => {
-    let host;
-    try {
-      host = new EngineHost(o, resolve, reject);
-      host.disposeNativeStreams = installNativeStreamState();
-      host.start();
-    } catch (error) {
-      if (host) host.exit(undefined, { error });
-      else { o.sharedObjects?.close(); reject(error); }
-    }
-  });
+  // The program's first turn runs in here. Inside an executor every stack would end in `Promise (native)`.
+  const { promise, resolve, reject } = Promise.withResolvers();
+  let host;
+  try {
+    host = new EngineHost(o, resolve, reject);
+    host.disposeNativeStreams = installNativeStreamState();
+    host.start();
+  } catch (error) {
+    if (host) host.exit(undefined, { error });
+    else { o.sharedObjects?.close(); reject(error); }
+  }
+  return promise;
 }
 
 class EngineHost {
@@ -467,6 +468,7 @@ class EngineHost {
       )
       : null;
     this.gcYield = false;
+    this.rejectionsReported = false;
     this.postGcTimer = null;
     // Module graph: key (path or builtin) -> URL; URL -> path for stack traces.
     this.urls = new Map();
@@ -498,6 +500,14 @@ class EngineHost {
           }, 0);
           return;
         }
+        // A page reports what a turn left rejected in a task that it queues after that turn, so behind
+        // the message that the turn sent. A second message comes after the reports.
+        if (!nativeProcess && !this.rejectionsReported) {
+          this.rejectionsReported = true;
+          this.channel.port2.postMessage(0);
+          return;
+        }
+        this.rejectionsReported = false;
         this.immediate = false;
         this.pump();
       };
@@ -546,6 +556,7 @@ class EngineHost {
     };
     this.installGlobals();
     this.wrapPromiseJobs();
+    this.keepImportContext(internal.importRequests);
     // After the promise wrapper (the loader's reactions carry AsyncLocalStorage), before
     // user code (the loader captures the built-ins it uses).
     if (!this.o.modules) this.records = this.createRecords();
@@ -955,6 +966,25 @@ class EngineHost {
       },
     };
     Object.defineProperty(asyncGeneratorPrototype, "throw", { value: wrapped });
+  }
+
+  // An `import()` loads in a later job, which the runtime queues with the native `then`. It loads,
+  // and evaluates, in the context that asked for it.
+  keepImportContext(requests) {
+    if (this.o.asyncContext) return;
+    const { request } = requests;
+    requests.request = (specifier, options, load) => {
+      const context = this.asyncContext;
+      return request(specifier, options, (...job) => {
+        const previous = this.asyncContext;
+        this.asyncContext = context;
+        try {
+          load(...job);
+        } finally {
+          this.asyncContext = previous;
+        }
+      });
+    };
   }
 
   // Promise callbacks keep the AsyncLocalStorage context they were registered in,
