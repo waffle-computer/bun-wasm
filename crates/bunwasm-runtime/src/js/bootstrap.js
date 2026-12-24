@@ -433,7 +433,7 @@
   // immediate queued at the start of an iteration (VirtualMachine::is_event_loop_alive); an
   // iteration that ran immediates still waits for and runs the next timer.
   let unclaimedErrors = 0;
-  // Whether an immediate ran since runTimers last found nothing due.
+  // Whether an immediate ran since runTimers last began with due timers or found none.
   let immediateRan = false;
   // Set when nothing was due after immediates ran: the loop then waits for the next timer,
   // through as many bounded waits as that takes. A timer that runs clears it.
@@ -770,6 +770,9 @@
     if (batchThrew) return 0;
     const now = native.now();
     if (timerQueue.length > 0 && timerQueue[0]._when <= now) {
+      // Bun looks at the count before an iteration, so a timer that came due meanwhile is left too.
+      if (unclaimedErrors > 0 && !immediateRan && !timerWait && !internal.entryPending) return -2;
+      immediateRan = false;
       timerPhaseEnd = now;
       runOneTimer(now);
       return 0;

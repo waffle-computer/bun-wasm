@@ -21,3 +21,5 @@ process.off("uncaughtException", onError);
 reportError(new Error("two"));
 console.log("goes on");
 setTimeout(() => console.log("and on"), 1);
+// Due by the time the loop would begin, and still never run.
+Bun.sleepSync(20);
