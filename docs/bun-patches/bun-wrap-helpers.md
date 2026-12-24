@@ -1,7 +1,8 @@
 ## Bun wrap helpers
 
 Class **Host feature**. `scripts/generate-bun-wrap.ts` and the embedding hook
-wrap `vendor/bun/src/runtime.js` from the same Bun revision in a factory.
+wrap `vendor/bun/src/runtime.js` and `runtime.bun.js` from the same Bun revision
+in one factory. The second file has the helpers for `using` and `await using`.
 The generated body removes `export var` and returns those exported bindings.
 The helper implementations are unmodified Bun source, including decorator
 metadata, initializer order, accessors and private fields. No generated
