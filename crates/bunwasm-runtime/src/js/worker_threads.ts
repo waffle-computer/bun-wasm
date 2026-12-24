@@ -1429,12 +1429,11 @@
       // The group's ledger exists before the first worker is reserved; every descendant inherits it.
       const lanes = cell && groupLanes ? { ledger: groupLanes.ledger(), cell } : undefined;
       env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv, graph, resourceLimits: this.resourceLimits, web, lanes });
-      const memoryLimitMb = (this.resourceLimits.maxOldGenerationSizeMb || 0) + (this.resourceLimits.maxYoungGenerationSizeMb || 0);
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
         maxBuffer: Infinity,
-      }, { resourceLimits: this.resourceLimits, memoryLimitMb: memoryLimitMb ? Math.ceil(memoryLimitMb) : undefined }); } catch (error) { transferPlan.abort(); if (cell) groupLanes?.exited(cell); publicPort.close(); childPort.close(); throw error; }
+      }); } catch (error) { transferPlan.abort(); if (cell) groupLanes?.exited(cell); publicPort.close(); childPort.close(); throw error; }
       this.#child = child;
       let control: BunWasm.WorkerChannel | null = null;
       try {
@@ -1573,6 +1572,7 @@
     // The parent bound its two control pipe ends and published their numbers in the environment.
     const control = JSON.parse(controlFds || "{}");
     if (!Number.isInteger(control.input) || !Number.isInteger(control.output) || control.input < 3 || control.output < 3) throw new Error("Invalid worker control descriptors");
+    for (const fd of [control.input, control.output]) if (internal.native.procAdopt(fd) < 0) throw new Error("Invalid worker control descriptors");
     parentChannel = internal.require("worker_channel").open(control.input, control.output);
     try {
       // Join the parent's lanes before decoding workerData, whose ports are in this worker's cell.

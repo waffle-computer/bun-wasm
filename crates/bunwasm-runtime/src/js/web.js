@@ -1540,7 +1540,6 @@
   Object.assign(Request.prototype, BodyMixin);
   Object.defineProperties(Request.prototype, bodyAccessors);
 
-  // No sockets under WASI. file: URLs still work, like in Bun.
   // Arguments are read and checked as Bun does (fetch_args.ts); errors reject.
   async function fetch(input) {
     const parsed = internal.require("fetch_args").parse(arguments, { Request, Headers, AbortSignal, Blob });
@@ -1558,17 +1557,12 @@
     }
     const remote = remoteUrl(url);
     if (remote === null) throw Object.assign(new TypeError("protocol must be http:, https: or s3:"), { code: "ERR_INVALID_ARG_VALUE" });
-    // Hosts implementing the bun_wasm ABI (docs/host-abi.md) do real HTTP, to `remote` for a
-    // string or a Request alike.
-    if (native.hostCaps.fetch) return internal.require("net").fetch(input, init, remote === url ? undefined : remote);
-    const err = new TypeError(`fetch() is not available in bun-wasm: WASI has no network access (${url})`);
-    err.code = "ERR_NO_NETWORK";
-    throw err;
+    return internal.require("net").fetch(input, init, remote === url ? undefined : remote);
   }
 
   // Bun's own URL reader (src/url/lib.rs parse_protocol) takes a scheme only before "://", so
   // "localhost:3000/a" is that host and port over http. The http:, https: and s3: schemes go to
-  // the host; any other gives null, which Bun refuses.
+  // the network; any other gives null, which Bun refuses.
   function remoteUrl(url) {
     const scheme = /^([^/?%]*?):\/\//.exec(url);
     if (!scheme) return /^[A-Za-z0-9.-]+:\d+(?:[/?#]|$)/.test(url) ? `http://${url}` : null;

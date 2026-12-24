@@ -201,45 +201,43 @@ declare namespace BunWasm {
     sharedObjects?: SharedObjects;
     /** The heap size the collection measured, where the engine keeps one apart from memoryUsage. */
     gc(): number | undefined;
-    hostCaps: Record<string, boolean>;
     hostRead(handle: number, capacity?: number): Uint8Array | number;
     hostWrite(handle: number, bytes: Uint8Array): number;
     hostClose(handle: number): number;
-    hostLookupStart?(hostname: string, family: 0 | 4 | 6, hints: number): number;
-    hostLookupHead?(handle: number): string | number;
+    /** What to wait for (poll.ts) before a handle has bytes, a client or an answer, or room for bytes with `writes`. */
+    hostWants(handle: number, writes: boolean): Uint8Array;
+    /** Why `handle` failed, or with 0 the last call without one: `{ name, message, code, ... }` as JSON. */
     hostError(handle: number): string;
     cwd(): string;
     /** Node-style stat record; throws a system error (code ENOENT, ...). */
     stat(path: string, lstat: boolean): { mode: number };
     now(): number;
-    /** runtime_proc process ABI. Results are >= 0 or a negative WASI errno (-6 EAGAIN). */
-    /** Live executable-access query; the native bridge consumes/cancels its request. */
-    procAccess(path: string, cwd: string): number;
-    procSpawn(request: string): number;
-    /** Copied diagnostic text (at most 4096 UTF-8 bytes), or a negative errno. */
-    procSpawnError(pid: number): string | number;
-    procJobOf(pid: number): number;
-    procPipe(): [read: number, write: number] | number;
-    /** WASI fd_close on a runtime descriptor. */
+    // Processes, descriptors and signals (process_natives.rs). A result below zero is a negated
+    // error number, with WASI's numbers (-6 EAGAIN).
+    /** Whether `path` is a file that this process may run. */
+    procCanRun(path: string): boolean;
+    /** The new process's ID. `search` is the PATH for a name without a slash. A child gets
+     * `descriptors[n]` as its descriptor `n`, and null leads to nothing. A detached one has a session of its own. */
+    procSpawn(file: string, search: string | undefined, argv: readonly string[], env: readonly string[], cwd: string,
+      descriptors: readonly (number | null)[], detached: boolean): number;
+    /** The end that this process keeps never waits: the one to write to with `keepWrite`, else the other one. */
+    procPipe(keepWrite: boolean): [read: number, write: number] | number;
+    /** Takes a descriptor over that came from the parent: it never waits, and no child gets it. */
+    procAdopt(fd: number): number;
     procClose(fd: number): number;
-    /** Bytes, 0 at end of file, or a negative errno. */
+    /** Bytes, or 0 at end of file. */
     procRead(fd: number, capacity?: number): Uint8Array | number;
     procWrite(fd: number, bytes: Uint8Array): number;
     /** As `procWrite`, with its result kept under this attempt (`fd` and `token`) for `procWriteResult`. `token` is never reused by this guest. */
     procWriteOnce(fd: number, bytes: Uint8Array, token: number): number;
     /** A word native: the result of that same attempt, its token as two 32-bit words, or -(2 ** 63) when it never ran. */
     procWriteResult(fd: number, tokenHigh: number, tokenLow: number): number;
-    /** 0 entered, -6 pending, positive WASI startup errno, -11 canceled, -12 unknown/collected. Non-consuming. */
-    procStartStatus(pid: number): number;
-    /** [kind, value]: 0 exit, 1 signal, 2 positive WASI startup errno; or a negative errno. */
+    /** How a child ended, once: 0 and its status, or 1 and the signal. -6 while it runs. */
     procWait(pid: number): [kind: number, code: number] | number;
-    /** kind 0: exit code; 1: signal; 2: positive WASI startup errno. Both waits consume. */
-    procWaitJob(job: number, flags: number): [kind: number, value: number] | number;
+    /** A negative `pid` means a process group. */
     procKill(pid: number, signal: number): number;
-    procKillJob(job: number, signal: number): number;
-    procProbeProcess(pid: number): number;
-    /** 16-byte subscriptions in, 16-byte events out. */
-    procPoll(subscriptions: Uint8Array, timeoutMs: number): Uint8Array | number;
+    /** Waits until one of `subscriptions` (poll.ts) is ready, a handled signal comes, or the time is over. 1 when one is ready. */
+    procPoll(subscriptions: Uint8Array, timeoutMs: number): number;
     utf8Decode(bytes: Uint8Array): string;
     base64Encode(bytes: Uint8Array, url: boolean): string;
     base64Decode(value: string): Uint8Array<ArrayBuffer>;
@@ -253,16 +251,16 @@ declare namespace BunWasm {
     transferSettled?(): void;
     isWasmMemoryBuffer?(value: unknown): boolean;
     isWasmCapability?(value: unknown): boolean;
-    hostPoll(timeout: number): number;
   }
-  /** `subscriptions` lists what the idle event loop may sleep on (procPoll format); see net.js ioWait. */
+  /** `subscriptions` lists what the waiter waits for (poll.ts), so that an idle loop can sleep. A waiter
+   * without it goes on when this program does something. */
   interface IoWaiter {
     ref: boolean;
     step(): boolean | "progress";
     fail(error: unknown): void;
     cancel?(): void;
     subscriptions?(): Uint8Array;
-    /** A filesystem watch, stepped before the other waiters in each pump (see net.js pumpIo). */
+    /** Filesystem watches, stepped before the other waiters in each pump (see net.js pumpIo). */
     watch?: boolean;
     /** The loop keeps this waiter registered when its step throws; `fail` still gets the error. */
     permanent?: boolean;
@@ -276,6 +274,14 @@ declare namespace BunWasm {
     bind<W extends IoWaiter>(waiter: W): W;
     /** Drops the frame. Idempotent; a dispatch already running keeps its frame until it returns. */
     release(): void;
+  }
+  /** What `procPoll` can wait for. Lists of them are put together with `concatBytes`. */
+  interface Poll {
+    readable(fd: number): Uint8Array;
+    writable(fd: number): Uint8Array;
+    childExit(pid: number): Uint8Array;
+    readonly nothing: Uint8Array;
+    readonly FOREVER: number;
   }
   interface NetWaiterModule {
     addWaiter<W extends IoWaiter>(waiter: W): W;
@@ -300,9 +306,9 @@ declare namespace BunWasm {
     require(name: "worker_lane"): GroupLanes;
     require(name: "worker_threads"): { isMainThread: boolean; initialize(): void; Worker: new(filename: unknown, options?: unknown) => ThreadWorker };
     require(name: "net"): NetWaiterModule;
-    require(name: "io_pump"): (waiters: Set<IoWaiter>, watchWaiters?: Set<IoWaiter>) => boolean;
+    require(name: "io_pump"): { stepAll(waiters: Set<IoWaiter>): boolean };
+    require(name: "poll"): Poll;
     markIoDirty?(): void;
-    markWatchDirty?(): void;
     ioBeginPump?(force?: boolean): boolean;
     ioEndPump?(progressed: boolean): void;
     removeIoWaiter(waiter: IoWaiter): void;
@@ -362,7 +368,7 @@ declare namespace BunWasm {
     builtin(name: "node:module"): { createRequire(path: string): (specifier: string) => unknown };
     require(name: "spawn"): {
       spawn(argv: string[], options: Record<string, unknown>): WorkerChild;
-      spawnWorker(argv: string[], options: Record<string, unknown>, worker: object): WorkerChild;
+      spawnWorker(argv: string[], options: Record<string, unknown>): WorkerChild;
       which(command: string, options?: { PATH?: string; cwd?: string }): string | null;
     };
     require(name: "worker_stdio"): {

@@ -1,8 +1,5 @@
-(function (internal: Pick<BunWasm.Internal, "native" | "primordials"> & { hasWatchBacklog?: () => boolean }) {
-  const { Boolean } = internal.primordials;
-  function watchesReady(): boolean {
-    return Boolean(internal.hasWatchBacklog?.()) || internal.native.fsWatchReady();
-  }
+(function () {
+  "use strict";
   function step(waiters: Set<BunWasm.IoWaiter>, waiter: BunWasm.IoWaiter): boolean {
     try {
       const result = waiter.step();
@@ -16,43 +13,11 @@
     }
   }
 
-  function stepSet(waiters: Set<BunWasm.IoWaiter>): boolean {
-    const size = waiters.size;
-    if (size === 0) return false;
-    if (size === 1) {
-      const only = waiters.values().next().value;
-      return only !== undefined ? step(waiters, only) : false;
-    }
+  /** Steps each waiter once, but none that a step adds. Answers whether anything got done. */
+  function stepAll(waiters: Set<BunWasm.IoWaiter>): boolean {
     let progressed = false;
-    for (const waiter of Array.from(waiters)) {
-      progressed = step(waiters, waiter) || progressed;
-    }
+    for (const waiter of Array.from(waiters)) progressed = step(waiters, waiter) || progressed;
     return progressed;
   }
-
-  return function pumpIo(
-    waiters: Set<BunWasm.IoWaiter>,
-    watchWaiters?: Set<BunWasm.IoWaiter>,
-  ): boolean {
-    if (watchWaiters !== undefined) {
-      let progressed = false;
-      if (watchWaiters.size > 0 && watchesReady()) {
-        progressed = stepSet(watchWaiters);
-      }
-      if (waiters.size > 0) {
-        progressed = stepSet(waiters) || progressed;
-      }
-      return progressed;
-    }
-    if (waiters.size === 0) return false;
-    const turn = Array.from(waiters);
-    turn.sort((a, b) => Number(b.watch === true) - Number(a.watch === true));
-    const ready = turn[0]?.watch !== true || watchesReady();
-    let progressed = false;
-    for (const waiter of turn) {
-      if (waiter.watch === true && !ready) continue;
-      progressed = step(waiters, waiter) || progressed;
-    }
-    return progressed;
-  };
+  return { stepAll };
 })

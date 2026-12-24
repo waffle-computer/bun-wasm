@@ -1421,6 +1421,7 @@
     // The browser engine's loop may be asleep until a later timer: have it look now.
     if (native.wake) native.wake(0);
   }
+  internal.reportError = reportListenerError;
 
   // A promise got its first handler after it left the engine's rejection queue. Bun's
   // Bun__emitHandledPromiseEvent: 'rejectionHandled' with the promise, once, and only for
@@ -1479,6 +1480,7 @@
 
   internal.mainPath = native.mainPath();
   internal.require("web")(defineGlobal, defineLazyGlobal);
+  internal.require("global_events")(defineGlobal);
   // The ReadableStream programs construct runs its source in the stream's construction context.
   defineGlobal("ReadableStream", internal.require("stream_context").ReadableStream);
   internal.require("readable_stream_methods"); // Bun's ReadableStream text/json/bytes/blob
@@ -1575,10 +1577,6 @@
   internal.require("source_prepare");
   internal.require("function");
   internal.fakeTimers = internal.require("fake_timers");
-  // Networking factories require the installed web globals.
-  if (native.hostCaps?.lookup_start && native.hostCaps?.lookup_head) {
-    internal.require("host_lookup").install();
-  }
   if (process.env.BUNWASM_IPC_CHANNEL) internal.require("child_ipc").initialize();
   if (process.env.BUNWASM_WORKER_INIT) internal.require("worker_threads").initialize();
 

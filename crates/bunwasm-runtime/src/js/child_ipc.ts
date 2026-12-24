@@ -5,19 +5,12 @@
   const encoder = new TextEncoder();
   const HIGH_WATER_MARK = 128 * 1024;
   const frames = internal.require("resource_frame");
+  const poll = internal.require("poll");
   type Callback = (error: Error | null) => void;
   interface Write { bytes: Uint8Array; offset: number; callback?: Callback }
 
   function channelError(code: string, message: string) {
     return Object.assign(new Error(message), { code });
-  }
-
-  function subscription(kind: number, fd: number) {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, fd, true);
-    return bytes;
   }
 
   function callbackOf(handle: unknown, options: unknown, callback: unknown): Callback | undefined {
@@ -161,9 +154,9 @@
       },
       fail(error) { end(error instanceof Error ? error : new Error(String(error))); },
       subscriptions() {
-        if (state === "closed") return new Uint8Array(0);
-        const reading = subscription(0, descriptors.input);
-        return queue.length ? internal.concatBytes([reading, subscription(1, descriptors.output)]) : reading;
+        if (state === "closed") return poll.nothing;
+        const reading = poll.readable(descriptors.input);
+        return queue.length ? internal.concatBytes([reading, poll.writable(descriptors.output)]) : reading;
       },
     });
     return channel;
@@ -178,6 +171,7 @@
     if (!value || typeof value !== "object" || !("input" in value) || !("output" in value)) throw new TypeError("Invalid IPC descriptors");
     const { input, output } = value;
     if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 3 || output < 3 || input === output) throw new TypeError("Invalid IPC descriptors");
+    for (const fd of [input, output]) if (native.procAdopt(fd) < 0) throw new TypeError("Invalid IPC descriptors");
     const channel = open(process, { input, output }, true);
     Object.assign(process, { send: channel.send, disconnect: channel.disconnect });
     process.once("exit", () => channel.close());

@@ -44,7 +44,6 @@ declare namespace BunWasm {
     };
   }
   interface Native {
-    fsWatchReady(): boolean;
     readonly prepareVersion: number;
     readonly contextHooks: boolean;
     readonly preparedColumns: Map<string, PreparedColumns>;
@@ -74,16 +73,20 @@ declare namespace BunWasm {
       relativeString(from: string, to: string): string;
       relativeUnits(from: Uint8Array, to: Uint8Array): Uint8Array;
     };
-    hostCaps: Record<string, boolean>;
+    /** Whether the host's own `ReadableStream` takes `type: "direct"`. */
+    hasDirectStreams?: boolean;
+    /** The host's own `Request`, whose constructor checks a request's options. */
+    PlatformRequest?: typeof Request;
+    // Network handles (network_natives.rs). A result below zero is -1 for a failure that
+    // `hostError` tells, -2 for "nothing yet", or -3 for a handle that nobody has.
     hostLocalAddr(handle: number): string | number;
-    hostListenPath(path: string, flags: number): number;
+    /** A leading NUL makes it a name without a file. The file goes when the server closes. */
+    hostListenPath(path: string): number;
     hostConnectPath(path: string): number;
-    hostLookupStart?(hostname: string, family: 0 | 4 | 6, hints: number): number;
-    hostLookupHead?(handle: number): string | number;
-    /** Browser host only: switch the attached terminal session between raw and cooked input.
-     * Returns a Waffle terminal failure code, or undefined when the mode changed. */
-    terminalSetRawMode?(raw: boolean): string | undefined;
-    hostLookup?: (hostname: string, family: 0 | 4 | 6, hints: number) => Promise<Array<{ address: string; family: 4 | 6 }>>;
+    /** 0, or a negated error number. */
+    terminalSetRawMode(fd: number, raw: boolean): number;
+    /** `[{ address, family }]` as JSON. Why there is none, `hostError(0)` tells. */
+    hostLookup(hostname: string, family: 0 | 4 | 6, hints: number): string | number;
     hostClose(handle: number): number;
     registerObjectModule(name: string): string;
     /** mock.module(spec) from `from`: later imports and requires of its target load the returned module key. */
@@ -98,8 +101,10 @@ declare namespace BunWasm {
     readonly engine: "quickjs" | "jsc" | "host" | "hermes" | "spidermonkey";
     /** The running engine's `process.versions` entry; absent when the host reports none. */
     readonly engineVersion?: readonly [key: string, version: string];
-    /** Optional slot 18: 0/0 dequeues; modes 0/1/2 publish DEFAULT/IGNORE/HANDLE, 3 raises. */
-    hostSignal(signal: number, disposition: number): number;
+    /** 0 lets a signal do what it does by itself, 1 ignores it, 2 keeps it for `nextSignal`. 0, or a negated error number. */
+    signalDisposition(signal: number, disposition: number): number;
+    /** The next signal that came for a handler, or 0. */
+    nextSignal(): number;
     globMatch(pattern: string, path: string): boolean;
     globScan(pattern: string, cwd: string, dot: boolean, absolute: boolean, followSymlinks: boolean,
       throwErrorOnBrokenSymlink: boolean, onlyFiles: boolean, followMatchedSymlinks?: boolean): string[];

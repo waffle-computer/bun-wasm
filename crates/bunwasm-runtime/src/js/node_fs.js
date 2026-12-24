@@ -730,7 +730,7 @@
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const length = boundedVectorLength(views);
     // One bounded stdin read: after progress, never wait for another vector to fill.
-    if (fd === 0 && native.hostCaps.proc_spawn && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
+    if (fd === 0 && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
     const release = pinArguments(1, [fd, views]);
     let count = 0, error = null;
     try { count = readVectorViews(fd, views, readvPosition(position)); } catch (err) { error = err; }
@@ -1078,7 +1078,7 @@
 
   callbackApi.read = function read(...callArgs) {
     const args = readCallArguments(callArgs);
-    if (args[0] !== 0 || !native.hostCaps.proc_spawn || isRegularReadFd(args[0])) return readCallback(...args);
+    if (args[0] !== 0 || isRegularReadFd(args[0])) return readCallback(...args);
     const callback = args.pop();
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const context = native.getAsyncContext();
@@ -1102,9 +1102,7 @@
       finish(null, chunk === 0 ? 0 : chunk.length);
       return true;
     };
-    // One 16-byte runtime_proc subscription: u32 READABLE (0), u32 fd, u64 userdata.
-    const subscription = new Uint8Array(16);
-    new DataView(subscription.buffer).setUint32(4, fd, true);
+    const subscription = internal.require("poll").readable(fd);
     try {
       internal.require("net");
       internal.addIoWaiter({ step, subscriptions: () => subscription, fail: error => finish(error, 0) });

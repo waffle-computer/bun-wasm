@@ -39,6 +39,7 @@ declare namespace BunWasm.Tls {
     step(): boolean | "progress";
     fail(error: unknown): void;
     cancel(): void;
+    subscriptions?(): Uint8Array;
   }
   interface Raw {
     handle: number; closed: boolean; readEnded: boolean; reading: boolean; referenced?: boolean;

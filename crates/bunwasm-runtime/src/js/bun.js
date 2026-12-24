@@ -699,7 +699,7 @@
       return Reflect.apply(internal.web.fetch, undefined, arguments);
     },
     FetchSession,
-    serve: native.hostCaps.listen ? (options) => internal.require("net").serve(options) : unsupported("Bun.serve", noNetwork),
+    serve: (options) => internal.require("net").serve(options),
     listen: (options) => internal.require("net").bunTcp().listen(options),
     connect: (options) => internal.require("net").bunTcp().connect(options),
     udpSocket: unsupported("Bun.udpSocket", noNetwork),

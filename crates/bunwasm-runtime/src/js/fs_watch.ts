@@ -1,19 +1,11 @@
 (function (internal: BunWasm.Internal & {
   native: {
-    /** Opens `path` once and returns `[fd, "dev:ino"]` (full 64-bit identity) or a negative errno. */
-    fsWatchResolve(path: string): [number, string] | number;
-    /** Registers a watch on an open descriptor from `fsWatchResolve`, or returns a negative errno. */
-    fsWatchOpenFd(fd: number, recursive: boolean): number;
-    /** Closes a temporary descriptor from `fsWatchResolve`. */
-    fsWatchDropFd(fd: number): void;
-    /** Whole records, 0 at end of stream, or a negative WASI errno (-6 EAGAIN, -42 ENOBUFS). */
-    fsWatchRead(id: number, maxBytes?: number): Uint8Array | number;
-    /** The next ready watch as `[id, records | 0 at end | -errno]`, from the provider's batched
-     * drain, or a bare negative errno: -6 (EAGAIN) when no watch is ready, else an unscoped error. */
-    fsWatchNext(): [number, Uint8Array | number] | number;
-    fsWatchClose(id: number): number;
+    /** A new inotify descriptor that never waits, or a negative errno. */
+    inotifyOpen(): number;
+    /** Watches what `path` leads to and answers the watch's number, or a negative errno. */
+    inotifyAdd(fd: number, path: string, mask: number): number;
+    inotifyRemove(fd: number, watch: number): number;
   };
-  hasWatchBacklog?: () => boolean;
   nextTick(callback: () => void): void;
 }) {
   "use strict";
@@ -28,7 +20,6 @@
   interface PollOptions { bigint: boolean; persistent: boolean; interval: number }
   // The guest's setInterval returns Node's Timeout; the runtime types only know the web number.
   interface Timer { ref(): unknown; unref(): unknown }
-  type WatchRecord = { type: "change" | "rename"; name: Uint8Array | null } | { type: "overflow" };
   interface Options {
     persistent?: boolean;
     recursive?: boolean;
@@ -42,39 +33,47 @@
 
   const native = internal.native;
   const AGAIN = -6;
-  const NO_SPACE = 6;
-  const NULL_NAME = 0xffffffff;
-  const RECORD_TYPES = [undefined, "change", "rename", "overflow"] as const;
+  /** Bits of an inotify event's mask, and of what a watch asks for. */
+  const In = {
+    MODIFY: 0x2, ATTRIB: 0x4, MOVED_FROM: 0x40, MOVED_TO: 0x80, CREATE: 0x100, DELETE: 0x200,
+    DELETE_SELF: 0x400, MOVE_SELF: 0x800, OVERFLOW: 0x4000, IGNORED: 0x8000,
+    // The kernel's own: the watch is for the whole tree, and names are paths from its root.
+    RECURSIVE: 0x08000000,
+    // Adds to what a watch of the same file asks for already.
+    MASK_ADD: 0x20000000,
+  } as const;
+  const RENAMES = In.MOVED_FROM | In.MOVED_TO | In.CREATE | In.DELETE | In.DELETE_SELF | In.MOVE_SELF;
+  const CHANGES = In.MODIFY | In.ATTRIB;
+  // struct inotify_event: the watch's number, the mask, a cookie and the size of the name after it.
+  const EVENT = { WATCH: 0, MASK: 4, NAME_BYTES: 12, SIZE: 16 } as const;
+  const SLASH = 47;
+  const OVERFLOWED = 61;
   // WASI errno -> Node code and errno, as for the synchronous filesystem natives.
   const ERRORS: Record<number, [string, number | undefined]> = {
-    2: ["EACCES", -13], 6: ["EAGAIN", -11], 8: ["EBADF", -9], 11: ["ECANCELED", -125], 28: ["EINVAL", -22],
-    29: ["EIO", -5], 44: ["ENOENT", -2], 48: ["ENOMEM", -12], 52: ["ENOSYS", -38], 54: ["ENOTDIR", -20],
-    58: ["ENOTSUP", -95], 61: ["EOVERFLOW", -75], 63: ["EPERM", -1], 76: ["ENOTCAPABLE", undefined],
+    2: ["EACCES", -13], 8: ["EBADF", -9], 28: ["EINVAL", -22], 29: ["EIO", -5], 32: ["ELOOP", -40],
+    33: ["EMFILE", -24], 37: ["ENAMETOOLONG", -36], 44: ["ENOENT", -2], 48: ["ENOMEM", -12],
+    51: ["ENOSPC", -28], 54: ["ENOTDIR", -20], 61: ["EOVERFLOW", -75], 63: ["EPERM", -1],
   };
 
-  function watchError(wasiErrno: number, path: string, open = false) {
-    // The runtime refuses a registration over its watch bounds with EAGAIN; Node reports
-    // an exhausted inotify watch limit as ENOSPC.
-    const [code, errno] = open && wasiErrno === NO_SPACE ? ["ENOSPC", -28] : ERRORS[wasiErrno] ?? [`E${wasiErrno}`, undefined];
+  function watchError(wasiErrno: number, path: string) {
+    const [code, errno] = ERRORS[wasiErrno] ?? [`E${wasiErrno}`, undefined];
     return Object.assign(new Error(`${code}: watch '${path}'`), { code, errno, syscall: "watch", path, filename: path });
   }
 
-  // runtime_fs.watch_read records: u8 type, 3 zero bytes, u32 LE name length (0xffffffff for
-  // the watched root and overflow), then the UTF-8 relative name, zero-padded to 4 bytes.
-  function decode(bytes: Uint8Array): WatchRecord[] {
+  interface Event { readonly watch: number; readonly mask: number; readonly name: Uint8Array | null }
+
+  function decode(bytes: Uint8Array): Event[] {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const records: WatchRecord[] = [];
-    for (let offset = 0; offset < bytes.length;) {
-      const type = RECORD_TYPES[bytes[offset]];
-      const length = view.getUint32(offset + 4, true);
-      offset += 8;
-      if (type === undefined) throw new Error(`unknown filesystem watch record ${bytes[offset - 8]}`);
-      if (type === "overflow") { records.push({ type }); continue; }
-      const name = length === NULL_NAME ? null : bytes.subarray(offset, offset + length);
-      if (name) offset += (length + 3) & ~3;
-      records.push({ type, name });
+    const events: Event[] = [];
+    for (let at = 0; at < bytes.length;) {
+      const from = at + EVENT.SIZE;
+      const room = view.getUint32(at + EVENT.NAME_BYTES, true);
+      // Zeros fill the name up, one of them at least.
+      const name = room === 0 ? null : bytes.subarray(from, bytes.indexOf(0, from));
+      events.push({ watch: view.getInt32(at + EVENT.WATCH, true), mask: view.getUint32(at + EVENT.MASK, true), name });
+      at = from + room;
     }
-    return records;
+    return events;
   }
 
   function invalidListener() {
@@ -128,291 +127,120 @@
   }
 
   return function createWatch(fs: FileSystem) {
-    const MAX_BACKLOG_RECORDS = 128;
-    const MAX_BACKLOG_BYTES = 16 * 1024;
-    const NOBUFS = -42;
+    /** Something that `watcher` has yet to hear. */
+    type Notice = { readonly watcher: FSWatcher } & (
+      { readonly errno: number } | { readonly type: "change" | "rename"; readonly name: Uint8Array | null });
 
-    interface BacklogEntry {
-      readonly seq: number;
-      readonly payload: readonly WatchRecord[] | number;
-      readonly records: number;
-      readonly bytes: number;
-    }
+    // All watches of this process share one inotify descriptor, open while there are any. The kernel
+    // has one watch for each file in it, however many watchers and names the file has here.
+    const CLOSED = -1;
+    let descriptor = CLOSED;
+    let subscription = internal.require("poll").nothing;
+    const watchers = new Map<number, Set<FSWatcher>>();
+    const notices: Notice[] = [];
+    let references = 0;
 
-    interface SharedWatch {
-      readonly id: number;
-      readonly key: string | undefined;
-      readonly subscribers: Set<FSWatcher>;
-      readonly backlog: BacklogEntry[];
-      backlogRecords: number;
-      backlogBytes: number;
-      seq: number;
-      closed: boolean;
-    }
-
-    const sharedById = new Map<number, SharedWatch>();
-    const sharedByKey = new Map<string, SharedWatch>();
-    let refCount = 0;
-    let backlogCount = 0;
-    let hubRegistered = false;
-
-    internal.hasWatchBacklog = () => backlogCount > 0;
-
-    // Rethrow from fail so an unhandled watcher error reaches the existing uncaught path.
-    const hubWaiter: BunWasm.IoWaiter & { watch: true } = {
-      get ref() { return refCount > 0; },
+    // Rethrows, so that an unhandled watcher error takes the way of any uncaught one.
+    const waiter: BunWasm.IoWaiter = {
+      get ref() { return references > 0; },
       watch: true,
       permanent: true,
-      step: () => pumpWatches(),
+      subscriptions: () => subscription,
+      step() {
+        hear();
+        if (notices.length === 0) return false;
+        tellAll();
+        return "progress";
+      },
       fail(error) { throw error; },
     };
 
-    function ensureHub() {
-      if (hubRegistered) return;
+    function open(path: string) {
+      if (descriptor !== CLOSED) return;
+      const opened = native.inotifyOpen();
+      if (opened < 0) throw watchError(-opened, path);
+      descriptor = opened;
+      subscription = internal.require("poll").readable(descriptor);
       internal.require("net");
-      internal.addIoWaiter(hubWaiter);
-      hubRegistered = true;
+      internal.addIoWaiter(waiter);
     }
 
-    function releaseHubIfEmpty() {
-      if (!hubRegistered || sharedById.size > 0) return;
-      hubRegistered = false;
-      internal.removeIoWaiter(hubWaiter);
+    function closeIfUnused() {
+      if (watchers.size > 0 || descriptor === CLOSED) return;
+      internal.removeIoWaiter(waiter);
+      native.procClose(descriptor);
+      descriptor = CLOSED;
     }
 
-    function detachKey(shared: SharedWatch) {
-      if (shared.key !== undefined && sharedByKey.get(shared.key) === shared) {
-        sharedByKey.delete(shared.key);
+    /** Takes all events that are there, for those who watch now. */
+    function hear() {
+      while (descriptor !== CLOSED) {
+        const bytes = native.procRead(descriptor);
+        if (bytes === AGAIN) return;
+        if (typeof bytes === "number") return failAll(-bytes);
+        for (const event of decode(bytes)) note(event);
       }
     }
 
-    function closeShared(shared: SharedWatch) {
-      if (shared.closed) return;
-      shared.closed = true;
-      if (shared.backlog.length > 0) {
-        backlogCount -= shared.backlog.length;
-        shared.backlog.length = 0;
-        shared.backlogRecords = 0;
-        shared.backlogBytes = 0;
-      }
-      sharedById.delete(shared.id);
-      detachKey(shared);
-      native.fsWatchClose(shared.id);
-      releaseHubIfEmpty();
-    }
-
-    function backlogFull(shared: SharedWatch): boolean {
-      return shared.backlogRecords >= MAX_BACKLOG_RECORDS || shared.backlogBytes >= MAX_BACKLOG_BYTES;
-    }
-
-    /** Drain any events already queued on `shared` into its bounded backlog so a late subscriber
-     * starts strictly after them. Passes the remaining record and byte budgets to `fsWatchRead`
-     * so excess records stay queued in the provider; returns `"saturated"` when the budget is
-     * exhausted, or `"closed"` if `shared` is ending/errored. */
-    function captureBoundary(shared: SharedWatch): "joined" | "saturated" | "closed" {
-      if (backlogFull(shared)) return "saturated";
-      if (typeof native.fsWatchReady === "function" && !native.fsWatchReady()) return "joined";
-      while (!shared.closed) {
-        const remainingRecords = MAX_BACKLOG_RECORDS - shared.backlogRecords;
-        const remainingBytes = MAX_BACKLOG_BYTES - shared.backlogBytes;
-        if (remainingRecords <= 0 || remainingBytes < 8) return "saturated";
-        // Every encoded watch record is at least 8 bytes, so capping the provider read at
-        // min(remainingBytes, remainingRecords * 8) strictly bounds both records and bytes
-        // before anything is consumed from the provider.
-        const cap = Math.min(remainingBytes, remainingRecords * 8);
-        const chunk = native.fsWatchRead(shared.id, cap);
-        if (chunk === AGAIN) return "joined";
-        if (chunk === NOBUFS) return "saturated";
-        const isNumber = typeof chunk === "number";
-        const decoded = isNumber ? undefined : decode(chunk);
-        const payload = isNumber ? chunk : decoded!;
-        const records = isNumber ? 1 : Math.max(1, decoded!.length);
-        const bytes = isNumber ? 8 : chunk.byteLength;
-        shared.backlog.push({ seq: ++shared.seq, payload, records, bytes });
-        shared.backlogRecords += records;
-        shared.backlogBytes += bytes;
-        backlogCount++;
-        internal.markWatchDirty?.();
-        if (chunk === 0 || isNumber || decoded!.some(r => r.type === "overflow")) {
-          detachKey(shared);
-          return "closed";
-        }
-      }
-      return "closed";
-    }
-
-    function createShared(id: number, key: string | undefined): SharedWatch {
-      const shared: SharedWatch = {
-        id, key, subscribers: new Set(), backlog: [], backlogRecords: 0, backlogBytes: 0, seq: 0, closed: false,
-      };
-      sharedById.set(id, shared);
-      if (key !== undefined) sharedByKey.set(key, shared);
-      internal.markWatchDirty?.();
-      return shared;
-    }
-
-    /** Acquire a shared or fresh native watch from a single resolved descriptor so the sharing key
-     * always names the exact opened inode (full 64-bit dev:ino) with no stat-to-open TOCTOU race. */
-    function acquireShared(path: string, recursive: boolean): { shared: SharedWatch; since: number } {
-      const resolved = native.fsWatchResolve(path);
-      if (typeof resolved === "number") throw watchError(-resolved, path, true);
-      const fd = resolved[0];
-      try {
-        const identity = resolved[1];
-        const key = identity ? `${identity}:${recursive ? 1 : 0}:${path}` : undefined;
-        const existing = key !== undefined ? sharedByKey.get(key) : undefined;
-        let shareKey = key;
-        if (existing && !existing.closed) {
-          const boundary = captureBoundary(existing);
-          if (boundary === "joined") return { shared: existing, since: existing.seq };
-          if (boundary === "saturated") shareKey = undefined;
-        }
-        const id = native.fsWatchOpenFd(fd, recursive);
-        if (id < 0) throw watchError(-id, path, true);
-        return { shared: createShared(id, shareKey), since: 0 };
-      } finally {
-        native.fsWatchDropFd(fd);
-      }
-    }
-
-    function fanOut(subscribers: readonly FSWatcher[], seq: number, deliver: (watcher: FSWatcher) => void) {
-      let hasError = false;
-      let firstError: unknown;
-      for (const watcher of subscribers) {
-        if (watcher._since >= seq) continue;
-        try {
-          deliver(watcher);
-        } catch (error) {
-          if (!hasError) {
-            hasError = true;
-            firstError = error;
-          } else {
-            internal.nextTick(() => { throw error; });
-          }
-        }
-      }
-      if (hasError) throw firstError;
-    }
-
-    function dispatchPayload(shared: SharedWatch, payload: readonly WatchRecord[] | number, seq: number) {
-      const subscribers = Array.from(shared.subscribers);
-      if (payload === 0) {
-        fanOut(subscribers, seq, watcher => watcher.close());
-        return;
-      }
-      if (typeof payload === "number") {
-        fanOut(subscribers, seq, watcher => watcher._deliverErrno(-payload));
-        return;
-      }
-      fanOut(subscribers, seq, watcher => watcher._deliverRecords(payload));
-    }
-
-    /** Deliver what a late subscriber's join captured, before anything newer from the provider. */
-    function flushBacklog(shared: SharedWatch): boolean {
-      let progressed = false;
-      while (!shared.closed && shared.backlog.length > 0) {
-        const entry = shared.backlog.shift()!;
-        backlogCount--;
-        shared.backlogRecords -= entry.records;
-        shared.backlogBytes -= entry.bytes;
-        progressed = true;
-        dispatchPayload(shared, entry.payload, entry.seq);
-      }
-      return progressed;
-    }
-
-    /** One provider result: records, end (0) or a watch-scoped -errno for watch `id`. */
-    function deliverNext(id: number, chunk: Uint8Array | number) {
-      const shared = sharedById.get(id);
-      // Every registration in this process is a shared watch; release one this table doesn't hold.
-      if (!shared) {
-        native.fsWatchClose(id);
-        return;
-      }
-      const payload = typeof chunk === "number" ? chunk : decode(chunk);
-      if (shared.backlog.length > 0) {
-        const records = typeof payload === "number" ? 1 : Math.max(1, payload.length);
-        const bytes = typeof chunk === "number" ? 8 : chunk.byteLength;
-        shared.backlog.push({ seq: ++shared.seq, payload, records, bytes });
-        shared.backlogRecords += records;
-        shared.backlogBytes += bytes;
-        backlogCount++;
-        flushBacklog(shared);
-        return;
-      }
-      dispatchPayload(shared, payload, ++shared.seq);
-    }
-
-    /** An unscoped provider error (no watch id) fails every watch. Detach sharing keys before
-     * running any handler so a watcher opened inside an error listener gets a fresh registration
-     * instead of joining one about to fail. */
     function failAll(errno: number) {
-      const affected = Array.from(sharedById.values()).filter(shared => !shared.closed);
-      for (const shared of affected) detachKey(shared);
-      let hasError = false;
-      let firstError: unknown;
-      for (const shared of affected) {
-        if (shared.closed) continue;
-        try {
-          dispatchPayload(shared, errno, ++shared.seq);
-        } catch (error) {
-          if (!hasError) {
-            hasError = true;
-            firstError = error;
-          } else {
-            internal.nextTick(() => { throw error; });
-          }
-        }
-      }
-      if (hasError) throw firstError;
+      for (const set of watchers.values()) for (const watcher of set) notices.push({ watcher, errno });
     }
 
-    // A listener that writes inside a watched tree refills the drain; yield to other I/O after
-    // this many results. The provider still reports ready, so the next turn continues.
-    const MAX_NEXT_PER_PUMP = 4096;
-
-    function drainBacklogPass(): boolean {
-      let flushed = false;
-      for (const shared of Array.from(sharedById.values())) {
-        if (flushBacklog(shared)) flushed = true;
+    function note({ watch, mask, name }: Event) {
+      if (mask & In.OVERFLOW) return failAll(OVERFLOWED);
+      if (mask & In.IGNORED) return;
+      const type = mask & RENAMES ? "rename" : "change";
+      const isBelow = name !== null && name.includes(SLASH);
+      for (const watcher of watchers.get(watch) ?? []) {
+        if (!isBelow || watcher._isRecursive) notices.push({ watcher, type, name });
       }
-      return flushed;
     }
 
-    function flushPendingBacklogs(): boolean {
-      let progressed = false;
-      for (let rounds = 0; backlogCount > 0 && rounds < MAX_NEXT_PER_PUMP; rounds++) {
-        if (!drainBacklogPass()) break;
-        progressed = true;
-      }
-      return progressed;
+    function tell(notice: Notice) {
+      if ("errno" in notice) notice.watcher._fail(notice.errno);
+      else notice.watcher._change(notice.type, notice.name);
     }
 
-    function pumpWatches(): boolean | "progress" {
-      let progressed = flushPendingBacklogs();
-      for (let calls = 0; sharedById.size > 0 && calls < MAX_NEXT_PER_PUMP; calls++) {
-        const next = native.fsWatchNext();
-        if (next === AGAIN) {
-          if (!flushPendingBacklogs()) break;
-          progressed = true;
-          continue;
-        }
-        progressed = true;
-        if (typeof next === "number") {
-          failAll(next);
-          break;
-        }
-        deliverNext(next[0], next[1]);
-        if (flushPendingBacklogs()) progressed = true;
+    /** One notice at a time, because a listener may throw, close watchers or run the loop itself. */
+    function tellAll() {
+      try {
+        while (notices.length > 0) tell(notices.shift()!);
+      } finally {
+        if (notices.length > 0) internal.nextTick(tellAll);
       }
-      if (flushPendingBacklogs()) progressed = true;
-      return sharedById.size === 0 ? true : (progressed && "progress");
+    }
+
+    /** Answers the number of the watch. */
+    function add(watcher: FSWatcher, path: string): number {
+      open(path);
+      // What happened until now is not for the new one.
+      hear();
+      if (notices.length > 0) internal.nextTick(tellAll);
+      const mask = CHANGES | RENAMES | In.MASK_ADD | (watcher._isRecursive ? In.RECURSIVE : 0);
+      const watch = native.inotifyAdd(descriptor, path, mask);
+      if (watch < 0) {
+        closeIfUnused();
+        throw watchError(-watch, path);
+      }
+      const others = watchers.get(watch);
+      if (others) others.add(watcher);
+      else watchers.set(watch, new Set([watcher]));
+      return watch;
+    }
+
+    function remove(watcher: FSWatcher, watch: number) {
+      const others = watchers.get(watch);
+      if (!others?.delete(watcher) || others.size > 0) return;
+      watchers.delete(watch);
+      // One whose file is gone has ended by itself, and this changes nothing.
+      native.inotifyRemove(descriptor, watch);
+      closeIfUnused();
     }
 
     class FSWatcher extends EventEmitter {
-      readonly _since: number;
+      readonly _isRecursive: boolean;
       #closed = false;
-      #shared: SharedWatch;
+      #watch: number;
       #refed: boolean;
       // Changes, errors and the close an error causes run in the frame current at watch().
       #frame: BunWasm.ResourceFrame;
@@ -424,19 +252,15 @@
         super();
         // Validate everything that can throw before the watch exists.
         if (listener && typeof listener !== "function") throw invalidListener();
-        const recursive = Boolean(settings.recursive);
-        const { shared, since } = acquireShared(path, recursive);
-        this._since = since;
-        this.#shared = shared;
+        this._isRecursive = Boolean(settings.recursive);
+        this.#watch = add(this, path);
         this.#path = path;
         this.#options = settings;
         this.#refed = settings.persistent !== false;
         this.#frame = frames.capture();
-        shared.subscribers.add(this);
-        if (this.#refed) refCount++;
+        if (this.#refed) references++;
         try {
           if (listener) this.on("change", listener);
-          ensureHub();
           if (settings.signal?.aborted) internal.nextTick(this.#abort);
           else settings.signal?.addEventListener("abort", this.#abort, { once: true });
         } catch (error) {
@@ -446,38 +270,24 @@
         }
       }
 
-      _deliverRecords(records: readonly WatchRecord[]) {
-        this.#deliver(records);
-      }
-
-      _deliverErrno(wasiErrno: number) {
-        this.#deliver(wasiErrno);
-      }
-
-      #deliver(payload: readonly WatchRecord[] | number) {
-        if (this.#closed) return;
-        this.#frame.run(this.#dispatchPending, this, [payload]);
-      }
-
-      #dispatchPending(pending: readonly WatchRecord[] | number): void {
-        try {
-          if (typeof pending === "number") {
-            this.#fail(watchError(pending, this.#path));
-            return;
+      _change(type: "change" | "rename", name: Uint8Array | null) {
+        this.#inFrame(() => {
+          const encoded = Buffer.from(name ?? this.#path.slice(this.#path.lastIndexOf("/") + 1));
+          const filename = this.#options.encoding === "buffer" ? encoded : encoded.toString(this.#options.encoding);
+          try {
+            this.emit("change", type, filename);
+          } catch (error) {
+            this.#fail(error);
           }
-          for (const record of pending) {
-            if (this.#closed) return;
-            if (record.type === "overflow") {
-              this.#fail(watchError(61, this.#path));
-              return;
-            }
-            const encoded = Buffer.from(record.name ?? this.#path.slice(this.#path.lastIndexOf("/") + 1));
-            const name = this.#options.encoding === "buffer" ? encoded : encoded.toString(this.#options.encoding);
-            this.emit("change", record.type, name);
-          }
-        } catch (error) {
-          this.#fail(error);
-        }
+        });
+      }
+
+      _fail(errno: number) {
+        this.#inFrame(() => this.#fail(watchError(errno, this.#path)));
+      }
+
+      #inFrame(deliver: () => void) {
+        if (!this.#closed) this.#frame.run(deliver, undefined, []);
       }
 
       #fail(error: unknown) {
@@ -486,14 +296,10 @@
       }
 
       #release() {
+        this.unref();
         this.#closed = true;
         try {
-          if (this.#refed) {
-            this.#refed = false;
-            refCount--;
-          }
-          this.#shared.subscribers.delete(this);
-          if (this.#shared.subscribers.size === 0) closeShared(this.#shared);
+          remove(this, this.#watch);
           this.#options.signal?.removeEventListener("abort", this.#abort);
         } finally {
           this.#frame.release();
@@ -508,14 +314,14 @@
       ref() {
         if (!this.#closed && !this.#refed) {
           this.#refed = true;
-          refCount++;
+          references++;
         }
         return this;
       }
       unref() {
         if (!this.#closed && this.#refed) {
           this.#refed = false;
-          refCount--;
+          references--;
         }
         return this;
       }

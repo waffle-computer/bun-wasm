@@ -36,17 +36,7 @@
     const attempt = unsettled;
     if (attempt) finish(attempt, native.procWriteResult(attempt.output, Math.floor(attempt.token / WORD), attempt.token % WORD));
   }
-  const READABLE = 0;
-  const WRITABLE = 1;
-
-  // One 16-byte procPoll subscription: u32 kind, u32 id, u64 userdata.
-  function subscription(kind: number, id: number): Uint8Array {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, id >>> 0, true);
-    return bytes;
-  }
+  const poll = internal.require("poll");
 
   function open(input: number, output: number): BunWasm.WorkerChannel {
     const decoder = new TextDecoder();
@@ -118,12 +108,11 @@
     return {
       send(frame) { if (!writeClosed) outgoing.push(JSON.stringify(frame) + "\n"); flush(); },
       drain() {
-        // Sleep until the pipe can take more, never longer than the poll bound.
-        while (outgoing.length) if (!flush()) native.procPoll(subscription(WRITABLE, output), 100);
+        while (outgoing.length) if (!flush()) native.procPoll(poll.writable(output), poll.FOREVER);
       },
       subscriptions() {
-        const reading = ended ? new Uint8Array(0) : subscription(READABLE, input);
-        return outgoing.length && !writeClosed ? internal.concatBytes([reading, subscription(WRITABLE, output)]) : reading;
+        const reading = ended ? poll.nothing : poll.readable(input);
+        return outgoing.length && !writeClosed ? internal.concatBytes([reading, poll.writable(output)]) : reading;
       },
       pump(receive) {
         let progress = flush();

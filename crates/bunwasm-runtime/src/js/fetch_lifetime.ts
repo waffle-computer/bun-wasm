@@ -12,11 +12,12 @@
     _bodyUsed: boolean;
     arrayBuffer(): Promise<ArrayBuffer>;
   };
-  type Waiter = { step(): boolean; fail(error: unknown): void };
+  type Waiter = { step(): boolean; fail(error: unknown): void; subscriptions(): Uint8Array };
   type Head = { status: number; statusText?: string; headers: [string, string][]; url?: string; redirected?: boolean; bodyEncoding?: string };
   type HeadOptions = {
     signal?: AbortSignal;
     read(): number | string;
+    wants(): Uint8Array;
     error(): Error;
     close(): void;
     add(waiter: Waiter): unknown;
@@ -78,6 +79,7 @@
     reader: ReadableStreamDefaultReader<unknown>;
     signal?: AbortSignal;
     write(handle: number, bytes: Uint8Array): number;
+    wants(handle: number, writes: boolean): Uint8Array;
     end(handle: number): number;
     close(): void;
     add(waiter: Waiter): unknown;
@@ -85,13 +87,13 @@
     again: number;
   };
 
-  // Writes `bytes` to the request, waiting while the host's queue is full. False once the
+  // Writes `bytes` to the request, waiting while it holds too many that are not sent. False once the
   // request takes no more body: it was answered, failed, redirected or aborted.
   function writeAll(options: UploadOptions, bytes: Uint8Array): Promise<boolean> {
     return new Promise(resolve => {
       let offset = 0;
       const onAbort = () => finish(false);
-      const waiter: Waiter = { step: () => write(), fail: () => finish(false) };
+      const waiter: Waiter = { step: () => write(), fail: () => finish(false), subscriptions: () => options.wants(options.handle, true) };
       function finish(sent: boolean): true {
         options.remove(waiter);
         options.signal?.removeEventListener("abort", onAbort);
@@ -121,7 +123,7 @@
     throw Object.assign(new TypeError("write() expects a string, ArrayBufferView, or ArrayBuffer"), { code: "ERR_INVALID_ARG_TYPE" });
   }
 
-  // Streams the body to a fetch_stream handle, one write per chunk; empty chunks send
+  // Streams the body to a request that takes it so, one write per chunk; empty chunks send
   // nothing. The returned promise rejects only when the body stream fails, after the
   // request is closed. Bun cancels the source without a reason.
   async function sendBody(options: UploadOptions): Promise<void> {
@@ -148,7 +150,7 @@
   }
 
   function startHead(options: HeadOptions, resolve: (head: Head) => void, reject: (error: unknown) => void): void {
-    const waiter = { step, fail };
+    const waiter: Waiter = { step, fail, subscriptions: () => options.wants() };
     const onAbort = () => fail(options.signal?.reason);
     function cleanup(): void {
       options.remove(waiter);

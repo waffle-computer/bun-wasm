@@ -1,5 +1,5 @@
-// Bun-owned node:dns facade over the runtime-owned host lookup capability.
-// The host owns address policy; this module owns Node/Bun overloads and errors.
+// node:dns and Bun.dns over the C library's resolver (hostLookup), which knows /etc/hosts. This
+// module has Node's and Bun's overloads and errors.
 (function (internal: BunWasm.Internal) {
   "use strict";
 
@@ -112,11 +112,13 @@
   }
 
   function bunLookup(hostname: string, options: { family?: Family; flags?: number } = {}): Promise<LookupResult[]> {
-    const lookup = internal.native.hostLookup;
-    if (typeof lookup !== "function") return Promise.reject(unsupportedError("Bun.dns.lookup"));
     const family = options.family ?? 0;
     const hints = options.flags ?? 0;
-    return Promise.resolve().then(() => lookup(hostname, family, hints));
+    return Promise.resolve().then(() => {
+      const found = internal.native.hostLookup(hostname, family, hints);
+      if (typeof found === "number") throw internal.require("net").hostError(0, "getaddrinfo failed");
+      return JSON.parse(found) as LookupResult[];
+    });
   }
 
   function rawLookup(hostname: string, options: LookupOptions): Promise<LookupResult[]> {

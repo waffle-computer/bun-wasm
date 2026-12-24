@@ -1,22 +1,18 @@
-// Guest processes resolve through the host executable registry, never arbitrary OS commands.
-// Children run on the runtime_proc process ABI (docs/host-abi.md, "Process slots"): descriptors
-// from `procPipe`, `procSpawn` bindings, nonblocking `procRead`/`procWrite`, `procWait`,
-// `procWaitJob`, `procKill`/`procKillJob` and `procPoll`. No Bun-specific child handles remain.
-// A child joins the caller's own job; only a `detached` child starts (and owns) a new one.
+// Child processes over the natives of process_natives.rs: `procPipe`, `procSpawn`, nonblocking
+// `procRead`/`procWrite`, `procWait`, `procKill` and `procPoll`.
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
   const native = internal.native;
   const { Buffer } = internal.require("buffer");
   const frames = internal.require("resource_frame");
-  // WASI errno values from runtime_proc, negated.
+  // Natives answer with a negated WASI errno.
   const AGAIN = -6;
-  // Subscription kinds of procPoll.
-  const READABLE = 0;
-  const WRITABLE = 1;
-  const CHILD_EXIT = 2;
-  const CHILD_START = 6;
-  const JOB_EMPTY = 4;
+  const poll = internal.require("poll");
+  // What procWait says about a child.
+  const EXITED = 0;
+  const SIGNALED = 1;
+  const SIGKILL = 9;
   const signals: Record<string, number> = {
     SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGIOT: 6,
     SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12,
@@ -34,6 +30,7 @@
     ENOMEM: -12, EACCES: -13, EFAULT: -14, EINVAL: -22, EMFILE: -24, EPIPE: -32, ENOSYS: -38, ENOTDIR: -20, ENOTSUP: -95,
   };
   const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
+  const DEFAULT_PATH = "/bin:/usr/bin";
 
   type StdioMode = "pipe" | "inherit" | "ignore";
   interface Exit { kind: number; code: number }
@@ -56,33 +53,24 @@
     [key: string]: unknown;
   }
   interface SpawnMeta {
-    processKind: "process" | "thread";
-    executable: string;
     argv: string[];
     cwd: string;
     env: Record<string, string>;
     stdin: StdioMode;
     stdout: StdioMode;
     stderr: StdioMode;
-    worker?: WorkerSpawn;
   }
-  /** A guest thread started as a process. Only worker_threads, through spawnWorker, supplies one. */
-  type WorkerSpawn = object;
-  type SpawnOperation = { kind: "process" } | { kind: "thread"; worker: WorkerSpawn };
   type Input = { data: Uint8Array } | { stream: AsyncIterable<unknown> } | null;
   interface Spec { meta: SpawnMeta; options: SpawnOptions; input: Input }
   interface Started extends Spec {
     pid: number;
-    job: number;
-    /** wait consumes the host record; every observer shares this one cached outcome. */
+    detached: boolean;
+    /** The first successful wait collects the child, so every observer shares its outcome. */
     outcome: Exit | null;
-    /** null until startup and its diagnostic publication are final. */
-    startupDetail: string | null;
     /** Parent ends, -1 when absent. Outputs are stdout then stderr. */
     stdinFd: number;
     outputFds: number[];
-    discard: boolean[];
-    worker: { input: number; output: number } | null;
+    worker: BunWasm.IpcDescriptors | null;
     ipc: BunWasm.IpcDescriptors | null;
   }
   type SinkCallback = (error?: unknown) => void;
@@ -98,7 +86,6 @@
   }
   interface OutputState {
     fd: number;
-    discard: boolean;
     ready(): boolean;
     end(): void;
     error(error: unknown): void;
@@ -135,11 +122,11 @@
     return Object.assign(new Error(`${message} is not supported in bun-wasm`), { code: "ERR_NOT_SUPPORTED_IN_WASM" });
   }
 
-  // A negative runtime_proc result becomes the Node error for its errno.
-  function processError(result: number, syscall: string, path?: string, detail = "") {
+  // A negative answer becomes the Node error for its errno.
+  function processError(result: number, syscall: string, path?: string) {
     const code = errnoNames[-result] || `E${-result}`;
     const error: Error & { code: string; errno?: number; syscall: string; path?: string } = Object.assign(
-      new Error((path === undefined ? `${syscall} ${code}` : `${syscall} ${path} ${code}`) + (detail ? `: ${detail}` : "")),
+      new Error(path === undefined ? `${syscall} ${code}` : `${syscall} ${path} ${code}`),
       { code, errno: nodeErrnos[code], syscall });
     if (path !== undefined) error.path = path;
     // WebKit stacks contain only frames; stack-only consumers still need the refusal reason.
@@ -166,19 +153,6 @@
     return internal.toUint8(value as ArrayBufferView);
   }
 
-  // 16-byte procPoll subscriptions: u32 kind, u32 id, u64 userdata (unused here).
-  function subscription(kind: number, id: number): Uint8Array {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, id >>> 0, true);
-    return bytes;
-  }
-
-  function watching(list: Uint8Array[]): Uint8Array {
-    return list.length ? internal.concatBytes(list) : new Uint8Array(0);
-  }
-
   function stdioMode(value: unknown, fd: number, fallback: StdioMode): StdioMode {
     if (value === undefined) return fallback;
     if (value === null || value === "ignore") return "ignore";
@@ -193,7 +167,7 @@
     if (Array.isArray(argv) && argv.length > 0xfffffffd) throw new TypeError("cmd array is too large");
   }
 
-  function normalize(cmd: unknown, options: SpawnOptions | undefined, sync: boolean, operation: SpawnOperation): Spec {
+  function normalize(cmd: unknown, options: SpawnOptions | undefined, sync: boolean): Spec {
     if (!Array.isArray(cmd)) {
       options = (cmd || {}) as SpawnOptions;
       cmd = options.cmd;
@@ -207,7 +181,6 @@
     const argv = internal.require("package_scripts").spawnArguments(cmd.map(String), options.cwd);
     if (argv.some((arg) => arg.includes("\0"))) throw new TypeError("Command arguments cannot contain null bytes");
     const proc = process as unknown as BunWasm.GuestProcess;
-    if (!native.hostCaps.proc_spawn) throw unsupported("Spawning a process without host process support");
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(options.env || proc.env)) if (value !== undefined) env[key] = String(value);
     const io = options.stdio;
@@ -216,205 +189,105 @@
     const error = Array.isArray(io) ? io[2] : options.stderr;
     const requestedCwd = options.cwd instanceof URL ? decodeURIComponent(options.cwd.pathname) : String(options.cwd || native.cwd());
     const cwd = internal.require("path").resolve(native.cwd(), requestedCwd);
-    const meta: SpawnMeta = { executable: argv[0], argv, cwd, env, processKind: operation.kind,
+    const meta: SpawnMeta = { argv, cwd, env,
       stdin: stdioMode(input, 0, "ignore"),
       stdout: stdioMode(output, 1, "pipe"),
       stderr: stdioMode(error, 2, sync ? "pipe" : "inherit") };
-    if (operation.kind === "thread") meta.worker = operation.worker;
     return { meta, options, input: prepareInput(input, sync) };
   }
 
-  /** execvp lookup: slash-containing names bypass PATH; empty PATH entries mean cwd. */
-  function executable(command: string, env: Readonly<Record<string, unknown>>, cwd: string): string | number {
-    if (!command) return -44;
-    if (command.includes("/")) {
-      const result = native.procAccess(command, cwd);
-      return result < 0 ? result : command;
-    }
-    let denied = false;
-    for (const directory of String(env.PATH ?? "/bin:/usr/bin").split(":")) {
-      // Admission must walk every original component: resolving `..` here could erase
-      // a missing directory or turn traversal through an executable into a valid path.
-      const base = directory.startsWith("/") ? directory : directory ? `${cwd}/${directory}` : cwd;
-      const candidate = `${base}/${command}`;
-      const result = native.procAccess(candidate, cwd);
-      if (result === 0) return candidate;
-      if (result === -2) denied = true;
-      else if (result !== -44 && result !== -54) return result;
-    }
-    return denied ? -2 : -44;
-  }
-
+  /** The file that a spawn of `command` runs: names with a slash bypass PATH, and an empty entry means `cwd`. */
   function which(command: string, options: { PATH?: string; cwd?: string } = {}): string | null {
     if (typeof command !== "string" || command.includes("\0")) throw new TypeError("command must be a string without null bytes");
+    if (!command) return null;
     const proc = process as unknown as BunWasm.GuestProcess;
-    const cwd = internal.require("path").resolve(native.cwd(), options.cwd ?? native.cwd());
-    const result = executable(command, { PATH: options.PATH ?? proc.env.PATH }, cwd);
-    return typeof result === "string" ? internal.require("path").resolve(cwd, result) : null;
-  }
-
-  // The process service starts children asynchronously, so a bad cwd would only show up as an exit
-  // status. Like POSIX spawn, report it as the spawn error, before any descriptor or child exists.
-  function checkCwd({ executable, cwd }: SpawnMeta) {
-    let code = "";
-    try {
-      if ((native.stat(cwd, false).mode & 0o170000) !== 0o040000) code = "ENOTDIR";
-    } catch (error) {
-      code = (error as { code?: string }).code || "EIO";
-    }
-    if (!code) return;
-    throw Object.assign(new Error(`spawn ${executable} ${code}`), { code, errno: nodeErrnos[code], syscall: "spawn", path: executable });
+    const { resolve } = internal.require("path");
+    const cwd = resolve(native.cwd(), options.cwd ?? native.cwd());
+    const directories = command.includes("/") ? [""] : String(options.PATH ?? proc.env.PATH ?? DEFAULT_PATH).split(":");
+    // The name is not made shorter before the look: `..` after a missing directory leads nowhere.
+    const below = (directory: string) => directory.startsWith("/") ? directory : `${cwd}/${directory}`;
+    const found = directories.map((directory) => command.startsWith("/") ? command : `${below(directory)}/${command}`).find((path) => native.procCanRun(path));
+    return found === undefined ? null : resolve(found);
   }
 
   // Every descriptor the call creates is released again if the spawn fails. Child ends are
-  // closed here once procSpawn has taken its own references, so the child sees EOF or EPIPE
-  // as soon as the last parent copy goes.
-  function start(cmd: unknown, options: SpawnOptions | undefined, sync: boolean, operation: SpawnOperation = { kind: "process" }): Started {
-    const spec = normalize(cmd, options, sync, operation);
+  // closed here once the child has its own, so the child sees EOF or EPIPE as soon as the last
+  // parent copy goes.
+  function start(cmd: unknown, options: SpawnOptions | undefined, sync: boolean, isWorker = false): Started {
+    const spec = normalize(cmd, options, sync);
     if (spec.options.signal && spec.options.signal.aborted) throw spec.options.signal.reason;
     if (spec.options.killSignal !== undefined) signalNumber(spec.options.killSignal);
-    checkCwd(spec.meta);
-    const selected = executable(spec.meta.executable, spec.meta.env, spec.meta.cwd);
-    if (typeof selected === "number") throw processError(selected, "spawn", spec.meta.executable);
-    spec.meta.executable = selected;
     const held = new Set<number>();
     const release = (fd: number) => { if (held.delete(fd)) native.procClose(fd); };
-    const pipe = (): [number, number] => {
-      const ends = native.procPipe();
+    const pipe = (keepWrite: boolean): [number, number] => {
+      const ends = native.procPipe(keepWrite);
       if (typeof ends === "number") throw processError(ends, "pipe");
-      held.add(ends[0]);
-      held.add(ends[1]);
+      held.add(ends[0]).add(ends[1]);
       return ends;
     };
-    const bindings: { child: number; parent: number }[] = [];
+    // What the child gets as descriptor 0, 1, 2, ...; null leads to /dev/null.
+    const descriptors: (number | null)[] = [];
     const childEnds: number[] = [];
+    const hand = (fd: number): number => {
+      childEnds.push(fd);
+      return descriptors.push(fd) - 1;
+    };
+    const { argv, cwd, stdin, stdout, stderr } = spec.meta;
+    const env = Object.entries(spec.meta.env).map(([key, value]) => `${key}=${value}`);
+    /** A pair of pipes. The child learns its descriptors from the variable `name`. */
+    const channel = (name: string): BunWasm.IpcDescriptors => {
+      const toChild = pipe(true);
+      const fromChild = pipe(false);
+      env.push(`${name}=${JSON.stringify({ input: hand(toChild[0]), output: hand(fromChild[1]) })}`);
+      return { input: fromChild[0], output: toChild[1] };
+    };
     try {
       let stdinFd = -1;
       const outputFds = [-1, -1];
-      const discard = [false, false];
-      let worker: Started["worker"] = null;
-      let ipc: Started["ipc"] = null;
-      const bindStdio = (mode: typeof spec.meta.stdin, fd: number): void => {
-        if (mode === "inherit") { bindings.push({ child: fd, parent: fd }); return; }
-        const [read, write] = pipe();
-        if (fd === 0) {
-          // Ignored stdin is a pipe whose only writer is already gone: the child reads EOF.
-          bindings.push({ child: 0, parent: read });
-          childEnds.push(read);
-          if (mode === "pipe") stdinFd = write; else release(write);
-          return;
+      for (const [fd, mode] of [stdin, stdout, stderr].entries()) {
+        if (mode !== "pipe") {
+          descriptors.push(mode === "inherit" ? fd : null);
+          continue;
         }
-        // Ignored output is drained and dropped; there is no /dev/null descriptor.
-        bindings.push({ child: fd, parent: write });
-        childEnds.push(write);
-        outputFds[fd - 1] = read;
-        discard[fd - 1] = mode === "ignore";
-      };
-      bindStdio(spec.meta.stdin, 0);
-      bindStdio(spec.meta.stdout, 1);
-      bindStdio(spec.meta.stderr, 2);
-      const { executable, argv, cwd } = spec.meta;
-      let env = spec.meta.env;
-      if (spec.meta.worker) {
-        // Control channels are two more ordinary bindings. Each child number is the parent's own
-        // descriptor number for that end, so it cannot collide with another binding, and the child
-        // learns both from its environment. Only listed descriptors reach a child: grandchildren
-        // inherit nothing implicitly.
-        const toWorker = pipe();
-        const fromWorker = pipe();
-        bindings.push({ child: toWorker[0], parent: toWorker[0] }, { child: fromWorker[1], parent: fromWorker[1] });
-        childEnds.push(toWorker[0], fromWorker[1]);
-        worker = { input: fromWorker[0], output: toWorker[1] };
-        env = Object.assign({}, env, { BUNWASM_WORKER_CONTROL: JSON.stringify({ input: toWorker[0], output: fromWorker[1] }) });
+        const [read, write] = pipe(fd === 0);
+        hand(fd === 0 ? read : write);
+        if (fd === 0) stdinFd = write;
+        else outputFds[fd - 1] = read;
       }
-      if (spec.options._ipc || spec.options.ipc) {
-        const toChild = pipe();
-        const fromChild = pipe();
-        bindings.push({ child: toChild[0], parent: toChild[0] }, { child: fromChild[1], parent: fromChild[1] });
-        childEnds.push(toChild[0], fromChild[1]);
-        ipc = { input: fromChild[0], output: toChild[1] };
-        env = Object.assign({}, env, { BUNWASM_IPC_CHANNEL: JSON.stringify({ input: toChild[0], output: fromChild[1] }) });
-      }
-      // Children join the caller's own job so job-wide signals and waits reach them; a detached
-      // child starts a new foreground job instead. Failing to name the caller's job is an error.
+      const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL") : null;
+      const ipc = spec.options._ipc || spec.options.ipc ? channel("BUNWASM_IPC_CHANNEL") : null;
       const detached = Boolean(spec.options.detached);
-      let inherited = 0;
-      if (!detached) {
-        inherited = native.procJobOf(0);
-        if (inherited <= 0) throw processError(inherited < 0 ? inherited : -28, "spawn", argv[0]);
-      }
-      const request: Record<string, unknown> = { executable, argv, env, cwd, job: inherited, fds: bindings };
-      request.processKind = spec.meta.processKind;
-      if (spec.meta.worker) request.worker = spec.meta.worker;
-      const pid = native.procSpawn(JSON.stringify(request));
-      if (pid < 0) {
-        const detail = native.procSpawnError(0);
-        throw processError(pid, "spawn", argv[0], typeof detail === "string" ? detail : "");
-      }
+      const pid = native.procSpawn(argv[0], spec.meta.env.PATH, argv, env, cwd, descriptors, detached);
+      if (pid < 0) throw processError(pid, "spawn", argv[0]);
       for (const fd of childEnds) release(fd);
-      held.clear();
-      // Only a job this child owns is ours to reap or kill; an inherited group belongs to its owner.
-      const job = detached ? native.procJobOf(pid) : 0;
-      return Object.assign(spec, { pid, job: job > 0 ? job : 0, outcome: null, startupDetail: null, stdinFd, outputFds, discard, worker, ipc });
+      return Object.assign(spec, { pid, detached, outcome: null, stdinFd, outputFds, worker, ipc });
     } catch (error) {
       for (const fd of Array.from(held)) release(fd);
       throw error;
     }
   }
 
-  // The first successful wait consumes the host child. Kill probes, timeout races and teardown
-  // all retain that winner on the launch record instead of waiting on the same pid again.
   function waitChild(child: Started): Exit | null {
     if (child.outcome) return child.outcome;
-    if (!captureStartup(child)) return null;
     const result = native.procWait(child.pid);
     if (result === AGAIN) return null;
     if (typeof result === "number") throw processError(result, "wait");
     return child.outcome = { kind: result[0], code: result[1] };
   }
 
-  function captureStartup(child: Started): boolean {
-    if (child.startupDetail !== null) return true;
-    const status = native.procStartStatus(child.pid);
-    // Never consume across pending startup: a failure may publish between these imports.
-    if (status === AGAIN) return false;
-    const detail = status > 0 ? native.procSpawnError(child.pid) : "";
-    if (detail === AGAIN) return false;
-    child.startupDetail = typeof detail === "string" ? detail : "";
-    return true;
-  }
-
-  // Reaps the child's job once every member has quiesced. A job already gone is reaped.
-  function reapJob(job: number): boolean {
-    if (!job) return true;
-    return native.procWaitJob(job, 1) !== AGAIN;
-  }
-
-  // Hands a job this guest owns to a waiter that does not keep the event loop alive and reaps it
-  // once every member has quiesced. Descendants may outlive their detached leader; neither
-  // spawn nor spawnSync waits for them.
-  function reapLater(job: number, child?: Started) {
-    if (!job && !child) return;
-    let exited = !child;
+  /** Collects a child that nobody waits for any more, without keeping the event loop alive. */
+  function collectLater(child: Started) {
     internal.addIoWaiter({
       ref: false,
-      step() {
-        if (!exited) exited = waitChild(child!) !== null;
-        return exited && reapJob(job);
-      },
+      step: () => waitChild(child) !== null,
       fail() {},
-      subscriptions: () => exited ? subscription(JOB_EMPTY, job) : subscription(CHILD_EXIT, child!.pid),
+      subscriptions: () => poll.childExit(child.pid),
     });
   }
 
-  function terminate(pid: number, job: number) {
-    if (job && native.procKillJob(job, 9) >= 0) return;
-    native.procKill(pid, 9);
-  }
-
-  // The synchronous paths sleep on exactly what they wait for; bounded so timeouts still fire.
-  function sleepOn(list: Uint8Array[], timeout: number) {
-    native.procPoll(watching(list), timeout);
+  /** A detached child leads a process group of its own, which ends with it. */
+  function terminate(child: Started) {
+    native.procKill(child.detached ? -child.pid : child.pid, SIGKILL);
   }
 
   // Bounded steps let the synchronous path drain all pipes while stdin is written.
@@ -423,7 +296,7 @@
     const chunk = native.procRead(state.fd, 65536);
     if (chunk === AGAIN) return false;
     if (typeof chunk !== "number") {
-      if (!state.discard) consume(Buffer.from(chunk));
+      consume(Buffer.from(chunk));
       return true;
     }
     const fd = state.fd;
@@ -515,7 +388,7 @@
         flush();
       },
       // Queued bytes wait for the pipe to drain.
-      watch() { return !closed && queue.length ? subscription(WRITABLE, fd) : new Uint8Array(0); },
+      watch() { return !closed && queue.length ? poll.writable(fd) : poll.nothing; },
       get closed() { return closed; },
       ref() { return sink; },
       unref() { return sink; },
@@ -558,14 +431,14 @@
     const errors: unknown[] = [];
     for (const child of workerChildren) {
       workerChildren.delete(child);
-      try { child.kill(9); } catch (error) { errors.push(error); }
+      try { child.kill(SIGKILL); } catch (error) { errors.push(error); }
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, "Worker exit cleanup failed");
   };
   function trackWorkerChild(child: Child) {
     if (workersFinalized) {
-      child.kill(9);
+      child.kill(SIGKILL);
       return;
     }
     workerChildren.add(child);
@@ -576,17 +449,15 @@
   }
 
   /** Internal only: public Bun.spawn and node:child_process options cannot reach this. */
-  function spawnWorker(cmd: unknown, options: SpawnOptions, worker: WorkerSpawn): Child {
-    return run(cmd, options, { kind: "thread", worker });
+  function spawnWorker(cmd: unknown, options: SpawnOptions): Child {
+    return run(cmd, options, true);
   }
 
-  function run(cmd: unknown, options?: SpawnOptions, operation: SpawnOperation = { kind: "process" }): Child {
-    const spec = start(cmd, options, false, operation);
-    // The startup notification and onExit run in the frame current at spawn(); the exited Promise,
-    // output streams and stdin callbacks keep their own frames.
+  function run(cmd: unknown, options?: SpawnOptions, isWorker = false): Child {
+    const spec = start(cmd, options, false, isWorker);
+    // onExit runs in the frame current at spawn(); the exited Promise, output streams and stdin
+    // callbacks keep their own frames.
     const frame = frames.capture();
-    let observingStart = typeof spec.options._onSpawn === "function";
-    let pendingSpawn = false;
     internal.require("net");
     const sink = writer(spec.stdinFd);
     const outputs: (Pipe | null)[] = [];
@@ -612,13 +483,11 @@
     let closed = false;
     let settled = false;
     let referenced = true;
-    let reaped = false;
     let registered = false;
     const waiter: BunWasm.IoWaiter = { step, fail, subscriptions, ref: true };
-    const states = spec.outputFds.map((fd, index): OutputState => {
-      const discard = spec.discard[index];
-      let requested = fd >= 0 && !discard;
-      const state: OutputState = { fd, discard, ready: () => !cancelled && requested, end() {}, error() {}, consume() {} };
+    const states = spec.outputFds.map((fd): OutputState => {
+      let requested = fd >= 0;
+      const state: OutputState = { fd, ready: () => !cancelled && requested, end() {}, error() {}, consume() {} };
       let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
       let wake: (() => void) | null = null;
       let cancelled = false;
@@ -631,7 +500,7 @@
         const host = native as unknown as { wake?: (timeout: number) => void };
         host.wake?.(0);
       };
-      const stream = fd >= 0 && !discard ? new web.ReadableStream({
+      const stream = fd >= 0 ? new web.ReadableStream({
         start(c) { controller = c; },
         pull() {
           requested = true;
@@ -647,12 +516,11 @@
           wakeIo();
         },
       }) : null;
-      state.ready = () => !cancelled && (discard || requested);
       state.end = () => { requested = false; if (controller && !cancelled && !ended) controller.close(); ended = true; notify(); };
       state.error = (error) => { requested = false; if (controller && !cancelled && !ended) controller.error(error); ended = true; notify(); };
       state.consume = (chunk) => {
         if (cancelled) return;
-        if (!discard) requested = false;
+        requested = false;
         controller?.enqueue(chunk);
         notify();
       };
@@ -676,12 +544,12 @@
       kill(signal) {
         if (settled) return;
         const number = signalNumber(signal);
-        if (observeAndWait()) return;
+        if (waitChild(spec)) return;
         // Signal 0 only asks whether the child is still alive.
         if (!number) return;
         const status = native.procKill(spec.pid, number);
         if (status < 0) {
-          if (observeAndWait()) return;
+          if (waitChild(spec)) return;
           throw processError(status, "kill");
         }
         child.killed = true;
@@ -715,17 +583,8 @@
       }
     }
     function settle(status: Exit) {
-      if (status.kind === 2) {
-        // The wait has already consumed the child. Do not signal or wait it a second time.
-        settled = true;
-        clearExitHooks();
-        const error = processError(-status.code, "spawn", spec.meta.executable, spec.startupDetail || "");
-        rejectExit(error);
-        if (typeof spec.options.onExit === "function") frame.run(spec.options.onExit, spec.options, [child, null, null, error]);
-        return;
-      }
-      const signalCode = status.kind === 1 ? signalName(status.code) : null;
-      const code = status.kind === 1 ? 128 + status.code : status.code;
+      const signalCode = status.kind === SIGNALED ? signalName(status.code) : null;
+      const code = status.kind === SIGNALED ? 128 + status.code : status.code;
       settled = true;
       child.exitCode = signalCode === null ? code : null;
       child.signalCode = signalCode;
@@ -744,39 +603,17 @@
         frame.release();
       }
     }
-    function observeStart(): boolean {
-      if (!observingStart) return true;
-      const startup = native.procStartStatus(spec.pid);
-      // Do not consume a completion racing entry: retain the record until startup is final.
-      if (startup === AGAIN) return false;
-      observingStart = false;
-      if (startup === 0) pendingSpawn = true;
-      return true;
-    }
-    function observeAndWait(): Exit | null {
-      if (!observeStart()) return null;
-      return waitChild(spec);
-    }
     function refreshRef() {
       waiter.ref = referenced && (!settled || states.some((state) => state.fd >= 0 && state.ready()));
     }
     function step() {
       if (closed) return true;
-      if (!settled) {
-        // Every consuming path, including kill probes, observes startup first.
-        observeStart();
-        // Kill probes cache entry synchronously, but Node events stay on the async step.
-        if (pendingSpawn) {
-          pendingSpawn = false;
-          frame.run(spec.options._onSpawn as () => void, spec.options, []);
-        }
-      }
       // Read ready output before consuming exit so a fast child's buffered stdout/stderr
       // resolves its pending reader ahead of child.exited / Node 'exit' listeners.
       let progress = false;
       for (const state of states) if (readPipe(state, state.consume)) progress = true;
       if (!settled) {
-        const status = observeAndWait();
+        const status = waitChild(spec);
         if (status) {
           sink.destroy(Object.assign(new Error("stdin closed before drain"), { code: "EPIPE", errno: -32, syscall: "write" }));
           finish(status);
@@ -790,10 +627,8 @@
           sink.destroy();
         }
       }
-      if (settled && !reaped) reaped = reapJob(spec.job);
       if (settled && states.every((state) => state.fd < 0)) {
-        if (!reaped) reapLater(spec.job);
-        if (!spec.meta.worker) close();
+        if (!isWorker) close();
         return true;
       }
       refreshRef();
@@ -802,13 +637,12 @@
     // What the idle event loop sleeps on: output, a blocked stdin write, and the exit itself.
     function subscriptions() {
       const list: Uint8Array[] = [];
-      for (const state of states) if (state.fd >= 0 && state.ready()) list.push(subscription(READABLE, state.fd));
+      for (const state of states) if (state.fd >= 0 && state.ready()) list.push(poll.readable(state.fd));
       if (!settled) {
-        list.push(subscription(CHILD_EXIT, spec.pid));
-        if (observingStart) list.push(subscription(CHILD_START, spec.pid));
+        list.push(poll.childExit(spec.pid));
         list.push(sink.watch());
-      } else if (!reaped && spec.job) list.push(subscription(JOB_EMPTY, spec.job));
-      return watching(list);
+      }
+      return internal.concatBytes(list);
     }
     function fail(error: unknown) {
       try {
@@ -817,11 +651,14 @@
         close();
       }
     }
+    /** Ends a child that still runs. Its public outcome is settled without it. */
+    function abandon() {
+      if (settled || spec.outcome) return;
+      terminate(spec);
+      collectLater(spec);
+    }
     function teardown(error: unknown) {
-      // Public failure is final, but teardown must still observe the selected child outcome.
-      const pending = !settled;
-      if (pending) terminate(spec.pid, spec.job);
-      if (!reaped) reapLater(spec.job, pending ? spec : undefined);
+      abandon();
       settled = true;
       clearExitHooks();
       for (const state of states) {
@@ -843,8 +680,7 @@
       }
     } });
     function abortWorker() {
-      if (!settled) terminate(spec.pid, spec.job);
-      if (!reaped) reapLater(spec.job, spec);
+      abandon();
       for (const state of states) {
         if (state.fd >= 0) native.procClose(state.fd);
         state.fd = -1;
@@ -856,7 +692,10 @@
     }
     registered = true;
     internal.addIoWaiter(waiter);
-    if (spec.meta.worker) trackWorkerChild(child);
+    if (isWorker) trackWorkerChild(child);
+    const onSpawn = spec.options._onSpawn;
+    // The tick keeps the frame of now, also when a short child is over before it.
+    if (typeof onSpawn === "function") internal.nextTick(() => Reflect.apply(onSpawn, spec.options, []));
     supplyInput(sink, () => initialInput(spec.input, sink));
     if (Number(spec.options.timeout) > 0) timer = internal.realTimers.setTimeout(() => { child.exitedDueToTimeout = true; child.kill(spec.options.killSignal); }, Number(spec.options.timeout));
     if (spec.options.signal) {
@@ -870,7 +709,7 @@
     validateCommandLength(cmd);
     const spec = start(cmd, options, true);
     const chunks: Uint8Array[][] = [[], []];
-    const states = spec.outputFds.map((fd, index): OutputState => ({ fd, discard: spec.discard[index], ready: () => true, end() {}, error() {}, consume() {} }));
+    const states = spec.outputFds.map((fd): OutputState => ({ fd, ready: () => true, end() {}, error() {}, consume() {} }));
     const sink = writer(spec.stdinFd);
     const started = native.now();
     const maxBuffer = spec.options.maxBuffer === undefined ? DEFAULT_MAX_BUFFER : Number(spec.options.maxBuffer);
@@ -881,15 +720,15 @@
     let result: Loose;
     function wait() {
       const list: Uint8Array[] = [];
-      for (const state of states) if (state.fd >= 0) list.push(subscription(READABLE, state.fd));
-      if (!status) list.push(subscription(CHILD_EXIT, spec.pid));
+      for (const state of states) if (state.fd >= 0) list.push(poll.readable(state.fd));
+      if (!status) list.push(poll.childExit(spec.pid));
       list.push(sink.watch());
-      const left = timeout > 0 && !timedOut ? started + timeout - native.now() : 25;
-      sleepOn(list, Math.max(1, Math.min(25, Math.ceil(left))));
+      const left = timeout > 0 && !status && !timedOut ? Math.max(1, Math.ceil(started + timeout - native.now())) : poll.FOREVER;
+      native.procPoll(internal.concatBytes(list), left);
     }
     function outcome(extra: Record<string, unknown>) {
-      const signalCode = status!.kind === 1 ? signalName(status!.code) : null;
-      return Object.assign({ pid: spec.pid, success: false, exitCode: status!.kind === 0 ? status!.code : null, signalCode,
+      const signalCode = status!.kind === SIGNALED ? signalName(status!.code) : null;
+      return Object.assign({ pid: spec.pid, success: false, exitCode: status!.kind === EXITED ? status!.code : null, signalCode,
         stdout: Buffer.from(internal.concatBytes(chunks[0])), stderr: Buffer.from(internal.concatBytes(chunks[1])) }, extra);
     }
     function checkTimeout() {
@@ -911,18 +750,15 @@
         checkTimeout();
         if (!status || states.some((state) => state.fd >= 0)) wait();
       }
-      const error = status.kind === 2 ? processError(-status.code, "spawn", spec.meta.executable, spec.startupDetail || "") : undefined;
-      result = outcome({ success: status.kind === 0 && status.code === 0, exitedDueToTimeout: timedOut, ...(error ? { error } : {}) });
+      result = outcome({ success: status.kind === EXITED && status.code === 0, exitedDueToTimeout: timedOut });
     } catch (error) {
-      if (!status) terminate(spec.pid, spec.job);
-      // Selection can precede completion publication. Observe the winner before reaping it.
-      while (!(status = waitChild(spec))) wait();
+      if (!status) terminate(spec);
+      while (!(status = waitChild(spec))) native.procPoll(poll.childExit(spec.pid), poll.FOREVER);
       result = outcome({ error });
     } finally {
-      for (const fd of [spec.stdinFd].concat(spec.outputFds)) if (fd >= 0) native.procClose(fd);
-      if (!reapJob(spec.job)) reapLater(spec.job);
+      sink.destroy();
+      for (const state of states) if (state.fd >= 0) native.procClose(state.fd);
     }
-    if (status!.kind === 2) throw processError(-status!.code, "spawn", spec.meta.executable, spec.startupDetail || "");
     return result;
   }
 

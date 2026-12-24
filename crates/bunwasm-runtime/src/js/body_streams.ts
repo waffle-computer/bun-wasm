@@ -1,5 +1,5 @@
 (function (internal: Pick<BunWasm.Internal, "native" | "toUint8">) {
-  const PlatformRequest = internal.native.engine === "host" ? globalThis.Request : null;
+  const PlatformRequest = internal.native.PlatformRequest;
   // The polyfill streams keep a `_disturbed` flag; a host's native streams do not expose
   // theirs. On the host engine, set the same flag when a reader reads or the stream is
   // cancelled, piped or iterated, so bodyUsed and node:stream's isDisturbed see it.

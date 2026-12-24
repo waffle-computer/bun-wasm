@@ -598,19 +598,8 @@
   const METHODS = ["ACL", "BIND", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET", "HEAD", "LINK", "LOCK", "M-SEARCH", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MOVE", "NOTIFY", "OPTIONS", "PATCH", "POST", "PROPFIND", "PROPPATCH", "PURGE", "PUT", "QUERY", "REBIND", "REPORT", "SEARCH", "SOURCE", "SUBSCRIBE", "TRACE", "UNBIND", "UNLINK", "UNLOCK", "UNSUBSCRIBE"];
 
   function httpModule(name) {
-    // With a networking host (docs/host-abi.md) servers and requests work.
-    if (native.hostCaps.listen || native.hostCaps.fetch) {
-      const http = internal.require("net").nodeHttp(name === "https" ? "https:" : "http:");
-      return Object.assign(http, {
-        STATUS_CODES,
-        METHODS,
-        maxHeaderSize: 16384,
-        validateHeaderName(name) { internal.require("http_common").validateHeaderName(name); },
-        validateHeaderValue: internal.require("http_common").validateHeaderValue,
-        setMaxIdleHTTPParsers() {},
-      });
-    }
-    return unsupportedModule(name, NO_NETWORK, ["createServer", "request", "get", "Agent", "Server", "ClientRequest", "IncomingMessage", "ServerResponse", "OutgoingMessage"], {
+    const http = internal.require("net").nodeHttp(name === "https" ? "https:" : "http:");
+    return Object.assign(http, {
       STATUS_CODES,
       METHODS,
       maxHeaderSize: 16384,
