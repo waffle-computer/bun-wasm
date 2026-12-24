@@ -35,7 +35,7 @@ Each guest is single-threaded. None of the three wasm artifacts uses shared memo
 
 ## Processes
 
-The host never starts a native executable. `Bun.spawn` and `node:child_process` start other guests that the host registered, such as `/bin/bun` and `/bin/node` ([Host ABI](host-abi.md#process-imports)). Each process runs in its own worker.
+The host never starts a native executable. `Bun.spawn` and `node:child_process` start other guests that the host registered, such as `/bin/bun` and `/bin/node` ([Host ABI](host-abi.md#processes)). Each process runs in its own worker.
 
 ## Network
 

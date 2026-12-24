@@ -43,7 +43,7 @@ The old physical-store selector is removed from product pages. Conformance fixtu
 Waffle's internal implementation override to retain IndexedDB and OPFS backend tests. Runtime-child startup-refusal tests also follow Waffle's current host-only diagnostics contract,
 leaving inherited stderr untouched while the parent consumes the typed START_FAILED result. No old
 request shapes, version detection or compatibility fallback are added. See
-[storage modes](../storage-modes.md) and [the process ABI](../host-abi.md#process-imports).
+[storage modes](../storage-modes.md) and [the process ABI](../host-abi.md#processes).
 
 
 ## Classification
