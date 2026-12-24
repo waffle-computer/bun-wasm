@@ -42,5 +42,11 @@ export CXXFLAGS_wasm32_wasip1="--sysroot=$BUN_WASM_SYSROOT"
 if [ "${PLAYWRIGHT_BROWSERS_PATH+x}" != x ] && [ -d /work/cache/ms-playwright ]; then
   export PLAYWRIGHT_BROWSERS_PATH=/work/cache/ms-playwright
 fi
+# What `wasm-opt` does to every guest. Without the last flag it merges each function that has one
+# caller into that caller, and single functions of more than 100,000 bytes come out. JavaScriptCore
+# never optimizes those, and Waffle refuses to prepare a program that would get one.
+# shellcheck disable=SC2034
+guest_optimize=(-O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int
+  --enable-sign-ext --enable-mutable-globals --one-caller-inline-max-function-size=2000)
 # Bun denies warnings workspace-wide; wasi cfg gaps leave unused items behind.
 export CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS="--cap-lints=warn -C link-self-contained=no -L native=$BUN_WASM_SYSROOT/lib/wasm32-wasip1"

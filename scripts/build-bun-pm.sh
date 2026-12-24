@@ -15,8 +15,7 @@ bun "$root/scripts/guest-build-receipt.ts" inputs pm > "$guest_inputs"
 "$GUEST_CARGO" build --locked -j "${JOBS:-12}" --release --target wasm32-wasip1 -p bunwasm-pm
 mkdir -p "$root/dist"
 bun "$root/scripts/optimize-tools.ts" "$CARGO_TARGET_DIR/wasm32-wasip1/release/bun-pm.wasm" \
-  "$root/dist/bun-pm.named.wasm" "$CARGO_TARGET_DIR/pm-optimized" -- \
-  -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
+  "$root/dist/bun-pm.named.wasm" "$CARGO_TARGET_DIR/pm-optimized" -- "${guest_optimize[@]}"
 bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-pm.named.wasm" "$root/dist/bun-pm.wasm"
 bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-pm.wasm"
 bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-pm.wasm" "$guest_inputs"

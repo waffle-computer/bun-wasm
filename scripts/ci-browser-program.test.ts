@@ -110,7 +110,7 @@ test("one maintained standard recipe feeds native, Web and source-cache/transfer
   expect(recipe).toContain('guest-build-receipt.ts" inputs browser');
   expect(recipe).toContain('"$GUEST_CARGO" build --locked');
   expect(recipe).toContain("--features engine-host,bun-transpiler,bun-build");
-  expect(recipe).toContain("wasm-opt -O2 -g --strip-dwarf");
+  expect(recipe).toContain('wasm-opt "${guest_optimize[@]}"');
   expect(recipe).toContain('guest-build-receipt.ts" write "$root/dist/bun-browser.wasm"');
   for (const name of ["Build the single tools fixture in the existing native target", "Verify JSC embedding source and native backing"]) expect(steps.indexOf(exporter)).toBeGreaterThan(steps.findIndex(step => step.name === name));
   expect(exporter).toEqual({ name: "Export the validated standard Browser and tools guests", shell: "setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}", run: 'source env.sh\nbun scripts/ci-browser-program.ts export "$RUNNER_TEMP/browser-program"\n' });

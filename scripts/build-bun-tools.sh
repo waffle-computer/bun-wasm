@@ -17,8 +17,7 @@ mkdir -p "$root/dist"
 # -g keeps the name section in the unshipped dist/bun-tools.named.wasm, for profilers; the shipped
 # dist/bun-tools.wasm drops it (about 3 MB raw; scripts/wasm-name-sections.ts).
 bun "$root/scripts/optimize-tools.ts" "$CARGO_TARGET_DIR/wasm32-wasip1/release/bun-tools.wasm" \
-  "$root/dist/bun-tools.named.wasm" "$CARGO_TARGET_DIR/tools-optimized" -- \
-  -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
+  "$root/dist/bun-tools.named.wasm" "$CARGO_TARGET_DIR/tools-optimized" -- "${guest_optimize[@]}"
 bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-tools.named.wasm" "$root/dist/bun-tools.wasm"
 bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-tools.wasm"
 bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-tools.wasm" "$guest_inputs"
