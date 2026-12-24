@@ -255,11 +255,19 @@ pub fn clear_cache_dir_preserving_live_bunx(cache: &Path) -> io::Result<()> {
 
 /// Removes the directory of `bun x` when only the lock file is left. The caller has
 /// [`lock_entries`]. Whoever waits for that lock makes the directory again, and whoever comes
-/// between the two steps has a lock file of their own in it, so it stays theirs.
+/// between the two steps has a lock file of their own in it, so it stays theirs, or they are done
+/// already and have removed it.
 fn remove_empty(bunx: &Path) -> io::Result<()> {
     fs::remove_file(bunx.join(LOCK_FILE))?;
     match fs::remove_dir(bunx) {
-        Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
+            ) =>
+        {
+            Ok(())
+        }
         removed => removed,
     }
 }
