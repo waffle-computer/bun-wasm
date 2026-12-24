@@ -109,6 +109,7 @@
     "web/src/promise-reactions.ts",
     "web/src/tick-scheduler.ts",
     "web/src/io-pump-gate.ts",
+    "web/src/news-listener.ts",
     "web/src/runner.ts",
     "web/src/script-evaluation.ts",
     "web/src/shared-objects/broker.ts",

@@ -106,9 +106,8 @@ export function parseGuestDescriptor(value: unknown): GuestDescriptor {
   return pm === undefined ? base : { ...base, pm: parseGuestFileDescriptor(pm) };
 }
 
-const BUN_GUEST_IMPORT_MODULES = new Set(["bun_package_scripts"]);
 const BUN_GUEST_EXPORTS = new Set(
-  ["bun_wasm_host_slots", "bun_core_bind_engine", "bunwasm_ready", "bunwasm_alloc", "bunwasm_call", "bunwasm_describe"]
+  ["bun_core_bind_engine", "bunwasm_ready", "bunwasm_alloc", "bunwasm_call", "bunwasm_describe"]
     .concat(pairedEngineKinds.flatMap(kind => {
       const profile = programProfile(kind);
       const names: string[] = [profile.run];
@@ -119,9 +118,6 @@ const BUN_GUEST_EXPORTS = new Set(
 export function assertStandaloneArtifactModule(module: WebAssembly.Module): void {
   if (programKind(module) !== "single") {
     throw new Error("Standalone artifact must be a single-module WASM file, not a Bun paired core");
-  }
-  if (WebAssembly.Module.imports(module).some(entry => BUN_GUEST_IMPORT_MODULES.has(entry.module))) {
-    throw new Error("Bun guest modules must use the default Bun guest publication path without --name");
   }
   if (WebAssembly.Module.exports(module).some(entry => BUN_GUEST_EXPORTS.has(entry.name))) {
     throw new Error("Bun guest or engine modules must use the default Bun guest publication path without --name");
@@ -134,7 +130,7 @@ export async function readArtifactFile(path: string, origin = GUEST_ORIGIN, name
   return prepareArtifact(bytes, origin, name);
 }
 
-/** Reads and validates the `bun-pm.wasm` Bun guest binary (which exports `bun_wasm_host_slots`). */
+/** Reads and validates the `bun-pm.wasm` Bun guest binary. */
 export async function readPmArtifactFile(path: string, origin = GUEST_ORIGIN): Promise<GuestFile> {
   const bytes = decodeGuest(await readFile(path));
   if (programKind(new WebAssembly.Module(Uint8Array.from(bytes))) !== "single") {

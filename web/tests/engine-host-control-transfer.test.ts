@@ -1,51 +1,28 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import * as path from "node:path";
 import { runInNewContext } from "node:vm";
-import { RuntimeWorkerSignal, memoryViews } from "waffle/adapter/worker";
-import { DefaultSignal } from "../src/default-signal.ts";
+import { memoryViews } from "waffle/adapter/worker";
 import { createTickScheduler } from "../src/tick-scheduler.ts";
 import { createIoPumpGate } from "../src/io-pump-gate.ts";
 
-// The released constructor is private. Use the same module as the installed bootstrap,
-// rather than inventing a lookalike or loading a second copy of Waffle's source.
-const { ProcessReplaced }: { ProcessReplaced: new (message: string) => Error } =
-  await import(new URL("../proc/exec.js", import.meta.resolve("waffle/adapter/worker")).href);
+/** What the kernel throws through the engine when the program is over: replaced, or ended by a signal. */
+class ProgramIsOver extends Error {}
 
 const source = readFileSync(new URL("../src/engine-host.js", import.meta.url), "utf8")
   .replace(/^import .*;\n/gm, "")
   .replace("export function startEngineHost", "function startEngineHost");
-const packageSource = new Bun.Transpiler({ loader: "ts" }).transformSync("globalThis.factory = " +
-  readFileSync(new URL("../../crates/bunwasm-runtime/src/js/package_scripts.ts", import.meta.url), "utf8"));
-
-function packageEntry(control: unknown) {
-  const factory = runInNewContext(packageSource);
-  const spawned: unknown[] = [];
-  const scripts = factory({
-    primordials: { Boolean },
-    native: { exists: () => true, readFileUtf8: () => '{"scripts":{"build":"echo never"}}', platformInfo: { version: "test", arch: "wasm32" },
-      packageScriptsHandoff() { throw control; } },
-    require(name: string) {
-      if (name === "path") return path;
-      if (name === "process") return { cwd: () => "/app", env: { PATH: "/bin" }, execPath: "/bin/bun", execArgv: [], stderr: { write() {} } };
-      if (name === "spawn") return { spawn: (...args: unknown[]) => { spawned.push(args); } };
-      throw new Error(`Unexpected module ${name}`);
-    },
-  });
-  return { run: () => scripts.run({ kind: "script", name: "build", args: [] }), spawned };
-}
 
 function fixture(runMain: () => unknown) {
   const cleanup: string[] = [];
   const errors: unknown[] = [];
   const exits: number[] = [];
   const done = Promise.withResolvers<number>();
-  const context = { TextEncoder, TextDecoder, URL, Blob, queueMicrotask, SLOT_NAMES: [], memoryViews, createIoPumpGate,
+  const context = { TextEncoder, TextDecoder, URL, Blob, queueMicrotask, memoryViews, createIoPumpGate,
     setTimeout: () => 1, clearTimeout() { cleanup.push("timer"); },
     installNativeStreamState: () => () => { cleanup.push("streams"); } };
   const { EngineHost, startEngineHost, exitSignal } = runInNewContext(source + "\n({ EngineHost, startEngineHost, exitSignal: () => new ExitSignal() });", context);
   const options = { instance: { exports: { memory: new WebAssembly.Memory({ initial: 1 }) } }, moduleUrls: "blob", onExit: (code: number) => { exits.push(code); },
-    isExecutionUnwind: (error: unknown) => error instanceof ProcessReplaced || error instanceof RuntimeWorkerSignal || error instanceof DefaultSignal,
+    isExecutionUnwind: (error: unknown) => error instanceof ProgramIsOver,
     sharedObjects: { close() { cleanup.push("shared"); } } };
   const host = new EngineHost(options, done.resolve, done.reject);
   host.entry = { kind: "script", main: "/app/build" };
@@ -56,11 +33,10 @@ function fixture(runMain: () => unknown) {
   return { host, result, cleanup, errors, exits, options, EngineHost, startEngineHost, exitSignal };
 }
 
-for (const mode of ["sync", "async-package"] as const) {
-  test(`${mode} replacement rejects with the original Waffle control after host cleanup`, async () => {
-    const control = new ProcessReplaced("process image replaced");
-    const entry = packageEntry(control);
-    const f = fixture(mode === "sync" ? () => { throw control; } : entry.run);
+for (const mode of ["sync", "async"] as const) {
+  test(`a program that ends ${mode === "sync" ? "in its first call" : "later"} rejects with the kernel's own error after the cleanup`, async () => {
+    const control = new ProgramIsOver("process image replaced");
+    const f = fixture(mode === "sync" ? () => { throw control; } : () => Promise.reject(control));
     f.host.runEntry();
     const result = await f.result;
     expect("error" in result && result.error).toBe(control);
@@ -68,20 +44,8 @@ for (const mode of ["sync", "async-package"] as const) {
     expect(f.exits).toEqual([]);
     expect(f.cleanup).toEqual(["startup", "shared", "streams", "tls", "dirs", "flush"]);
     expect(f.host.exited).toBe(true);
-    expect(entry.spawned).toEqual([]);
     f.host.uncaught(new Error("late"));
     f.host.pump();
-    expect(f.errors).toEqual([]);
-  });
-}
-
-for (const control of [new RuntimeWorkerSignal(9), new DefaultSignal(15)]) {
-  test(`${control.constructor.name} cancellation keeps its original identity`, async () => {
-    const f = fixture(() => Promise.reject(control));
-    f.host.runEntry();
-    const result = await f.result;
-    expect("error" in result && result.error).toBe(control);
-    expect(f.exits).toEqual([]);
     expect(f.errors).toEqual([]);
   });
 }
@@ -133,7 +97,7 @@ test("an ordinary async entry finishes successfully through the idle loop", asyn
 });
 
 test("failed unwind cleanup reports both errors without manufacturing an ordinary exit", async () => {
-  const control = new ProcessReplaced("process image replaced");
+  const control = new ProgramIsOver("process image replaced");
   const cleanupError = new Error("stream cleanup failed");
   const f = fixture(() => { throw control; });
   f.host.disposeNativeStreams = () => { throw cleanupError; };
@@ -217,7 +181,7 @@ test("returning onExit host unwinds process.exit(7) from first immediate without
 });
 
 test("execution unwind inside an immediate skips uncaughtException and remaining immediates", async () => {
-  const control = new ProcessReplaced("process image replaced");
+  const control = new ProgramIsOver("process image replaced");
   const { f, ran } = runImmediateUnwindFixture(() => { throw control; });
   const result = await f.result;
   expect("error" in result && result.error).toBe(control);
@@ -302,7 +266,6 @@ function tickHostHarness(extraContext: Record<string, unknown> = {}) {
     setTimeout,
     clearTimeout,
     MessageChannel,
-    SLOT_NAMES: [],
     memoryViews,
     createTickScheduler,
     createIoPumpGate,
@@ -315,7 +278,7 @@ function tickHostHarness(extraContext: Record<string, unknown> = {}) {
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {}, hostCaps: {} };
+  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
   const baseInternal = {
     pumpSignals: () => false,
     ioPending: () => 0,
@@ -513,7 +476,6 @@ test("native.gc() schedules one unref'd post-turn collection and cancels it on e
     URL,
     Blob,
     queueMicrotask,
-    SLOT_NAMES: [],
     memoryViews,
     createScriptEvaluation: () => ({}),
     createTickScheduler,
@@ -549,7 +511,7 @@ test("native.gc() schedules one unref'd post-turn collection and cancels it on e
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {}, hostCaps: {} };
+  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
   const natives = host.valueNatives(() => undefined);
 
   natives.gc();
@@ -582,11 +544,10 @@ function runNodeHostGcProbe(body: string) {
       .replace("export function startEngineHost", "function startEngineHost");
     const { EngineHost } = runInNewContext(src + "\\n({ EngineHost });", {
       TextEncoder, TextDecoder, URL, Blob, queueMicrotask, setTimeout, clearTimeout, MessageChannel,
-      SLOT_NAMES: [],
       memoryViews: () => ({ bytes: () => new Uint8Array(), view: () => new DataView(new ArrayBuffer(0)) }),
       createScriptEvaluation: () => ({}),
       createTickScheduler: () => ({ queued: false, schedule() {}, runTask: fn => fn(), runRejectionCallback: fn => fn(), drainBeforeTurn: () => false, drainNow() {}, reset() {} }),
-      createIoPumpGate: () => ({ markIoDirty() {}, markWatchDirty() {}, onNetNews() {}, onProcessWake() {}, beginPump: () => true, endPump() {}, watchReady: () => false }),
+      createIoPumpGate: () => ({ markIoDirty() {}, beginPump: () => true, endPump() {} }),
       transferArrayBuffers: () => {},
       isWasmMemoryBuffer: () => false,
       installNativeStreamState: () => () => {},

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runInThisContext } from "node:vm";
 import { resourceFrames } from "./resource-frame-source";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -21,7 +22,7 @@ function fixture() {
   let netLoaded = false;
   const internal = {
     primordials: { Boolean },
-    native: { hostCaps: {}, isatty: () => false, wake() {},
+    native: { isatty: () => false, wake() {},
       procRead: () => chunks.shift() ?? -6, procClose(fd: number) { closes.push(fd); return 0; } },
     web: { Request, Response, Headers }, ioPending: () => 0, pumpIo: () => false,
     concatBytes: (bytes: Uint8Array[]) => Buffer.concat(bytes),
@@ -31,6 +32,7 @@ function fixture() {
       if (name === "http_common") return {};
       if (name === "websocket") return { clientClass: () => class {} };
       if (name === "resource_frame") return resourceFrames();
+      if (name === "poll") return poll;
       if (name === "io_pump") return factory("io_pump.ts")(internal);
       if (name !== "net") throw new Error(`unexpected ${name}`);
       if (!netLoaded) { netLoaded = true; factory("net.js")(internal); }

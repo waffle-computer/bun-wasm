@@ -6,61 +6,59 @@ import { EventEmitter } from "node:events";
 import * as nodeStream from "node:stream";
 import { resourceFrames, type ContextSlot } from "./resource-frame-source";
 
-// spawn.ts against an in-memory runtime_proc service: descriptors, pipes with reference counts,
-// typed wait and job reaping. Real hosts are covered by the browser, Node and native ABI suites.
-const source = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.spawnFactory = ${readFileSync(
-  new URL("../crates/bunwasm-runtime/src/js/spawn.ts", import.meta.url), "utf8")}`);
+// spawn.ts against an in-memory kernel: descriptors, pipes with reference counts, and waiting.
+// The real natives are covered by the tests of `bunwasm-process` and by the browser suites.
+const factoryOf = (name: string) => new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${readFileSync(
+  new URL(`../crates/bunwasm-runtime/src/js/${name}.ts`, import.meta.url), "utf8")}`);
+const source = factoryOf("spawn");
+/** poll.ts itself, for fakes of the runtime's `require`. */
+export const poll: BunWasm.Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
+/** The kind and the descriptor or process of each subscription. */
+export function decode(subscriptions: Uint8Array): [kind: number, id: number][] {
+  const words = new Int32Array(subscriptions.slice().buffer);
+  return Array.from({ length: words.length / 2 }, (_, index) => [words[index * 2]!, words[index * 2 + 1]!]);
+}
 
 const EAGAIN = -6;
+const ECHILD = -12;
+const ENOENT = -44;
+const ENOTDIR = -54;
+const ESRCH = -71;
 
 interface FakePipe { chunks: Uint8Array[]; queuedBytes: number; readers: number; writers: number; capacity: number }
-// Canonical runtime_proc.wait results, not shell-style 128 + signal exit statuses.
-export type ProcessExit = [kind: 0, code: number] | [kind: 1, signal: number] | [kind: 2, wasiErrno: number];
-/** The runtime_proc spawn request spawn.ts serializes (crates/bunwasm-runtime/src/js/spawn.ts). */
+/** How a child ended, as `procWait` says it. */
+export type ProcessExit = [kind: 0, code: number] | [kind: 1, signal: number];
+/** What spawn.ts passes to `procSpawn`. */
 interface SpawnRequest {
-  executable: string;
+  file: string;
+  search: string | undefined;
   argv: string[];
   env: Record<string, string>;
   cwd: string;
-  job: number;
-  fds: { child: number; parent: number }[];
-  processKind: "process" | "thread";
-  worker?: unknown;
+  descriptors: (number | null)[];
+  detached: boolean;
 }
 interface FakeChild {
-  pid: number; job: number; request: SpawnRequest;
-  started: boolean; selected: ProcessExit | null; status: ProcessExit | null;
-  held: Map<number, { pipe: FakePipe; write: boolean }>; reaped: boolean; waited?: boolean; liveDescendants: number;
+  pid: number; request: SpawnRequest;
+  selected: ProcessExit | null; status: ProcessExit | null;
+  held: Map<number, { pipe: FakePipe; write: boolean }>; collected: boolean;
 }
-/**
- * The runtime_proc host calls spawn.ts makes, as this fake serves them. Results are values or a
- * negative WASI errno, which is why tests may substitute any of these with a failing variant.
- */
+/** The natives spawn.ts calls, as this fake serves them. Tests may replace any of these with a failing one. */
 interface FakeNative {
-  hostCaps: { proc_spawn: boolean };
   cwd(): string;
   now(): number;
-  stat(path: string): { mode: number };
-  procAccess(path: string, cwd: string): number;
-  procPipe(): [number, number] | number;
+  procCanRun(path: string): boolean;
+  procPipe(keepWrite: boolean): [number, number] | number;
   procClose(fd: number): number;
-  procSpawn(json: string): number;
-  procSpawnError(id: number): string | number;
-  ownJob: number;
-  procJobOf(id: number): number;
+  procSpawn(file: string, search: string | undefined, argv: string[], env: string[], cwd: string, descriptors: (number | null)[], detached: boolean): number;
   procRead(fd: number, capacity?: number): Uint8Array | number;
   procWrite(fd: number, bytes: Uint8Array): number;
-  procStartStatus(id: number): number;
   procWait(id: number): ProcessExit | number;
-  procWaitJob(job: number): ProcessExit | number;
   procKill(id: number, signal: number): number;
-  procKillJob(job: number, signal: number): number;
-  procPoll(subscriptions: Uint8Array): Uint8Array;
+  procPoll(subscriptions: Uint8Array, timeout?: number): number;
 }
 interface ServiceOptions {
   failSpawn?: number;
-  spawnDetail?: string;
-  deferStart?: boolean;
   now?: () => number;
   onSpawn?(child: FakeChild): void;
   onPoll?(turn: number): void;
@@ -91,13 +89,8 @@ export function service(options: ServiceOptions = {}) {
     publish(child);
   };
   const native: FakeNative = {
-    hostCaps: { proc_spawn: true }, cwd: () => "/work", now: options.now ?? (() => Date.now()),
-    stat(path: string) {
-      if (["/", "/work", "/tmp"].includes(path)) return { mode: 0o040755 };
-      if (path === "/work/file.txt") return { mode: 0o100644 };
-      throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { code: "ENOENT", errno: -2, syscall: "stat" });
-    },
-    procAccess() { return 0; },
+    cwd: () => "/work", now: options.now ?? (() => Date.now()),
+    procCanRun: () => true,
     procPipe() {
       const pipe: FakePipe = { chunks: [], queuedBytes: 0, readers: 1, writers: 1, capacity: options.pipeCapacity ?? Number.POSITIVE_INFINITY };
       const ends = [next++, next++] as [number, number];
@@ -112,31 +105,24 @@ export function service(options: ServiceOptions = {}) {
       release(entry);
       return 0;
     },
-    procSpawn(json: string) {
+    procSpawn(file, search, argv, env, cwd, descriptors, detached) {
       calls.push("spawn");
       if (options.failSpawn) return options.failSpawn;
-      const request = JSON.parse(json) as SpawnRequest;
-      const child: FakeChild = { pid: pid++, job: 7 + children.size, request, started: false, selected: null, status: null, held: new Map(), reaped: false, liveDescendants: 0 };
-      for (const { child: number, parent } of request.fds) {
-        const entry = pipes.get(parent);
-        if (!entry) continue; // inherited stdio: not a pipe
+      if (cwd === "/work/file.txt") return ENOTDIR;
+      if (!["/", "/work", "/tmp"].includes(cwd)) return ENOENT;
+      const variables = Object.fromEntries(env.map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]));
+      const request: SpawnRequest = { file, search, argv, env: variables, cwd, descriptors, detached };
+      const child: FakeChild = { pid: pid++, request, selected: null, status: null, held: new Map(), collected: false };
+      for (const [number, parent] of descriptors.entries()) {
+        const entry = parent === null ? undefined : pipes.get(parent);
+        if (!entry) continue; // inherited stdio, or nothing
         retain(entry);
         child.held.set(number, entry);
       }
       children.set(child.pid, child);
       options.onSpawn?.(child);
-      if (!options.deferStart && (!child.selected || child.selected[0] === 0)) child.started = true;
       return child.pid;
     },
-    procSpawnError(id: number) {
-      calls.push(`spawnError:${id}`);
-      if (id === 0) return options.spawnDetail ?? "";
-      const child = children.get(id);
-      if (!child || child.reaped || child.waited) return -12;
-      return child.selected?.[0] === 2 ? options.spawnDetail ?? "" : "";
-    },
-    ownJob: 3,
-    procJobOf(id: number) { return id === 0 ? this.ownJob : children.get(id)?.job ?? -71; },
     procRead(fd: number) {
       const entry = pipes.get(fd);
       if (!entry) return -8;
@@ -158,45 +144,25 @@ export function service(options: ServiceOptions = {}) {
       entry.pipe.queuedBytes += count;
       return count;
     },
-    procStartStatus(id: number) {
-      const child = children.get(id);
-      if (!child || child.reaped || child.waited) return -12;
-      if (child.started) return 0;
-      return child.selected ? child.selected[0] === 2 ? child.selected[1] : -11 : EAGAIN;
-    },
     procWait(id: number) {
       const child = children.get(id);
-      if (!child || child.reaped || child.waited) return -12;
+      if (!child || child.collected) return ECHILD;
       if (!child.status) return EAGAIN;
-      child.waited = true;
+      child.collected = true;
       return child.status;
     },
-    procWaitJob(job: number) {
-      const child = Array.from(children.values()).find((candidate) => candidate.job === job);
-      if (!child || child.reaped) return -12;
-      if (!child.status || child.liveDescendants > 0) return EAGAIN;
-      child.reaped = true;
-      calls.push("reap");
-      return child.status;
-    },
+    /** A negative number is the group of a detached child. */
     procKill(id: number, signal: number) {
-      calls.push(`kill:${signal}`);
-      const child = children.get(id);
-      if (!child) return -71;
-      stop(child, [1, signal]);
-      return 0;
-    },
-    procKillJob(job: number, signal: number) {
-      calls.push(`killJob:${signal}`);
-      const child = Array.from(children.values()).find((candidate) => candidate.job === job);
-      if (!child) return -71;
+      calls.push(`kill:${id < 0 ? "group:" : ""}${signal}`);
+      const child = children.get(Math.abs(id));
+      if (!child || (id < 0 && !child.request.detached)) return ESRCH;
       stop(child, [1, signal]);
       return 0;
     },
     procPoll(subscriptions: Uint8Array) {
-      calls.push(`poll:${subscriptions.length / 16}`);
+      calls.push(`poll:${decode(subscriptions).length}`);
       options.onPoll?.(++polls);
-      return new Uint8Array(0);
+      return 0;
     },
   };
   return {
@@ -249,7 +215,7 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
     ReadableStream, Response, URL, TextEncoder, TextDecoder, Promise, process,
     ...(options.Error ? { Error: options.Error } : {}),
   });
-  const modules: Record<string, unknown> = { buffer: { Buffer }, path: nodePath, net: {}, events: EventEmitter, process, package_scripts: { spawnArguments: options.spawnArguments ?? ((argv: string[]) => argv) }, resource_frame: resourceFrames(options.contexts) };
+  const modules: Record<string, unknown> = { poll, buffer: { Buffer }, path: nodePath, net: {}, events: EventEmitter, process, package_scripts: { spawnArguments: options.spawnArguments ?? ((argv: string[]) => argv) }, resource_frame: resourceFrames(options.contexts) };
   const internal = {
     primordials: { Boolean },
     native: fake.native,
@@ -265,8 +231,7 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
       return modules[name];
     },
   };
-  modules.child_ipc = runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.ipcFactory = ${readFileSync(
-    new URL("../crates/bunwasm-runtime/src/js/child_ipc.ts", import.meta.url), "utf8")}`), { TextEncoder, TextDecoder })(internal);
+  modules.child_ipc = runInNewContext(factoryOf("child_ipc"), { TextEncoder, TextDecoder })(internal);
   const module = factory(internal);
   /** Match pumpIo: remove a throwing waiter before handing the error to its fail handler. */
   const pumpTurn = () => {

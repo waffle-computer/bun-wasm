@@ -24,7 +24,7 @@ export async function processControls(eventsFactory: (internal: object) => Funct
       native: {
         platformInfo: { version: "test", revision: "test", arch: "wasm32" },
         env: () => ({}), argv: () => ["bun", "fixture.ts"], execArgv: () => [], processIdentity: () => [41, 7], execPath: () => "/bin/bun", cwd: () => "/", isatty: () => false,
-        hostSignal(number: number, mode: number) { if (mode !== 3) dispositions.set(number, mode); return 0; },
+        signalDisposition(number: number, mode: number) { if (mode !== 3) dispositions.set(number, mode); return 0; },
         writeStdout(...args: unknown[]) { writes.push(args); if (state.writeFailure) throw state.writeFailure.error; },
         writeStderr(...args: unknown[]) { writes.push(args); if (state.writeFailure) throw state.writeFailure.error; },
         readStdin() { state.reads++; return state.bytes; },

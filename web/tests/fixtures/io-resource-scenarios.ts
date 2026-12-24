@@ -6,35 +6,34 @@ export const CASES: Record<string, string> = {
   "spawn abort cleanup failure closes IPC": spawnFailureRetirement("abort").join("\n"),
   "watch change": `
     const watcher = watch("/app", function () { see("change", this === watcher); });
-    state.watch.push(record);`,
+    kernel.happen('/app', change);`,
   "watch error": `
     const watcher = watch("/app", () => {});
     watcher.on("error", error => see("error", error.code));
     watcher.on("close", () => see("close"));
-    state.watch.push(-29);`,
+    kernel.answer(-29);`,
   // A change listener closes its watcher and then throws: the error still belongs to that dispatch.
   "watch close then throw": `
     const thrown = new Error("listener");
     const watcher = watch("/app", () => { see("change"); watcher.close(); throw thrown; });
     watcher.on("error", error => see("error", error === thrown));
     watcher.on("close", () => see("close"));
-    state.watch.push(record);`,
-  // An error listener throws after the error closed the watcher; the rethrown error is delivered
-  // to the same listener in the same frame.
+    kernel.happen('/app', change);`,
+  // What an error listener throws is an uncaught error, as in Node: no listener hears of it.
   "watch error listener throws": `
     const thrown = new Error("error listener");
-    let calls = 0;
+    host.uncaught = error => records.push(["uncaught", error === thrown]);
     const watcher = watch("/app", () => {});
-    watcher.on("error", error => { see("error", calls === 0 ? error.code : error === thrown); if (calls++ === 0) throw thrown; });
+    watcher.on("error", error => { see("error", error.code); throw thrown; });
     watcher.on("close", () => see("close"));
-    state.watch.push(-29);`,
+    kernel.answer(-29);`,
   // A synchronous pump in the caller's own frame hands that frame back, also across a throw.
   "watch caller pump": `
     const thrown = new Error("listener");
     const watcher = watch("/app", () => { see("change"); watcher.close(); throw thrown; });
     watcher.on("error", error => see("error", error === thrown));
     watcher.on("close", () => see("close"));
-    state.watch.push(record);
+    kernel.happen('/app', change);
     storage.run("caller", () => { internal.pumpIo(); see("caller"); });`,
   // Caller close and abort keep their caller's frame, as before.
   "watch caller close": `
@@ -49,16 +48,16 @@ export const CASES: Record<string, string> = {
   "watch two stores": `
     const one = storage.run("one", () => watch("/one", () => see("one")));
     const two = storage.run("two", () => watch("/two", () => see("two")));
-    state.watches[0].push(record);
-    state.watches[1].push(record);
+    kernel.happen('/one', change);
+    kernel.happen('/two', change);
     internal.nextTick(() => { one.close(); two.close(); });`,
   // A watcher closed by another's listener earlier in the same pump turn delivers nothing more.
   "watch closed earlier in the turn": `
     const other = storage.run("other", () => watch("/other", () => { see("other"); watcher.close(); }));
     const watcher = watch("/app", () => see("stale"));
     watcher.on("close", () => see("close"));
-    state.watches[0].push(record);
-    state.watches[1].push(record);
+    kernel.happen('/other', change);
+    kernel.happen('/app', change);
     internal.nextTick(() => other.close());`,
   // onExit keeps its receiver and arguments; the exited reaction keeps the frame it was attached in.
   "spawn onExit": `
@@ -69,12 +68,6 @@ export const CASES: Record<string, string> = {
     child.options = options;
     storage.run("reaction", () => child.exited.then(code => see("exited reaction", code)));
     state.exited = true;`,
-  "spawn startup error": `
-    const child = modules.spawn.spawn(["bun", "-e", ""], { stdio: ["inherit", "inherit", "inherit"], onExit(_child, code, signal, error) {
-      see("onExit", code, signal, error.code);
-    } });
-    storage.run("reaction", () => child.exited.catch(error => see("exited reaction", error.code)));
-    state.exited = [2, 44];`,
   // A throwing onExit has nothing more to run in the spawn frame; its error fails the child.
   "spawn onExit throws": `
     const child = modules.spawn.spawn(["bun", "-e", ""], { stdio: ["inherit", "inherit", "inherit"], onExit() {
@@ -84,7 +77,7 @@ export const CASES: Record<string, string> = {
     } });
     storage.run("reaction", () => child.exited.then(code => see("exited reaction", code)));
     state.exited = true;`,
-  // Node's spawn event comes from the startup notification; exit and close from exited reactions.
+  // Node's spawn event comes on the tick after the start; exit and close from exited reactions.
   "node spawn events": `
     const child = modules.spawn.nodeChildProcess().spawn("bun", ["-e", ""], { stdio: "inherit" });
     for (const name of ["spawn", "exit", "close"]) child.on(name, () => see(name));
@@ -276,7 +269,7 @@ export const RETIREMENT: Record<string, readonly string[]> = {
   "watch closed in its dispatch": [
     `var watcher = storage.run({ frame: "marker" }, () => { globalThis.marker = new WeakRef(storage.getStore());
       return watch("/app", () => { internal.realTimers.setImmediate(() => see("queued")); watcher.close(); }); });`,
-    "state.watch.push(record); internal.pumpIo();",
+    "kernel.happen('/app', change); internal.pumpIo();",
     "internal.runTimers();",
   ],
   // Closed by its listener, which then throws; the failure frame is not kept after fail.
@@ -284,14 +277,14 @@ export const RETIREMENT: Record<string, readonly string[]> = {
     `var watcher = storage.run({ frame: "marker" }, () => { globalThis.marker = new WeakRef(storage.getStore());
       return watch("/app", () => { watcher.close(); throw new Error("listener"); }); });
      watcher.on("error", () => see("error"));`,
-    "state.watch.push(record); internal.pumpIo();",
+    "kernel.happen('/app', change); internal.pumpIo();",
   ],
   // Another watcher's listener closes this one before its own step in the same pump turn.
   "watch closed earlier in the turn": [
     `var other = storage.run("other", () => watch("/other", () => watcher.close()));
      var watcher = storage.run({ frame: "marker" }, () => { globalThis.marker = new WeakRef(storage.getStore());
       return watch("/app", () => see("stale")); });`,
-    "state.watches[0].push(record); state.watches[1].push(record); internal.pumpIo(); other.close();",
+    "kernel.happen('/other', change); kernel.happen('/app', change); internal.pumpIo(); other.close();",
   ],
   // The spawn frame outlives its child only until onExit, whether or not there is one.
   "spawn exits": [

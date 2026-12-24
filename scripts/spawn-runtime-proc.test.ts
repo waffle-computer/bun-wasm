@@ -1,7 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { service, load, loadExit, type ProcessExit } from "./spawn-runtime-proc-fixture.ts";
+import { decode, service, load, loadExit, type ProcessExit } from "./spawn-runtime-proc-fixture.ts";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -27,16 +27,15 @@ function capturedErrors(stack: "webkit" | "native" | "empty" | "missing") {
 
 for (const stack of ["webkit", "native", "empty", "missing"] as const) test(`process errors retain their reason in ${stack} stacks without replacing the error`, () => {
   const captured = capturedErrors(stack);
-  const detail = "ProcessError: backing reservation refused\ncaused by RangeError: allocation failed";
-  const fake = service({ failSpawn: -48, spawnDetail: detail });
+  const fake = service({ failSpawn: -48 });
   const { module } = load(fake, captured);
   let thrown: unknown;
-  try { module.spawnWorker(["bun", "worker"], { stdio: "pipe" }, {}); } catch (error) { thrown = error; }
+  try { module.spawnWorker(["bun", "worker"], { stdio: "pipe" }); } catch (error) { thrown = error; }
   expect(captured.errors).toHaveLength(1);
   const error = captured.errors[0]!;
-  const header = `Error: spawn bun ENOMEM: ${detail}`;
+  const header = "Error: spawn bun ENOMEM";
   expect(thrown).toBe(error);
-  expect(error).toMatchObject({ name: "Error", message: `spawn bun ENOMEM: ${detail}`, code: "ENOMEM", errno: -12, syscall: "spawn", path: "bun" });
+  expect(error).toMatchObject({ name: "Error", message: "spawn bun ENOMEM", code: "ENOMEM", errno: -12, syscall: "spawn", path: "bun" });
   expect(error.stack?.startsWith(header)).toBe(true);
   expect(error.stack?.split(header)).toHaveLength(2);
   if (stack === "webkit") expect(error.stack).toBe(`${header}\nprocessError@\nstart@\nrun@\nWorker@`);
@@ -49,79 +48,46 @@ for (const stack of ["webkit", "native", "empty", "missing"] as const) test(`pro
   for (const [key, value] of Object.entries({ code: "ENOMEM", errno: -12, syscall: "spawn", path: "bun" })) {
     expect(after[key]).toEqual({ value, writable: true, enumerable: true, configurable: true });
   }
-  expect(fake.calls).toEqual(["spawn", "spawnError:0"]);
+  expect(fake.calls).toEqual(["spawn"]);
   expect(fake.children.size).toBe(0);
   expect(fake.open()).toBe(0);
 });
 
-test("WebKit stack-only consumers distinguish synchronous refusal errnos and host details", () => {
+test("WebKit stack-only consumers distinguish the errors of a start", () => {
   const stacks: string[] = [];
-  for (const [errno, code, detail] of [[-6, "EAGAIN", "process directory full"], [-48, "ENOMEM", "backing reservation refused"], [-29, "EIO", "descriptor codec rejected"]] as const) {
+  for (const [errno, code] of [[-6, "EAGAIN"], [-48, "ENOMEM"], [-29, "EIO"]] as const) {
     const captured = capturedErrors("webkit");
-    const fake = service({ failSpawn: errno, spawnDetail: detail });
+    const fake = service({ failSpawn: errno });
     const { module } = load(fake, captured);
-    expect(() => module.spawnWorker(["bun", "worker"], { stdio: "pipe" }, {})).toThrow(detail);
+    expect(() => module.spawnWorker(["bun", "worker"], { stdio: "pipe" })).toThrow(code);
     const error = captured.errors[0]!;
-    expect(error.stack).toContain(`Error: spawn bun ${code}: ${detail}`);
+    expect(error.stack).toContain(`Error: spawn bun ${code}`);
     stacks.push(error.stack ?? "");
     expect(fake.open()).toBe(0);
   }
   expect(new Set(stacks).size).toBe(3);
 });
 
-for (const boundary of ["access", "pipe", "job"] as const) test(`WebKit stack-only ${boundary} refusal retains its syscall and cleans descriptors`, () => {
+test("a pipe that cannot be made is an error of its own and leaves no descriptors", () => {
   const captured = capturedErrors("webkit");
   const fake = service();
-  if (boundary === "access") fake.native.procAccess = () => -29;
-  if (boundary === "job") fake.native.procJobOf = () => -29;
   const pipe = fake.native.procPipe;
   let pipes = 0;
-  if (boundary === "pipe") fake.native.procPipe = () => ++pipes === 2 ? -29 : pipe();
+  fake.native.procPipe = (keepWrite) => ++pipes === 2 ? -29 : pipe(keepWrite);
   const { module } = load(fake, captured);
-  expect(() => module.spawnWorker(["bun", "worker"], { stdio: "pipe" }, {})).toThrow("EIO");
-  const error = captured.errors[0]!;
-  expect(error.stack).toContain(boundary === "pipe" ? "Error: pipe EIO" : "Error: spawn bun EIO");
+  expect(() => module.spawnWorker(["bun", "worker"], { stdio: "pipe" })).toThrow("EIO");
+  expect(captured.errors[0]!.stack).toContain("Error: pipe EIO");
   expect(fake.calls).toEqual([]);
   expect(fake.open()).toBe(0);
 });
-
-test("WebKit startup settlement preserves the published bounded detail and shared error identity", async () => {
-  const captured = capturedErrors("webkit");
-  const detail = "x".repeat(4096);
-  const fake = service({ deferStart: true, spawnDetail: detail });
-  const { module, pump } = load(fake, captured);
-  const callbacks: unknown[] = [];
-  const child = module.spawn(["bun"], { stdio: "pipe", onExit(_child: unknown, _code: unknown, _signal: unknown, error: unknown) { callbacks.push(error); } });
-  expect(captured.errors).toEqual([]);
-  expect(fake.calls).toEqual(["spawn"]);
-  const rejected = child.exited.catch((error: unknown) => error);
-  const record = fake.children.get(child.pid)!;
-  fake.select(record, [2, 48]);
-  fake.publish(record);
-  await pump();
-  const error = await rejected;
-  if (!(error instanceof captured.Error)) throw new Error("Expected the original startup Error");
-  expect(captured.errors).toContain(error);
-  expect(callbacks).toEqual([error]);
-  expect(error.stack).toContain(`Error: spawn /bin/bun ENOMEM: ${detail}\nprocessError@`);
-  expect(fake.calls).toEqual(["spawn", `spawnError:${child.pid}`]);
-  expect(fake.open()).toBe(0);
-});
-
-function decode(subscriptions: Uint8Array) {
-  const view = new DataView(subscriptions.buffer, subscriptions.byteOffset, subscriptions.byteLength);
-  return Array.from({ length: subscriptions.length / 16 }, (_, i) => [view.getUint32(i * 16, true), view.getUint32(i * 16 + 4, true)]);
-}
 
 test("pipes bind to child descriptors and the parent drops its child ends", async () => {
   const fake = service();
   const { module, pump } = load(fake);
   const child = module.spawn(["bun", "-e", "1"], { stdin: "pipe", stdout: "pipe", stderr: "inherit", env: { A: "1" }, cwd: "/tmp" });
   const record = fake.children.get(child.pid)!;
-  expect(record.request).toMatchObject({ executable: "/bin/bun", argv: ["bun", "-e", "1"], env: { A: "1" }, cwd: "/tmp", job: 3 });
-  const bindings = record.request.fds;
-  expect(bindings.map((b) => b.child)).toEqual([0, 1, 2]);
-  expect(bindings[2]).toEqual({ child: 2, parent: 2 });
+  expect(record.request).toMatchObject({ file: "bun", argv: ["bun", "-e", "1"], env: { A: "1" }, cwd: "/tmp", detached: false });
+  expect(record.request.descriptors).toEqual([expect.any(Number), expect.any(Number), 2]);
   // Stdin/stdout ends held by the parent (write, read) plus the child's references: nothing else.
   expect(Array.from(record.held.keys())).toEqual([0, 1]);
   expect(fake.pipes.size).toBe(2);
@@ -137,7 +103,6 @@ test("pipes bind to child descriptors and the parent drops its child ends", asyn
   expect(child.exitCode).toBe(3);
   expect(child.signalCode).toBeNull();
   expect(await output).toBe("pong");
-  expect(record.reaped).toBe(false); // the caller's job is not ours to reap
   expect(fake.pipes.size).toBe(0);
 });
 
@@ -160,7 +125,7 @@ test("a selected signal death is a signal, an ordinary 143 is not", async () => 
   expect(ordinary.exitCode).toBe(143);
 });
 
-test("ignored stdio has no stream: stdin reads EOF, output is drained and dropped", async () => {
+test("ignored stdio leads to nothing and has no stream", async () => {
   const fake = service();
   const { module, pump } = load(fake);
   const child = module.spawn(["bun", "x"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
@@ -168,13 +133,11 @@ test("ignored stdio has no stream: stdin reads EOF, output is drained and droppe
   expect(child.stdin).toBeNull();
   expect(child.stdout).toBeNull();
   expect(child.stderr).toBeNull();
-  expect(fake.childRead(record, 0)).toBeNull(); // no writer left: end of file
-  fake.childWrite(record, 1, "dropped");
-  fake.childWrite(record, 2, "dropped");
+  expect(record.request.descriptors).toEqual([null, null, null]);
+  expect(fake.pipes.size).toBe(0);
   fake.exit(record, 0);
   await pump();
   expect(await child.exited).toBe(0);
-  expect(fake.pipes.size).toBe(0);
 });
 
 test("a failed spawn throws the errno and leaks no descriptors", () => {
@@ -186,54 +149,61 @@ test("a failed spawn throws the errno and leaks no descriptors", () => {
   expect(fake.open()).toBe(0);
 });
 
+for (const api of ["bun", "node"] as const) test(`${api} reports a refused start with its errno`, async () => {
+  const { module } = load(service({ failSpawn: -29 }));
+  if (api === "bun") {
+    expect(() => module.spawnSync(["bun"], {})).toThrow("spawn bun EIO");
+    return;
+  }
+  const node = module.nodeChildProcess();
+  expect(node.spawnSync("bun", []).error).toMatchObject({ code: "EIO", errno: -5, syscall: "spawnSync bun", message: "spawn bun EIO" });
+  const child = node.spawn("bun", []);
+  const error = await new Promise(resolve => child.once("error", resolve));
+  expect(error).toMatchObject({ code: "EIO", errno: -5, syscall: "spawn bun", message: "spawn bun EIO" });
+});
+
 test("worker children get two bound control pipes announced through the environment", () => {
   const fake = service();
   const { module } = load(fake);
-  const child = module.spawnWorker(["bun", "w"], { stdout: "pipe", stderr: "pipe", env: { K: "v" } }, { memoryLimitMb: 64 });
+  const child = module.spawnWorker(["bun", "w"], { stdout: "pipe", stderr: "pipe", env: { K: "v" } });
   const request = fake.children.get(child.pid)!.request;
   const control = JSON.parse(request.env.BUNWASM_WORKER_CONTROL!);
-  const extra = request.fds.filter((binding) => binding.child > 2);
-  expect(extra.map((binding) => binding.child)).toEqual([control.input, control.output]);
-  expect(extra.every((binding) => binding.child === binding.parent)).toBe(true);
-  expect(request.worker).toEqual({ memoryLimitMb: 64 });
-  expect(request.processKind).toBe("thread");
+  expect([control.input, control.output]).toEqual([3, 4]);
+  expect(request.descriptors).toHaveLength(5);
   expect(request.env.K).toBe("v");
   // The parent keeps the other ends: it reads what the worker writes and writes what it reads.
   const { input, output } = child._workerChannel;
-  expect(new Set([input, output, control.input, control.output]).size).toBe(4);
+  expect(input).not.toBe(output);
   expect(fake.native.procWrite(output, new TextEncoder().encode("hi"))).toBe(2);
   expect(fake.childRead(fake.children.get(child.pid)!, control.input)).toBe("hi");
   fake.childWrite(fake.children.get(child.pid)!, control.output, "ok");
   expect(new TextDecoder().decode(fake.native.procRead(input, 16) as Uint8Array)).toBe("ok");
 });
 
-test("forged public worker and processKind options cannot select thread membership", () => {
+test("public options cannot give a child a worker's control pipes", () => {
   const fake = service();
   const { module } = load(fake);
   const child = module.spawn(["bun", "w"], { stdout: "pipe", stderr: "pipe", _worker: { memoryLimitMb: 64 }, processKind: "thread" });
   const request = fake.children.get(child.pid)!.request;
-  expect(request.worker).toBeUndefined();
-  expect(request.processKind).toBe("process");
   expect(request.env.BUNWASM_WORKER_CONTROL).toBeUndefined();
-  expect(request.fds.map((binding) => binding.child)).toEqual([0, 1, 2]);
+  expect(request.descriptors).toHaveLength(3);
   expect(child._workerChannel).toBeUndefined();
 });
 
 test("parent exit kills worker children without signalling ordinary subprocesses", () => {
   const fake = service();
   const { module, emitExit } = loadExit(fake);
-  const worker = module.spawnWorker(["bun", "worker"], { stdout: "ignore", stderr: "ignore" }, {});
+  const worker = module.spawnWorker(["bun", "worker"], { stdout: "ignore", stderr: "ignore" });
   const ordinary = module.spawn(["bun", "ordinary"], { stdout: "ignore", stderr: "ignore" });
   const workerRecord = fake.children.get(worker.pid)!;
   const ordinaryRecord = fake.children.get(ordinary.pid)!;
   emitExit(0);
   expect(workerRecord.selected).toEqual([1, 9]);
   expect(ordinaryRecord.selected).toBeNull();
-  expect(fake.calls).not.toContain("killJob:9");
 });
 
 function exitWorker(fixture: ReturnType<typeof loadExit>) {
-  return fixture.module.spawnWorker(["bun", "worker"], { stdout: "ignore", stderr: "ignore" }, {}).unref();
+  return fixture.module.spawnWorker(["bun", "worker"], { stdout: "ignore", stderr: "ignore" }).unref();
 }
 
 test("private parent exit finalization runs exactly once for unref workers", () => {
@@ -390,7 +360,7 @@ test("spawnSync collects output and classifies the exit", () => {
     // The child runs while the parent sleeps: it answers on stdout, then exits 7.
     const record = Array.from(fake.children.values())[0];
     if (record && !record.status) { fake.childWrite(record, 1, "out"); fake.childWrite(record, 2, "err"); fake.exit(record, 7); }
-    return new Uint8Array(0);
+    return 0;
   };
   const result = module.spawnSync(["bun", "sync"], { stdin: new Uint8Array([1, 2, 3]) });
   expect(result.exitCode).toBe(7);
@@ -398,7 +368,6 @@ test("spawnSync collects output and classifies the exit", () => {
   expect(result.success).toBe(false);
   expect(result.stdout.toString()).toBe("out");
   expect(result.stderr.toString()).toBe("err");
-  expect(fake.calls).not.toContain("reap");
   expect(fake.pipes.size).toBe(0);
 });
 
@@ -413,53 +382,25 @@ test("spawnSync timeout kills with the requested signal and reports it", () => {
   expect(fake.pipes.size).toBe(0);
 });
 
-test("children join the caller's job and the guest never reaps or kills that job", async () => {
+for (const detached of [false, true]) test(`only a detached child leads a group of its own (detached ${detached})`, async () => {
   const fake = service();
-  const { module, pump } = load(fake);
-  const child = module.spawn(["bun", "j"], { stdout: "pipe" });
+  const { module, pump, waiters } = load(fake);
+  const child = module.spawn(["bun", "j"], { stdout: "pipe", detached });
   const record = fake.children.get(child.pid)!;
-  expect(record.request.job).toBe(3);
-  fake.exit(record, 0);
+  expect(record.request.detached).toBe(detached);
+  // The group is only for the end of a child that this process gives up. A signal goes to the child.
+  child.kill("SIGTERM");
+  expect(fake.calls).toContain("kill:15");
   await pump();
-  expect(await child.exited).toBe(0);
-  const sync = module.spawnSync(["bun", "k"], { timeout: 1, killSignal: "SIGKILL" });
-  expect(sync.signalCode).toBe("SIGKILL");
-  expect(fake.calls).not.toContain("reap");
+  expect(await child.exited).toBe(143);
+  expect(waiters).toHaveLength(0);
 });
 
-test("a detached child starts a new job that the guest owns and reaps", async () => {
-  const fake = service();
-  const { module, pump } = load(fake);
-  const child = module.spawn(["bun", "d"], { stdout: "pipe", detached: true });
-  const record = fake.children.get(child.pid)!;
-  expect(record.request.job).toBe(0);
-  fake.exit(record, 0);
-  await pump();
-  expect(await child.exited).toBe(0);
-  expect(record.reaped).toBe(true);
-});
-
-test("a caller whose job cannot be named fails the spawn instead of starting a new job", () => {
-  const fake = service();
-  fake.native.ownJob = -71;
-  const { module } = load(fake);
-  expect(() => module.spawn(["bun", "j"], { stdout: "pipe", stdin: "pipe" })).toThrow(/spawn bun ESRCH/);
-  expect(fake.calls).not.toContain("spawn");
-  expect(fake.open()).toBe(0);
-  expect(() => module.spawnSync(["bun", "j"], {})).toThrow(/spawn bun ESRCH/);
-  expect(fake.children.size).toBe(0);
-  // Detaching does not need the caller's job.
-  const detached = module.spawn(["bun", "j"], { stdout: "pipe", detached: true });
-  expect(fake.children.get(detached.pid)!.request.job).toBe(0);
-});
-
-for (const executable of ["node", "/usr/bin/node", "fixture.wasm", "/tools/custom"]) test(`the executable ${executable} follows PATH only when it has no slash`, () => {
+for (const file of ["node", "/usr/bin/node", "fixture.wasm", "/tools/custom"]) test(`the kernel looks for ${file} in the child's PATH`, () => {
   const fake = service();
   const { module } = load(fake);
-  module.spawn([executable, "argument"]);
-  const request = Array.from(fake.children.values())[0]!.request;
-  expect(request.executable).toBe(executable.includes("/") ? executable : `/bin/${executable}`);
-  expect(request.argv).toEqual([executable, "argument"]);
+  module.spawn([file, "argument"], { env: { PATH: "/tools" } });
+  expect(Array.from(fake.children.values())[0]!.request).toMatchObject({ file, search: "/tools", argv: [file, "argument"] });
 });
 
 for (const ownCode of [23, 143]) test(`a handled TERM keeps the guest's own exit code ${ownCode}`, async () => {
@@ -499,64 +440,6 @@ test("Bun child.kill accepts all standard Linux signal names and aliases", async
     expect(child.signalCode).toBe(name === "SIGIOT" ? "SIGABRT" : name === "SIGPOLL" ? "SIGIO" : name);
     expect(fake.open()).toBe(0);
   }
-});
-
-for (const timeout of [0, 1]) {
-  test(`spawnSync returns before detached descendants finish (timeout ${timeout})`, async () => {
-    let now = 0;
-    const fake = service({
-      now: () => now++,
-      onSpawn(record) {
-        record.liveDescendants = 1; // An independently redirected grandchild still belongs to the job.
-        if (!timeout) fake.exit(record, 0);
-      },
-      onPoll(turn) {
-        // Only the timeout path needs a child-exit poll; JOB_EMPTY must never block this call.
-        expect(timeout).toBe(1);
-        expect(turn).toBe(1);
-      },
-    });
-    const { module, waiters, pump } = load(fake);
-    const result = module.spawnSync(["bun", "detached-leader"], {
-      detached: true, stdio: ["inherit", "inherit", "inherit"], timeout, killSignal: "SIGKILL",
-    });
-    expect(result.error).toBeUndefined();
-    expect(result.exitCode).toBe(timeout ? null : 0);
-    expect(result.signalCode).toBe(timeout ? "SIGKILL" : null);
-    expect(result.exitedDueToTimeout).toBe(Boolean(timeout));
-    const record = fake.children.get(result.pid)!;
-    expect(record.reaped).toBe(false);
-    expect(waiters).toHaveLength(1);
-    expect(waiters[0]!.ref).toBe(false);
-    expect(decode(waiters[0]!.subscriptions!())).toEqual([[4, record.job]]);
-    expect(fake.calls.filter((call) => call.startsWith("killJob:"))).toEqual([]);
-    record.liveDescendants = 0;
-    await pump();
-    expect(record.reaped).toBe(true);
-    expect(waiters).toHaveLength(0);
-    expect(fake.open()).toBe(0);
-  });
-}
-
-test("async detached completion hands surviving descendants to an unref'd reaper", async () => {
-  const fake = service();
-  const { module, waiters, pump, pumpTurn } = load(fake);
-  const child = module.spawn(["bun", "detached-leader"], { detached: true, stdout: "pipe" });
-  const record = fake.children.get(child.pid)!;
-  record.liveDescendants = 1;
-  fake.exit(record, 0);
-  pumpTurn();
-  expect(await child.exited).toBe(0);
-  expect(waiters).toHaveLength(1);
-  expect(waiters[0]!.ref).toBe(false);
-  expect(decode(waiters[0]!.subscriptions!())).toEqual([[4, record.job]]);
-  expect(record.reaped).toBe(false);
-  expect(fake.open()).toBe(0);
-  expect(fake.calls.filter((call) => call.startsWith("kill"))).toEqual([]);
-  record.liveDescendants = 0;
-  await pump();
-  expect(record.reaped).toBe(true);
-  expect(waiters).toHaveLength(0);
 });
 
 test("queued stdin EPIPE drops input without abandoning the still-running child", async () => {
@@ -609,13 +492,11 @@ for (const detached of [false, true]) for (const failure of ["read", "write"]) {
     expect(timers.size).toBe(1);
     const record = fake.children.get(child.pid)!;
     // Hold the selected death until explicitly published, just as teardown can on real hosts.
-    const kill = detached ? fake.native.procKillJob : fake.native.procKill;
-    const request = (id: number, signal: number) => {
+    const kill = fake.native.procKill;
+    fake.native.procKill = (id: number, signal: number) => {
       fake.select(record, [1, signal]);
       return kill(id, signal);
     };
-    if (detached) fake.native.procKillJob = request;
-    else fake.native.procKill = request;
     if (failure === "write") {
       fake.native.procWrite = () => EAGAIN;
       child.stdin.write("queued input");
@@ -633,7 +514,7 @@ for (const detached of [false, true]) for (const failure of ["read", "write"]) {
     expect(onExit).toBe(0);
     expect(record.selected).toEqual([1, 9]);
     expect(record.status).toBeNull();
-    expect(fake.calls.filter((call) => call.startsWith("kill"))).toEqual([detached ? "killJob:9" : "kill:9"]);
+    expect(fake.calls.filter((call) => call.startsWith("kill"))).toEqual([detached ? "kill:group:9" : "kill:9"]);
     expect(fake.open()).toBe(0);
     expect(waiters).toHaveLength(1);
     expect(waiters[0]!.ref).toBe(false);
@@ -641,7 +522,7 @@ for (const detached of [false, true]) for (const failure of ["read", "write"]) {
     fake.publish(record);
     await pump();
     expect(onExit).toBe(0); // Cleanup must not report a second, successful public completion.
-    expect(record.reaped).toBe(detached);
+    expect(record.collected).toBe(true);
     expect(waiters).toHaveLength(0);
     expect(fake.open()).toBe(0);
   });
@@ -692,7 +573,7 @@ test("spawnSync timeout SIGKILL losing to ordinary exit 143 does not relabel it"
   fake.native.procKill = (pid: number, signal: number) => {
     fake.exit(fake.children.get(pid)!, 143);
     kill(pid, signal);
-    return -71; // runtime_proc ESRCH, not a legacy child-slot errno
+    return -71;
   };
   const result = module.spawnSync(["bun", "late-timeout"], { timeout: 1, killSignal: "SIGKILL" });
   expectTimeoutKeepsExit143(result, fake);
@@ -837,21 +718,19 @@ test("a missing or non-directory cwd is the spawn error and starts nothing", asy
     expect(sync.error).toMatchObject({ code, syscall: "spawnSync bun" });
     expect(sync.status).toBeNull();
   }
-  // Nothing was spawned, no job was looked up and no descriptor was created or leaked.
-  expect(fake.calls).not.toContain("spawn");
   expect(fake.children.size).toBe(0);
   expect(fake.open()).toBe(0);
   // A relative cwd resolves against the guest cwd before the check.
   expect(module.spawn(["bun", "x"], { cwd: "../tmp", stdout: "pipe" }).pid).toBeGreaterThan(0);
 });
 
-test("a supported signal name the process service rejects as unsupported is an ENOTSUP kill error", () => {
+test("a signal that the kernel refuses is an error of kill", () => {
   const fake = service();
   const { module } = load(fake);
   const child = module.spawn(["bun", "stop"], { stdout: "pipe" });
-  fake.native.procKill = () => -58;
+  fake.native.procKill = () => -63;
   try { child.kill("SIGSTOP"); throw new Error("kill should fail"); } catch (error) {
-    expect(error).toMatchObject({ code: "ENOTSUP", errno: -95, syscall: "kill", message: "kill ENOTSUP" });
+    expect(error).toMatchObject({ code: "EPERM", errno: -1, syscall: "kill", message: "kill EPERM" });
   }
   expect(child.killed).toBe(false);
 });
@@ -917,7 +796,7 @@ for (const queued of [false, true]) test(`spawnSync drops ${queued ? "queued" : 
       fake.childWrite(child, 1, "still running");
       fake.childWrite(child, 2, "diagnostic");
     } else fake.exit(child, 23);
-    return new Uint8Array(0);
+    return 0;
   };
   const result = module.spawnSync(["bun", "closes-stdin"], { stdin: "input", detached: true });
   expect(result.error).toBeUndefined();
@@ -926,11 +805,10 @@ for (const queued of [false, true]) test(`spawnSync drops ${queued ? "queued" : 
   expect(result.stdout.toString()).toBe("still running");
   expect(result.stderr.toString()).toBe("diagnostic");
   expect(fake.calls.filter(call => call.startsWith("kill"))).toEqual([]);
-  expect(fake.calls).toContain("reap");
   expect(fake.open()).toBe(0);
 });
 
-test("Node stdin destroy closes its runtime_proc writer and delivers EOF", async () => {
+test("Node stdin destroy closes its writer and delivers EOF", async () => {
   const fake = service();
   const { module, pump } = load(fake);
   const node = module.nodeChildProcess();
@@ -945,27 +823,22 @@ test("Node stdin destroy closes its runtime_proc writer and delivers EOF", async
   expect(fake.calls.filter(call => call.startsWith("kill"))).toEqual([]);
 });
 
-for (const outcome of [[0, 0], [2, 44]] satisfies Array<[0, number] | [2, number]>) {
-  test(`Node kill(0) observes startup before consuming completion ${outcome[0]}`, async () => {
-    const fake = service({ deferStart: true });
-    const { module, pump } = load(fake);
-    const child = module.nodeChildProcess().spawn("bun", ["-e", "0"], { stdio: "pipe" });
-    const events: string[] = [];
-    child.on("spawn", () => events.push("spawn"));
-    child.on("error", () => events.push("error"));
-    child.on("exit", () => events.push("exit"));
-    const record = fake.children.get(child.pid)!;
-    record.started = outcome[0] === 0;
-    fake.select(record, outcome);
-    fake.publish(record);
-    child.kill(0);
-    expect(events).toEqual([]);
-    child.on("spawn", () => events.push("late-spawn"));
-    await pump();
-    expect(events).toEqual(outcome[0] === 0 ? ["spawn", "late-spawn", "exit"] : ["error"]);
-    expect(fake.pipes.size).toBe(0);
-  });
-}
+test("kill(0) says nothing about the child, whose events come in order", async () => {
+  const fake = service();
+  const { module, pump } = load(fake);
+  const child = module.nodeChildProcess().spawn("bun", ["-e", "0"], { stdio: "pipe" });
+  const events: string[] = [];
+  child.on("spawn", () => events.push("spawn"));
+  child.on("error", () => events.push("error"));
+  child.on("exit", () => events.push("exit"));
+  fake.exit(fake.children.get(child.pid)!, 0);
+  child.kill(0);
+  expect(events).toEqual([]);
+  child.on("spawn", () => events.push("late-spawn"));
+  await pump();
+  expect(events).toEqual(["spawn", "late-spawn", "exit"]);
+  expect(fake.pipes.size).toBe(0);
+});
 
 test("Node stdin completion waits for bounded pipe drain", async () => {
   const fake = service({ pipeCapacity: 8 });
@@ -1083,7 +956,7 @@ test("Node readable stops at push backpressure until resumed", async () => {
   expect(fake.open()).toBe(0);
 });
 
-for (const startupFailure of [false, true]) test(`unread empty Node outputs close once after ${startupFailure ? "startup failure" : "exit"}`, async () => {
+test("unread empty Node outputs close once after exit", async () => {
   const fake = service();
   const { module, pump } = load(fake);
   const child = module.nodeChildProcess().spawn("bun", ["empty-output"]);
@@ -1091,11 +964,10 @@ for (const startupFailure of [false, true]) test(`unread empty Node outputs clos
   const events: string[] = [];
   for (const event of ["error", "exit", "close"]) child.on(event, () => events.push(event));
   const closed = new Promise((resolve) => child.once("close", resolve));
-  fake.select(record, startupFailure ? [2, 44] : [0, 0]);
-  fake.publish(record);
+  fake.exit(record, 0);
   await pump();
   await closed;
-  expect(events).toEqual([startupFailure ? "error" : "exit", "close"]);
+  expect(events).toEqual(["exit", "close"]);
   expect(fake.open()).toBe(0);
   await new Promise((resolve) => setImmediate(resolve));
   expect(events.filter((event) => event === "close")).toHaveLength(1);

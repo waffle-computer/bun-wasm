@@ -205,8 +205,8 @@ test("child listener-held liveness follows actual message/disconnect listener co
   const { EventEmitter } = await import("node:events");
   const fake = service();
   const { ipc, waiters, pump } = load(fake);
-  const input = fake.native.procPipe() as [number, number];
-  const output = fake.native.procPipe() as [number, number];
+  const input = fake.native.procPipe(true) as [number, number];
+  const output = fake.native.procPipe(false) as [number, number];
   const target = new EventEmitter();
   const channel = ipc.open(target, { input: input[0], output: output[1] }, true);
   expect(waiters[0]!.ref).toBe(false);

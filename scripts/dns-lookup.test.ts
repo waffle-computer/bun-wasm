@@ -3,19 +3,23 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/dns.ts", import.meta.url), "utf8");
+let failure = "";
 const calls: { hostname: string; family: number; hints: number }[] = [];
 const context = {
   Array, Error, Map, Number, Object, Promise, RangeError, Set, String, Symbol, TypeError,
   queueMicrotask, setTimeout, clearTimeout,
 };
+function refuse(code: string, hostname: string): number {
+  failure = JSON.stringify({ name: "Error", message: `getaddrinfo ${code} ${hostname}`, code, syscall: "getaddrinfo", hostname });
+  return -1;
+}
 const internal = {
   native: {
     hostLookup(hostname: string, family: 0 | 4 | 6, hints: number) {
       calls.push({ hostname, family, hints });
-      if (hints !== 0) return Promise.reject(Object.assign(new Error("Lookup hints are not supported"), { code: "ENOTSUP", syscall: "getaddrinfo", hostname }));
-      if (hostname === "missing.example") return Promise.reject(Object.assign(new Error("Lookup is not supported"), { code: "ENOTSUP", syscall: "getaddrinfo", hostname }));
-      if (family === 4 && hostname === "localhost") return Promise.reject(Object.assign(new Error("No IPv4 address found"), { code: "ENOTFOUND", syscall: "getaddrinfo", hostname }));
-      return Promise.resolve([
+      if (hints !== 0) return refuse("ENOTSUP", hostname);
+      if (hostname === "missing.example" || family === 4) return refuse("ENOTFOUND", hostname);
+      return JSON.stringify([
         { address: "::1", family: 6 },
         { address: "127.0.0.1", family: 4 },
       ]);
@@ -33,6 +37,7 @@ const internal = {
   },
   require(name: string) {
     if (name === "net_address") return { isIP(value: unknown) { return value === "127.0.0.1" ? 4 : value === "::1" ? 6 : 0; } };
+    if (name === "net") return { hostError(handle: number) { expect(handle).toBe(0); return Object.assign(new Error(), JSON.parse(failure)); } };
     throw new Error(`Unexpected module ${name}`);
   },
   nextTick(callback: (...args: unknown[]) => void, ...args: unknown[]) { queueMicrotask(() => callback(...args)); },
@@ -74,7 +79,7 @@ test("DNS validation and backing failures retain structured errors", async () =>
   await expect(promises.lookup("localhost", { hints: dns.ADDRCONFIG })).rejects.toMatchObject({ code: "ENOTSUP", syscall: "getaddrinfo", hostname: "localhost" });
   await expect(promises.lookup("localhost", { family: 4 })).rejects.toMatchObject({ code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "localhost" });
   await expect(new Promise(resolve => dns.lookup("missing.example", (...result: unknown[]) => resolve(result)))).resolves.toEqual([
-    expect.objectContaining({ code: "ENOTSUP", syscall: "getaddrinfo", hostname: "missing.example" }),
+    expect.objectContaining({ code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "missing.example" }),
     undefined,
     undefined,
   ]);

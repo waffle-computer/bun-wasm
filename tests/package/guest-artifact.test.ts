@@ -93,22 +93,13 @@ test("publication uploads and verifies bundled bun-pm.wasm alongside the core gu
   expect(uploads.map(file => file.key)).toEqual([withPm.files.pm!.key, withPm.files.core.key]);
 });
 
-test("readPmArtifactFile admits bun-pm.wasm exporting bun_wasm_host_slots", async () => {
+test("readPmArtifactFile admits a program of one module", async () => {
   const scratch = await mkdtemp(join(scratchRoot, "bun-wasm-pm-artifact-"));
-  // Minimal valid WASM exporting a global `bun_wasm_host_slots` (i32 0).
-  const pmGuest = new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    0x06, 0x06, 0x01, 0x7f, 0x00, 0x41, 0x00, 0x0b,
-    0x07, 0x17, 0x01, 0x13,
-    ...new TextEncoder().encode("bun_wasm_host_slots"),
-    0x03, 0x00,
-  ]);
   const pmPath = join(scratch, "bun-pm.wasm");
   try {
-    await writeFile(pmPath, pmGuest);
-    await expect(readArtifactFile(pmPath, GUEST_ORIGIN, "bun-pm.wasm")).rejects.toThrow("default Bun guest publication path");
+    await writeFile(pmPath, wasm);
     const file = await readPmArtifactFile(pmPath, GUEST_ORIGIN);
-    expect(file.descriptor.bytes).toBe(pmGuest.length);
+    expect(file.descriptor.bytes).toBe(wasm.length);
     expect(file.key).toBe(`${file.descriptor.sha256}/bun-pm.wasm.gz`);
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -358,16 +349,6 @@ function wasmExportingFunction(name: string): Uint8Array {
   );
 }
 
-function wasmImportingFunction(moduleName: string, fieldName: string): Uint8Array {
-  const mod = Array.from(new TextEncoder().encode(moduleName));
-  const field = Array.from(new TextEncoder().encode(fieldName));
-  return Uint8Array.from(
-    [0, 97, 115, 109, 1, 0, 0, 0]
-      .concat([1, 4, 1, 0x60, 0, 0])
-      .concat([2, mod.length + field.length + 5, 1, mod.length], mod, [field.length], field, [0, 0]),
-  );
-}
-
 test("readArtifactFile and publish-guest --name enforce single modules, name-free bytes, Bun guest signatures, and reserved Bun names", async () => {
   const scratch = await mkdtemp(join(scratchRoot, "bun-wasm-standalone-artifact-test-"));
   try {
@@ -376,18 +357,14 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
     const pairedPath = join(scratch, "paired.wasm");
     const sidePath = join(scratch, "side.wasm");
     const bunExportPath = join(scratch, "bun-export.wasm");
-    const bunImportPath = join(scratch, "bun-import.wasm");
     const outputPath = join(scratch, "descriptor.ts");
     const bunExportWasm = wasmExportingFunction("bunwasm_ready");
-    const bunImportWasm = wasmImportingFunction("bun_package_scripts", "handoff");
     expect(WebAssembly.validate(bunExportWasm)).toBe(true);
-    expect(WebAssembly.validate(bunImportWasm)).toBe(true);
     await writeFile(singlePath, wasm);
     await writeFile(namedPath, appendCustomSection(wasm, "name", new Uint8Array([1, 0])));
     await writeFile(pairedPath, quickjsPair().core);
     await writeFile(sidePath, quickjsPair().side);
     await writeFile(bunExportPath, bunExportWasm);
-    await writeFile(bunImportPath, bunImportWasm);
     await writeFile(outputPath, "untouched\n");
 
     const loaded = await readArtifactFile(singlePath, GUEST_ORIGIN, "shell-engine.wasm");
@@ -395,7 +372,6 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
     await expect(readArtifactFile(pairedPath, GUEST_ORIGIN, "shell-engine.wasm")).rejects.toThrow("single-module WASM");
     await expect(readArtifactFile(sidePath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
     await expect(readArtifactFile(bunExportPath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
-    await expect(readArtifactFile(bunImportPath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
 
     const bunArtifact = prepareArtifact(bunExportWasm, GUEST_ORIGIN, "review-alias.wasm");
     const { store, calls, uploads } = publisher(null);
@@ -412,7 +388,7 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
       expect(blocked.stderr.toString()).toContain("default Bun guest path");
     }
 
-    for (const bunShapedPath of [bunExportPath, bunImportPath, sidePath]) {
+    for (const bunShapedPath of [bunExportPath, sidePath]) {
       const blocked = runCli([bunShapedPath, "--name", "review-alias.wasm", "--account-id", "a".repeat(32)]);
       expect(blocked.exitCode).not.toBe(0);
       expect(blocked.stderr.toString()).toContain("default Bun guest publication path");

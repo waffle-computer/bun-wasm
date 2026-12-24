@@ -13,7 +13,7 @@ test.each(["polyfill", "native"] as const)("fetch(request, headers) with %s stre
     body: new web.ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("fetch payload")); controller.close(); } }),
   });
   const pending = net.fetch(source, { headers: { "x-copy": "yes" } });
-  for (let tick = 0; tick < 100 && !internal.ioPending(); tick++) await Promise.resolve();
+  for (let turn = 0; turn < 100 && !internal.ioPending(); turn++) await new Promise(resolve => setImmediate(resolve));
   expect(internal.ioPending()).toBe(1);
   internal.pumpIo();
   expect((await pending).status).toBe(204);

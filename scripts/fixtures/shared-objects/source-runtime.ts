@@ -94,10 +94,14 @@ export function sourceLanes(wasm: object): BunWasm.GroupLanes {
 }
 /** One guest's worker_channel module: every channel it opens shares the module's state, as in a real guest. */
 export function sourceChannels(host: object): { open(input: number, output: number): Channel } {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays) });
+  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays), require: requirePoll });
 }
 export function sourceChannel(host: object): Channel {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays) }).open(3, 4);
+  return sourceChannels(host).open(3, 4);
+}
+function requirePoll(name: string) {
+  if (name === "poll") return factory(name)();
+  throw new Error(`Unexpected module ${name}`);
 }
 function childOverlay(source: string) {
   const target = "return exports;";
@@ -121,6 +125,7 @@ function sourceLoop(internal: { native: object; web: object; require(name: strin
   const unused = () => { throw new Error("No networking in this fixture"); };
   modules.set("http_common", { validateHeaderName: unused, validateHeaderValue: unused, validateMethod: unused, validatePath: unused, validateStatus: unused, outgoingHeaders: unused });
   modules.set("websocket", { clientClass: () => class {} });
+  modules.set("poll", factory("poll")());
   modules.set("io_pump", factory("io_pump")(internal));
   Object.assign(internal.web, { Request, Response, Headers });
   modules.set("net", factory("net", undefined, "js")(internal));

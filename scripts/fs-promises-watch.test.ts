@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
+import { fakeInotify, In } from "./inotify-fake";
 import { resourceFrames } from "./resource-frame-source";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -201,25 +203,15 @@ test("return before consuming a pre-aborted iterator suppresses further reads", 
 });
 
 function productionBackend() {
-  const reads: (Uint8Array | number)[] = [];
+  const kernel = fakeInotify();
   let watcher: EventEmitter & { close(): void };
   const waiters = new Set<{ step(): unknown }>();
-  const open = new Set<number>();
-  const root = new Uint8Array(8);
-  root[0] = 1;
-  new DataView(root.buffer).setUint32(4, 0xffffffff, true);
+  const modules: Record<string, unknown> = { events: EventEmitter, resource_frame: resourceFrames(), poll, buffer: { Buffer }, net: {} };
   const factory = runInNewContext(backendSource, { AbortSignal });
   const backend = factory({
     primordials: { Boolean },
-    native: {
-      fsWatchResolve(): [number, string] { return [7, ""]; },
-      fsWatchOpenFd() { open.add(7); return 7; },
-      fsWatchDropFd() {},
-      fsWatchRead: () => reads.shift() ?? -6,
-      fsWatchNext: () => reads.length && open.has(7) ? [7, reads.shift()!] : -6,
-      fsWatchClose(id: number) { expect(open.delete(id)).toBe(true); return 0; },
-    },
-    require: (name: string) => name === "events" ? EventEmitter : name === "resource_frame" ? resourceFrames() : { Buffer },
+    native: kernel.native,
+    require: (name: string) => modules[name],
     addIoWaiter: (waiter: { step(): unknown }) => { waiters.add(waiter); return waiter; },
     removeIoWaiter: (waiter: { step(): unknown }) => waiters.delete(waiter),
     nextTick: queueMicrotask,
@@ -227,9 +219,9 @@ function productionBackend() {
   const watch = adapter()((...args: unknown[]) => { watcher = backend.watch(...args); return watcher; }, String);
   const pump = () => { for (const waiter of Array.from(waiters)) waiter.step(); };
   return {
-    watch, handle: () => watcher, open,
-    change() { reads.push(root); pump(); },
-    fail() { reads.push(-29); pump(); },
+    watch, handle: () => watcher, isOpen: kernel.isOpen,
+    change() { kernel.happen("file.txt", [In.MODIFY]); pump(); },
+    fail() { kernel.answer(-29); pump(); },
   };
 }
 
@@ -244,7 +236,7 @@ test.each(["return", "abort", "error", "external-close", "break"] as const)("rea
   const iterator = iterable[Symbol.asyncIterator]();
   try {
     expect(backend.handle().listenerCount("change")).toBe(1);
-    expect(backend.open.size).toBe(1);
+    expect(backend.isOpen()).toBe(true);
     const pending = iterator.next();
     const error = new Error("aborted by test");
     if (end === "return") iterator.return();
@@ -262,7 +254,7 @@ test.each(["return", "abort", "error", "external-close", "break"] as const)("rea
     if (end === "return" || end === "external-close") expect(await pending).toEqual({ value: undefined, done: true });
     await Promise.resolve();
     expect(backend.handle().eventNames()).toEqual([]);
-    expect(backend.open.size).toBe(0);
+    expect(backend.isOpen()).toBe(false);
     expect(getEventListeners(controller.signal, "abort")).toEqual([]);
     expect(await iterator.next()).toEqual({ value: undefined, done: true });
   } finally { iterator.return(); }

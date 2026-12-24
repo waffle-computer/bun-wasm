@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { loadFileHandleModule } from "./fs-file-handle-source";
+import { decode, poll } from "./spawn-runtime-proc-fixture";
 
 type Completion = [error: unknown, count: number, buffer: Uint8Array];
 /** The runtime internal object node_fs and io_pump receive; io_pump installs the I/O hooks on it. */
@@ -17,9 +18,9 @@ type LooseFs = {
 };
 
 // Evaluate the shipped fs implementation and the real net.js waiter scheduler. The only
-// fake is the native boundary: runtime_proc reads return bytes, zero, or -WASI errno.
+// fake is the native boundary: reads of a descriptor return bytes, zero, or -WASI errno.
 // All resources are per-fixture memory; no processes, timers or files need teardown.
-function fixture(results: (Uint8Array | number)[], processAbi = true, networkingRead = true, mode = 0o010000) {
+function fixture(results: (Uint8Array | number)[], mode = 0o010000) {
   const immediate: (() => void)[] = [];
   const reads: [number, number][] = [];
   const syncReads: [number, number, number][] = [];
@@ -35,7 +36,6 @@ function fixture(results: (Uint8Array | number)[], processAbi = true, networking
   const internal: FsInternal = {
     primordials: { Boolean },
     native: {
-      hostCaps: { proc_spawn: processAbi, read: networkingRead },
       getAsyncContext: () => context,
       procRead(fd: number, capacity: number) {
         reads.push([fd, capacity]);
@@ -46,9 +46,9 @@ function fixture(results: (Uint8Array | number)[], processAbi = true, networking
         if (chunk.length < result.length) results.unshift(result.subarray(chunk.length));
         return chunk;
       },
-      // These are networking slots, not process descriptors, even for handle zero.
+      // A network handle is no descriptor, not even handle zero.
       hostRead() { networkReads++; return -1; },
-      procPoll(bytes: Uint8Array) { polls.push(bytes); return new Uint8Array(0); },
+      procPoll(bytes: Uint8Array) { polls.push(bytes); return 1; },
       read(fd: number, length: number, position: number) {
         syncReads.push([fd, length, position]);
         checkFd(fd);
@@ -76,6 +76,7 @@ function fixture(results: (Uint8Array | number)[], processAbi = true, networking
       if (name === "fs_watch") return () => ({});
       if (name === "http_common") return {};
       if (name === "websocket") return { clientClass: () => class {} };
+      if (name === "poll") return poll;
       if (name === "io_pump") return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.__factory = ${readFileSync(new URL("../crates/bunwasm-runtime/src/js/io_pump.ts", import.meta.url), "utf8")}`))(internal);
       if (name === "net") return net ??= load("net")(internal);
       if (name === "fs_file_handle") return loadFileHandleModule();
@@ -142,8 +143,8 @@ test("async stdin reads use process descriptors, preserve Buffer identity and as
   expect(runtime.pending()).toBe(0);
 });
 
-test("generic stdin reads do not depend on the networking read slot being available", () => {
-  const runtime = fixture([Buffer.from("proc")], true, false);
+test("generic stdin reads are reads of a descriptor, never of a network handle", () => {
+  const runtime = fixture([Buffer.from("proc")]);
   const buffer = Buffer.alloc(4);
   const results: Completion[] = [];
   runtime.fs.read(0, buffer, 0, 4, null, callback(results));
@@ -220,10 +221,8 @@ test("WASI EAGAIN keeps the waiter and subscribes fd zero for process readiness"
     expect(runtime.wait()).toBe(true);
   }
   expect(runtime.polls).toHaveLength(2);
-  for (const subscription of runtime.polls) {
-    expect(subscription).toHaveLength(16);
-    expect(Array.from(subscription)).toEqual(new Array(16).fill(0)); // READABLE=0, fd=0, userdata=0
-  }
+  // Kind 0, readable, of descriptor 0.
+  for (const subscriptions of runtime.polls) expect(decode(subscriptions)).toEqual([[0, 0]]);
   expect(runtime.pump()).toBe(true);
   runtime.flush();
   expect(results).toEqual([[null, 5, buffer]]);
@@ -386,16 +385,6 @@ test("callback readv with positioned stdin or empty views does not register a pr
   expect(results).toEqual([[null, 0, empty], [null, 0, zero], [null, 1, bytes]]);
 });
 
-test("without the generic process ABI stdin uses the synchronous native, not networking slots", () => {
-  const runtime = fixture([], false);
-  const buffer = Buffer.alloc(4);
-  const results: Completion[] = [];
-  runtime.fs.read(0, buffer, 0, 4, null, callback(results));
-  runtime.flush();
-  expect(results).toEqual([[null, 4, buffer]]);
-  expect(runtime.syncReads).toEqual([[0, 4, -1]]);
-  expect(runtime.networkReads()).toBe(0);
-});
 
 
 test("stdin readv bounds 1024 aliases of one 4 MiB view to a 64 KiB request", () => {
@@ -432,7 +421,7 @@ test("stdin readv returns a full first view without another read or waiting for 
 });
 
 test("regular-file stdin uses the sequential native-file path rather than the pipe waiter", () => {
-  const runtime = fixture([], true, true, 0o100000);
+  const runtime = fixture([], 0o100000);
   const buffers = [Buffer.alloc(2), Buffer.alloc(2)];
   const results: unknown[] = [];
   runtime.fs.readv(0, buffers, (error: unknown, count: number, returned: unknown) => results.push([error, count, returned]));

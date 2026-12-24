@@ -20,7 +20,6 @@ function fixture(bytes = "abcdefgh", limit = Infinity, mode: number | null = 0o1
   const { fs } = factory({
     primordials: { Boolean },
     native: {
-      hostCaps: { proc_spawn: false },
       open: () => 7,
       close: (fd: number) => closed.add(fd),
       fstat(fd: number) {

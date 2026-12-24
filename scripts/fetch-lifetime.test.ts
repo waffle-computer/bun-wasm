@@ -35,7 +35,7 @@ function fixture() {
     html_server: { websocket: () => undefined, developmentEnabled: () => false, attach() {}, dispose() {}, upgrade: () => false, asset: () => null },
   };
   const native = {
-    platformInfo: { version: "fixture", arch: "x64" }, hostCaps: { fetch: true }, getAsyncContext: () => undefined,
+    platformInfo: { version: "fixture", arch: "x64" }, getAsyncContext: () => undefined,
     utf8Encode: (text: string) => new TextEncoder().encode(text),
     utf8Decode: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     latin1Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1"),
@@ -45,7 +45,10 @@ function fixture() {
       if (!url) return undefined;
       return [url.href, url.protocol, url.username, url.password, url.hostname, url.port, url.pathname, url.search, url.hash, url.origin];
     },
+    hostWants: () => new Uint8Array(0),
     hostFetch(_meta: string, bytes: Uint8Array) { uploads.push(bytes); return 30; },
+    hostFetchStream() { uploads.push(new Uint8Array(0)); return 30; },
+    hostShutdown: () => 0,
     hostFetchHead() { headReads++; return head; },
     hostRead: (handle: number) => handle === 30 ? responseRead : reads.shift() ?? -2,
     hostClose(handle: number) { closed.push(handle); return 0; },
@@ -53,7 +56,8 @@ function fixture() {
     hostListen: () => 10, hostLocalPort: () => 1234,
     hostPeerAddr: () => JSON.stringify({ address: "127.0.0.1", port: 1235, family: "IPv4" }),
     hostAccept() { if (!accept) return -2; accept = false; return 20; },
-    hostWrite(_handle: number, bytes: Uint8Array) {
+    hostWrite(handle: number, bytes: Uint8Array) {
+      if (handle === 30) { uploads.push(new Uint8Array(Buffer.concat([uploads.pop()!, bytes]))); return bytes.length; }
       if (writeBudget === 0) return -2;
       const accepted = Math.min(writeBudget, bytes.length);
       writes.push(bytes.slice(0, accepted));
@@ -64,7 +68,7 @@ function fixture() {
   const internal = {
     primordials: { Boolean },
     native, web: { Request, Response, Headers, AbortController, DOMException },
-    builtinFactories: {}, nextTick: queueMicrotask, printError(error: unknown) { errors.push(error); },
+    builtinFactories: {}, nextTick: queueMicrotask, realTimers: { setImmediate: queueMicrotask }, printError(error: unknown) { errors.push(error); },
     pumpIo: () => false, ioPending: () => 0,
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => fn.apply(receiver, args),
     toUint8: (value: ArrayBuffer) => new Uint8Array(value),
@@ -108,11 +112,11 @@ for (const reason of [null, false, 0, "", "cancelled", new Error("cancelled")]) 
     controller.abort(reason);
     await turn();
     expect(result).toEqual([reason]);
-    expect(cancellations).toEqual([reason]);
-    // Native Bun keeps an aborted upload's stream locked.
+    // Bun cancels the source without a reason, and keeps an aborted upload's stream locked.
+    expect(cancellations).toEqual([undefined]);
     expect(body.locked).toBe(true);
-    expect(state.uploads).toEqual([]);
-    expect(state.closed).toEqual([]);
+    expect(state.uploads).toEqual([new Uint8Array([42])]);
+    expect(state.closed).toEqual([30]);
     expect(state.pending()).toBe(0);
   });
 }

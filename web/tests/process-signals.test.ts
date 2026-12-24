@@ -1,8 +1,6 @@
-import { controlLoad, createSignalState } from "waffle/adapter/host";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
-import { createNodeSignalController } from "../scripts/node-signals.ts";
 
 const eventsSource = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.__eventsFactory = ${readFileSync(new URL("../../crates/bunwasm-runtime/src/js/events.ts", import.meta.url), "utf8")}`);
 const processSource = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.__processFactory = ${readFileSync(new URL("../../crates/bunwasm-runtime/src/js/process.ts", import.meta.url), "utf8")}`);
@@ -12,84 +10,52 @@ class GuestExit extends Error {
   constructor(readonly code: number) { super(`guest exit ${code}`); }
 }
 
-test("shared public identity keeps zero, ignored, handled and fatal self signals on the calling member", () => {
-  const current = fixture();
-  const sibling = fixture();
-  expect(current.process.pid).toBe(sibling.process.pid);
-  expect(current.process.pid).not.toBe(1);
-  expect(current.process.kill(current.process.pid, 0)).toBe(true);
-  expect(current.process.kill(current.process.pid, "SIGPIPE")).toBe(true);
-  expect(current.selected()).toBeUndefined();
-  const calls: string[] = [];
-  current.process.on("SIGUSR1", () => calls.push("current"));
-  sibling.process.on("SIGUSR1", () => calls.push("sibling"));
-  current.process.kill(current.process.pid, "SIGUSR1");
-  current.internal.pumpSignals!();
-  sibling.internal.pumpSignals!();
-  expect(calls).toEqual(["current"]);
-  expect(() => current.process.kill(current.process.pid, "SIGTERM")).toThrow(GuestExit);
-  expect(current.selected()).toEqual({ status: 143, signal: 15 });
-  expect(sibling.selected()).toBeUndefined();
-});
+const PID = 50;
 
-function fixture(procProbeProcess: (pid: number) => number = () => -71) {
+/** `kill` answers for signals to other processes. */
+function fixture(kill: (pid: number, signal: number) => number = () => -71) {
   const dispositions = new Map<number, number>();
   const pending = new Set<number>();
   const changes: number[][] = [];
   const killCalls: number[][] = [];
-  const probeCalls: number[] = [];
   const ticks: (() => void)[] = [];
   const writes: unknown[][] = [];
   let writeError: Error | undefined;
   let cancelIoWaitersCalls = 0;
   let selected: { status: number; signal: number } | undefined;
   let polls = 0;
-  let fatalChecks = 0;
   const context = createContext({ TextEncoder, TextDecoder, Uint8Array, Error });
   const internal = {
     primordials: { Boolean },
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
-      env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [50, 7], execPath: () => "/bin/bun", cwd: () => "/", isatty: () => false,
+      env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [PID, 7], execPath: () => "/bin/bun", cwd: () => "/", isatty: () => false,
       writeStdout(...args: unknown[]) { writes.push(args); if (writeError) throw writeError; }, writeStderr() {},
       tlsDispose() {}, closeAllDirs() {},
       exit(code: number): never { throw new GuestExit(code); },
+      // A signal without a handler does its default action in the kernel; here that ends the guest.
       procKill(pid: number, signal: number) {
-        killCalls.push([pid, signal]);
-        return -52;
-      },
-      procProbeProcess(pid: number) {
-        probeCalls.push(pid);
-        return procProbeProcess(pid);
-      },
-      hostSignal(signal: number, mode: number) {
-        // Mode 4 reads only the fatal outcome, as Waffle's runtime_proc.signal does.
-        if (signal === 0 && mode === 4) {
-          fatalChecks++;
-          if (selected) throw new GuestExit(selected.status);
-          return 0;
+        if (pid !== PID) {
+          killCalls.push([pid, signal]);
+          return kill(pid, signal);
         }
-        if (signal === 0) {
-          polls++;
-          const next = pending.values().next();
-          if (next.done) return 0;
-          pending.delete(next.value);
-          return next.value;
-        }
+        if (signal !== 0) send(signal);
+        if (selected) throw new GuestExit(selected.status);
+        return 0;
+      },
+      nextSignal() {
+        polls++;
+        const next = pending.values().next();
+        if (next.done) return 0;
+        pending.delete(next.value);
+        return next.value;
+      },
+      signalDisposition(signal: number, mode: number) {
         // The JS runtime publishes Node's SIGPIPE=IGNORE default during construction;
         // keep the mutation log focused on test actions below.
         if (!(signal === 13 && mode === 1 && !dispositions.has(signal))) changes.push([signal, mode]);
-        if (mode === 3) {
-          const disposition = signal === 9 ? 0 : dispositions.get(signal) ?? 0;
-          if (disposition === 2) pending.add(signal);
-          else if (disposition === 0) {
-            selected = { status: 128 + signal, signal };
-            throw new GuestExit(128 + signal);
-          }
-          return 0;
-        }
-        if (signal === 9) return -22;
         dispositions.set(signal, mode);
+        // A blocked signal that waits does its default action once it is let through again.
         if (mode !== 2 && pending.delete(signal) && mode === 0) selected = { status: 128 + signal, signal };
         return 0;
       },
@@ -108,22 +74,22 @@ function fixture(procProbeProcess: (pid: number) => number = () => -71) {
     pumpSignals: undefined as undefined | (() => boolean),
     workerError: undefined as undefined | ((error: unknown) => void),
   };
+  function send(signal: number) {
+    const mode = signal === 9 ? 0 : dispositions.get(signal) ?? 0;
+    if (mode === 2) pending.add(signal);
+    else if (mode === 0) selected = { status: 128 + signal, signal };
+  }
   const events = runInContext(eventsSource, context)(internal);
   const process = runInContext(processSource, context)(internal);
   context.process = process;
   return {
-    process, events, internal, changes, killCalls, probeCalls, dispositions, pending, context, writes,
+    process, events, internal, changes, killCalls, dispositions, pending, context, writes,
     cancelIoWaitersCalls: () => cancelIoWaitersCalls,
     writeFails(error: Error) { writeError = error; },
     ticks() { while (ticks.length) ticks.shift()!(); },
     selected: () => selected,
     polls: () => polls,
-    fatalChecks: () => fatalChecks,
-    send(signal: number) {
-      const mode = dispositions.get(signal) ?? 0;
-      if (mode === 2) pending.add(signal);
-      else if (mode === 0) selected = { status: 128 + signal, signal };
-    },
+    send,
     pump() { return internal.pumpSignals!(); },
   };
 }
@@ -146,11 +112,6 @@ test("unrelated removeAllListeners preserves the initial SIGPIPE ignore", () => 
   expect(f.dispositions.get(13)).toBe(1);
   f.send(13);
   expect(f.selected()).toBeUndefined();
-});
-
-test("generic Node controllers retain preview1 SIGPIPE default", () => {
-  const controller = createNodeSignalController();
-  expect(controlLoad(createSignalState(controller.buffers.signalState), 13)).toBe(0);
 });
 
 for (const [name, signal] of [["SIGINT", 2], ["SIGTERM", 15], ["SIGPIPE", 13]] as const) {
@@ -192,18 +153,6 @@ for (const [name, signal] of [["SIGINT", 2], ["SIGTERM", 15], ["SIGPIPE", 13]] a
   });
 }
 
-for (const [name, signal] of [["SIGINT", 2], ["SIGTERM", 15]] as const) {
-  test(`a supervisor's default ${name} stops a guest with no listeners at the next loop turn`, () => {
-    const f = fixture();
-    expect(f.pump()).toBe(false);
-    f.send(signal);
-    expect(f.pump).toThrow(GuestExit);
-    expect(f.selected()).toEqual({ status: 128 + signal, signal });
-    expect(f.polls()).toBe(0);
-    expect(f.fatalChecks()).toBe(2);
-  });
-}
-
 test("a guest-replaced Number does not hide a published handler from the loop", () => {
   const f = fixture();
   runInContext("globalThis.Number = () => 0;", f.context);
@@ -222,7 +171,6 @@ test("the loop dequeues signals only while one has a handler", () => {
   expect(f.process.kill(f.process.pid, "SIGPIPE")).toBe(true);
   expect(f.pump()).toBe(false);
   expect(f.polls()).toBe(0);
-  expect(f.fatalChecks()).toBe(2);
   const calls: unknown[] = [];
   const first = (name: unknown) => calls.push(`first ${String(name)}`);
   const second = (name: unknown) => calls.push(`second ${String(name)}`);
@@ -336,7 +284,7 @@ test("self signal zero probes and IGNORE does not queue", () => {
   const f = fixture();
   expect(f.process.kill(f.process.pid, 0)).toBe(true);
   expect(f.changes).toEqual([]);
-  f.internal.native.hostSignal(15, 1);
+  f.internal.native.signalDisposition(15, 1);
   expect(f.process.kill(f.process.pid, 15)).toBe(true);
   expect(f.pump()).toBe(false);
   expect(f.selected()).toBeUndefined();
@@ -539,37 +487,22 @@ test("stdio error listeners do not turn Node's ignored SIGPIPE into a fatal sign
   expect(f.selected()).toBeUndefined();
 });
 
-test("process.kill(pid, 0) maps runtime_proc.probe_process results to Node return and errno errors", () => {
+test("process.kill hands every target to the kernel and turns its errno into Node's error", () => {
   const f = fixture((pid) => {
-    if (pid === 51) return 0;
+    if (pid === 51 || pid === -51) return 0;
     if (pid === 7) return -63;
     return -71;
   });
-  expect(f.process.kill(f.process.pid, 0)).toBe(true);
   expect(f.process.kill(51, 0)).toBe(true);
-  expect(f.process.kill("51", 0)).toBe(true);
-  expect(f.probeCalls).toEqual([51, 51]);
-  expect(f.killCalls).toEqual([]);
-  expect(f.changes).toEqual([]);
-
-  let permError: (Error & { code?: string; errno?: number; syscall?: string }) | undefined;
-  try { f.process.kill(7, 0); } catch (error) { permError = error as typeof permError; }
-  expect(permError?.code).toBe("EPERM");
-  expect(permError?.errno).toBe(-1);
-  expect(permError?.syscall).toBe("kill");
-
-  let srchError: (Error & { code?: string; errno?: number; syscall?: string }) | undefined;
-  try { f.process.kill(99999, 0); } catch (error) { srchError = error as typeof srchError; }
-  expect(srchError?.code).toBe("ESRCH");
-  expect(srchError?.errno).toBe(-3);
-  expect(srchError?.syscall).toBe("kill");
-
-  let overflowError: (Error & { code?: string; errno?: number; syscall?: string }) | undefined;
-  try { f.process.kill(0x100000000, 0); } catch (error) { overflowError = error as typeof overflowError; }
-  expect(overflowError?.code).toBe("ESRCH");
-  expect(overflowError?.errno).toBe(-3);
-
-  let nonZeroError: (Error & { code?: string }) | undefined;
-  try { f.process.kill(51, "SIGTERM"); } catch (error) { nonZeroError = error as typeof nonZeroError; }
-  expect(nonZeroError?.code).toBe("ENOSYS");
+  expect(f.process.kill("51", "SIGTERM")).toBe(true);
+  expect(f.process.kill(-51, "SIGKILL")).toBe(true);
+  expect(f.killCalls).toEqual([[51, 0], [51, 15], [-51, 9]]);
+  expect(() => f.process.kill(7, 0)).toThrow(expect.objectContaining({ code: "EPERM", errno: -1, syscall: "kill" }));
+  expect(() => f.process.kill(99999, 0)).toThrow(expect.objectContaining({ code: "ESRCH", errno: -3, syscall: "kill" }));
+  // No process has such a number, and its low bits may be somebody else's.
+  const sent = f.killCalls.length;
+  for (const pid of [0x100000000, -0x100000000]) {
+    expect(() => f.process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH", errno: -3 }));
+  }
+  expect(f.killCalls).toHaveLength(sent);
 });

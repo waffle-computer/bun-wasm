@@ -20,7 +20,7 @@ function runtimeExitFixture(settings: { writeFails?: boolean; loopFails?: boolea
       env: () => ({ BUN_WASM_TRACE_EXIT: settings.enabled === false ? "0" : "1" }),
       argv: () => [], execArgv: () => [], processIdentity: () => [1, 0],
       execPath: () => "/bin/bun",
-      hostSignal: () => 0,
+      signalDisposition: () => 0,
       writeStderr(text: string) {
         if (settings.writeFails) throw Object.assign(new Error("broken pipe"), { code: "EPIPE" });
         output += text;

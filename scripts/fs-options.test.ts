@@ -27,7 +27,6 @@ function fixture() {
   const root = host.mkdtempSync(path.join(process.env.TMPDIR ?? "/work/tmp", "bun-wasm-fs-options-"));
   roots.push(root);
   const native = {
-    hostCaps: { proc_spawn: false },
     open(file: string, flags: string | number, mode?: number) {
       const fd = host.openSync(file, flags, mode);
       descriptors.add(fd);

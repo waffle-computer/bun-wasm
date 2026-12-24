@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 // These tests run the runtime transpiler. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -165,7 +166,14 @@ function channelFactory(Encoder: new() => { encode(text: string): Uint8Array } =
   const emitted = Bun.spawnSync(["node", new URL("./transpile-runtime.ts", import.meta.url).pathname,
     new URL("../crates/bunwasm-runtime/src/js/worker_channel.ts", import.meta.url).pathname, `${scratch}/channel.js`]);
   expect(emitted.exitCode).toBe(0);
-  return runInNewContext(readFileSync(`${scratch}/channel.js`, "utf8"), { TextEncoder: Encoder, TextDecoder });
+  const factory = runInNewContext(readFileSync(`${scratch}/channel.js`, "utf8"), { TextEncoder: Encoder, TextDecoder });
+  return (internal: object) => factory({
+    require(name: string) {
+      if (name === "poll") return poll;
+      throw new Error(`Unexpected module ${name}`);
+    },
+    ...internal,
+  });
 }
 
 /**
