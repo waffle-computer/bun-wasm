@@ -14,5 +14,5 @@ part a both
 a over
 part b both
 status 0
-same
 status 143
+the script is gone

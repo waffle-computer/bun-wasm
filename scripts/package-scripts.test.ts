@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
@@ -19,13 +20,15 @@ function project(scripts: Record<string, string>, check: (cwd: string) => Promis
   writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ scripts }));
   return Promise.resolve(check(cwd)).finally(() => rmSync(cwd, { recursive: true, force: true }));
 }
-function runtime(cwd: string, name: string, args: string[] = [], options: { exits?: Record<string, Exit>; execArgv?: string[]; reads?: string[] } = {}) {
+function runtime(cwd: string, name: string, args: string[] = [], options: { exits?: Record<string, Exit>; signalled?: string; execArgv?: string[]; reads?: string[] } = {}) {
   const spawned: { argv: string[]; event: string | undefined; script: string | undefined; env: Record<string, string> }[] = [];
   const raised: string[] = [];
+  const signals = new EventEmitter();
   let stderr = "";
   const env: Record<string, string | undefined> = { PATH: "/bin" };
   const guest = {
     cwd: () => cwd, argv: ["bun", name].concat(args), execPath: "/bin/bun", execArgv: options.execArgv ?? [], env, exitCode: undefined as number | undefined,
+    on: signals.on.bind(signals), off: signals.off.bind(signals),
     pid: 7, kill(pid: number, signal: string) { if (pid === 7) raised.push(signal); },
     stderr: { isTTY: false, write: (chunk: string) => { stderr += chunk; } },
   };
@@ -50,7 +53,11 @@ function runtime(cwd: string, name: string, args: string[] = [], options: { exit
         spawn(argv: string[], spawnOptions: { env: Record<string, string> }) {
           spawned.push({ argv, event: spawnOptions.env.npm_lifecycle_event, script: spawnOptions.env.npm_lifecycle_script, env: { ...spawnOptions.env } });
           const exit = options.exits?.[spawnOptions.env.npm_lifecycle_event ?? ""] ?? { code: 0 };
-          return { exited: Promise.resolve(exit.code), signalCode: exit.signal ?? null };
+          if (!options.signalled) return { exited: Promise.resolve(exit.code), signalCode: exit.signal ?? null, kill() {} };
+          const ended = Promise.withResolvers<number>();
+          const child = { exited: ended.promise, signalCode: null as string | null, kill(signal: string) { child.signalCode = signal; ended.resolve(1); } };
+          queueMicrotask(() => signals.emit(options.signalled!, options.signalled));
+          return child;
         },
       };
       throw new Error(`Unexpected module ${module}`);
@@ -63,7 +70,7 @@ function runtime(cwd: string, name: string, args: string[] = [], options: { exit
     if (!child) throw new Error(`The script ${name} did not start`);
     return { command: child.argv[2]!, env: child.env };
   }
-  return { scripts, spawned, guest, raised, start, stderr: () => stderr };
+  return { scripts, spawned, guest, raised, signals, start, stderr: () => stderr };
 }
 
 test("a package script runs in the system shell with pre and post hooks and escaped arguments", () => project({ prebuild: "echo pre", build: "vite build", postbuild: "echo post" }, async cwd => {
@@ -110,6 +117,13 @@ test("a failing script stops the run with Bun's message and its exit code", () =
     expect(guest.exitCode).toBe(exit.code);
     expect(raised).toEqual("signal" in exit ? [exit.signal] : []);
   }
+}));
+
+test("a signal for Bun ends the script, and then Bun in the same way", () => project({ dev: "serve" }, async cwd => {
+  const { scripts, raised, signals } = runtime(cwd, "dev", [], { signalled: "SIGTERM" });
+  await scripts.run(scripts.resolve(path.join(cwd, "dev")));
+  expect(raised).toEqual(["SIGTERM"]);
+  expect(signals.eventNames()).toEqual([]);
 }));
 
 test("--silent hides the command lines and failure messages", () => project({ fails: "exit 5" }, async cwd => {

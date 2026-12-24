@@ -7,6 +7,9 @@
   const process = internal.require("process");
   const path = internal.require("path");
 
+  /** What Bun passes on to a script (`FOR_EACH_SIGNAL` in its c-bindings.cpp). */
+  const FORWARDED = ["SIGABRT", "SIGALRM", "SIGHUP", "SIGINT", "SIGTERM", "SIGVTALRM", "SIGXCPU", "SIGXFSZ", "SIGUSR2", "SIGTRAP", "SIGQUIT", "SIGIO", "SIGSTKFLT"];
+
   function script(cwd: string, name: string): string | undefined {
     const manifest = path.resolve(cwd, "package.json");
     if (!native.exists(manifest)) return;
@@ -218,6 +221,19 @@
     process.stderr.write(colors ? `\x1b[0m\x1b[2m\x1b[35m$\x1b[0m \x1b[2m\x1b[1m${script}\x1b[0m\n` : `$ ${script}\n`);
   }
 
+  /**
+   * Runs the shell of a script and answers how it ended. Bun stays meanwhile, and a signal for Bun is for the script.
+   * Handlers run in the event loop, so one that is there before the shell always finds it.
+   */
+  async function runShell(argv: string[], cwd: string): Promise<{ code: number; signal: string | null }> {
+    const forward = (signal: string) => child.kill(signal);
+    for (const signal of FORWARDED) process.on(signal, forward);
+    const child = internal.require("spawn").spawn(argv, { cwd, env: process.env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const code = await child.exited;
+    for (const signal of FORWARDED) process.off(signal, forward);
+    return { code, signal: child.signalCode };
+  }
+
   /** Bun's run_package_script_foreground with the system shell. Returns false when the run must stop. */
   async function runScript(name: string, original: string, args: readonly string[], silent: boolean): Promise<boolean> {
     process.env.npm_lifecycle_event = name;
@@ -226,10 +242,8 @@
     if (!silent) announce(script);
     const cwd = process.cwd();
     const shell = internal.require("bun_shell").findShell(process.env, cwd);
-    const child = internal.require("spawn").spawn([shell, "-c", script], { cwd, env: process.env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
-    const code = await child.exited;
+    const { code, signal } = await runShell([shell, "-c", script], cwd);
     if (code === 0) return true;
-    const signal = child.signalCode;
     if (!silent && signal !== null && signal !== "SIGINT") process.stderr.write(`error: script "${name}" was terminated by signal ${signal}\n`);
     if (!silent && signal === null && code !== 2) process.stderr.write(`error: script "${name}" exited with code ${code}\n`);
     process.exitCode = code;
