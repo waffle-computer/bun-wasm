@@ -653,7 +653,9 @@ impl Companion {
             *name = bun;
         }
         let error = std::io::Error::from_raw_os_error(bunwasm_process::exec(path, &argv));
-        eprintln!("error: this command is a program of its own, and {path} does not start: {error}");
+        eprintln!(
+            "error: this command is a program of its own, and {path} does not start: {error}"
+        );
         1
     }
 }
