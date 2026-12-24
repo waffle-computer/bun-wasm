@@ -1923,6 +1923,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bunwasm-process"
+version = "0.0.53"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "bunwasm-runtime"
 version = "0.0.53"
 dependencies = [
