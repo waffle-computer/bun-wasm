@@ -645,11 +645,14 @@ impl Companion {
         }
     }
 
-    /// Becomes this program, which reads the same arguments again. Comes back with the status to
-    /// exit with when that fails.
-    fn take_over(self, argv: &[String]) -> i32 {
+    /// Becomes this program, which reads the same arguments again and finds Bun's own path as its
+    /// `argv[0]`. Comes back with the status to exit with when that fails.
+    fn take_over(self, mut argv: Vec<String>) -> i32 {
         let path = self.path();
-        let error = std::io::Error::from_raw_os_error(bunwasm_process::exec(path, argv));
+        if let (Some(name), Ok(bun)) = (argv.first_mut(), bunwasm_process::executable()) {
+            *name = bun;
+        }
+        let error = std::io::Error::from_raw_os_error(bunwasm_process::exec(path, &argv));
         eprintln!("error: this command is a program of its own, and {path} does not start: {error}");
         1
     }
@@ -1279,7 +1282,7 @@ fn main() {
     let command = parse(args, &executable);
     let (entry, args, conditions, exec_argv, flags) = match command {
         Command::Exit(code) => std::process::exit(code),
-        Command::HandOver(companion) => std::process::exit(companion.take_over(&given)),
+        Command::HandOver(companion) => std::process::exit(companion.take_over(given)),
         Command::Build(args) => std::process::exit(build(args)),
         Command::Init(args) => {
             std::process::exit(bunwasm_runtime::init::run(args, transpiler().as_ref()))

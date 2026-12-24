@@ -9,7 +9,6 @@
 use core::ffi::c_int;
 
 mod absent;
-mod fdpath;
 mod mman;
 
 pub(crate) fn set_errno(e: c_int) {
