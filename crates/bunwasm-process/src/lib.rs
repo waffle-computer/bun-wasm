@@ -56,6 +56,19 @@ pub fn user_and_group() -> (u32, u32) {
     unsafe { (libc::getuid(), libc::getgid()) }
 }
 
+/// The permissions that new files of this process don't get, replaced by `mask` if there is one.
+/// Answers the ones before.
+pub fn umask(mask: Option<u32>) -> u32 {
+    // SAFETY: takes a number and cannot fail. There is no call that only reads the mask.
+    unsafe {
+        let before = libc::umask(mask.unwrap_or_default());
+        if mask.is_none() {
+            libc::umask(before);
+        }
+        before
+    }
+}
+
 /// Whether `path` is a regular file that this process may run.
 pub fn can_run(path: &str) -> bool {
     let Ok(name) = CString::new(path) else {

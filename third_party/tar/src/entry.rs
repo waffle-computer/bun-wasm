@@ -894,12 +894,27 @@ impl<'a> EntryFields<'a> {
 
         #[cfg(target_os = "wasi")]
         fn _set_perms(
-            _dst: &Path,
-            _f: Option<&mut std::fs::File>,
-            _mode: u32,
-            _mask: u32,
-            _preserve: bool,
+            dst: &Path,
+            f: Option<&mut std::fs::File>,
+            mode: u32,
+            mask: u32,
+            preserve: bool,
         ) -> io::Result<()> {
+            // The standard library has no permissions with a mode for this target.
+            use std::os::fd::AsRawFd;
+
+            let mode = if preserve { mode } else { mode & 0o777 };
+            let mode = (mode & !mask) as libc::mode_t;
+            let result = match f {
+                Some(f) => unsafe { libc::fchmod(f.as_raw_fd(), mode) },
+                None => {
+                    let path = std::ffi::CString::new(dst.as_os_str().as_encoded_bytes())?;
+                    unsafe { libc::chmod(path.as_ptr(), mode) }
+                }
+            };
+            if result != 0 {
+                return Err(io::Error::last_os_error());
+            }
             Ok(())
         }
 

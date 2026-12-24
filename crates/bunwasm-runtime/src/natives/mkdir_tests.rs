@@ -33,15 +33,13 @@ fn returns_the_first_created_directory_and_none_when_existing() {
     let fixture = Fixture::new();
     let first = fixture.path("first");
     let leaf = fixture.path("first/second/third");
-    assert_eq!(mkdir_recursive(&leaf, 0o777).unwrap().0, Some(first));
+    assert_eq!(mkdir_recursive(&leaf, 0o777).unwrap(), Some(first));
     assert!(fs::metadata(&leaf).unwrap().is_dir());
-    assert_eq!(mkdir_recursive(&leaf, 0o777).unwrap().0, None);
+    assert_eq!(mkdir_recursive(&leaf, 0o777).unwrap(), None);
     let direct = fixture.path("direct");
-    assert_eq!(mkdir_recursive(&direct, 0o777).unwrap().0, Some(direct));
+    assert_eq!(mkdir_recursive(&direct, 0o777).unwrap(), Some(direct));
     assert_eq!(
-        mkdir_recursive(fixture.0.to_str().unwrap(), 0o777)
-            .unwrap()
-            .0,
+        mkdir_recursive(fixture.0.to_str().unwrap(), 0o777).unwrap(),
         None
     );
 }
@@ -73,10 +71,10 @@ fn follows_directory_symlinks_but_rejects_file_and_dangling_symlinks() {
     fs::create_dir(&directory).unwrap();
     let link = fixture.path("link");
     symlink(&directory, &link).unwrap();
-    assert_eq!(mkdir_recursive(&link, 0o777).unwrap().0, None);
+    assert_eq!(mkdir_recursive(&link, 0o777).unwrap(), None);
     let child = fixture.path("link/child/grandchild");
     assert_eq!(
-        mkdir_recursive(&child, 0o777).unwrap().0,
+        mkdir_recursive(&child, 0o777).unwrap(),
         Some(fixture.path("link/child"))
     );
     assert!(

@@ -1086,8 +1086,17 @@ extern "C" fn getPeakRSS(peak: &mut usize) -> c_int {
     -1
 }
 #[unsafe(no_mangle)]
-extern "C" fn is_executable_file(_path: *const c_char) -> bool {
-    false
+unsafe extern "C" fn is_executable_file(path: *const c_char) -> bool {
+    let mut found = core::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the caller passes a NUL-terminated path, and a `stat` that answers 0 filled the
+    // record.
+    let mode = unsafe {
+        if libc::stat(path, found.as_mut_ptr()) != 0 {
+            return false;
+        }
+        found.assume_init().st_mode
+    };
+    mode & libc::S_IFMT == libc::S_IFREG && mode & libc::S_IXUSR != 0
 }
 /// zlib's `compress2`: a complete zlib stream of `s` into `d`.
 #[unsafe(no_mangle)]

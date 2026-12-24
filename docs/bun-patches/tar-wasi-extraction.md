@@ -10,9 +10,9 @@ Rust's WASI filesystem extensions on WASI. Extraction creates symlinks with
 `std::os::wasi::fs::symlink_path`. An original adapter sets symlink timestamps
 through `wasi` 0.11's `path_filestat_set_times`, with no-follow lookup flags and
 checked nanosecond conversion. `filetime` has no wasm implementation of that
-operation. Permission application succeeds without changing mode bits because
-WASI Preview 1 exposes no chmod operation. Upstream rejects these filesystem
-operations on every wasm target, causing otherwise valid extraction to fail.
+operation. Permissions are set with the C library's `chmod` and `fchmod`, since the
+standard library has no permissions with a mode for this target. Upstream rejects these
+filesystem operations on every wasm target, causing otherwise valid extraction to fail.
 Other targets keep their original filesystem behavior. Header parsing,
 destination checks, link checks and archive writing remain upstream code.
 

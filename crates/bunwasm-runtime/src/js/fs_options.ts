@@ -3,7 +3,7 @@
   return function createFsOptions(native: {
     stat(path: string, link: boolean): { mode: number };
     readdir(path: string): [string, string][];
-    mkdir(path: string, recursive: boolean, mode?: number, umask?: number): unknown;
+    mkdir(path: string, recursive: boolean, mode?: number): unknown;
     chmod(path: string, mode: number): void;
     copyFile(from: string, to: string, mode: number): void;
     readlink(path: string): Uint8Array;

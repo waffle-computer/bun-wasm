@@ -338,10 +338,6 @@
     return internal.concatBytes(chunks);
   }
 
-  function currentUmask() {
-    return typeof process !== "undefined" && typeof process.umask === "function" ? process.umask() : 0o022;
-  }
-
   function writeAllFd(fd, data) {
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
     let offset = 0;
@@ -362,7 +358,7 @@
       writeAllFd(path, bytes);
       return;
     }
-    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666), currentUmask()));
+    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666)));
   }
 
   function appendFileSync(path, data, options) {
@@ -405,7 +401,7 @@
     }
     const recursive = given === true;
     const mode = parseFileMode(options && typeof options === "object" ? options.mode : options, "mode", 0o777);
-    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode, currentUmask()));
+    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode));
     return recursive ? (created === null ? undefined : created) : undefined;
   }
 
@@ -541,7 +537,7 @@
       const suffix = Array.from(native.randomBytes(6), (b) => chars[b % chars.length]).join("");
       const path = given + suffix;
       try {
-        native.mkdir(absolute(path), false, 0o700, 0);
+        native.mkdir(absolute(path), false, 0o700);
       } catch (err) {
         if (err && err.code === "EEXIST") continue;
         if (!err || typeof err.code !== "string") throw err;
@@ -552,7 +548,7 @@
   }
 
   function openSync(path, flags, mode) {
-    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666), currentUmask()));
+    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666)));
   }
 
   function closeSync(fd) {
@@ -885,7 +881,10 @@
     readFileSync, writeFileSync, appendFileSync, existsSync, statSync, lstatSync, mkdirSync, readdirSync,
     rmSync, rmdirSync, unlinkSync, renameSync, copyFileSync, cpSync, realpathSync, accessSync, mkdtempSync,
     openSync, closeSync, readSync, readvSync, writeSync, writevSync, globSync, opendirSync,
-    statfsSync: (path) => internal.require("fs_statfs")(statSync, toPath)(path),
+    statfsSync: (path, options) => {
+      const bigint = Boolean(options && options.bigint);
+      return internal.require("fs_statfs")(withPath(path, (abs) => native.statfs(abs, bigint)), bigint);
+    },
     fstatSync: (fd, options) => {
       validateFd(fd);
       return makeStats(native.fstat(fd, Boolean(options && options.bigint)), Boolean(options && options.bigint));
