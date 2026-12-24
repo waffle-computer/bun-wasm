@@ -11,8 +11,15 @@ import { resourceFrames, type ContextSlot } from "./resource-frame-source";
 const factoryOf = (name: string) => new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${readFileSync(
   new URL(`../crates/bunwasm-runtime/src/js/${name}.ts`, import.meta.url), "utf8")}`);
 const source = factoryOf("spawn");
+interface Poll {
+  readable(fd: number): Uint8Array;
+  writable(fd: number): Uint8Array;
+  childExit(pid: number): Uint8Array;
+  readonly nothing: Uint8Array;
+  readonly FOREVER: number;
+}
 /** poll.ts itself, for fakes of the runtime's `require`. */
-export const poll: BunWasm.Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
+export const poll: Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
 /** The kind and the descriptor or process of each subscription. */
 export function decode(subscriptions: Uint8Array): [kind: number, id: number][] {
   const words = new Int32Array(subscriptions.slice().buffer);

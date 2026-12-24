@@ -225,8 +225,8 @@
    * Runs the shell of a script and answers how it ended. Bun stays meanwhile, and a signal for Bun is for the script.
    * Handlers run in the event loop, so one that is there before the shell always finds it.
    */
-  async function runShell(argv: string[], cwd: string): Promise<{ code: number; signal: string | null }> {
-    const forward = (signal: string) => child.kill(signal);
+  async function runShell(argv: string[], cwd: string): Promise<{ code: number; signal: string | number | null }> {
+    const forward: BunWasm.EventListener = signal => child.kill(signal as string);
     for (const signal of FORWARDED) process.on(signal, forward);
     const child = internal.require("spawn").spawn(argv, { cwd, env: process.env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     const code = await child.exited;

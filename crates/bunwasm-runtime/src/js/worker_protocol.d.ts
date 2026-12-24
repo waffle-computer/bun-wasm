@@ -195,6 +195,7 @@ declare namespace BunWasm {
     exit(code?: number): never;
     kill(pid: number, signal?: string | number): boolean;
     on(event: string, callback: EventListener): unknown;
+    off(event: string, callback: EventListener): unknown;
   }
   interface Native {
     processIdentity(): [pid: number, parentPid: number];
@@ -364,7 +365,7 @@ declare namespace BunWasm {
     stdout: ReadableStream<Uint8Array>;
     stderr: ReadableStream<Uint8Array>;
     exited: Promise<number>;
-    kill(signal: number): boolean;
+    kill(signal: string | number): void;
     ref(): unknown;
     unref(): unknown;
     _finishWorker(): void;
