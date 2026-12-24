@@ -9,6 +9,7 @@ const FIXTURES = join(ROOT, "tests/fixtures");
 const CASES = join(import.meta.dir, "cases");
 const RULES = join(ROOT, "tests/normalize.sed");
 const SCRIPT = "run.sh";
+const WANTED = "expected.txt";
 const ENTRIES = ["index.js", "index.mjs", "index.cjs", "index.ts", "index.tsx", "index.jsx"];
 const LIMIT_MS = 60_000;
 /** These have drivers of their own, for hosts that aren't a page. */
@@ -24,7 +25,9 @@ const read = (name: string, file: string, encoding: BufferEncoding = "utf8"): st
 };
 const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").filter((line, _, all) => all.length > 1 || line !== "");
 
-export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES)).filter(name => !DRIVEN.has(name)).sort();
+/** Without the folders that other tests use. */
+export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES))
+  .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).sort();
 /** Why the engine of a browser doesn't run it. */
 export const reasonToSkip = (name: string): string | undefined => linesOf(read(name, "skip-browser"))[0];
 /** Whether the browser has to be started with `gc()`. */
@@ -75,7 +78,7 @@ export async function wrongWith(name: string, outcome: FixtureOutcome, scratch: 
   const wanted = Number(read(name, "expected_exit") ?? 0);
   const parts = [
     outcome.status === wanted ? "" : `ended with ${outcome.status}, not ${wanted}\n`,
-    await differenceOf(name, "expected.txt", outcome.stdout, scratch),
+    await differenceOf(name, WANTED, outcome.stdout, scratch),
     await differenceOf(name, "expected_stderr.txt", outcome.stderr, scratch),
   ].filter(Boolean);
   if (parts.length === 0) return undefined;

@@ -76,15 +76,16 @@ class Tab {
 
 interface Counts { passed: number; skipped: number; readonly failed: string[] }
 
-async function runAll(names: string[], url: string, scratch: string, launchArguments: string[], counts: Counts): Promise<void> {
-  if (names.length === 0) return;
+async function runAll(plans: FixturePlan[], url: string, scratch: string, launchArguments: string[], counts: Counts): Promise<void> {
+  if (plans.length === 0) return;
   const channel = engine === "chromium" ? { channel: "chromium" } : {};
   const browser = await ENGINES[engine as EngineName].launch({ ...channel, args: launchArguments });
-  const left = names.values();
+  const left = plans.values();
   const work = async (): Promise<void> => {
     const tab = new Tab(browser, url);
-    for (const name of left) {
-      const outcome = await tab.run(planOf(name));
+    for (const plan of left) {
+      const { name } = plan;
+      const outcome = await tab.run(plan);
       const wrong = await wrongWith(name, outcome, scratch);
       if (wrong === undefined) counts.passed++;
       else counts.failed.push(name);
@@ -101,11 +102,11 @@ async function runAll(names: string[], url: string, scratch: string, launchArgum
 }
 
 const counts: Counts = { passed: 0, skipped: 0, failed: [] };
-const chosen: string[] = [];
+const chosen: FixturePlan[] = [];
 for (const name of positionals.length ? positionals : allFixtures()) {
   const reason = reasonToSkip(name);
   if (reason === undefined) {
-    chosen.push(name);
+    chosen.push(planOf(name));
     continue;
   }
   counts.skipped++;
@@ -114,8 +115,8 @@ for (const name of positionals.length ? positionals : allFixtures()) {
 const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-fixtures-"));
 try {
   const url = await serveSite({ runtime: resolve(values.runtime), programs: resolve(values.programs), guests: resolve(values.guests) });
-  await runAll(chosen.filter(name => !needsGc(name)), url, scratch, [], counts);
-  await runAll(chosen.filter(needsGc), url, scratch, ["--js-flags=--expose-gc"], counts);
+  await runAll(chosen.filter(({ name }) => !needsGc(name)), url, scratch, [], counts);
+  await runAll(chosen.filter(({ name }) => needsGc(name)), url, scratch, ["--js-flags=--expose-gc"], counts);
 } finally {
   await rm(scratch, { recursive: true });
 }
