@@ -10,6 +10,8 @@ interface Lane {
   readonly news: Int32Array;
   /** Whether an error is the end of this program, which nothing may catch. */
   isOver(error: unknown): boolean;
+  /** Makes a call of the program to the kernel. */
+  call(name: string, ...args: readonly number[]): number;
 }
 
 interface ProgramAdapter {
@@ -18,6 +20,7 @@ interface ProgramAdapter {
 }
 
 const HAS_SCRIPTS = 1;
+const EXIT = "wasi_snapshot_preview1.proc_exit";
 
 /** Commands like `bun --version` and `bun build` are done with `_start`. */
 function hasScripts({ exports }: WebAssembly.Instance): boolean {
@@ -25,7 +28,23 @@ function hasScripts({ exports }: WebAssembly.Instance): boolean {
   return typeof isReady === "function" && isReady() === HAS_SCRIPTS;
 }
 
+/**
+ * Ends the process and never returns. The kernel ends this Worker, and until then it stands still: no
+ * `finally`, callback or microtask of a script runs after `process.exit()`.
+ */
+function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait): (code: number) => never {
+  return code => {
+    try {
+      lane.call(EXIT, code);
+    } catch {
+      // Says that the process is over.
+    }
+    for (;;) wait(stand, 0, 0);
+  };
+}
+
 export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapter {
+  const onExit = exitWith(lane, new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)), Atomics.wait);
   return {
     imports: {},
     async after(instance) {
@@ -35,6 +54,7 @@ export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapte
         news: lane.news,
         moduleUrls: "blob",
         isExecutionUnwind: error => lane.isOver(error),
+        onExit,
       });
     },
   };
