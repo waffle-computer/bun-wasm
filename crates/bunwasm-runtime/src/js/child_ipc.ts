@@ -38,6 +38,10 @@
     let incoming = "";
     let queuedBytes = 0;
     let explicitRef: boolean | undefined;
+    // Bun opens the channel of a child with the first of these listeners. Until then messages wait
+    // in the pipe, because a module that is still loading would miss them.
+    let isHeard = !childSide;
+    const hasListener = () => target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0;
     // Incoming messages and the channel's own disconnect (end of input, a read failure, the
     // child's exit) are queued in the frame current at open(), as the channel's events. Send
     // completions and a disconnect the caller asked for keep the frame they are queued in.
@@ -146,16 +150,17 @@
     Object.defineProperty(target, "connected", { configurable: true, get: () => channel.connected });
     Object.defineProperty(target, "channel", { configurable: true, value: channel });
     internal.addIoWaiter({
-      get ref() { return queue.length > 0 || state !== "closed" && (explicitRef ?? (!childSide || target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0)); },
+      get ref() { return queue.length > 0 || state !== "closed" && (explicitRef ?? (!childSide || hasListener())); },
       step() {
         if (state === "closed") return true;
-        const progress = read();
+        isHeard ||= hasListener();
+        const progress = isHeard && read();
         return flush() || progress ? "progress" : false;
       },
       fail(error) { end(error instanceof Error ? error : new Error(String(error))); },
       subscriptions() {
         if (state === "closed") return poll.nothing;
-        const reading = poll.readable(descriptors.input);
+        const reading = isHeard ? poll.readable(descriptors.input) : poll.nothing;
         return queue.length ? internal.concatBytes([reading, poll.writable(descriptors.output)]) : reading;
       },
     });
