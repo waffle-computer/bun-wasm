@@ -113,10 +113,16 @@
   function bunLookup(hostname: string, options: { family?: Family; flags?: number } = {}): Promise<LookupResult[]> {
     const family = options.family ?? 0;
     const hints = options.flags ?? 0;
-    return Promise.resolve().then(() => {
+    const look = (): LookupResult[] => {
       const found = internal.native.hostLookup(hostname, family, hints);
       if (typeof found === "number") throw internal.require("net").hostError(0, "getaddrinfo failed");
       return JSON.parse(found) as LookupResult[];
+    };
+    // Bun looks names up beside the loop: the program stays alive for it, and hears of it in a later turn.
+    return new Promise((resolve, reject) => {
+      internal.realTimers.setImmediate(() => {
+        try { resolve(look()); } catch (error) { reject(error); }
+      });
     });
   }
 
