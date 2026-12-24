@@ -42,6 +42,8 @@ const { Boolean } = globalThis;
 // The host's own versions of what the polyfills replace on globalThis.
 const NativeDOMException = globalThis.DOMException;
 const NativeRequest = globalThis.Request;
+// The runtime puts its own `performance` in this place, which knows nothing of memory.
+const nativePerformance = globalThis.performance;
 const NativeTextEncoder = globalThis.TextEncoder;
 const NativeTextDecoder = globalThis.TextDecoder;
 const NativeBlob = globalThis.Blob;
@@ -682,7 +684,7 @@ class EngineHost {
         host.schedulePostTurnGc(runGc);
       },
       memoryUsage() {
-        const mem = typeof performance === "object" && performance.memory;
+        const mem = nativePerformance?.memory;
         const used = mem ? mem.usedJSHeapSize : 0;
         return { rss: used, heapTotal: mem ? mem.totalJSHeapSize : 0, heapUsed: used, external: 0, arrayBuffers: 0 };
       },

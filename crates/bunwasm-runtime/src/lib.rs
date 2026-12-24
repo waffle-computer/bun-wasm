@@ -18,6 +18,8 @@ use std::time::Instant;
 mod archive;
 mod bun_hash;
 pub mod bunx;
+// The package manager includes the same file, and uses the rest of it.
+#[allow(dead_code)]
 pub(crate) mod bunx_lease;
 mod compression;
 mod crypto;
