@@ -281,8 +281,12 @@ fn the_end_of_a_child_ends_a_wait_for_anything_else() {
         let pid = shell("sleep 0.05", &STREAMS).expect("a shell");
         assert_eq!(poll(&[Watch::Read(input), Watch::Exit(pid)], -1), Ok(true));
         assert_eq!(collect(pid), Ok(Some(Exit::Code(0))));
-        shell("sleep 0.05", &STREAMS).expect("a shell");
-        assert_eq!(poll(&[Watch::Read(input)], -1), Ok(false));
+        // One that nobody asked for says so too, and only the next look is about the pipe.
+        let other = shell("sleep 0.05", &STREAMS).expect("a shell");
+        assert_eq!(poll(&[Watch::Read(input)], -1), Ok(true));
+        end_of(other);
+        let looks: Vec<_> = (0..3).map(|_| poll(&[Watch::Read(input)], 0)).collect();
+        assert_eq!(looks.last(), Some(&Ok(false)), "two children have ended");
     });
 }
 
@@ -293,7 +297,7 @@ fn a_handled_signal_waits_for_its_turn() {
         assert_eq!(next_signal(), None);
         kill(id(), libc::SIGUSR1).expect("a signal");
         kill(id(), libc::SIGUSR1).expect("the same again");
-        assert_eq!(poll(&[], -1), Ok(false));
+        assert_eq!(poll(&[], -1), Ok(true));
         assert_eq!(next_signal(), Some(libc::SIGUSR1));
         assert_eq!(next_signal(), None);
         kill(id(), libc::SIGUSR1).expect("a signal");

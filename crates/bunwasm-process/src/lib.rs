@@ -799,7 +799,9 @@ impl Watch {
 }
 
 /// Waits until something in `watched` is ready, a handled signal comes, a child ends or
-/// `timeout_ms` has passed; a negative one never does. Answers whether something is ready.
+/// `timeout_ms` has passed; a negative one never does. Answers whether any of the first three
+/// happened. It does so for a child or a signal that nobody asked for too: this look has ended
+/// with that and says nothing about `watched`, so whoever sleeps next has to look again first.
 pub fn poll(watched: &[Watch], timeout_ms: i32) -> Result<bool, Errno> {
     // Before the look at the children, so that one that ends after it still ends the wait.
     let inbox = INBOX.with_borrow(|slot| slot.as_ref().map(|inbox| inbox.fd));
@@ -821,8 +823,7 @@ pub fn poll(watched: &[Watch], timeout_ms: i32) -> Result<bool, Errno> {
             Ok(())
         })?;
     }
-    Ok(asked[..own].iter().any(|each| each.revents != 0)
-        || watched.iter().any(Watch::is_ended_child))
+    Ok(true)
 }
 
 // ── the terminal ──────────────────────────────────────────────────────────
