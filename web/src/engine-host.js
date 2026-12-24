@@ -7,14 +7,13 @@ import { memoryViews } from "waffle/adapter/worker";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "./buffer-transfer.ts";
 import { ContentModules } from "./content-modules.ts";
 import { createModuleRecords } from "./module-records.ts";
-import { SLOT_NAMES } from "./net/trampoline.ts";
-import { trackLookup } from "./net/lookup.ts";
 import { bindSharedObjectHost } from "./shared-objects/host.ts";
 import { hostCrypto } from "./host-crypto.ts";
 import { reportWasmCallTrap } from "./wasm-call-trap.ts";
 import { installSharedBufferRealm } from "./shared-objects/realm.ts";
 import { createTickScheduler } from "./tick-scheduler.ts";
 import { createIoPumpGate } from "./io-pump-gate.ts";
+import { createNewsListener } from "./news-listener.ts";
 import { decodeUtf8, defineField, encodeUtf8, encodeUtf8Into, IN_PLACE_ENCODE } from "./engine-codec.ts";
 
 // Captured before the program can replace the global.
@@ -41,9 +40,8 @@ const { Boolean } = globalThis;
 // Plain JS (no TypeScript) so Node can import it directly.
 
 // The host's own versions of what the polyfills replace on globalThis.
-/** Capability flags the host answers for; the wasm owns all the others. */
-const NETWORK_CAPS = new Set(SLOT_NAMES);
 const NativeDOMException = globalThis.DOMException;
+const NativeRequest = globalThis.Request;
 const NativeTextEncoder = globalThis.TextEncoder;
 const NativeTextDecoder = globalThis.TextDecoder;
 const NativeBlob = globalThis.Blob;
@@ -122,13 +120,10 @@ function forAwaitRecord(iterable, frame) {
 }
 const nativeGc = typeof globalThis.gc === "function" ? globalThis.gc.bind(globalThis) : null;
 const nativeAtomicsLoad = Atomics.load;
-const nativeWaitAsync = typeof Atomics.waitAsync === "function" ? Atomics.waitAsync : null;
 const NativeMessageChannel = globalThis.MessageChannel;
-const NativeAbortController = globalThis.AbortController;
 const NativePromise = globalThis.Promise;
 const nativePromiseThen = Function.prototype.call.bind(NativePromise.prototype.then);
 const nativePromiseHasInstance = Function.prototype.call.bind(Function.prototype[Symbol.hasInstance], NativePromise);
-const NativeString = globalThis.String;
 const PENDING = Object.freeze({ state: "pending", value: undefined });
 const nativeProcess = typeof process === "object" && process && process.versions && process.versions.node ? process : null;
 const nativeProcessNextTick = nativeProcess && typeof nativeProcess.nextTick === "function" ? nativeProcess.nextTick.bind(nativeProcess) : null;
@@ -427,17 +422,10 @@ class ExitSignal {
  * @param {{url(key: string): string, put(url: string, source: string): void | Promise<void>}} [o.modules]
  *   a module store: named URLs the host's module loader serves from what was
  *   put (a service worker, Node's module hooks). Needed for import cycles.
- * @param {(code: number) => void} o.onExit  called once when the program ends
+ * @param {(code: number) => void} [o.onExit]  called once when the program ends
  * @param {(error: unknown) => boolean} [o.isExecutionUnwind] executor-owned native control to reject to its bootstrap
- * @param {typeof fetch} [o.fetch]  the host's fetch, for user code when o.net has no fetch (else fetch rejects)
- * @param {{natives: object, caps: Record<string, boolean>, onNews(cb: () => void): void}} [o.net]
- *   networking: the bun_wasm ABI (docs/host-abi.md) as the JS functions net.js
- *   calls (hostListen, hostRead, …), which slots they cover, and a way to be
- *   told when any handle may have changed
- * @param {{setRawMode(raw: boolean): string | undefined}} [o.terminal]  the attached terminal
- *   session's input mode, when this process reads keyboard input
- * @param {Int32Array} [o.processWake]  the process wake word that pipe and child changes publish on;
- *   the loop waits on it while the program waits on I/O
+ * @param {Int32Array} [o.news]  the word that the kernel moves when a child ends, a signal comes or a
+ *   descriptor changes that this process has looked at; an idle loop waits on it
  * @param {import("./shared-objects/service").SharedObjectService} [o.sharedObjects] private backing transport
  * @returns {Promise<number>} the exit code (if onExit returns)
  */
@@ -495,12 +483,8 @@ class EngineHost {
     // Without a module store: the record loader for every ES module (createRecords).
     this.records = null;
     this.asyncContext = undefined;
-    this.wakeArmed = false;
-    this.ioPump = createIoPumpGate({
-      processWake: o.processWake,
-      fsWatchWord: o.fsWatchWord,
-      fsWatchReady: o.fsWatchReady,
-    });
+    this.ioPump = createIoPumpGate(o.news);
+    this.newsListener = o.news ? createNewsListener(o.news, () => this.schedule(0)) : null;
     if (NativeMessageChannel) {
       this.channel = new NativeMessageChannel();
       this.channel.port1.onmessage = () => {
@@ -535,7 +519,7 @@ class EngineHost {
       internal = factory(native);
     } catch (err) {
       if (this.transfer(err)) return;
-      this.o.onExit && this.writeErr(`bun-wasm: bootstrap failed: ${err && err.stack ? err.stack : err}\n`);
+      this.writeErr(`bun-wasm: bootstrap failed: ${err && err.stack ? err.stack : err}\n`);
       return this.exit(70);
     }
     this.internal = internal;
@@ -594,33 +578,16 @@ class EngineHost {
       (native[group] || (native[group] = {}))[name.slice(dot + 1)] = fn;
     }
     Object.assign(native, d.constants);
-    // Networking: the bun_wasm ABI functions net.js calls (native.host*),
-    // implemented in JS by the host (o.net), not by wasm slots.
-    const net = this.o.net;
-    // The host decides the network capabilities. Everything else the wasm reports (such as its
-    // runtime_proc process calls, imported directly) is the guest's own and stays as it is.
-    native.hostCaps = Object.fromEntries(Object.entries(native.hostCaps || {}).map(([k, v]) => [k, NETWORK_CAPS.has(k) ? Boolean(net && net.caps[k]) : v]));
-    native.hostCaps.nativeDirectStream = Boolean(
+    native.hasDirectStreams = Boolean(
       globalThis.ReadableStream && Object.prototype.hasOwnProperty.call(globalThis.ReadableStream, Symbol.for("bunwasm.nativeDirectStreamAdapter")),
     );
-    if (net) {
-      Object.assign(native, net.natives);
-      if (native.hostLookup) native.hostLookup = trackLookup(native.hostLookup, promise => this.track(promise));
-      net.onNews(() => {
-        this.ioPump.onNetNews();
-        this.schedule(0);
-      });
-    }
-    if (this.o.terminal) native.terminalSetRawMode = raw => this.o.terminal.setRawMode(raw);
-    if (this.o.fsWatchReady && native.fsWatchReady) {
-      native.fsWatchReady = () => this.ioPump.watchReady();
-    }
     native.engine = "host";
     // Name the host's engine only where the host reports it: Node's real V8 version.
     // Browser workers expose no engine version, so they add no key.
     const hostV8 = globalThis.process?.versions?.v8;
     if (typeof hostV8 === "string") native.engineVersion = ["v8", hostV8];
     native.DOMException = NativeDOMException;
+    native.PlatformRequest = NativeRequest;
     const mapPosition = native.mapPosition;
     Object.assign(native, this.valueNatives((name, line, col) => name.startsWith("bunwasm:hot:") && native.hotMapLookup ? native.hotMapLookup(name, line, col) : mapPosition(name, line, col)));
     return native;
@@ -904,8 +871,6 @@ class EngineHost {
     hidden("__bunwasm_wrap", (key) => host.handoffs.get(key));
     this.installContextHooks(hidden);
     installNativeWasmLifetime(WebAssembly, promise => host.track(promise, observePromise), (promise, fulfilled, rejected) => host.promiseThen(promise, fulfilled, rejected));
-    // Without a networking host, user code gets the host's own fetch.
-    if (this.o.fetch && !this.native.hostCaps.fetch) this.installFetch(this.o.fetch);
   }
 
   // AsyncLocalStorage across suspensions. For this engine the transpiler
@@ -988,46 +953,6 @@ class EngineHost {
       },
     };
     Object.defineProperty(asyncGeneratorPrototype, "throw", { value: wrapped });
-  }
-
-  // User code gets the host's real fetch, adapted to the runtime's Response.
-  installFetch(hostFetch) {
-    const host = this;
-    const web = this.internal.web;
-    const polyfillFetch = globalThis.fetch;
-    async function fetch(input, init = {}) {
-      const url = input instanceof web.Request ? input.url : NativeString(input instanceof web.URL ? input.href : input);
-      if (url.startsWith("file:") || url.startsWith("data:")) return polyfillFetch(input, init);
-      const req = input instanceof web.Request && Object.keys(init).length === 0 ? input : new web.Request(input, init);
-      // The runtime's AbortSignal drives a native one for the host request.
-      const signal = init.signal || (input instanceof web.Request ? input.signal : undefined);
-      if (signal) signal.throwIfAborted();
-      const controller = new NativeAbortController();
-      const onAbort = () => controller.abort();
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        // A native Blob: Node's fetch would wrap a byte array in the global
-        // (polyfill) ReadableStream, which it doesn't accept.
-        const body = req.method === "GET" || req.method === "HEAD" ? undefined : new NativeBlob([await req.arrayBuffer()]);
-        const options = { method: req.method, headers: Array.from(req.headers), body, redirect: init.redirect || "follow", signal: controller.signal };
-        const res = await host.track(hostFetch(req.url, options));
-        const bytes = new Uint8Array(await host.track(res.arrayBuffer()));
-        const nullBody = req.method === "HEAD" || res.status === 204 || res.status === 205 || res.status === 304;
-        const out = new web.Response(nullBody ? null : bytes, {
-          status: res.status >= 200 && res.status <= 599 ? res.status : 200,
-          statusText: res.statusText,
-          headers: Array.from(res.headers),
-        });
-        web.Response._setNetwork(out, res.url || req.url, Boolean(res.redirected));
-        return out;
-      } catch (err) {
-        if (signal && signal.aborted) throw signal.reason;
-        throw err;
-      } finally {
-        if (signal) signal.removeEventListener("abort", onAbort);
-      }
-    }
-    Object.defineProperty(globalThis, "fetch", { value: fetch, configurable: true, writable: true, enumerable: false });
   }
 
   // Promise callbacks keep the AsyncLocalStorage context they were registered in,
@@ -1305,8 +1230,8 @@ class EngineHost {
     if (this.exited) return;
     this.enterRoot();
     const step = fn => (this.ticks ? this.ticks.runTask(fn) : fn());
-    // Read before stepping I/O, so a change published meanwhile still ends the next wait.
-    const observedWake = this.o.processWake ? nativeAtomicsLoad(this.o.processWake, 0) : 0;
+    // Read before anything looks at the kernel, so that news in between ends the next wait.
+    const seenNews = this.o.news ? nativeAtomicsLoad(this.o.news, 0) : 0;
     step(() => this.guard(() => this.internal.pumpSignals(), false));
     if (this.exited) return;
     // Drain ticks queued during the previous turn's host microtask checkpoint (including
@@ -1322,31 +1247,24 @@ class EngineHost {
     this.internal.ioPumped = false;
     let next = step(() => this.guard(() => this.internal.runTimers(), 0));
     if (this.exited) return;
-    // Network handles (net.js waiters): step them; the networking host's
-    // onNews wakes the loop when something changes.
     const io = this.guard(() => this.internal.ioPending(), 0);
-    if (io > 0 && !(next === 0 && this.internal.ioPumped) && step(() => this.guard(() => this.internal.pumpIo(next !== 0), false)) && next !== 0) next = 0;
+    const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;
+    // A waiter without a reference doesn't keep the loop alive, but is served while something does.
+    const pumpsIo = isAlive && !(next === 0 && this.internal.ioPumped);
+    if (pumpsIo && step(() => this.guard(() => this.internal.pumpIo(next !== 0), true)) && next !== 0) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
     this.flush();
     if (this.exited) return;
     // Bun's is_event_loop_alive: an error an 'unhandledRejection' listener threw and no handler
     // claimed stops the loop, without 'beforeExit' (bootstrap.js loopStopped).
     if (next === LOOP_STOPPED) return this.finish(true);
-    if (next >= 0 || this.pendingAsync > 0 || io > 0) {
-      this.idleWait = false;
-      this.beforeExitRan = false;
-    }
+    if (!isAlive) return this.finish();
+    this.idleWait = false;
+    this.beforeExitRan = false;
     if (next === 0) return this.schedule(0);
-    if (io > 0) this.wakeOnProcessChange(observedWake);
-    // A sender may be another worker, so shared pending signals do not necessarily post a
-    // message here. Only bound waits that already keep the guest alive; handlers alone must
-    // not create a timer or stop an otherwise idle program from finishing.
-    if (next > 0) return this.schedule(this.native.hostCaps.signal ? Math.min(next, 25) : next);
-    if (this.pendingAsync > 0 || io > 0) {
-      if (this.native.hostCaps.signal) this.schedule(25);
-      return undefined;
-    }
-    return this.finish();
+    this.newsListener?.listen(seenNews);
+    if (next > 0) this.schedule(next);
+    return undefined;
   }
 
   // Every turn is a host task with an empty stack: the scheduler's MessageChannel and
@@ -1363,24 +1281,8 @@ class EngineHost {
   attachIoHooks(internal) {
     const gate = this.ioPump;
     internal.markIoDirty = () => gate.markIoDirty();
-    internal.markWatchDirty = () => gate.markWatchDirty();
     internal.ioBeginPump = force => gate.beginPump(force);
     internal.ioEndPump = progressed => gate.endPump(progressed);
-  }
-
-  // Pipe and child changes publish on the process wake word: run the loop for them rather than
-  // waiting out the bounded rescan. Other sources still rely on that rescan.
-  wakeOnProcessChange(observed) {
-    const word = this.o.processWake;
-    if (!word || !nativeWaitAsync || this.wakeArmed) return;
-    const wait = nativeWaitAsync(word, 0, observed);
-    if (!wait.async) return this.schedule(0);
-    this.wakeArmed = true;
-    nativePromiseThen(wait.value, () => {
-      this.wakeArmed = false;
-      this.ioPump?.onProcessWake();
-      this.schedule(0);
-    });
   }
 
   finish(stopped = false) {
@@ -1472,6 +1374,7 @@ class EngineHost {
       try { this.flush(); }
       catch (error) { recordCleanupError(error); }
       if (this.timer !== null) nativeClearTimeout(this.timer);
+      this.newsListener?.stop();
       if (this.postGcTimer !== null) {
         nativeClearTimeout(this.postGcTimer);
         this.postGcTimer = null;
