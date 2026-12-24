@@ -568,8 +568,7 @@
     return internal.concatBytes(chunks);
   }
 
-  const noProcesses = "WASI has no processes";
-  const noNetwork = "WASI has no network access";
+  const notYet = "not implemented yet";
 
   const { TOML, YAML, JSON5, JSONC } = internal.require("formats");
   const { Glob } = internal.require("glob");
@@ -702,9 +701,9 @@
     serve: (options) => internal.require("net").serve(options),
     listen: (options) => internal.require("net").bunTcp().listen(options),
     connect: (options) => internal.require("net").bunTcp().connect(options),
-    udpSocket: unsupported("Bun.udpSocket", noNetwork),
+    udpSocket: unsupported("Bun.udpSocket", notYet),
     dns: dns.bun(),
-    openInEditor: unsupported("Bun.openInEditor", noProcesses),
+    openInEditor: unsupported("Bun.openInEditor", notYet),
   };
   internal.BunFile = BunFile;
   Object.defineProperty(Bun, Symbol.toStringTag, { value: "Bun", configurable: true });

@@ -200,6 +200,8 @@ declare namespace BunWasm {
     processIdentity(): [pid: number, parentPid: number];
     /** The user and the group that this program runs as. */
     userIdentity(): [uid: number, gid: number];
+    /** As `uname` gives them. */
+    kernelVersion(): [release: string, version: string];
     /** Sets the permissions that new files don't get, or only reads them. Answers the ones before. */
     umask(mask?: number): number;
     sharedObjects?: SharedObjects;

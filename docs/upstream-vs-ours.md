@@ -137,7 +137,7 @@ Visible directly in [crates/bunwasm-runtime/src/js/builtins.js](../crates/bunwas
 | `node:domain`, `node:trace_events` | Explicit unsupported stubs | Low priority / deliberate unavailability contract. |
 | `bun:ffi`, N-API `.node` addons | Methods throw; `process.dlopen` throws | Native machine-code `.so`/`.node` binaries cannot run as Wasm; requires a WASI/host extension ABI and compiled WASI packages. |
 | `Bun.SQL`, `bun:sql`, Redis, S3, `FileSystemRouter`, `node:sqlite` | Not registered in the local public registry | Need native bindings and transport adapters in later milestones. |
-| `Bun.openInEditor` | Throws stale "WASI has no processes" | Needs a browser editor-open host hook, not a native child process. |
+| `Bun.openInEditor` | Throws "not implemented yet" | Needs a browser editor-open host hook, not a native child process. |
 | `Bun.unsafe.arrayBufferToString`, `Bun.markdown.render`/`react` | Explicit throws | Need engine zero-copy string or per-node callback capabilities. |
 
 ## 3. Installer cutover assessment
@@ -231,7 +231,7 @@ Upstream [vendor/bun/src/jsc/JSValue.rs](https://github.com/oven-sh/bun/blob/a77
 | P2 | `Hash`/`CryptoHasher` accumulate input chunks and concatenate at digest | Replace with incremental streaming contexts. |
 | P2 | Rust `tool_args.rs` and TS `tool-command.ts` both encode CLI arity | Generate shared flag metadata and keep browser pre-dispatch minimal. |
 | P2 | Native registrations for SQLite, TLS, crypto, archive, compression, and HTMLRewriter are eager | Feature-scope heavy services at explicit load boundaries. |
-| P2 | Stale `NO_PROCESSES`/`NO_NETWORK` messages, old default-engine ADR, outdated lockfile and terminal docs | Refresh capability diagnostics and docs from actual runtime routes. |
+| P2 | Old default-engine ADR, outdated lockfile docs | Refresh the docs from actual runtime routes. |
 | P2 | Dormant Hermes crates remain in workspace; shared engine driver lives in QuickJS crate | Keep Hermes documented as dormant; move shared embedding code into an engine-neutral crate. |
 
 ## 7. Phased cutover plan

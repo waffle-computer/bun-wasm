@@ -55,6 +55,7 @@ The runtime's JavaScript gets this as natives:
 | --- | --- |
 | `processIdentity()` | `[pid, ppid]` |
 | `userIdentity()` | `[uid, gid]`, which never change |
+| `kernelVersion()` | `[release, version]` of `uname` |
 | `umask(mask?)` | Sets the mask of the process, or only reads it; answers the one before |
 | `procCanRun(path)` | Whether it is a file that this process may run |
 | `procSpawn(file, search, argv, env, cwd, descriptors, detached)` | A process number. `search` is a PATH or `undefined`. `descriptors[n]` is what the child has as `n`, with `null` for `/dev/null` |

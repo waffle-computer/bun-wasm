@@ -11,7 +11,6 @@
   type ResultOrder = "ipv4first" | "ipv6first" | "verbatim";
   type LookupCallback = (error: unknown, address?: string | null | LookupResult[], family?: AddressFamily | undefined) => void;
 
-  const NO_NETWORK = "WASI has no network access";
   const DNS_ALL = 16;
   const DNS_ADDRCONFIG = 32;
   const DNS_V4MAPPED = 8;
@@ -25,7 +24,7 @@
   }
 
   function unsupportedError(what: string): Error {
-    return nodeError(new Error(`${what} is not supported in bun-wasm: ${NO_NETWORK}`), "ERR_NOT_SUPPORTED_IN_WASM");
+    return nodeError(new Error(`${what} is not supported in bun-wasm`), "ERR_NOT_SUPPORTED_IN_WASM");
   }
 
   function unsupportedModule(name: string, keys: readonly string[]): Record<string, unknown> {

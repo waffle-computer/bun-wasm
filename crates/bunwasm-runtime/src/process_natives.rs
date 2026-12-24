@@ -147,6 +147,10 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
         let (user, group) = process::user_and_group();
         Ok(Val::Array(vec![user.into(), group.into()]))
     });
+    t.add("kernelVersion", |_| {
+        let (release, version) = process::kernel_version();
+        Ok(Val::Array(vec![release.into(), version.into()]))
+    });
     t.add("umask", |a| {
         let mask = a.opt_num(0).map(|mask| mask as u32);
         Ok(process::umask(mask).into())

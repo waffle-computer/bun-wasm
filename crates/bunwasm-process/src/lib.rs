@@ -56,6 +56,23 @@ pub fn user_and_group() -> (u32, u32) {
     unsafe { (libc::getuid(), libc::getgid()) }
 }
 
+/// The kernel's release and version, as `uname` gives them.
+pub fn kernel_version() -> (String, String) {
+    let mut names = MaybeUninit::<libc::utsname>::zeroed();
+    // SAFETY: a record of the right type. All zeroes is one with empty names, so it is whole even
+    // when the call fails, and each name ends in a zero.
+    let names = unsafe {
+        libc::uname(names.as_mut_ptr());
+        names.assume_init()
+    };
+    let text = |name: &[libc::c_char]| {
+        let bytes = name.iter().map(|&byte| byte as u8);
+        let bytes: Vec<u8> = bytes.take_while(|&byte| byte != 0).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    (text(&names.release), text(&names.version))
+}
+
 /// The permissions that new files of this process don't get, replaced by `mask` if there is one.
 /// Answers the ones before.
 pub fn umask(mask: Option<u32>) -> u32 {

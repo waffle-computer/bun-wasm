@@ -34,12 +34,17 @@
     return Object.assign(mod, extra);
   }
 
-  const NO_PROCESSES = "WASI has no processes";
-  const NO_NETWORK = "WASI has no network access";
+  const NOT_YET = "not implemented yet";
 
   const dns = internal.require("dns");
 
   // --- os -------------------------------------------------------------------
+
+  // Bytes. The kernel writes a line such as "MemTotal:  16384 kB".
+  function memoryOf(name) {
+    const line = native.readFileUtf8("/proc/meminfo").split("\n").find((line) => line.startsWith(`${name}:`));
+    return Number.parseInt(line.slice(name.length + 1), 10) * 1024;
+  }
 
   function osModule() {
     const env = globalThis.process.env;
@@ -52,16 +57,16 @@
       machine: () => globalThis.process.arch,
       platform: () => "linux",
       type: () => "Linux",
-      release: () => "wasi-preview1",
-      version: () => "WASI preview1",
+      release: () => native.kernelVersion()[0],
+      version: () => native.kernelVersion()[1],
       hostname: () => env.HOSTNAME || "localhost",
       homedir: () => env.HOME || "/",
       tmpdir: () => (env.TMPDIR || env.TMP || env.TEMP || "/tmp").replace(/(.)\/$/, "$1"),
       endianness: () => "LE",
-      uptime: () => native.now() / 1000,
-      loadavg: () => [0, 0, 0],
-      totalmem: () => 4294967296,
-      freemem: () => 4294967296 - native.memoryUsage().rss,
+      uptime: () => Number(native.readFileUtf8("/proc/uptime").split(" ")[0]),
+      loadavg: () => native.readFileUtf8("/proc/loadavg").split(" ", 3).map(Number),
+      totalmem: () => memoryOf("MemTotal"),
+      freemem: () => memoryOf("MemAvailable"),
       availableParallelism: () => 1,
       cpus: () => [cpu],
       networkInterfaces: () => ({}),
@@ -664,7 +669,7 @@
     "node:constants": () => Object.assign({}, internal.builtin("node:os").constants.signals, internal.builtin("node:fs").constants),
     "node:worker_threads": lazy("worker_threads"),
     "node:child_process": () => internal.require("spawn").nodeChildProcess(),
-    "node:cluster": () => unsupportedModule("cluster", NO_PROCESSES, ["fork", "setupPrimary", "setupMaster", "disconnect"], { isPrimary: true, isMaster: true, isWorker: false, workers: {} }),
+    "node:cluster": () => unsupportedModule("cluster", NOT_YET, ["fork", "setupPrimary", "setupMaster", "disconnect"], { isPrimary: true, isMaster: true, isWorker: false, workers: {} }),
     "ws": () => internal.require("ws_builtin"),
     // npm packages Bun replaces with its own src/js/thirdparty modules, even when installed.
     "node-fetch": () => internal.require("bun_builtins").require("node-fetch"),
@@ -673,12 +678,12 @@
     "@vercel/fetch": () => internal.require("bun_builtins").require("vercel_fetch"),
     "node:net": () => Object.assign(internal.require("net").nodeNet(), internal.require("net_address")),
     "node:tls": lazy("node_tls"),
-    "node:dgram": () => unsupportedModule("dgram", NO_NETWORK, ["createSocket", "Socket"]),
+    "node:dgram": () => unsupportedModule("dgram", NOT_YET, ["createSocket", "Socket"]),
     "node:dns": () => dns.module(),
     "node:dns/promises": () => dns.promises(),
     "node:http": () => httpModule("http"),
     "node:https": () => httpModule("https"),
-    "node:http2": () => unsupportedModule("http2", NO_NETWORK, ["createServer", "createSecureServer", "connect"], { constants: {}, Http2ServerRequest: internal.require("http2_request"), Http2ServerResponse: internal.require("http2_response") }),
+    "node:http2": () => unsupportedModule("http2", NOT_YET, ["createServer", "createSecureServer", "connect"], { constants: {}, Http2ServerRequest: internal.require("http2_request"), Http2ServerResponse: internal.require("http2_response") }),
     "node:zlib": zlibModule,
     // Node's contract when built without tracing. Bun and Node also reject it in workers.
     "node:trace_events": () => {

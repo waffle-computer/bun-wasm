@@ -25,7 +25,7 @@
   }
 
   // Paths may be strings, Buffers or file: URLs. Relative paths resolve
-  // against process.cwd() (WASI has no kernel cwd of its own).
+  // against process.cwd().
   // The bytes of a path given as bytes: a Uint8Array, or, as Bun's PathLike also takes, a DataView
   // or an ArrayBuffer. Any other form is not bytes.
   function pathBytes(path) {
