@@ -46,7 +46,8 @@ class Tab {
   constructor(private readonly browser: Browser, private readonly url: string) {}
 
   private async open(): Promise<Page> {
-    const page = await this.browser.newPage();
+    // Bun takes the zone from its page. The fixtures expect this one, wherever the browser runs.
+    const page = await this.browser.newPage({ timezoneId: "UTC" });
     page.on("pageerror", ({ message }) => console.log(`page error: ${message}`));
     page.on("crash", () => console.log("the page has crashed"));
     await page.goto(this.url, { timeout: OPEN_MS });

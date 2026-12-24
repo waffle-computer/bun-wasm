@@ -11,3 +11,4 @@ bun -e 'throw new Error("broken")' 2> error; echo "status $?"; grep -c 'error: b
 bun -e 'process.exit(7)'; echo "status $?"
 bunx --version | grep -c '^1\.4\.'
 node -p 'process.version.length > 3'
+bash -c 'exec bun -e "console.log(process.argv.length); process.exit(5)"; echo unreachable'; echo "status $?"

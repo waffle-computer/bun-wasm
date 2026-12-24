@@ -1,0 +1,1 @@
+docs/engine-browser.md: the module records cannot hold `await using` at the top of a module.

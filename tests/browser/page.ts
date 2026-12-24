@@ -61,9 +61,9 @@ async function startServer(runtime: Runtime): Promise<string> {
   return promise;
 }
 
-async function shown(runtime: Runtime, path: string): Promise<string> {
-  const bytes = await runtime.filesystem.readFile(path).catch(() => undefined);
-  return `--- ${path.slice(1)}\n${bytes ? textOf(bytes) : "(missing)\n"}`;
+async function shown(runtime: Runtime, folder: string, path: string): Promise<string> {
+  const bytes = await runtime.filesystem.readFile(`${folder}/${path}`.replace("//", "/")).catch(() => undefined);
+  return `--- ${path}\n${bytes ? textOf(bytes) : "(missing)\n"}`;
 }
 
 async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureOutcome, "errors">> {
@@ -73,12 +73,14 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
     adapter: new URL(Served.Adapter, location.href),
     programs: { bun: await program(Served.Bun), packageManager: await program(Served.PackageManager), tools: await tools() },
   });
-  await unpack(runtime, `${Served.Fixtures}${plan.name}.tar`, "/");
-  const env = { ...BASE_ENV, TEST_SERVER: plan.needsServer ? await startServer(runtime) : "", ...plan.env };
+  const { folder } = plan;
+  if (folder !== "/") await openFolder(runtime, folder);
+  await unpack(runtime, `${Served.Fixtures}${plan.name}.tar`, folder);
+  const env = { ...BASE_ENV, HOME: folder, PWD: folder, TEST_SERVER: plan.needsServer ? await startServer(runtime) : "", ...plan.env };
   const output = { limitBytes: OUTPUT_BYTES };
   const start = performance.now();
   const { exit, stopRequested, stdout, stderr } = await runtime.run(plan.program, plan.command, {
-    cwd: "/",
+    cwd: folder,
     env,
     stdin: bytesOf(plan.input),
     stdout: output,
@@ -88,7 +90,7 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
   });
   const ms = performance.now() - start;
   let text = textOf(stdout.bytes);
-  for (const path of plan.show) text += await shown(runtime, `/${path}`);
+  for (const path of plan.show) text += await shown(runtime, folder, path);
   const isLate = stopRequested === "deadline";
   return { status: isLate ? "still ran at the limit" : exit?.status ?? `not started: ${JSON.stringify(exit)}`, stdout: text, stderr: textOf(stderr.bytes), ms };
 }

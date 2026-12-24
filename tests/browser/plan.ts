@@ -4,6 +4,8 @@ export interface FixturePlan {
   /** Its path in the system. */
   readonly program: string;
   readonly command: readonly string[];
+  /** Where its files are, and where it runs. */
+  readonly folder: string;
   readonly env: Readonly<Record<string, string>>;
   /** One character for each byte. */
   readonly input: string;

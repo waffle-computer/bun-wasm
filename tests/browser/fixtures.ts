@@ -12,6 +12,9 @@ const SCRIPT = "run.sh";
 const WANTED = "expected.txt";
 const ENTRIES = ["index.js", "index.mjs", "index.cjs", "index.ts", "index.tsx", "index.jsx"];
 const LIMIT_MS = 60_000;
+const ROOT_FOLDER = "/";
+/** `bun test` looks through all folders below its own, and `/proc` below `/` has no end: it links to `/` itself. */
+const PROJECT = "/project";
 /** These have drivers of their own, for hosts that aren't a page. */
 const DRIVEN = new Set(["http-response-lifecycle", "io-resource-context", "worker-review", "fs-empty-read", "stdout-busy-loop", "fs-writev-partial", "pipe-closed-output"]);
 
@@ -41,16 +44,22 @@ function commandOf(name: string): string[] {
   return ["run", `/${entry}`];
 }
 
+/** Fixtures that name a file by its whole path have to be in `/`. */
+const folderFor = (command: readonly string[]): string =>
+  command[0] === "test" && !command.some(argument => argument.startsWith("/")) ? PROJECT : ROOT_FOLDER;
+
 export function planOf(name: string): FixturePlan {
   const env = linesOf(read(name, "env")).map((line): [string, string] => {
     const at = line.indexOf("=");
     return [line.slice(0, at), line.slice(at + 1)];
   });
   const isScript = existsSync(join(folderOf(name), SCRIPT));
+  const command = isScript ? [`/${SCRIPT}`] : commandOf(name).concat(linesOf(read(name, "args")));
   return {
     name,
     program: isScript ? Program.Shell : Program.Bun,
-    command: isScript ? [`/${SCRIPT}`] : commandOf(name).concat(linesOf(read(name, "args"))),
+    command,
+    folder: folderFor(command),
     env: Object.fromEntries(env),
     input: read(name, "stdin", "latin1") ?? "",
     show: linesOf(read(name, "show")).filter(Boolean),
@@ -66,7 +75,7 @@ async function printed(command: string[], input?: string): Promise<string> {
 
 async function differenceOf(name: string, file: string, got: string, scratch: string): Promise<string> {
   const wanted = read(name, file, "latin1");
-  const normal = await printed(["sed", "-E", "-f", RULES], got);
+  const normal = await printed(["sed", "-E", "-f", RULES], got.replaceAll(`${PROJECT}/`, ROOT_FOLDER));
   if (wanted === undefined || normal === wanted) return "";
   const path = join(scratch, `${name}.${file}`);
   writeFileSync(path, normal, "latin1");
