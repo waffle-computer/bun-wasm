@@ -21,7 +21,7 @@ Isolation isn't a goal: user code shares the worker's global object with the hos
 
 Build it with `scripts/build-bun-browser.sh`, which compiles `bunwasm-cli` with `--no-default-features --features engine-host,bun-transpiler,bun-build` and then runs wasm-opt `-O2`. For the 2026-11-23 split-profile and Brotli sizes across all four engines, plus shared-group sizes for the three in-Wasm engines, see [Compatibility](compatibility.md#engines).
 
-The host side is one plain-JS ES module, `web/src/engine-host.js`, used both by the playground worker (`web/src/worker.ts`) and by the headless runner (`web/scripts/node-host.mjs`).
+The host side is one plain-JS ES module, `web/src/engine-host.js`. `web/src/program-adapter.ts` starts it in the Worker that Waffle runs the program in, once `_start` has returned.
 
 ## AsyncLocalStorage and native continuations
 
@@ -192,12 +192,11 @@ Browser and WebKit **read costs remain unmeasured**. A separate bounded desktop 
 
 Trivial command times are public shell submission to completion, not worker birth. The graph interval includes dynamic import and checksum computation. This pass found no clear common-startup regression, but the positively controlled WebKit graph cost about 50 ms more. Source differences prevent attributing the whole difference solely to the loader. All eight new graph invocations produced checksum 19900; old uncontrolled failures are not successful graph timings. No capability-based product change was made from these samples.
 
-## Networking
+## The kernel
 
-`startEngineHost` takes `o.net`: the `bun_wasm` host ABI (`docs/host-abi.md`) as the JS functions the runtime's `net.js` calls (`native.hostListen`, `hostRead`, …), the slots it covers, and an `onNews` callback that wakes the loop. Nothing blocks. `pump()` steps net.js's waiters, and keeps the program alive while any are referenced. With `o.net`, `fetch`, `Bun.serve`, `node:http` and `node:net` work as on the wasm engines:
+The adapter hands `startEngineHost` one thing of the kernel: `o.news`, a word that moves when a child ends, a signal comes, or a descriptor changes that the program has looked at. An idle event loop waits on it (`web/src/news-listener.ts`).
 
-- **Playground:** the worker uses the same `NetHost` as the wasm engines, through `engineNet()`: byte arrays instead of guest memory, and `Atomics.waitAsync` on the ring instead of a blocking `poll`. Bun.serve previews therefore go through the service worker's `/__preview/<port>/` route, and `fetch` through the page's helper. This needs a cross-origin isolated page. Without one, user code gets the worker's own `fetch` and no servers.
-- **Node** (`node-host.mjs --net`, used for fixtures marked `host`): `web/scripts/node-net.mjs` runs real sockets (`node:net`) and a `node:http(s)` client. Node's own `fetch` can't be used once the polyfills replace the web stream globals.
+Everything else is a call of the guest to its C library, as in any other program: files, processes, sockets, signals. `fetch`, `Bun.serve`, `node:http` and `node:net` work as described in [Network](network.md). They don't use the browser's own `fetch` or `WebSocket` in the program's Worker.
 
 ## Promise state and AsyncLocalStorage
 
@@ -219,17 +218,9 @@ The host engine exposes neither, so the browser engine reconstructs both:
   - The TC39 AsyncContext proposal (`AsyncContext.Variable`) would make the hooks unnecessary. It was at stage 2 at the time of writing and no engine we target ships it, even behind a flag.
   - **Leak, and how it is contained:** a resumed context would stay set for whatever runs after the function suspends again or returns. A microtask puts the previous context back once the resumed job left it unchanged. Native jobs queued before that microtask (for example a MessagePort event in user code) can still see the resumed context.
 
-## Headless testing
+## Tests
 
-`scripts/test.sh --engine browser` runs every fixture under Node (V8) through `web/scripts/node-host.mjs`:
-
-- `node:wasi` with the fixture dir preopened as `/`;
-- `startEngineHost` with module hooks serving the program's ES modules;
-- with `--net` (fixtures marked `host`): real sockets and an HTTP client (`node-net.mjs`); otherwise Node's `fetch` as the host fetch.
-
-`--context hooks` (`node-host.mjs --context hooks`) leaves out Node's native `AsyncLocalStorage` slot, so AsyncLocalStorage depends on the printed hooks exactly as in a browser.
-
-Node is the closest headless stand-in for a worker: it has V8, ES modules from `data:` URLs, `MessageChannel`, `fetch` and `process` events. Bun can't host it, because its `Bun` global is not configurable and the polyfills must replace it.
+`bun tests/browser/run.ts` runs every fixture, and the cases of `tests/browser/cases`, in a page on Waffle's kernel. A case is a shell script that starts Bun together with other programs.
 
 `scripts/test-host-profile.sh` builds the exact `--no-default-features --features engine-host,bun-build` profile and runs eval plus TypeScript static and dynamic imports. Run it through the build slot wrapper.
 

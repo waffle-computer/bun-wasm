@@ -353,8 +353,7 @@ fn start_in_flight(req: *mut AsyncHTTP<'static>) -> Result<InFlight, HttpError> 
         )
     };
 
-    // Browser hosts (`web/src/net/install-cache.ts`) key URL rewriting (`rewritePackageUrl`)
-    // and Cache Storage on `Accept: application/vnd.bun.install-tarball` for package tarballs.
+    // The page's fetch service tells `rewritePackageUrl` that this is a tarball by this `Accept`.
     // Registry manifests already carry `Accept: application/vnd.npm.install-v1+json; ...`.
     if package_policy
         && method.eq_ignore_ascii_case("GET")

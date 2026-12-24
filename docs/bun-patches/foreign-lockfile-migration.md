@@ -21,22 +21,8 @@ normalization for migration and ordinary installation. It drops URL userinfo,
 rejects transport queries, and keeps configured authorization out of URLs and lock
 records. Host error text and optional warnings use the credential-aware redactor.
 The lock writer checks decoded strings for embedded npm authentication and
-configured secrets before publication. The original cache adapter uses the same
-check before persistence or reuse and forwards the consumed unauthenticated
-tarball response before best-effort Cache Storage publication. Its private stored
-header preserves the final URL and redirect metadata through native cache cloning,
-then restores the original headers before returning a hit. The browser cache
-adapter in `web/src/net/install-cache.ts` also honors the guest's
-`Cache-Control: no-cache` directive, including case-insensitive directive lists
-and quoted extension values, so a forced refresh fetches and captures new
-tarball bytes instead of returning a warm hit. Request headers and authenticated
-cache bypass remain unchanged. This is an original host adapter correction, not
-an upstream patch. Cache publication streams the already-owned captured chunks
-to Cache Storage after EOF, without another full-body assembly buffer or copy.
-Each chunk remains independent of the forwarded download and is released from
-the capture array as storage consumes it. The four MiB capture limit is unchanged.
-Native and TypeScript
-host redirect adapters validate package destinations and remove sensitive headers on full-origin changes.
+configured secrets before publication. The page's fetch service (`web/src/net/package-fetch.ts`)
+validates package destinations and removes sensitive headers when a redirect leads to another origin.
 Host tracing prints metadata sizes rather than header values or payload text.
 These redirect, trace and decoded-metadata guards are original adapters. The
 portable verifier implements SHA-512, SHA-384, SHA-256 and SHA-1 and compares decoded
