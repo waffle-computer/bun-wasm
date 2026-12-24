@@ -1748,6 +1748,7 @@ version = "0.0.53"
 dependencies = [
  "bunwasm-build",
  "bunwasm-glue",
+ "bunwasm-process",
  "bunwasm-runtime",
  "bunwasm-transpiler",
 ]
@@ -1864,6 +1865,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bunwasm-net"
+version = "0.0.53"
+dependencies = [
+ "bunwasm-process",
+ "httparse",
+ "libc",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "bunwasm-pm"
 version = "0.0.53"
 dependencies = [
@@ -1902,7 +1915,9 @@ dependencies = [
  "bun_which",
  "bun_wyhash",
  "bunwasm-glue",
+ "bunwasm-net",
  "bunwasm-posix",
+ "bunwasm-process",
  "const_format",
  "flate2",
  "getrandom 0.3.4",
@@ -1956,7 +1971,9 @@ dependencies = [
  "bunwasm-crypto-sys",
  "bunwasm-glue",
  "bunwasm-nested",
+ "bunwasm-net",
  "bunwasm-posix",
+ "bunwasm-process",
  "bunwasm-semver",
  "bytemuck",
  "cbc",
@@ -2042,6 +2059,8 @@ dependencies = [
  "bunwasm-glue",
  "bunwasm-lint-native",
  "bunwasm-posix",
+ "bunwasm-process",
+ "libc",
  "serde_json",
 ]
 

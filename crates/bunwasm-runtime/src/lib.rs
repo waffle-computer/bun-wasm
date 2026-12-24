@@ -18,7 +18,6 @@ use std::time::Instant;
 mod archive;
 mod bun_hash;
 pub mod bunx;
-#[allow(dead_code)]
 pub(crate) mod bunx_lease;
 mod compression;
 mod crypto;
@@ -34,7 +33,6 @@ mod engine;
 #[cfg(feature = "engine-host")]
 pub mod engine_host;
 mod glob;
-pub mod host;
 mod hot_run;
 mod html_rewriter;
 pub mod import_requests;
@@ -44,6 +42,7 @@ mod intl;
 mod mime_types;
 mod modules;
 mod natives;
+mod network_natives;
 mod node_cipher;
 mod node_dh;
 mod node_digest;
@@ -62,6 +61,8 @@ mod quickjs_embedding;
 mod rejection_queue;
 // Bun's diff printer, copied from vendor/bun (docs/bun-patches/test-diff-printer.md).
 mod print_diff;
+mod process_natives;
+mod realpath;
 mod resolve;
 mod semver;
 mod source_column;
@@ -75,6 +76,7 @@ mod tls;
 pub mod transpiler;
 #[cfg(feature = "engine-split")]
 mod wasm;
+mod watch_natives;
 // Declared here and not in `wasm.rs`: `scripts/wasm-tables.test.ts` builds `wasm.rs` into a
 // crate of its own, and that crate has no `compression` module, whose test allocator this
 // test counts with.
@@ -167,8 +169,6 @@ pub(crate) struct State {
     source_columns: RefCell<source_column::SourceIndexCache>,
     stdout: RefCell<BufWriter<io::Stdout>>,
     /// Set when `process.nextTick` queued work.
-    /// Handled signals dequeued by a synchronous sleep, delivered at the next checkpoint.
-    deferred_signals: RefCell<host::DeferredSignals>,
     tick_pending: Cell<bool>,
     fds: RefCell<natives::FdTable>,
     #[cfg(target_os = "wasi")]
@@ -214,7 +214,6 @@ impl State {
             last_original: RefCell::new(None),
             source_columns: RefCell::new(source_column::SourceIndexCache::default()),
             stdout: RefCell::new(BufWriter::with_capacity(16 * 1024, io::stdout())),
-            deferred_signals: RefCell::new(host::DeferredSignals::default()),
             tick_pending: Cell::new(false),
             fds: RefCell::new(natives::FdTable::default()),
             #[cfg(target_os = "wasi")]
@@ -263,46 +262,11 @@ impl State {
         self.tls.borrow_mut().dispose();
     }
 
-    /// Signal dispositions and delivery live in the process service (`runtime_proc.signal`). Only
-    /// signals a synchronous sleep took from its queue are kept here, and they stay observable
-    /// through the same operations: dequeue returns them first, and ignoring or restoring the
-    /// default disposition withdraws them exactly as it would a pending service signal.
-    pub(crate) fn signal(&self, signal: i32, operation: i32) -> i32 {
-        if signal == 0 && operation == 0 {
-            return host::next_signal(&mut self.deferred_signals.borrow_mut(), || {
-                host::signal(0, 0)
-            });
-        } else if (operation == 0 || operation == 1)
-            && self.deferred_signals.borrow_mut().withdraw(signal)
-        {
-            if operation == 1 {
-                return host::signal(signal, 1);
-            }
-            // A pending delivery whose handler was removed takes the default action at once.
-            let result = host::signal(signal, 0);
-            return if result < 0 {
-                result
-            } else {
-                host::signal(signal, 3)
-            };
-        }
-        host::signal(signal, operation)
-    }
-
-    /// `Bun.sleepSync` and sleeping timers: cancellable by signals, without spinning.
-    pub(crate) fn sleep(&self, duration: std::time::Duration) {
-        host::sleep_with(
-            duration,
-            &mut self.deferred_signals.borrow_mut(),
-            || host::signal(0, 0),
-            host::idle,
-        );
-    }
-
     pub(crate) fn exit(&self, code: i32) -> ! {
         self.dispose_tls();
         self.directories.borrow_mut().close_all();
         self.flush();
+        bunwasm_process::restore_terminal().ok();
         // The linked engine program remains rooted until process exit.
         std::process::exit(code)
     }

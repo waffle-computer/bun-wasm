@@ -1,0 +1,24 @@
+From c92ae3978c12baac78c7a5376d88a01b26bccd93 Mon Sep 17 00:00:00 2001
+From: Shaul Lavochkin <shaul9191@gmail.com>
+Date: Thu, 24 Dec 2026 21:32:42 +0200
+Subject: [PATCH 41/41] wasm: zero a signal set on wasi, where it is a
+ structure
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/bun_core/lib.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/bun_core/lib.rs b/src/bun_core/lib.rs
+index 0edb0d0b..6cc8b038 100644
+--- a/src/bun_core/lib.rs
++++ b/src/bun_core/lib.rs
+@@ -2621,7 +2621,7 @@ pub mod ffi {
+     // (`__val: [c_ulong; 16]`) and FreeBSD (`__bits: [u32; 4]`). Gate the
+     // explicit impl to everywhere it's NOT already a primitive.
+     // SAFETY: integer-array struct on the gated targets; all-zero is valid.
+-    #[cfg(all(unix, not(target_vendor = "apple")))]
++    #[cfg(any(all(unix, not(target_vendor = "apple")), target_os = "wasi"))]
+     unsafe impl Zeroable for libc::sigset_t {}
+     // SAFETY: C POD (integer/array/raw-pointer fields only); all-zero is valid.
+     #[cfg(any(unix, target_os = "wasi"))]

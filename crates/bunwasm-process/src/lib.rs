@@ -40,6 +40,12 @@ pub fn id() -> i32 {
     unsafe { libc::getpid() }
 }
 
+/// The file that this process runs, with its links followed.
+pub fn executable() -> io::Result<String> {
+    let path = std::fs::read_link("/proc/self/exe")?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 pub fn parent_id() -> i32 {
     // SAFETY: takes nothing and cannot fail.
     unsafe { libc::getppid() }
@@ -416,6 +422,17 @@ pub fn spawn(program: &Program<'_>) -> Result<i32, Errno> {
         )
     })?;
     Ok(pid)
+}
+
+/// Becomes the program in `file`, with the environment and descriptors of this one. Comes back only
+/// when that fails.
+pub fn exec(file: &str, argv: &[String]) -> Errno {
+    let (Ok(file), Ok(argv)) = (CString::new(file), strings(argv)) else {
+        return libc::EINVAL;
+    };
+    // SAFETY: strings and a list that outlive the call. A path with a slash is not searched for.
+    unsafe { libc::execvp(file.as_ptr(), pointers(&argv).as_ptr().cast()) };
+    last_errno()
 }
 
 // `posix_spawnp` with a search path of its own.

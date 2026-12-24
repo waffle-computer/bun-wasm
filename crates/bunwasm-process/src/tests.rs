@@ -234,6 +234,26 @@ fn a_process_can_ask_for_another_one() {
     assert_eq!(kill(pid, 0), Err(libc::ESRCH));
 }
 
+#[test]
+fn a_program_that_does_not_start_leaves_this_one_as_it_was() {
+    assert_eq!(exec("/no/such/program", &[text("sh")]), libc::ENOENT);
+    assert_eq!(exec("/", &[text("sh")]), libc::EACCES);
+    assert_eq!(exec("/bin/sh", &[text("s\0h")]), libc::EINVAL);
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_process_can_become_another_program() {
+    // SAFETY: the child only calls `exec` and ends.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        exec("/bin/sh", &[text("sh"), text("-c"), text("exit 7")]);
+        // SAFETY: ends the child.
+        unsafe { libc::_exit(1) };
+    }
+    assert_eq!(end_of(pid), Exit::Code(7));
+}
+
 /// A guest has one thread, and its tests run one after the other.
 #[cfg(target_os = "wasi")]
 fn alone(test: fn()) {

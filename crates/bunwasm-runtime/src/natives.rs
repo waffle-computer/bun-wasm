@@ -51,7 +51,7 @@ const UNWRITTEN: i64 = i64::MIN;
 /// bytes went out asks the word native `procWriteResult(fd, token high, token low)`, which
 /// returns that result only for that same attempt: a call that never reached the core, or
 /// another channel's write, reads [`UNWRITTEN`].
-fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
+pub(crate) fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
     t.add("procWriteOnce", move |a| {
         let (fd, bytes, token) = (a.i32(0)?, a.bytes(1)?, a.num(2)? as u64);
         let result = write(fd, bytes);
@@ -632,24 +632,9 @@ fn descriptor_metadata(fd: i32) -> io::Result<StatMetadata> {
     }
     #[cfg(target_os = "wasi")]
     {
-        let mut stat = unsafe { stat.assume_init() };
-        // Preview1 UNKNOWN is not a pipe tag. Preserve fstat's capability check and
-        // consult the process resource only to restore FIFO's missing POSIX bits.
-        stat.st_mode = descriptor_mode(stat.st_mode, crate::host::proc_fd_kind(fd))?;
-        Ok(stat)
+        // SAFETY: the call above filled it.
+        Ok(unsafe { stat.assume_init() })
     }
-}
-
-#[cfg(any(target_os = "wasi", test))]
-fn descriptor_mode(mode: libc::mode_t, kind: i32) -> io::Result<libc::mode_t> {
-    if kind < 0 {
-        return Err(io::Error::from_raw_os_error(-kind));
-    }
-    Ok(if kind == 1 {
-        (mode & !0o170000) | 0o010000
-    } else {
-        mode
-    })
 }
 
 fn descriptor_stat(state: &State, fd: i32, bigint: bool) -> io::Result<Val> {
@@ -776,11 +761,6 @@ pub fn table(state: &Rc<State>) -> Table {
     crate::html_rewriter::install(&mut t);
     crate::x509::install(&mut t);
     install_process(&mut t, state);
-    t.add("packageScriptsHandoff", |a| {
-        Ok(Val::Num(
-            crate::host::package_scripts_handoff(a.str(0)?) as f64
-        ))
-    });
     install_fs(&mut t, state);
     install_fds(&mut t, state);
     crate::directory::install(&mut t, state);
@@ -818,7 +798,9 @@ pub fn table(state: &Rc<State>) -> Table {
     install_url(&mut t);
     #[cfg(feature = "engine-split")]
     crate::intl::install(&mut t);
-    install_host(&mut t, state);
+    crate::network_natives::install(&mut t);
+    crate::process_natives::install(&mut t, state);
+    crate::watch_natives::install(&mut t);
     crate::sqlite::install(&mut t);
     #[cfg(feature = "engine-split")]
     crate::wasm::install(&mut t);
@@ -894,11 +876,11 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     t.add("experimentalStreamIter", move |_| {
         Ok(Val::Bool(st.experimental_stream_iter))
     });
-    // Host-owned metadata, independent of the caller-controlled preview1 argv[0] and PATH.
+    // What the kernel says, whatever `argv[0]` and PATH are.
     t.add("execPath", |_| {
-        Ok(std::env::var("BUNWASM_EXEC_PATH")
-            .unwrap_or_else(|_| "/bin/bun".into())
-            .into())
+        bunwasm_process::executable()
+            .map(Val::from)
+            .map_err(|error| NativeError::error(error.to_string()))
     });
     let st = state.clone();
     t.add("mainPath", move |_| Ok(st.main.borrow().clone().into()));
@@ -952,7 +934,8 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
         st.flush();
         let ms = a.opt_num(0).unwrap_or(0.0);
         if ms > 0.0 {
-            st.sleep(Duration::from_secs_f64(ms / 1000.0));
+            // Signals wait for the event loop, and one without a handler still ends the process.
+            std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
         ok()
     });
@@ -1335,7 +1318,8 @@ fn install_fs(t: &mut Table, state: &Rc<State>) {
     });
     t.add("realpath", |a| {
         let path = required_path(a.str(0)?, "realpath")?;
-        let real = crate::host::realpath(path).map_err(|e| io_error(e, "realpath", Some(path)))?;
+        let real =
+            crate::realpath::realpath(path).map_err(|e| io_error(e, "realpath", Some(path)))?;
         Ok(real.into())
     });
     // A link target is bytes, as the kernel stores it. The JS layer decodes it only when the
@@ -2399,203 +2383,6 @@ fn install_url(t: &mut Table) {
     });
 }
 
-/// The `bun_wasm` host ABI (docs/host-abi.md) for the JS networking layer
-/// (src/js/net.js). Functions return the ABI's raw codes (negative = error);
-/// byte results come back as Uint8Array / strings.
-fn install_host(t: &mut Table, state: &Rc<State>) {
-    use crate::host;
-    // Slot capabilities, plus the process ABI and signals: runtime_proc is a wasm import namespace, not slots.
-    let caps = host::SLOT_NAMES
-        .iter()
-        .enumerate()
-        .map(|(i, name)| ((*name).to_owned(), Val::Bool(host::provided(i))))
-        .chain(["proc_spawn", "signal"].map(|name| (name.to_owned(), Val::Bool(host::PROCESS_ABI))))
-        .collect();
-    t.constants.push(("hostCaps", Val::Object(caps)));
-    // String on success, the negative code otherwise.
-    fn text_or_code(result: Result<Vec<u8>, i32>) -> NativeResult {
-        Ok(match result {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned().into(),
-            Err(code) => code.into(),
-        })
-    }
-    // runtime_proc process ABI (docs/host-abi.md, "Process imports"). Results are `>= 0` or a
-    // negative WASI errno; byte results come back as Uint8Array.
-    t.add("procAccess", |a| {
-        Ok(host::proc_access(a.str(0)?, a.str(1)?).into())
-    });
-    t.add("procSpawn", |a| Ok(host::proc_spawn(a.bytes(0)?).into()));
-    t.add("procSpawnError", |a| {
-        text_or_code(host::proc_spawn_error(a.i32(0)?))
-    });
-    t.add("procJobOf", |a| Ok(host::proc_job_of(a.i32(0)?).into()));
-    t.add("processIdentity", |_| {
-        let pair = host::proc_identity().map_err(NativeError::error)?;
-        Ok(Val::Array(pair.into_iter().map(Val::from).collect()))
-    });
-    t.add("procPipe", |_| {
-        Ok(match host::proc_pipe() {
-            Ok((read, write)) => Val::Array(vec![Val::Num(read as f64), Val::Num(write as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procClose", |a| Ok(host::proc_close(a.i32(0)?).into()));
-    // runtime_fs watches: ids and records for fs_watch.ts, failures as negative WASI errnos.
-    t.add("fsWatchResolve", |a| {
-        Ok(match host::fs_watch_resolve(a.str(0)?) {
-            Ok((fd, identity)) => Val::Array(vec![
-                Val::Num(fd as f64),
-                Val::Str(identity.unwrap_or_default()),
-            ]),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchOpenFd", |a| {
-        Ok(match host::fs_watch_open_fd(a.i32(0)?, a.bool(1)) {
-            Ok(id) => (id as f64).into(),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchDropFd", |a| {
-        host::fs_watch_drop_fd(a.i32(0)?);
-        Ok(Val::Undefined)
-    });
-    t.add("fsWatchOpen", |a| {
-        Ok(match host::fs_watch_open(a.str(0)?, a.bool(1)) {
-            Ok(id) => (id as f64).into(),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchReady", |_| Ok(host::fs_watch_ready().into()));
-    t.add("fsWatchRead", |a| {
-        let max_bytes = a
-            .opt_num(1)
-            .map(|n| n.clamp(0.0, 16.0 * 1024.0 * 1024.0) as usize);
-        Ok(match host::fs_watch_read(a.u32(0)?, max_bytes) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    // `[id, records | 0 at end | -errno]` for the next ready watch, or a bare -errno (-6 EAGAIN).
-    t.add("fsWatchNext", |_| {
-        let (id, payload) = match host::fs_watch_next() {
-            host::WatchNext::Records(id, bytes) if bytes.is_empty() => (id, 0.into()),
-            host::WatchNext::Records(id, bytes) => (id, Val::Bytes(bytes)),
-            host::WatchNext::WatchError(id, errno) => (id, (-errno).into()),
-            host::WatchNext::Error(errno) => return Ok((-errno).into()),
-        };
-        Ok(Val::Array(vec![Val::Num(id as f64), payload]))
-    });
-    t.add("fsWatchClose", |a| {
-        Ok((-host::fs_watch_close(a.u32(0)?)).into())
-    });
-    t.add("procRead", |a| {
-        let cap = a
-            .opt_num(1)
-            .unwrap_or(65536.0)
-            .clamp(1.0, 16.0 * 1024.0 * 1024.0) as usize;
-        Ok(match host::proc_read(a.i32(0)?, cap) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procWrite", |a| {
-        Ok(host::proc_write(a.i32(0)?, a.bytes(1)?).into())
-    });
-    write_once_natives(t, host::proc_write);
-    t.add("procWait", |a| {
-        Ok(match host::proc_wait(a.i32(0)?) {
-            Ok((kind, code)) => Val::Array(vec![Val::Num(kind as f64), Val::Num(code as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procStartStatus", |a| {
-        Ok(host::proc_start_status(a.i32(0)?).into())
-    });
-    t.add("procWaitJob", |a| {
-        Ok(match host::proc_wait_job(a.i32(0)?, a.i32(1)?) {
-            Ok((kind, code)) => Val::Array(vec![Val::Num(kind as f64), Val::Num(code as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procKill", |a| {
-        Ok(host::proc_kill(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("procKillJob", |a| {
-        Ok(host::proc_kill_job(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("procProbeProcess", |a| {
-        Ok(host::proc_probe_process(a.i32(0)?).into())
-    });
-    t.add("procPoll", |a| {
-        Ok(match host::proc_poll(a.bytes(0)?, a.i32(1)?) {
-            Ok(events) => Val::Bytes(events),
-            Err(code) => code.into(),
-        })
-    });
-    let st = state.clone();
-    t.add("hostSignal", move |a| {
-        Ok(st.signal(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("hostPoll", |a| Ok(host::poll(a.i32(0)?).into()));
-    t.add("hostFetch", |a| {
-        let body = if a.is_missing(1) {
-            &[][..]
-        } else {
-            a.bytes(1)?
-        };
-        Ok(host::fetch(a.str(0)?.as_bytes(), body).into())
-    });
-    t.add("hostFetchStream", |a| {
-        Ok(host::fetch_stream(a.str(0)?.as_bytes()).into())
-    });
-    t.add("hostFetchHead", |a| {
-        text_or_code(host::fetch_head(a.i32(0)?))
-    });
-    t.add("hostLookupStart", |a| {
-        let family = a.i32(1)?;
-        let hints = a.i32(2)?;
-        Ok(host::lookup_start(a.str(0)?, family, hints).into())
-    });
-    t.add("hostLookupHead", |a| {
-        text_or_code(host::lookup_head(a.i32(0)?))
-    });
-    t.add("hostError", |a| text_or_code(host::error(a.i32(0)?)));
-    t.add("hostShutdown", |a| Ok(host::shutdown(a.i32(0)?).into()));
-    t.add("hostLocalAddr", |a| {
-        text_or_code(host::local_addr(a.i32(0)?))
-    });
-    t.add("hostPeerAddr", |a| text_or_code(host::peer_addr(a.i32(0)?)));
-    t.add("hostRead", |a| {
-        let cap = a.opt_num(1).unwrap_or(65536.0).max(1.0) as usize;
-        Ok(match host::read(a.i32(0)?, cap) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("hostWrite", |a| {
-        Ok(host::write(a.i32(0)?, a.bytes(1)?).into())
-    });
-    t.add("hostClose", |a| Ok(host::close(a.i32(0)?).into()));
-    t.add("hostListen", |a| {
-        Ok(host::listen(a.str(0)?, a.i32(1)?).into())
-    });
-    t.add("hostListenPath", |a| {
-        Ok(host::listen_path(a.str(0)?, a.i32(1)?).into())
-    });
-    t.add("hostConnectPath", |a| {
-        Ok(host::connect_path(a.str(0)?).into())
-    });
-    t.add("hostLocalPort", |a| Ok(host::local_port(a.i32(0)?).into()));
-    t.add("hostAccept", |a| Ok(host::accept(a.i32(0)?).into()));
-    t.add("hostConnect", |a| {
-        Ok(host::connect(a.str(0)?, a.i32(1)?).into())
-    });
-}
-
 fn platform_info() -> Val {
     Record::new()
         .set("version", crate::BUN_VERSION)
@@ -3351,21 +3138,6 @@ mod write_once_tests {
         assert_eq!(result(&table, 6, wide), 601);
         assert_eq!(result(&table, 6, 2), UNWRITTEN);
         assert_eq!(result(&table, 6, 0), UNWRITTEN, "zero names no attempt");
-    }
-}
-
-#[cfg(test)]
-mod descriptor_kind_tests {
-    use super::descriptor_mode;
-
-    #[test]
-    fn unknown_is_not_a_pipe_and_kind_does_not_bypass_errors() {
-        assert_eq!(descriptor_mode(0, 0).unwrap(), 0);
-        assert_eq!(descriptor_mode(0o600, 1).unwrap(), 0o010600);
-        assert_eq!(descriptor_mode(0o020600, 2).unwrap(), 0o020600);
-        assert_eq!(descriptor_mode(0o100600, 3).unwrap(), 0o100600);
-        assert_eq!(descriptor_mode(0o040700, 4).unwrap(), 0o040700);
-        assert_eq!(descriptor_mode(0, -8).unwrap_err().raw_os_error(), Some(8));
     }
 }
 

@@ -1,17 +1,16 @@
-//! POSIX functions that wasi-libc does not provide, implemented in Rust.
+//! The few POSIX functions that the C library does not have, implemented in Rust.
 //!
 //! `third_party/libc` declares them for wasm32-wasi (src/wasi/posix_compat.rs);
-//! this crate supplies the symbols. Anything that cannot work in a WASI
-//! sandbox fails the way a restricted POSIX system would: `-1` with `errno`
-//! set to `ENOSYS`/`EPERM`, never a trap.
+//! this crate supplies the symbols. One that cannot work here fails as it would on a
+//! restricted POSIX system, with `-1` and `errno`, and never traps.
 #![cfg(target_os = "wasi")]
 #![allow(clippy::missing_safety_doc)]
 
-use core::ffi::{c_int, c_void};
+use core::ffi::c_int;
 
+mod absent;
 mod fdpath;
 mod mman;
-mod process;
 
 pub(crate) fn set_errno(e: c_int) {
     unsafe extern "C" {
@@ -29,6 +28,3 @@ pub(crate) fn fail<T: From<i8>>(e: c_int) -> T {
 
 /// Keeps the crate linked when nothing references a symbol directly.
 pub fn init() {}
-
-#[allow(unused)]
-pub(crate) type CVoid = c_void;

@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 
 use crate::data::{Args, DataFn, NativeError, NativeResult, Record, Val, WORD_ARGS, WordFn};
-use crate::{Entry, Options, State, host, modules, natives, new_state, ops, split_api};
+use crate::{Entry, Options, State, modules, natives, new_state, ops, split_api};
 
 type Run = extern "C" fn(u32) -> i32;
 
@@ -56,21 +56,20 @@ pub(crate) fn nested_transport_validate(pointer: u32, bytes: u32) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn core_checkpoint() -> u32 {
-    u32::from(crate::host::signal(0, 4) < 0)
+    // A signal that ends the process does so at the next call into the kernel.
+    0
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bun_core_idle(ms: i32) {
-    host::idle(ms);
+    // A failure only ends the wait early, and the caller looks again.
+    bunwasm_process::poll(&[], ms).ok();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bun_core_poll(ms: i32) -> i32 {
-    let result = host::poll(ms);
-    if result == host::UNSUPPORTED {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    result
+    bunwasm_net::with(|net| net.poll(ms));
+    0
 }
 
 #[unsafe(no_mangle)]

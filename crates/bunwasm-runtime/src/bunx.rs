@@ -1,5 +1,5 @@
 //! `bun x` / `bunx` binary resolution and delegation of package installation to
-//! `bun-pm.wasm` via `runtime_proc`.
+//! `bun-pm.wasm` in a child process.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,50 +7,20 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bunwasm_process::{self as process, Exit, Program, Source};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Transpiler, host};
+use crate::Transpiler;
 
 type Result<T> = std::result::Result<T, String>;
 
-const EAGAIN_NEG: i32 = -6;
 const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
 const BUNX_READY_MARKER: &str = ".bunx-ready";
 
-fn is_bunx_ready(destination: &Path, name: &str) -> bool {
-    let marked =
-        destination.join(BUNX_READY_MARKER).exists() || destination.join("bun.lock").exists();
-    marked
-        && destination
-            .join("node_modules")
-            .join(name)
-            .join("package.json")
-            .is_file()
-}
-
-fn resolve_install_executable() -> (String, String) {
-    let raw = std::env::var("BUNWASM_EXEC_PATH")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "/bin/bun".to_owned());
-    let path = Path::new(&raw);
-    let base = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    if !matches!(base, "bunx" | "node" | "nodejs") {
-        return (raw.clone(), raw);
-    }
-    let sibling = path
-        .parent()
-        .map(|dir| dir.join("bun"))
-        .unwrap_or_else(|| PathBuf::from("/bin/bun"));
-    if sibling.is_file() {
-        let sibling_str = sibling.to_string_lossy().into_owned();
-        return (sibling_str.clone(), sibling_str);
-    }
-    (raw, "bun".to_owned())
+fn is_bunx_ready(entry: &Path, name: &str) -> bool {
+    let manifest = entry.join("node_modules").join(name).join("package.json");
+    can_be_used(entry) && entry.join(BUNX_READY_MARKER).is_file() && manifest.is_file()
 }
 
 fn find_ancestor_file(cwd: &Path, filename: &str) -> Option<PathBuf> {
@@ -59,8 +29,7 @@ fn find_ancestor_file(cwd: &Path, filename: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Spawns `<current-bun> install` in `cwd` (routed by the host to `bun-pm.wasm`)
-/// and waits for completion.
+/// Runs `bun install` in `cwd` with the program of this process, and waits for its end.
 pub fn run_bun_install(cwd: &Path, silent: bool, config_path: Option<&Path>) -> i32 {
     run_bun_install_with_cache(cwd, silent, config_path, None, None, false, false)
 }
@@ -74,8 +43,14 @@ fn run_bun_install_with_cache(
     bunx_staging: bool,
     no_cache: bool,
 ) -> i32 {
-    let (executable, argv0) = resolve_install_executable();
-    let mut argv = vec![argv0, "install".to_owned()];
+    let executable = match process::executable() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("error: failed to run bun install: {error}");
+            return 1;
+        }
+    };
+    let mut argv = vec!["bun".to_owned(), "install".to_owned()];
     if silent {
         argv.push("--silent".to_owned());
     }
@@ -144,34 +119,24 @@ fn run_bun_install_with_cache(
             cache.to_string_lossy().into_owned(),
         );
     }
-    let fds = [
-        json!({ "child": 0, "parent": 0 }),
-        json!({ "child": 1, "parent": 1 }),
-        json!({ "child": 2, "parent": 2 }),
-    ];
-    let request = json!({
-        "executable": executable,
-        "argv": argv,
-        "cwd": cwd_str,
-        "env": env,
-        "job": -1,
-        "fds": fds,
+    let env: Vec<_> = env
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    let started = process::spawn(&Program {
+        file: &executable,
+        search: None,
+        argv: &argv,
+        env: &env,
+        cwd: &cwd_str,
+        descriptors: &[0, 1, 2].map(Source::Descriptor),
+        detached: false,
     });
-    let pid = host::proc_spawn(request.to_string().as_bytes());
-    if pid < 0 {
-        eprintln!("error: failed to spawn bun install (errno {})", -pid);
-        return 1;
-    }
-    loop {
-        match host::proc_wait(pid) {
-            Ok((0, code)) => return code,
-            Ok((_, sig)) => return 128 + sig,
-            Err(EAGAIN_NEG) => {
-                let _ = host::proc_poll(&[], 25);
-            }
-            Err(_) => return 1,
-        }
-    }
+    let ended = started.and_then(process::wait).map(Exit::status);
+    ended.unwrap_or_else(|errno| {
+        eprintln!("error: failed to run bun install (errno {errno})");
+        1
+    })
 }
 
 pub fn prepare_x(args: Vec<String>, parser: &dyn Transpiler) -> Result<(String, Vec<String>)> {
@@ -910,18 +875,18 @@ fn ensure_bunx_install(
         parser,
     );
     let cache_root = cache_dir(cwd, parser);
-    let cache = cache_root.join("bunx");
-    let bucket = cache.join(hash);
+    let bunx = bunx_dir(&cache_root);
+    let bucket = bunx.join(hash);
     let force_fresh = !no_install && explicit_version && parser.is_dependency_dist_tag(range);
-    if !force_fresh && let Some(ready) = find_and_lease_ready_entry(&bucket, name)? {
+    if !force_fresh && let Some(ready) = use_ready_entry(&bucket, name)? {
         return Ok(ready);
     }
     if no_install {
         return Err(format!("Executable not found: {bin_name}"));
     }
-    let (staging, _staging_lease) = create_leased_staging_dir(&cache_root, &cache)?;
+    let staging = Staging::create(&bunx).map_err(|e| e.to_string())?;
     install_into_staging(
-        &staging,
+        staging,
         &bucket,
         &cache_root,
         name,
@@ -933,17 +898,7 @@ fn ensure_bunx_install(
 }
 
 use crate::bunx_lease::{
-    BUNX_ENTRY_PREFIX, LeaseHandle, create_leased_staging_dir, has_active_lease_locked,
-    lease_locations, lease_tmp_prefix, leases_dir_writable, open_lease_listener,
-    remove_empty_cache_leases_dir, sweep_dead_leases_locked, try_lock_bucket,
-    try_write_lease_in_dir,
-};
-#[cfg(test)]
-use crate::bunx_lease::{
-    BUNX_LEASE_TMP_PREFIX, BUNX_LEASES_DIR, canonical_bucket_lock_prefixes,
-    clear_cache_dir_preserving_live_bunx, clear_legacy_tmp_bunx_entries, dir_has_live_lease,
-    retry_existing_dir_read, snapshot_other_choosing, sweep_stale_temp_locks,
-    try_lock_bucket_with_wait,
+    BUNX_ENTRY_PREFIX, Lock, Staging, bunx_dir, can_be_used, lock_entries, remove_unused, use_entry,
 };
 
 fn ready_entry_gen(file_name: &str) -> Option<u64> {
@@ -963,9 +918,6 @@ fn ready_entry_order(file_name: &str) -> (u8, u64, &str) {
 }
 
 fn find_ready_entry(bucket: &Path, name: &str) -> Option<PathBuf> {
-    if is_bunx_ready(bucket, name) {
-        return Some(bucket.to_path_buf());
-    }
     let entries = fs::read_dir(bucket).ok()?;
     let mut best: Option<(String, PathBuf)> = None;
     for entry in entries.flatten() {
@@ -1010,102 +962,52 @@ const MAX_RETAINED_BUNX_ENTRIES: usize = 2;
 const MAX_FINGERPRINT_ENTRIES: usize = 4096;
 const MAX_FINGERPRINT_BYTES: u64 = 16 * 1024 * 1024;
 
-struct ActiveBunxLease {
-    lease_path: PathBuf,
+/// The entry that this process runs from.
+struct ActiveEntry {
     bucket: PathBuf,
     name: String,
-    listener: i32,
+    lock: Lock,
 }
 
-static ACTIVE_BUNX_LEASE: std::sync::Mutex<Option<ActiveBunxLease>> = std::sync::Mutex::new(None);
+static ACTIVE_ENTRY: std::sync::Mutex<Option<ActiveEntry>> = std::sync::Mutex::new(None);
 
-fn replace_active_lease(next: ActiveBunxLease) {
-    let previous = ACTIVE_BUNX_LEASE.lock().unwrap().replace(next);
-    let Some(prev) = previous else {
-        return;
-    };
-    let _ = fs::remove_file(&prev.lease_path);
-    let _ = host::close(prev.listener);
-    remove_empty_cache_leases_dir(&prev.lease_path);
-}
-
-fn open_and_write_lease(bucket: &Path, entry: &Path, entry_name: &str) -> Result<(i32, PathBuf)> {
-    let Some((listener, handle)) = open_lease_listener() else {
-        return Err(format!(
-            "Failed to acquire bunx cache lease for {}: process-lifetime lock support is unavailable",
-            entry.display()
-        ));
-    };
-    let payload = match &handle {
-        LeaseHandle::Abstract(id) => format!("unix:{id}\n"),
-        LeaseHandle::Tcp(port) => format!("tcp:{port}\n"),
-    };
-    let Some(lease_path) =
-        lease_locations(bucket, entry_name)
-            .into_iter()
-            .find_map(|(dir, prefix)| {
-                let tmp_prefix = lease_tmp_prefix(bucket, &dir);
-                try_write_lease_in_dir(&dir, &prefix, &tmp_prefix, payload.as_bytes())
-            })
-    else {
-        let _ = host::close(listener);
-        return Err(format!(
-            "Failed to acquire bunx cache lease for {}: cache lease directories are not writable",
-            entry.display()
-        ));
-    };
-    Ok((listener, lease_path))
-}
-
-fn lease_entry_under_lock(bucket: &Path, entry: &Path, name: &str) -> Result<PathBuf> {
-    let Some(entry_name) = entry.file_name().and_then(|n| n.to_str()) else {
-        return Ok(entry.to_path_buf());
-    };
-    if !entry_name.starts_with(BUNX_ENTRY_PREFIX) {
-        return Ok(entry.to_path_buf());
-    }
-    let (listener, lease_path) = open_and_write_lease(bucket, entry, entry_name)?;
-    replace_active_lease(ActiveBunxLease {
-        lease_path,
+fn activate(bucket: &Path, name: &str, lock: Lock) {
+    let next = ActiveEntry {
         bucket: bucket.to_path_buf(),
         name: name.to_owned(),
-        listener,
-    });
-    Ok(entry.to_path_buf())
-}
-
-fn find_and_lease_ready_entry(bucket: &Path, name: &str) -> Result<Option<PathBuf>> {
-    let lock = try_lock_bucket(bucket, false)?;
-    let Some(ready) = find_ready_entry(bucket, name) else {
-        return Ok(None);
+        lock,
     };
-    if lock.is_none() {
-        return Err(format!(
-            "Failed to lock bunx cache bucket for {}: cache lock directories are not writable",
-            ready.display()
-        ));
-    }
-    let run_root = lease_entry_under_lock(bucket, &ready, name)?;
-    Ok(Some(run_root))
+    ACTIVE_ENTRY.lock().unwrap().replace(next);
 }
 
-fn drop_active_lease(lease: ActiveBunxLease) {
-    let lock = try_lock_bucket(&lease.bucket, false).ok().flatten();
-    let _ = fs::remove_file(&lease.lease_path);
-    let _ = host::close(lease.listener);
-    if lock.is_some() {
-        prune_old_ready_entries_locked(&lease.bucket, &lease.name, MAX_RETAINED_BUNX_ENTRIES);
+/// The newest entry, which nobody removes while this process runs.
+fn use_ready_entry(bucket: &Path, name: &str) -> Result<Option<PathBuf>> {
+    while let Some(ready) = find_ready_entry(bucket, name) {
+        // One that is removed in between is not found again.
+        if let Some(lock) = use_entry(&ready).map_err(|e| e.to_string())? {
+            activate(bucket, name, lock);
+            return Ok(Some(ready));
+        }
     }
-    drop(lock);
-    remove_empty_cache_leases_dir(&lease.lease_path);
+    Ok(None)
 }
 
-/// Release any active `bun x` cache-entry lease held by this process and prune
-/// superseded entries that are no longer referenced by live callers.
+/// Lets others remove the entry that this process ran from, and removes those that newer ones
+/// have replaced.
 pub fn release_active_lease() {
-    let lease = ACTIVE_BUNX_LEASE.lock().unwrap().take();
-    if let Some(lease) = lease {
-        drop_active_lease(lease);
+    let Some(entry) = ACTIVE_ENTRY.lock().unwrap().take() else {
+        return;
+    };
+    drop(entry.lock);
+    let Some(bunx) = entry.bucket.parent() else {
+        return;
+    };
+    if !entry.bucket.is_dir() {
+        return;
+    }
+    // The entries of a cache that cannot be written to stay as they are.
+    if let Ok(_entries) = lock_entries(bunx) {
+        prune_old_entries(&entry.bucket, &entry.name);
     }
 }
 
@@ -1229,129 +1131,66 @@ fn resolved_install_fingerprint(staging: &Path, name: &str) -> Result<Option<Str
     Ok(Some(sha256_hex(hasher)))
 }
 
-fn prune_old_ready_entries_locked(bucket: &Path, name: &str, keep: usize) {
-    sweep_dead_leases_locked(bucket);
-    if !leases_dir_writable(bucket) {
-        return;
-    }
+/// Removes all entries but the newest and those that are used. The caller has the lock of the
+/// entries.
+fn prune_old_entries(bucket: &Path, name: &str) {
     let Ok(entries) = fs::read_dir(bucket) else {
         return;
     };
-    let mut ready_entries: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let Ok(file_name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !file_name.starts_with(BUNX_ENTRY_PREFIX) {
-            continue;
-        }
-        let path = entry.path();
-        if is_bunx_ready(&path, name) {
-            ready_entries.push((file_name, path));
-        }
-    }
-    if ready_entries.len() <= keep {
-        return;
-    }
+    let mut ready_entries: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .filter(|(file_name, path)| {
+            file_name.starts_with(BUNX_ENTRY_PREFIX) && is_bunx_ready(path, name)
+        })
+        .collect();
     ready_entries.sort_by(|(a, _), (b, _)| ready_entry_order(b).cmp(&ready_entry_order(a)));
-    for (file_name, stale) in ready_entries.into_iter().skip(keep) {
-        if has_active_lease_locked(bucket, &file_name) {
-            continue;
-        }
-        let _ = fs::remove_dir_all(stale);
+    for (_, stale) in ready_entries.into_iter().skip(MAX_RETAINED_BUNX_ENTRIES) {
+        // It costs only room, and the next one tries again.
+        remove_unused(&stale).ok();
     }
 }
 
-fn publish_and_lease_target(
-    staging: &Path,
-    bucket: &Path,
-    target: &Path,
-    entry_name: &str,
-    name: &str,
-) -> Result<PathBuf> {
-    let (listener, lease_path) = open_and_write_lease(bucket, target, entry_name)?;
-    if let Err(err) = fs::rename(staging, target) {
-        let _ = fs::remove_file(&lease_path);
-        let _ = host::close(listener);
-        remove_empty_cache_leases_dir(&lease_path);
-        return Err(err.to_string());
-    }
-    replace_active_lease(ActiveBunxLease {
-        lease_path,
-        bucket: bucket.to_path_buf(),
-        name: name.to_owned(),
-        listener,
-    });
-    Ok(target.to_path_buf())
-}
-
-/// Publish a finished staging directory as a uniquely named, immutable child under `bucket`.
-/// Acquires `BucketLock` around publication, optional lease acquisition, and pruning so
-/// callers cannot acquire a lease on an entry that is being evicted.
-fn publish_staging_inner(
-    staging: &Path,
+/// Makes a finished staging directory an entry of `bucket`, which never changes any more, and
+/// uses it. An entry that is as good stays instead: any, or with `force_fresh` one with the same
+/// packages.
+fn publish_staging(
+    staging: Staging,
     bucket: &Path,
     name: &str,
     force_fresh: bool,
-    acquire_lease: bool,
 ) -> Result<PathBuf> {
-    let Some(_lock) = try_lock_bucket(bucket, true)? else {
-        return Err(format!(
-            "Failed to lock bunx cache bucket: {}",
-            bucket.display()
-        ));
+    let bunx = bucket
+        .parent()
+        .ok_or("bunx cache bucket without a parent")?;
+    let _entries = lock_entries(bunx).map_err(|e| e.to_string())?;
+    let is_as_good = |existing: &Path| {
+        !force_fresh
+            || read_ready_fingerprint(staging.path())
+                .is_some_and(|fresh| read_ready_fingerprint(existing) == Some(fresh))
     };
-    if !force_fresh && let Some(ready) = find_ready_entry(bucket, name) {
-        if acquire_lease {
-            return lease_entry_under_lock(bucket, &ready, name);
-        }
+    let existing = find_ready_entry(bucket, name).filter(|existing| is_as_good(existing));
+    if existing.is_some()
+        && let Some(ready) = use_ready_entry(bucket, name)?
+    {
         return Ok(ready);
     }
-    if force_fresh
-        && let Some(existing) = find_ready_entry(bucket, name)
-        && let Some(staging_fp) = read_ready_fingerprint(staging)
-        && read_ready_fingerprint(&existing).as_deref() == Some(staging_fp.as_slice())
-    {
-        sweep_dead_leases_locked(bucket);
-        if acquire_lease {
-            return lease_entry_under_lock(bucket, &existing, name);
-        }
-        return Ok(existing);
-    }
-    fs::create_dir_all(bucket).map_err(|e| e.to_string())?;
     let generation = next_ready_generation(bucket);
-    let mut random = [0u8; 8];
-    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
-    let entry_name = format!(
-        "{BUNX_ENTRY_PREFIX}{generation:016x}-{:016x}",
-        u64::from_le_bytes(random)
-    );
-    let target = bucket.join(&entry_name);
-    let run_root = if acquire_lease {
-        publish_and_lease_target(staging, bucket, &target, &entry_name, name)?
-    } else {
-        fs::rename(staging, &target).map_err(|e| e.to_string())?;
-        target
-    };
-    if force_fresh {
-        prune_old_ready_entries_locked(bucket, name, MAX_RETAINED_BUNX_ENTRIES);
+    let (entry, lock) = staging
+        .publish(bucket, generation)
+        .map_err(|e| e.to_string())?;
+    if let Some(lock) = lock {
+        activate(bucket, name, lock);
     }
-    Ok(run_root)
-}
-
-#[cfg(test)]
-fn publish_staging(
-    staging: &Path,
-    bucket: &Path,
-    name: &str,
-    force_fresh: bool,
-) -> Result<PathBuf> {
-    publish_staging_inner(staging, bucket, name, force_fresh, false)
+    if force_fresh {
+        prune_old_entries(bucket, name);
+    }
+    Ok(entry)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn install_into_staging(
-    staging: &Path,
+    staging: Staging,
     bucket: &Path,
     cache_root: &Path,
     name: &str,
@@ -1360,10 +1199,11 @@ fn install_into_staging(
     npmrc: Option<&Path>,
     force_fresh: bool,
 ) -> Result<PathBuf> {
+    let directory = staging.path();
     let manifest = json!({ "dependencies": { name: range } }).to_string();
-    fs::write(staging.join("package.json"), manifest).map_err(|e| e.to_string())?;
+    fs::write(directory.join("package.json"), manifest).map_err(|e| e.to_string())?;
     let code = run_bun_install_with_cache(
-        staging,
+        directory,
         true,
         bunfig,
         npmrc,
@@ -1374,17 +1214,20 @@ fn install_into_staging(
     if code != 0 {
         return Err(format!("Failed to install {name}@{range} (exit {code})"));
     }
-    let installed_manifest = staging.join("node_modules").join(name).join("package.json");
+    let installed_manifest = directory
+        .join("node_modules")
+        .join(name)
+        .join("package.json");
     if !installed_manifest.is_file() {
         return Err(format!(
             "Failed to install {name}@{range}: missing {}",
             installed_manifest.display()
         ));
     }
-    let fingerprint = resolved_install_fingerprint(staging, name)?.unwrap_or_default();
-    fs::write(staging.join(BUNX_READY_MARKER), fingerprint.as_bytes())
+    let fingerprint = resolved_install_fingerprint(directory, name)?.unwrap_or_default();
+    fs::write(directory.join(BUNX_READY_MARKER), fingerprint.as_bytes())
         .map_err(|e| e.to_string())?;
-    publish_staging_inner(staging, bucket, name, force_fresh, true)
+    publish_staging(staging, bucket, name, force_fresh)
 }
 
 fn decode_graph_value(value: &Value, nodes: &[Value], depth: usize) -> Result<Value> {
@@ -1516,276 +1359,12 @@ fn package_binary(
 }
 
 #[cfg(test)]
+#[path = "bunx_cache_tests.rs"]
+mod cache_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn make_staged(dir: &Path, name: &str, marker: &str) {
-        let pkg = dir.join("node_modules").join(name);
-        fs::create_dir_all(&pkg).unwrap();
-        fs::write(
-            pkg.join("package.json"),
-            format!(r#"{{"name":"{name}","marker":"{marker}"}}"#),
-        )
-        .unwrap();
-        let fingerprint = resolved_install_fingerprint(dir, name).unwrap().unwrap();
-        fs::write(dir.join(BUNX_READY_MARKER), fingerprint.as_bytes()).unwrap();
-    }
-
-    #[test]
-    fn publish_staging_preserves_concurrent_winner_and_replaces_corrupt_entry() {
-        let root = std::env::temp_dir().join(format!("bunx-publish-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        // 1. Existing completed entry (concurrent winner) must never be deleted or overwritten.
-        let bucket = root.join("bucket-ready");
-        let existing = bucket.join("ready-winner");
-        make_staged(&existing, "demo", "winner");
-        let loser = root.join(".staging-loser");
-        make_staged(&loser, "demo", "loser");
-        let returned = publish_staging(&loser, &bucket, "demo", false).unwrap();
-        assert_eq!(returned, existing);
-        let kept = fs::read_to_string(existing.join("node_modules/demo/package.json")).unwrap();
-        assert!(kept.contains("winner"));
-
-        // 2. Corrupt/incomplete bucket contents (missing package.json + broken ready-* subdir)
-        // are skipped cleanly and a fresh immutable entry is published beside them.
-        let corrupt = root.join("bucket-corrupt");
-        fs::create_dir_all(corrupt.join("ready-broken")).unwrap();
-        fs::write(corrupt.join("package.json"), "{}").unwrap();
-        fs::write(corrupt.join("ready-broken/package.json"), "{}").unwrap();
-        let fresh = root.join(".staging-fresh");
-        make_staged(&fresh, "demo", "fresh");
-        let published = publish_staging(&fresh, &corrupt, "demo", false).unwrap();
-        let replaced =
-            fs::read_to_string(published.join("node_modules/demo/package.json")).unwrap();
-        assert!(replaced.contains("fresh"));
-        assert_eq!(
-            find_ready_entry(&corrupt, "demo").as_deref(),
-            Some(published.as_path())
-        );
-
-        // 3. Forced refresh (explicit dist-tags) publishes a newer generation when the resolved
-        // install changes, reuses the newest entry when unchanged, and bounds retention to 2 trees.
-        let refresh_v1 = root.join(".staging-v1");
-        make_staged(&refresh_v1, "demo", "v1");
-        let pub_v1 = publish_staging(&refresh_v1, &bucket, "demo", true).unwrap();
-        assert_eq!(
-            find_ready_entry(&bucket, "demo").as_deref(),
-            Some(pub_v1.as_path())
-        );
-        let refresh_v2 = root.join(".staging-v2");
-        make_staged(&refresh_v2, "demo", "v2");
-        let pub_v2 = publish_staging(&refresh_v2, &bucket, "demo", true).unwrap();
-        assert_ne!(pub_v1, pub_v2);
-        assert_eq!(
-            find_ready_entry(&bucket, "demo").as_deref(),
-            Some(pub_v2.as_path())
-        );
-        let refresh_v2_again = root.join(".staging-v2-again");
-        make_staged(&refresh_v2_again, "demo", "v2");
-        let pub_v2_again = publish_staging(&refresh_v2_again, &bucket, "demo", true).unwrap();
-        assert_eq!(pub_v2_again, pub_v2);
-        let refresh_v3 = root.join(".staging-v3");
-        make_staged(&refresh_v3, "demo", "v3");
-        let pub_v3 = publish_staging(&refresh_v3, &bucket, "demo", true).unwrap();
-        assert_eq!(
-            find_ready_entry(&bucket, "demo").as_deref(),
-            Some(pub_v3.as_path())
-        );
-        let retained: Vec<_> = fs::read_dir(&bucket)
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(BUNX_ENTRY_PREFIX)
-            })
-            .collect();
-        assert_eq!(retained.len(), MAX_RETAINED_BUNX_ENTRIES);
-        assert!(pub_v2.is_dir());
-        assert!(pub_v3.is_dir());
-        let newest = fs::read_to_string(pub_v3.join("node_modules/demo/package.json")).unwrap();
-        assert!(newest.contains("v3"));
-
-        // 4. Without a process-lifetime host lease, both warm lease acquisition and fresh
-        // publication fail closed (leaving bucket retention unchanged and zero unowned markers),
-        // while a live lease file in `.leases` protects its tree across refreshes.
-        {
-            let _lock = try_lock_bucket(&bucket, false).unwrap();
-            assert!(lease_entry_under_lock(&bucket, &pub_v2, "demo").is_err());
-        }
-        let unleased_refresh = root.join(".staging-unleased");
-        make_staged(&unleased_refresh, "demo", "v-unleased");
-        assert!(publish_staging_inner(&unleased_refresh, &bucket, "demo", true, true).is_err());
-        assert!(
-            unleased_refresh.is_dir(),
-            "failed publication must leave staging intact for caller cleanup"
-        );
-        let retained_after_failed_publish = fs::read_dir(&bucket)
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(BUNX_ENTRY_PREFIX)
-            })
-            .count();
-        assert_eq!(retained_after_failed_publish, MAX_RETAINED_BUNX_ENTRIES);
-        let leases_dir = bucket.join(BUNX_LEASES_DIR);
-        let pub_v2_name = pub_v2.file_name().unwrap().to_str().unwrap();
-        let synthetic_lease = leases_dir.join(format!("{pub_v2_name}--live0001"));
-        fs::create_dir_all(&leases_dir).unwrap();
-        fs::write(&synthetic_lease, b"unix:unit-test-live\n").unwrap();
-
-        let refresh_v4 = root.join(".staging-v4");
-        make_staged(&refresh_v4, "demo", "v4");
-        let pub_v4 = publish_staging(&refresh_v4, &bucket, "demo", true).unwrap();
-        let refresh_v5 = root.join(".staging-v5");
-        make_staged(&refresh_v5, "demo", "v5");
-        let pub_v5 = publish_staging(&refresh_v5, &bucket, "demo", true).unwrap();
-        assert!(
-            pub_v2.is_dir(),
-            "actively leased entry must survive pruning"
-        );
-        assert!(pub_v4.is_dir());
-        assert!(pub_v5.is_dir());
-        let _ = fs::remove_file(&synthetic_lease);
-        {
-            let _lock = try_lock_bucket(&bucket, false).unwrap();
-            prune_old_ready_entries_locked(&bucket, "demo", MAX_RETAINED_BUNX_ENTRIES);
-        }
-        assert!(
-            !pub_v2.exists(),
-            "superseded entry must prune once its lease is removed"
-        );
-
-        // 5. Without bun.lock, transitive dependency changes alter the resolved fingerprint.
-        let tree_a = root.join(".staging-tree-a");
-        make_staged(&tree_a, "demo", "v1");
-        fs::create_dir_all(tree_a.join("node_modules/leaf")).unwrap();
-        fs::write(
-            tree_a.join("node_modules/leaf/package.json"),
-            r#"{"version":"1.0.0"}"#,
-        )
-        .unwrap();
-        let tree_b = root.join(".staging-tree-b");
-        make_staged(&tree_b, "demo", "v1");
-        fs::create_dir_all(tree_b.join("node_modules/leaf")).unwrap();
-        fs::write(
-            tree_b.join("node_modules/leaf/package.json"),
-            r#"{"version":"2.0.0"}"#,
-        )
-        .unwrap();
-        let fp_a = resolved_install_fingerprint(&tree_a, "demo")
-            .unwrap()
-            .unwrap();
-        let fp_b = resolved_install_fingerprint(&tree_b, "demo")
-            .unwrap()
-            .unwrap();
-        assert_ne!(fp_a, fp_b);
-
-        // 6. A live bucket lock must never be deleted on wait timeout.
-        let lock_dir = root.join("bucket-live-lock");
-        let held = try_lock_bucket(&lock_dir, true).unwrap().unwrap();
-        let held_path = held.lock_path.clone().expect("expected held ticket path");
-        let waited =
-            try_lock_bucket_with_wait(&lock_dir, false, std::time::Duration::from_millis(40));
-        assert!(
-            waited.is_err(),
-            "waiter must time out instead of breaking a live lock"
-        );
-        assert!(held_path.is_file());
-        drop(held);
-        assert!(!held_path.exists());
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    fn watch_ready_entry(bucket: &Path, done: &std::sync::atomic::AtomicBool) {
-        let mut observed: Option<PathBuf> = None;
-        while !done.load(std::sync::atomic::Ordering::Acquire) {
-            if observed.is_none() {
-                observed = find_ready_entry(bucket, "demo");
-            }
-            let Some(entry) = observed.as_deref() else {
-                continue;
-            };
-            assert!(
-                is_bunx_ready(entry, "demo"),
-                "ready bunx entry disappeared during concurrent recovery"
-            );
-            let manifest = fs::read_to_string(entry.join("node_modules/demo/package.json"))
-                .expect("ready bunx manifest unreadable during concurrent recovery");
-            assert!(manifest.contains("publisher-"));
-        }
-    }
-
-    fn run_corrupt_recovery_round(round_dir: &Path) {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Barrier};
-
-        let bucket = round_dir.join("entry");
-        fs::create_dir_all(bucket.join("ready-corrupt")).unwrap();
-        fs::write(bucket.join("package.json"), "{}").unwrap();
-        fs::write(bucket.join("ready-corrupt/package.json"), "{}").unwrap();
-
-        let publishers = 4;
-        let barrier = Arc::new(Barrier::new(publishers + 1));
-        let done = Arc::new(AtomicBool::new(false));
-
-        let reader_bucket = bucket.clone();
-        let reader_barrier = Arc::clone(&barrier);
-        let reader_done = Arc::clone(&done);
-        let reader = std::thread::spawn(move || {
-            reader_barrier.wait();
-            watch_ready_entry(&reader_bucket, &reader_done);
-        });
-
-        let mut handles = Vec::with_capacity(publishers);
-        for id in 0..publishers {
-            let staging = round_dir.join(format!(".staging-{id}"));
-            make_staged(&staging, "demo", &format!("publisher-{id}"));
-            let target = bucket.clone();
-            let start = Arc::clone(&barrier);
-            handles.push(std::thread::spawn(move || {
-                start.wait();
-                let published = publish_staging(&staging, &target, "demo", false).unwrap();
-                if staging.exists() {
-                    let _ = fs::remove_dir_all(&staging);
-                }
-                published
-            }));
-        }
-
-        let mut published_entries = Vec::with_capacity(publishers);
-        for handle in handles {
-            published_entries.push(handle.join().unwrap());
-        }
-        done.store(true, Ordering::Release);
-        reader.join().unwrap();
-        for entry in &published_entries {
-            assert!(is_bunx_ready(entry, "demo"));
-            let manifest =
-                fs::read_to_string(entry.join("node_modules/demo/package.json")).unwrap();
-            assert!(manifest.contains("publisher-"));
-        }
-        assert!(find_ready_entry(&bucket, "demo").is_some());
-    }
-
-    #[test]
-    fn publish_staging_never_hides_ready_entry_during_concurrent_corrupt_recovery() {
-        let root =
-            std::env::temp_dir().join(format!("bunx-publish-race-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        for round in 0..20 {
-            run_corrupt_recovery_round(&root.join(format!("round-{round}")));
-        }
-
-        let _ = fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn cache_hash_changes_when_env_referenced_in_npmrc_or_bunfig_changes() {
@@ -2061,562 +1640,5 @@ mod tests {
             Some(bin_root.join("aaa.js"))
         );
         let _ = fs::remove_dir_all(&bin_root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn read_only_bucket_with_stale_lock_returns_none_without_hanging() {
-        use std::os::unix::fs::PermissionsExt as _;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let root = std::env::temp_dir().join(format!("bunx-ro-lock-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bucket = root.join("bunx").join("bucket-a");
-        let cache_leases = root.join(".bunx-leases");
-        fs::create_dir_all(&bucket).unwrap();
-        fs::create_dir_all(&cache_leases).unwrap();
-        let prefixes = canonical_bucket_lock_prefixes(&bucket);
-        assert_eq!(prefixes.dir, cache_leases);
-        let lock_path = prefixes.dir.join(format!(
-            "{}00000000000000000001-00000000000000000000000000000001",
-            prefixes.lock
-        ));
-        let file = fs::File::create(&lock_path).unwrap();
-        file.set_times(
-            fs::FileTimes::new()
-                .set_modified(SystemTime::now() - std::time::Duration::from_secs(60)),
-        )
-        .unwrap();
-        drop(file);
-
-        // 1. Read-only `.bunx-leases` with a stale canonical lock returns Ok(None) without hanging
-        // for BOTH readers and writers, even when `bucket` itself is writable (no split-brain).
-        fs::set_permissions(&cache_leases, fs::Permissions::from_mode(0o555)).unwrap();
-        let ro_reader =
-            try_lock_bucket_with_wait(&bucket, false, std::time::Duration::from_secs(5));
-        let ro_writer = try_lock_bucket_with_wait(&bucket, true, std::time::Duration::from_secs(5));
-        fs::set_permissions(&cache_leases, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(ro_reader.unwrap().is_none());
-        assert!(ro_writer.unwrap().is_none());
-
-        // 2. Read-only bucket with writable `.bunx-leases` acquires the single canonical lock
-        // and excludes a writer even if the bucket becomes writable mid-flight.
-        fs::set_permissions(&bucket, fs::Permissions::from_mode(0o555)).unwrap();
-        let ro_guard = try_lock_bucket_with_wait(&bucket, false, std::time::Duration::from_secs(5))
-            .expect("read-only bucket lock failed")
-            .expect("expected canonical cache lock");
-
-        fs::set_permissions(&bucket, fs::Permissions::from_mode(0o755)).unwrap();
-        let writer_acquired = Arc::new(AtomicBool::new(false));
-        let writer_flag = Arc::clone(&writer_acquired);
-        let writer_bucket = bucket.clone();
-        let writer = std::thread::spawn(move || {
-            let guard =
-                try_lock_bucket_with_wait(&writer_bucket, true, std::time::Duration::from_secs(5))
-                    .expect("writer lock failed")
-                    .expect("expected writer guard");
-            writer_flag.store(true, Ordering::SeqCst);
-            drop(guard);
-        });
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        assert!(
-            !writer_acquired.load(Ordering::SeqCst),
-            "writer must block while read-only-bucket reader holds the canonical lock"
-        );
-        drop(ro_guard);
-        writer.join().unwrap();
-        assert!(writer_acquired.load(Ordering::SeqCst));
-
-        // 3. When `.bunx-leases` becomes read-only while a live canonical lock is held, a second
-        // caller must wait until the live lock holder releases or expires rather than bypassing.
-        let live_guard =
-            try_lock_bucket_with_wait(&bucket, true, std::time::Duration::from_secs(5))
-                .expect("live lock failed")
-                .expect("expected live lock");
-        fs::set_permissions(&cache_leases, fs::Permissions::from_mode(0o555)).unwrap();
-        let blocked =
-            try_lock_bucket_with_wait(&bucket, false, std::time::Duration::from_millis(80));
-        fs::set_permissions(&cache_leases, fs::Permissions::from_mode(0o755)).unwrap();
-        drop(live_guard);
-        assert!(
-            blocked.is_err(),
-            "caller must not bypass a live canonical lock under temporary 0555 transition"
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unreadable_lease_marker_preserves_entry_and_blocks_pruning() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let root =
-            std::env::temp_dir().join(format!("bunx-unreadable-lease-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bucket = root.join("bunx").join("bucket-a");
-        let leases_dir = bucket.join(BUNX_LEASES_DIR);
-        let cache_leases = root.join(".bunx-leases");
-        fs::create_dir_all(&leases_dir).unwrap();
-        fs::create_dir_all(&cache_leases).unwrap();
-
-        // Atomic lease write publishes complete token via rename and leaves zero `.tmp-lease-*` files.
-        let published = try_write_lease_in_dir(
-            &leases_dir,
-            "ready-0001--",
-            BUNX_LEASE_TMP_PREFIX,
-            b"tcp:1\n",
-        )
-        .expect("atomic lease write failed");
-        assert_eq!(fs::read(&published).unwrap(), b"tcp:1\n");
-        assert!(!fs::read_dir(&leases_dir).unwrap().flatten().any(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(BUNX_LEASE_TMP_PREFIX)
-        }));
-
-        // An empty interrupted `.tmp-lease-*` file is ignored by live-lease checks and swept under lock.
-        let stale_tmp_bucket = leases_dir.join(".tmp-lease-0000000000000001");
-        let stale_tmp_cache = cache_leases.join(".tmp-lease-bucket-a-0000000000000002");
-        let other_bucket_tmp = cache_leases.join(".tmp-lease-bucket-b-0000000000000003");
-        fs::write(&stale_tmp_bucket, b"").unwrap();
-        fs::write(&stale_tmp_cache, b"").unwrap();
-        fs::write(&other_bucket_tmp, b"").unwrap();
-        assert!(!dir_has_live_lease(&leases_dir, "ready-0002--"));
-
-        // Mode 0000 unreadable marker is preserved conservatively and never unlinked by pruner.
-        fs::set_permissions(&published, fs::Permissions::from_mode(0o000)).unwrap();
-        let live = dir_has_live_lease(&leases_dir, "ready-0001--");
-        sweep_dead_leases_locked(&bucket);
-        let still_exists = published.exists();
-        fs::set_permissions(&published, fs::Permissions::from_mode(0o644)).unwrap();
-
-        assert!(live, "unreadable lease marker must be treated as live");
-        assert!(
-            still_exists,
-            "unreadable lease marker must not be unlinked by pruner"
-        );
-        assert!(
-            !stale_tmp_bucket.exists(),
-            "interrupted temp lease in .leases must be swept"
-        );
-        assert!(
-            !stale_tmp_cache.exists(),
-            "interrupted temp lease in .bunx-leases must be swept"
-        );
-        assert!(
-            other_bucket_tmp.exists(),
-            "sweep must not remove another bucket's in-flight temp lease"
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn lease_locations_stay_inside_cache_and_are_mount_independent() {
-        let root = std::env::temp_dir().join(format!("bunx-lease-loc-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bucket_a = root.join("cache-a").join("bunx").join("same-bucket");
-        let bucket_b = root.join("cache-b").join("bunx").join("same-bucket");
-        fs::create_dir_all(&bucket_a).unwrap();
-        fs::create_dir_all(&bucket_b).unwrap();
-
-        let locs_a = lease_locations(&bucket_a, "ready-0001");
-        let locs_b = lease_locations(&bucket_b, "ready-0001");
-        assert_eq!(locs_a.len(), 2);
-        assert_eq!(locs_a[0].0, bucket_a.join(BUNX_LEASES_DIR));
-        assert_eq!(locs_a[1].0, root.join("cache-a").join(".bunx-leases"));
-        // Prefix depends only on bucket leaf + entry name so two mount points of the same cache match.
-        assert_eq!(locs_a[1].1, "same-bucket--ready-0001--");
-        assert_eq!(locs_a[1].1, locs_b[1].1);
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn stale_non_utf8_and_unreadable_lock_reclaim_preserves_mutual_exclusion() {
-        use std::os::unix::fs::PermissionsExt as _;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{Arc, Barrier};
-
-        for (label, bytes, mode) in [
-            ("non-utf8", b"\xff\xfe\x00stale".as_slice(), 0o644u32),
-            ("unreadable", b"marker:stale\n".as_slice(), 0o000u32),
-        ] {
-            let root =
-                std::env::temp_dir().join(format!("bunx-lock-race-{label}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
-            let bucket = root.join("bunx").join("bucket");
-            fs::create_dir_all(&bucket).unwrap();
-            let prefixes = canonical_bucket_lock_prefixes(&bucket);
-            fs::create_dir_all(&prefixes.dir).unwrap();
-            let lock_path = prefixes.dir.join(format!(
-                "{}00000000000000000001-00000000000000000000000000000001",
-                prefixes.lock
-            ));
-            let choosing_path = prefixes.dir.join(format!(
-                "{}00000000000000000000000000000001",
-                prefixes.choosing
-            ));
-            for stale in [&lock_path, &choosing_path] {
-                fs::write(stale, bytes).unwrap();
-                let file = fs::File::open(stale).unwrap();
-                file.set_times(
-                    fs::FileTimes::new()
-                        .set_modified(SystemTime::now() - std::time::Duration::from_secs(60)),
-                )
-                .unwrap();
-                drop(file);
-                fs::set_permissions(stale, fs::Permissions::from_mode(mode)).unwrap();
-            }
-
-            let contenders = 6usize;
-            let barrier = Arc::new(Barrier::new(contenders));
-            let active = Arc::new(AtomicUsize::new(0));
-            let max_active = Arc::new(AtomicUsize::new(0));
-            let completed = Arc::new(AtomicUsize::new(0));
-            let mut handles = Vec::with_capacity(contenders);
-            for _ in 0..contenders {
-                let bucket = bucket.clone();
-                let barrier = barrier.clone();
-                let active = active.clone();
-                let max_active = max_active.clone();
-                let completed = completed.clone();
-                handles.push(std::thread::spawn(move || {
-                    barrier.wait();
-                    let guard = try_lock_bucket_with_wait(
-                        &bucket,
-                        false,
-                        std::time::Duration::from_secs(5),
-                    )
-                    .expect("lock acquire failed")
-                    .expect("expected lock guard");
-                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-                    max_active.fetch_max(now, Ordering::SeqCst);
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                    active.fetch_sub(1, Ordering::SeqCst);
-                    drop(guard);
-                    completed.fetch_add(1, Ordering::SeqCst);
-                }));
-            }
-            for handle in handles {
-                handle.join().unwrap();
-            }
-            for stale in [&lock_path, &choosing_path] {
-                if stale.exists() {
-                    let _ = fs::set_permissions(stale, fs::Permissions::from_mode(0o644));
-                }
-            }
-            assert!(
-                !lock_path.exists(),
-                "{label}: stale ticket must be reclaimed"
-            );
-            assert!(
-                !choosing_path.exists(),
-                "{label}: stale choosing marker must be reclaimed"
-            );
-            let _ = fs::remove_dir_all(&root);
-
-            assert_eq!(completed.load(Ordering::SeqCst), contenders, "{label}");
-            assert_eq!(
-                max_active.load(Ordering::SeqCst),
-                1,
-                "{label}: concurrent owners entered critical section"
-            );
-        }
-    }
-
-    #[test]
-    fn bucket_lock_drop_preserves_peer_ticket_lock() {
-        let root = std::env::temp_dir().join(format!("bunx-lock-drop-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bucket = root.join("bunx").join("bucket");
-        fs::create_dir_all(&bucket).unwrap();
-        let prefixes = canonical_bucket_lock_prefixes(&bucket);
-
-        let guard = try_lock_bucket_with_wait(&bucket, true, std::time::Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        let my_ticket = guard.lock_path.clone().expect("expected ticket path");
-        assert!(my_ticket.is_file());
-        let peer_ticket = prefixes.dir.join(format!(
-            "{}00000000000000000002-ffffffffffffffffffffffffffffffff",
-            prefixes.lock
-        ));
-        fs::write(&peer_ticket, b"marker:newer-owner\n").unwrap();
-        drop(guard);
-        assert!(!my_ticket.exists());
-        assert_eq!(
-            fs::read(&peer_ticket).unwrap(),
-            b"marker:newer-owner\n",
-            "dropping a guard must only remove its own unique ticket"
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn clear_cache_preserves_live_bunx_and_temp_lock_sweep_checks_liveness() {
-        let root = std::env::temp_dir().join(format!("bunx-cache-rm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bucket = root.join("bunx").join("bucket-a");
-        let ready_live = bucket.join("ready-0000000000000001-aaaaaaaaaaaaaaaa");
-        let ready_idle = bucket.join("ready-0000000000000002-bbbbbbbbbbbbbbbb");
-        let npm_pkg = root.join("demo@1.0.0");
-        fs::create_dir_all(&ready_live).unwrap();
-        fs::create_dir_all(&ready_idle).unwrap();
-        fs::create_dir_all(&npm_pkg).unwrap();
-        fs::write(ready_live.join("payload.txt"), "live").unwrap();
-        fs::write(npm_pkg.join("index.js"), "npm").unwrap();
-        let leases_dir = bucket.join(BUNX_LEASES_DIR);
-        fs::create_dir_all(&leases_dir).unwrap();
-        let live_marker = leases_dir.join("ready-0000000000000001-aaaaaaaaaaaaaaaa--live0001");
-        fs::write(&live_marker, b"unix:unit-test-live\n").unwrap();
-
-        let prefixes = canonical_bucket_lock_prefixes(&bucket);
-        fs::create_dir_all(&prefixes.dir).unwrap();
-        let live_tmp_lock = prefixes.dir.join(format!("{}live0001", prefixes.tmp));
-        let stale_tmp_lock = prefixes.dir.join(format!("{}dead0002", prefixes.tmp));
-        fs::write(&live_tmp_lock, b"unix:unit-test-live:0001\n").unwrap();
-        fs::write(&stale_tmp_lock, b"").unwrap();
-        let old = SystemTime::now() - std::time::Duration::from_secs(60);
-        for path in [&live_tmp_lock, &stale_tmp_lock] {
-            let file = fs::File::open(path).unwrap();
-            file.set_times(fs::FileTimes::new().set_modified(old))
-                .unwrap();
-        }
-        sweep_stale_temp_locks(&prefixes);
-        assert!(
-            live_tmp_lock.exists(),
-            "aged .tmp-lock with live owner must not be swept"
-        );
-        assert!(
-            !stale_tmp_lock.exists(),
-            "aged empty .tmp-lock must be swept"
-        );
-        let _ = fs::remove_file(&live_tmp_lock);
-
-        clear_cache_dir_preserving_live_bunx(&root).unwrap();
-        assert!(!npm_pkg.exists(), "npm cache entries must be cleared");
-        assert!(
-            !ready_idle.exists(),
-            "unleased bunx entry must be cleared by cache rm"
-        );
-        assert!(
-            ready_live.join("payload.txt").is_file(),
-            "live leased bunx entry must survive bun pm cache rm"
-        );
-
-        fs::remove_file(&live_marker).unwrap();
-        clear_cache_dir_preserving_live_bunx(&root).unwrap();
-        assert!(
-            !bucket.exists(),
-            "empty bunx bucket must be removed once live lease is released"
-        );
-        assert!(
-            !root.join(".bunx-leases").exists(),
-            "empty .bunx-leases must be removed once idle"
-        );
-
-        let missing_prefixes = canonical_bucket_lock_prefixes(&root.join("missing").join("bucket"));
-        assert!(
-            snapshot_other_choosing(&missing_prefixes, "self").is_err(),
-            "choosing scan must fail closed on read_dir error"
-        );
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn staging_lease_survives_cache_rm_and_concurrent_clear_ignores_missing_bucket() {
-        let root = std::env::temp_dir().join(format!("bunx-staging-rm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let bunx_dir = root.join("bunx");
-        let (staging, staging_lease) = create_leased_staging_dir(&root, &bunx_dir).unwrap();
-        let staged_file = staging.join("package.json");
-        fs::write(&staged_file, "{}").unwrap();
-        let tmp_extract = root.join(".tmp").join("in-flight");
-        fs::create_dir_all(&tmp_extract).unwrap();
-        let tmp_file = tmp_extract.join("tarball.part");
-        fs::write(&tmp_file, "extracting").unwrap();
-        let idle_bucket = bunx_dir.join("bucket-idle");
-        fs::create_dir_all(idle_bucket.join("ready-0000000000000001-aaaaaaaaaaaaaaaa")).unwrap();
-        let staging_name = staging.file_name().unwrap().to_str().unwrap().to_owned();
-        let lease_file = root
-            .join(".bunx-leases")
-            .join(format!(".staging-lease-{staging_name}"));
-        assert!(lease_file.is_file(), "staging lease marker must be created");
-
-        let orphan_staging = bunx_dir.join(".staging-unleased-orphan");
-        fs::create_dir_all(&orphan_staging).unwrap();
-        let old = SystemTime::now() - std::time::Duration::from_secs(60);
-        for path in [&staging, &lease_file, &orphan_staging] {
-            let file = fs::File::open(path).unwrap();
-            file.set_times(fs::FileTimes::new().set_modified(old))
-                .unwrap();
-        }
-
-        clear_cache_dir_preserving_live_bunx(&root).unwrap();
-        assert!(
-            staged_file.is_file(),
-            "aged leased staging dir must survive bun pm cache rm"
-        );
-        assert!(
-            tmp_file.is_file(),
-            "installer .tmp working files must survive bun pm cache rm while staging lease is live"
-        );
-        assert!(
-            !idle_bucket.exists(),
-            "idle bunx buckets must still be cleared while a staging lease is live"
-        );
-        assert!(
-            !orphan_staging.exists(),
-            "aged unleased staging dir must be removed"
-        );
-
-        drop(staging_lease);
-        assert!(
-            !staging.exists(),
-            "dropping StagingLease must remove staging"
-        );
-        assert!(
-            !lease_file.exists(),
-            "dropping StagingLease must remove staging lease marker"
-        );
-
-        // Concurrent cache clears racing on a populated cache with npm packages and idle buckets
-        // must serialize on the cache lock and all succeed.
-        let bucket = bunx_dir.join("bucket-race");
-        let ready = bucket.join("ready-0000000000000001-aaaaaaaaaaaaaaaa");
-        fs::create_dir_all(&ready).unwrap();
-        fs::write(ready.join("payload.txt"), "idle").unwrap();
-        let npm_dir = root.join("pkg@1.0.0").join("nested");
-        fs::create_dir_all(&npm_dir).unwrap();
-        fs::write(npm_dir.join("index.js"), "export default 1;\n").unwrap();
-        let worker_count = 8usize;
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(worker_count));
-        let handles: Vec<_> = (0..worker_count)
-            .map(|_| {
-                let root_clone = root.clone();
-                let barrier_clone = barrier.clone();
-                std::thread::spawn(move || {
-                    barrier_clone.wait();
-                    clear_cache_dir_preserving_live_bunx(&root_clone)
-                })
-            })
-            .collect();
-        for handle in handles {
-            handle.join().unwrap().unwrap();
-        }
-        assert!(
-            !tmp_extract.exists(),
-            "cache .tmp must be cleared once idle"
-        );
-        assert!(!bucket.exists(), "idle bucket must be removed");
-        assert!(
-            !root.join(".bunx-leases").exists(),
-            "empty .bunx-leases must be removed"
-        );
-
-        // Concurrent legacy TMPDIR bunx cleanup must tolerate concurrent removals without ENOENT.
-        let shared_tmp = root.join("shared-tmp");
-        fs::create_dir_all(shared_tmp.join(".bunx-1000").join("pkg-a").join("sub")).unwrap();
-        fs::write(shared_tmp.join(".bunx-1000/pkg-a/sub/index.js"), "1").unwrap();
-        for idx in 0..4 {
-            let legacy = shared_tmp
-                .join(format!("bunx-1000-pkg-{idx}"))
-                .join("nested");
-            fs::create_dir_all(&legacy).unwrap();
-            fs::write(legacy.join("cli.js"), "2").unwrap();
-        }
-        let tmp_barrier = std::sync::Arc::new(std::sync::Barrier::new(worker_count));
-        let tmp_handles: Vec<_> = (0..worker_count)
-            .map(|_| {
-                let tmp_clone = shared_tmp.clone();
-                let barrier_clone = tmp_barrier.clone();
-                std::thread::spawn(move || {
-                    barrier_clone.wait();
-                    clear_legacy_tmp_bunx_entries(&tmp_clone, b".bunx-1000", b"bunx-1000-", false)
-                })
-            })
-            .collect();
-        for handle in tmp_handles {
-            assert!(handle.join().unwrap().unwrap().is_some());
-        }
-        assert!(
-            !shared_tmp.join(".bunx-1000").exists(),
-            "legacy .bunx-1000 dir must be cleared"
-        );
-        assert!(
-            !shared_tmp.join("bunx-1000-pkg-0").exists(),
-            "legacy bunx-1000-* dirs must be cleared"
-        );
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let blocked = shared_tmp.join("bunx-1000-a-blocked");
-            let writable_b = shared_tmp.join("bunx-1000-b-ok");
-            let writable_c = shared_tmp.join("bunx-1000-c-ok");
-            fs::create_dir_all(&blocked).unwrap();
-            fs::write(blocked.join("locked.txt"), "x").unwrap();
-            fs::create_dir_all(&writable_b).unwrap();
-            fs::create_dir_all(&writable_c).unwrap();
-            fs::set_permissions(&blocked, fs::Permissions::from_mode(0o555)).unwrap();
-            let outcome =
-                clear_legacy_tmp_bunx_entries(&shared_tmp, b".bunx-1000", b"bunx-1000-", false)
-                    .unwrap()
-                    .unwrap();
-            fs::set_permissions(&blocked, fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(outcome.deleted, 2);
-            assert!(
-                outcome
-                    .delete_errors
-                    .iter()
-                    .any(|(name, _)| name == "bunx-1000-a-blocked"),
-                "failed entry name must be reported"
-            );
-            assert!(
-                !writable_b.exists() && !writable_c.exists(),
-                "writable siblings must still be cleared after a per-entry deletion failure"
-            );
-        }
-
-        // Exhausted NotFound retries on an existing directory must return Interrupted (never NotFound)
-        // so lease checks fail closed, while a truly missing directory returns NotFound immediately.
-        let mut exhausted_calls = 0usize;
-        let exhausted = retry_existing_dir_read::<(), _>(&shared_tmp, |_| {
-            exhausted_calls += 1;
-            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-        })
-        .unwrap_err();
-        assert_eq!(exhausted_calls, 64);
-        assert_eq!(exhausted.kind(), std::io::ErrorKind::Interrupted);
-
-        let missing_dir = root.join("does-not-exist");
-        let mut missing_calls = 0usize;
-        let missing = retry_existing_dir_read::<(), _>(&missing_dir, |_| {
-            missing_calls += 1;
-            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
-        })
-        .unwrap_err();
-        assert_eq!(missing_calls, 1);
-        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
-
-        let mut recovered_calls = 0usize;
-        let recovered = retry_existing_dir_read(&shared_tmp, |_| {
-            recovered_calls += 1;
-            if recovered_calls < 3 {
-                return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-            }
-            Ok(42usize)
-        })
-        .unwrap();
-        assert_eq!(recovered, 42);
-        assert_eq!(recovered_calls, 3);
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

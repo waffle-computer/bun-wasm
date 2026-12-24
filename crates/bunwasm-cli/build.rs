@@ -21,13 +21,7 @@ fn main() {
     } else {
         // Bun's parser recurses deeply: 8 MiB of stack.
         println!("cargo:rustc-link-arg-bin=bun=-zstack-size=8388608");
-        // The bun_wasm host ABI (docs/host-abi.md): hosts install networking
-        // functions into the exported, growable table and record their indices
-        // in the slots `bun_wasm_host_slots` points at.
-        println!("cargo:rustc-link-arg-bin=bun=--export-table");
-        println!("cargo:rustc-link-arg-bin=bun=--growable-table");
     }
-    println!("cargo:rustc-link-arg-bin=bun=--export=bun_wasm_host_slots");
     // Host-engine build: the exports web/src/engine-host.js calls.
     if std::env::var_os("CARGO_FEATURE_ENGINE_HOST").is_some() {
         for name in [

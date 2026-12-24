@@ -398,6 +398,11 @@ extern "C" {
     ) -> c_int;
 }
 
+// ── netdb.h getaddrinfo flags (musl values) ─
+pub const AI_V4MAPPED: c_int = 0x08;
+pub const AI_ALL: c_int = 0x10;
+pub const AI_ADDRCONFIG: c_int = 0x20;
+
 // ── netdb.h getaddrinfo errors (musl values; p2.rs only has EAI_SYSTEM) ─
 pub const EAI_BADFLAGS: c_int = -1;
 pub const EAI_NONAME: c_int = -2;

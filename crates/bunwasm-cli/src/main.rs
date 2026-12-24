@@ -624,11 +624,35 @@ mod tool_args;
 enum Command {
     Run(Entry, Vec<String>, Vec<String>, Vec<String>, RunFlags),
     Build(Vec<String>),
-    Lint,
-    Install,
+    HandOver(Companion),
     X(Vec<String>),
     Init(Vec<String>),
     Exit(i32),
+}
+
+/// Commands that are programs of their own, because they are too large to be a part of this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Companion {
+    PackageManager,
+    Tools,
+}
+
+impl Companion {
+    fn path(self) -> &'static str {
+        match self {
+            Companion::PackageManager => "/usr/lib/bun/bun-pm",
+            Companion::Tools => "/usr/lib/bun/bun-tools",
+        }
+    }
+
+    /// Becomes this program, which reads the same arguments again. Comes back with the status to
+    /// exit with when that fails.
+    fn take_over(self, argv: &[String]) -> i32 {
+        let path = self.path();
+        let error = std::io::Error::from_raw_os_error(bunwasm_process::exec(path, argv));
+        eprintln!("error: this command is a program of its own, and {path} does not start: {error}");
+        1
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -733,7 +757,10 @@ fn parse(args: Vec<String>, executable: &str) -> Command {
         return node_command(args);
     }
     if tool_args::before_command(&args).is_some() {
-        return Command::Lint;
+        return Command::HandOver(Companion::Tools);
+    }
+    if tool_args::is_pm_command(&args) {
+        return Command::HandOver(Companion::PackageManager);
     }
     parse_command(args, false)
 }
@@ -1103,7 +1130,7 @@ fn parse_command_with_flags(
                 };
                 return finish_eval_outcome(outcome, rest, conditions, exec_argv, flags);
             }
-            "lint" | "fmt" | "check" => return Command::Lint,
+            "lint" | "fmt" | "check" => return Command::HandOver(Companion::Tools),
             "test" => {
                 return run_command(
                     Entry::Test(rest.collect()),
@@ -1115,7 +1142,7 @@ fn parse_command_with_flags(
             }
             "build" | "bun" => return Command::Build(rest.collect()),
             "install" | "i" | "ci" | "add" | "a" | "remove" | "rm" | "r" | "uninstall" | "pm"
-            | "update" | "up" => return Command::Install,
+            | "update" | "up" => return Command::HandOver(Companion::PackageManager),
             "x" | "bunx" => return Command::X(rest.collect()),
             "create" | "c" => return create_command(rest.collect()),
             "init" => return Command::Init(rest.collect()),
@@ -1223,23 +1250,13 @@ static KEEP_HOST_CALL: (
     bunwasm_runtime::engine_host::bunwasm_result_len,
 );
 
-// Referenced so the linker keeps the exported slot table (docs/host-abi.md).
-#[used]
-static KEEP_HOST_SLOTS: extern "C" fn() -> *mut bunwasm_runtime::host::HostSlots =
-    bunwasm_runtime::host::bun_wasm_host_slots;
-
 fn main() {
     // Sets the parser's stack limit and keeps Bun's C/POSIX shims linked.
     #[cfg(target_os = "wasi")]
     bunwasm_glue::init();
 
-    // WASI has no working directory of its own; hosts pass the intended one
-    // as $PWD (the browser host and scripts/test.sh do).
-    if let Ok(pwd) = std::env::var("PWD") {
-        let _ = std::env::set_current_dir(&pwd);
-    }
-
-    let mut argv = std::env::args();
+    let given: Vec<String> = std::env::args().collect();
+    let mut argv = given.iter().cloned();
     let executable = argv.next().unwrap_or_default();
     // Like Bun, BUN_OPTIONS arguments come right after argv[0], before what was typed.
     let argv: Vec<String> = std::env::var("BUN_OPTIONS")
@@ -1262,19 +1279,8 @@ fn main() {
     let command = parse(args, &executable);
     let (entry, args, conditions, exec_argv, flags) = match command {
         Command::Exit(code) => std::process::exit(code),
-        Command::Lint => {
-            eprintln!(
-                "error: bun lint, fmt and check require a host that loads dist/bun-tools.wasm"
-            );
-            std::process::exit(1);
-        }
+        Command::HandOver(companion) => std::process::exit(companion.take_over(&given)),
         Command::Build(args) => std::process::exit(build(args)),
-        Command::Install => {
-            eprintln!(
-                "error: bun install, add, remove, update and pm require a host that loads dist/bun-pm.wasm"
-            );
-            std::process::exit(1);
-        }
         Command::Init(args) => {
             std::process::exit(bunwasm_runtime::init::run(args, transpiler().as_ref()))
         }

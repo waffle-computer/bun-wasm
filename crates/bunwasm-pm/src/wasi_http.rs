@@ -1,7 +1,7 @@
-//! WASI `bun_http` transport backed by the `bun_wasm` host fetch ABI.
+//! WASI `bun_http` transport over `bunwasm_net`.
 //!
-//! Drives concurrent manifest and tarball fetches over `host::Slot::{Fetch, FetchHead, Read,
-//! Close, Poll}` when `PackageManager::sleep_until` ticks the mini event loop.
+//! Drives concurrent manifest and tarball fetches when `PackageManager::sleep_until` ticks the
+//! mini event loop.
 
 use core::cell::RefCell;
 use core::ptr::NonNull;
@@ -18,9 +18,8 @@ use bun_http_types::ETag::HeaderEntryColumns as _;
 use bun_picohttp::{Header, HeaderList, Response};
 use bun_threading::IntrusiveWorkTask as _;
 use bun_threading::thread_pool::Batch;
+use bunwasm_net::{self as net, AGAIN, Upload};
 use serde_json::{Value, json};
-
-use crate::host;
 
 const BODY_LIMIT: usize = 256 * 1024 * 1024;
 const READ_CHUNK: usize = 256 * 1024;
@@ -55,7 +54,7 @@ struct InFlight {
 impl Drop for InFlight {
     fn drop(&mut self) {
         if self.handle > 0 {
-            host::close(self.handle);
+            net::with(|net| net.close(self.handle));
         }
     }
 }
@@ -156,7 +155,7 @@ pub fn tick(blocking: bool) -> bool {
         if !progressed && blocking && completed.is_empty() && !pool.active.is_empty() {
             let timeout_ms = pool.next_poll_ms(Instant::now());
             if timeout_ms > 0 {
-                let _ = host::poll(timeout_ms);
+                net::with(|net| net.poll(timeout_ms));
             }
             let (did_progress2, done2) = drain_active(&mut pool);
             progressed |= did_progress2;
@@ -257,7 +256,7 @@ pub fn __bun_wasi_http_send_sync(
             StepOutcome::Pending => {
                 let elapsed = now.saturating_duration_since(flight.last_progress);
                 let remaining = flight.idle_timeout.saturating_sub(elapsed).as_millis() as u64;
-                let _ = host::poll(remaining.clamp(1, 1000) as i32);
+                net::with(|net| net.poll(remaining.clamp(1, 1000) as i32));
             }
             StepOutcome::Progressed => {}
             StepOutcome::Finished(Ok(done)) => {
@@ -405,10 +404,10 @@ fn step_in_flight(flight: &mut InFlight, scratch: &mut [u8], now: Instant) -> St
 }
 
 fn step_head(flight: &mut InFlight, now: Instant) -> StepOutcome {
-    let head_bytes = match host::fetch_head(flight.handle) {
+    let head_bytes = match net::with(|net| net.fetch_head(flight.handle)) {
         Ok(bytes) => bytes,
-        Err(host::AGAIN) => return check_timeout(flight, now),
-        Err(code) => return StepOutcome::Finished(Err(classify_host_error(flight.handle, code))),
+        Err(AGAIN) => return check_timeout(flight, now),
+        Err(_) => return StepOutcome::Finished(Err(classify_failure(flight.handle))),
     };
     flight.last_progress = now;
     let parsed: Value = match serde_json::from_slice(&head_bytes) {
@@ -446,8 +445,8 @@ fn step_body(flight: &mut InFlight, scratch: &mut [u8], now: Instant) -> StepOut
     };
     let start_len = body.len();
     loop {
-        match host::read_to(flight.handle, scratch) {
-            Ok(0) => {
+        match net::with(|net| net.read(flight.handle, scratch)) {
+            0 => {
                 flight.last_progress = now;
                 let completed = CompletedResponse {
                     metadata: metadata.take().expect("metadata set in head phase"),
@@ -457,22 +456,21 @@ fn step_body(flight: &mut InFlight, scratch: &mut [u8], now: Instant) -> StepOut
                 };
                 return StepOutcome::Finished(Ok(completed));
             }
-            Ok(n) => {
+            n @ 1.. => {
+                let n = n as usize;
                 if body.len().saturating_add(n) > BODY_LIMIT {
                     return StepOutcome::Finished(Err(HttpError::InvalidContentLength));
                 }
                 body.extend_from_slice(&scratch[..n]);
                 flight.last_progress = now;
             }
-            Err(host::AGAIN) => {
+            AGAIN => {
                 if body.len() > start_len {
                     return StepOutcome::Progressed;
                 }
                 return check_timeout(flight, now);
             }
-            Err(code) => {
-                return StepOutcome::Finished(Err(classify_host_error(flight.handle, code)));
-            }
+            _ => return StepOutcome::Finished(Err(classify_failure(flight.handle))),
         }
     }
 }
@@ -522,7 +520,7 @@ fn follow_loopback_redirect(flight: &mut InFlight, head: &Value, now: Instant) -
         Ok(h) => h,
         Err(err) => return StepOutcome::Finished(Err(err)),
     };
-    host::close(flight.handle);
+    net::with(|net| net.close(flight.handle));
     flight.handle = handle;
     flight.current_url = next;
     flight.redirects += 1;
@@ -553,9 +551,10 @@ fn open_fetch(
     if package_policy {
         meta["credentialPolicy"] = json!("package");
     }
-    let handle = host::fetch(meta.to_string().as_bytes(), body);
+    let body = Upload::Whole(body.to_vec());
+    let handle = net::with(|net| net.fetch(meta.to_string().as_bytes(), body));
     if handle < 0 {
-        return Err(classify_host_error(0, handle));
+        return Err(classify_failure(0));
     }
     Ok(handle)
 }
@@ -752,11 +751,8 @@ fn default_idle_timeout_secs() -> u64 {
         })
 }
 
-fn classify_host_error(handle: i32, code: i32) -> HttpError {
-    if code == host::UNSUPPORTED {
-        return HttpError::FailedToOpenSocket;
-    }
-    let message = host::error(handle)
+fn classify_failure(handle: i32) -> HttpError {
+    let message = net::with(|net| net.error(handle))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|v| v["message"].as_str().map(str::to_ascii_lowercase))

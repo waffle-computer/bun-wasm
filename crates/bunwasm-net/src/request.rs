@@ -1,0 +1,681 @@
+//! One HTTP request that never waits, from its connection to the end of the answer's body.
+//!
+//! Servers on this computer are asked directly. Everything else goes through [`SERVICE`], because
+//! a browser reaches other computers only with its own `fetch`. The service takes the same HTTP
+//! with a whole URL as its target, as a proxy does, and has followed redirects and unpacked the
+//! body when it answers.
+use bunwasm_process::Watch;
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::address::is_this_computer;
+use crate::body::{Body, Dry, Head, Input, Malformed};
+use crate::failure::Failure;
+use crate::socket::Stream;
+use crate::{AGAIN, BADF, ERROR};
+
+/// The socket of the page's service.
+pub const SERVICE: &str = "/run/bun/fetch.sock";
+
+/// What a request says to the service, and the service about its answer.
+mod service {
+    pub const REDIRECT: &str = "x-fetch-redirect";
+    pub const CREDENTIALS: &str = "x-fetch-credentials";
+    /// Where the answer came from, when that isn't where the request went.
+    pub const URL: &str = "x-fetch-url";
+    pub const REDIRECTED: &str = "x-fetch-redirected";
+    /// A [`crate::failure::Failure`] as JSON instead of an answer.
+    pub const FAILURE: &str = "x-fetch-failure";
+    /// Names that a head has only on the way from the service.
+    pub fn is_own(name: &str) -> bool {
+        name.starts_with("x-fetch-") || name == "transfer-encoding" || name == "connection"
+    }
+}
+
+const MOST_REDIRECTS: usize = 20;
+/// A caller has to wait while so much of the body is not sent.
+const MOST_UNSENT: usize = 256 * 1024;
+
+#[derive(Deserialize)]
+struct Meta {
+    #[serde(default = "get")]
+    method: String,
+    url: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+    #[serde(default)]
+    redirect: Redirect,
+    #[serde(default, rename = "credentialPolicy")]
+    credentials: Option<String>,
+}
+
+fn get() -> String {
+    "GET".to_owned()
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Redirect {
+    #[default]
+    Follow,
+    Manual,
+    Error,
+}
+
+impl Redirect {
+    fn name(self) -> &'static str {
+        match self {
+            Redirect::Follow => "follow",
+            Redirect::Manual => "manual",
+            Redirect::Error => "error",
+        }
+    }
+}
+
+/// What the scripts hear of an answer.
+#[derive(Serialize)]
+struct Answer<'a> {
+    status: u16,
+    #[serde(rename = "statusText")]
+    status_text: &'a str,
+    url: &'a str,
+    redirected: bool,
+    /// How the body is still packed.
+    #[serde(rename = "bodyEncoding", skip_serializing_if = "Option::is_none")]
+    body_encoding: Option<&'a str>,
+    headers: &'a [(String, String)],
+}
+
+/// The body of a request.
+pub enum Upload {
+    /// All of it. Empty for a request that has none.
+    Whole(Vec<u8>),
+    /// It comes with [`Request::write`] until [`Request::end`].
+    Written,
+}
+
+/// How a written body is framed, and how much has come.
+#[derive(Default)]
+struct Written {
+    declared: Option<u64>,
+    bytes: u64,
+    ended: bool,
+}
+
+impl Written {
+    /// Bun's words. The bytes are those until the chunk that was too much, or all.
+    fn mismatch(&self, declared: u64) -> Failure {
+        let bytes = self.bytes;
+        let message = format!(
+            "Request body of {bytes} bytes does not match the Content-Length of {declared}"
+        );
+        Failure::new("Error", message, Some("ERR_HTTP_CONTENT_LENGTH_MISMATCH"))
+    }
+}
+
+enum Content {
+    None,
+    Whole(Vec<u8>),
+    Written(Written),
+}
+
+struct Response {
+    /// An [`Answer`] as JSON.
+    head: Vec<u8>,
+    body: Body,
+}
+
+pub struct Request {
+    method: String,
+    /// The first one, for messages.
+    requested: Url,
+    url: Url,
+    headers: Vec<(String, String)>,
+    content: Content,
+    redirect: Redirect,
+    credentials: Option<String>,
+    redirects: usize,
+    stream: Stream,
+    service: String,
+    /// Whether the page's service answers instead of the server itself.
+    is_relayed: bool,
+    unsent: Vec<u8>,
+    sent: usize,
+    input: Input,
+    response: Option<Response>,
+    failure: Option<Failure>,
+}
+
+/// Why a step does not go on.
+enum Stop {
+    Again,
+    Failed(Failure),
+}
+
+fn explained(text: &str) -> String {
+    format!("{text}. For more information, pass `verbose: true` in the second argument to fetch()")
+}
+
+fn closed(code: &str) -> Stop {
+    let message = explained("The socket connection was closed unexpectedly");
+    Stop::Failed(Failure::type_error(message, code))
+}
+
+impl Request {
+    /// Checks what can be checked and sets out. Other failures show with the answer.
+    pub fn start(meta: &[u8], upload: Upload, service: &str) -> Result<Request, Failure> {
+        let meta: Meta = serde_json::from_slice(meta).map_err(|error| {
+            let message = format!("invalid fetch request: {error}");
+            Failure::type_error(message, "ERR_INVALID_ARG_TYPE")
+        })?;
+        let invalid_url = || Failure::type_error("fetch() URL is invalid", "ERR_INVALID_URL");
+        let url = Url::parse(&meta.url).map_err(|_| invalid_url())?;
+        if !matches!(url.scheme(), "http" | "https") {
+            let message = "protocol must be http:, https: or s3:";
+            return Err(Failure::type_error(message, "ERR_INVALID_ARG_VALUE"));
+        }
+        if url.host_str().is_none() {
+            return Err(invalid_url());
+        }
+        let method = meta.method.to_ascii_uppercase();
+        if method.is_empty() || !method.bytes().all(is_token) {
+            let message = format!("'{}' is not a valid HTTP method.", meta.method);
+            return Err(Failure::type_error(message, "ERR_INVALID_ARG_VALUE"));
+        }
+        meta.headers.iter().try_for_each(check_header)?;
+        let mut headers = meta.headers;
+        let has_no_body = matches!(method.as_str(), "GET" | "HEAD");
+        let content = match upload {
+            _ if has_no_body => Content::None,
+            Upload::Whole(bytes) => Content::Whole(bytes),
+            Upload::Written => Content::Written(Written {
+                declared: declared(&headers),
+                ..Written::default()
+            }),
+        };
+        // How the body is framed is known here better.
+        let is_kept = matches!(&content, Content::Written(body) if body.declared.is_some());
+        drop_headers(&mut headers, &["transfer-encoding"]);
+        if !is_kept {
+            drop_headers(&mut headers, &["content-length"]);
+        }
+        let mut request = Request {
+            method,
+            requested: url.clone(),
+            url,
+            headers,
+            content,
+            redirect: meta.redirect,
+            credentials: meta.credentials,
+            redirects: 0,
+            stream: Stream::closed(),
+            service: service.to_owned(),
+            is_relayed: false,
+            unsent: Vec::new(),
+            sent: 0,
+            input: Input::default(),
+            response: None,
+            failure: None,
+        };
+        request.set_out();
+        Ok(request)
+    }
+
+    fn is_for_packages(&self) -> bool {
+        self.credentials.as_deref() == Some("package")
+    }
+
+    fn set_out(&mut self) {
+        let host = self.url.host_str().unwrap_or_default();
+        self.is_relayed = self.url.scheme() != "http" || !is_this_computer(host);
+        self.stream = if self.is_relayed {
+            Stream::connect_path(&self.service)
+        } else {
+            Stream::connect(host, self.url.port().unwrap_or(80))
+        };
+        self.input = Input::default();
+        self.unsent = self.head();
+        self.sent = 0;
+        if let Content::Whole(bytes) = &self.content {
+            self.unsent.extend_from_slice(bytes);
+        }
+    }
+
+    fn head(&self) -> Vec<u8> {
+        let has = |name: &str| self.headers.iter().any(|(each, _)| is_same(each, name));
+        let mut own: Vec<(&str, String)> = Vec::new();
+        if !has("connection") {
+            own.push(("Connection", "keep-alive".into()));
+        }
+        if !has("host") {
+            own.push(("Host", host_and_port(&self.url)));
+        }
+        match &self.content {
+            Content::None => {}
+            Content::Whole(bytes) => own.push(("Content-Length", bytes.len().to_string())),
+            Content::Written(body) if body.declared.is_some() => {}
+            Content::Written(_) => own.push(("Transfer-Encoding", "chunked".into())),
+        }
+        if self.is_relayed {
+            own.push((service::REDIRECT, self.redirect.name().into()));
+            let credentials = self.credentials.iter();
+            own.extend(credentials.map(|policy| (service::CREDENTIALS, policy.clone())));
+        }
+        let mut bytes = format!("{} {} HTTP/1.1\r\n", self.method, self.target()).into_bytes();
+        let given = self.headers.iter().map(|(name, value)| (&**name, &**value));
+        for (name, value) in own
+            .iter()
+            .map(|(name, value)| (*name, &**value))
+            .chain(given)
+        {
+            bytes.extend_from_slice(name.as_bytes());
+            bytes.extend_from_slice(b": ");
+            // One byte for each character, as `check_header` has made sure.
+            bytes.extend(value.chars().map(|char| char as u8));
+            bytes.extend_from_slice(b"\r\n");
+        }
+        bytes.extend_from_slice(b"\r\n");
+        bytes
+    }
+
+    /// A fragment is never sent.
+    fn target(&self) -> String {
+        if self.is_relayed {
+            let mut whole = self.url.clone();
+            whole.set_fragment(None);
+            return whole.into();
+        }
+        let query = self.url.query().map(|query| format!("?{query}"));
+        format!("{}{}", self.url.path(), query.unwrap_or_default())
+    }
+
+    /// Goes on as far as it can without waiting.
+    fn advance(&mut self) {
+        while self.response.is_none() && self.failure.is_none() {
+            match self.step() {
+                Ok(()) => {}
+                Err(Stop::Again) => return,
+                Err(Stop::Failed(failure)) => self.fail(failure),
+            }
+        }
+        if self.failure.is_none() {
+            self.send();
+        }
+    }
+
+    fn fail(&mut self, failure: Failure) {
+        self.failure = Some(failure);
+        self.stop();
+    }
+
+    /// Nothing more goes out or comes in.
+    fn stop(&mut self) {
+        self.take_no_more();
+        self.stream.close();
+        self.unsent = Vec::new();
+        self.sent = 0;
+    }
+
+    fn step(&mut self) -> Result<(), Stop> {
+        match self.stream.open() {
+            Ok(_) => {}
+            Err(AGAIN) => return Err(Stop::Again),
+            Err(_) => return Err(Stop::Failed(self.unreachable())),
+        }
+        self.send();
+        match self.input.fill(&mut self.stream) {
+            Ok(0) => return Err(closed("ConnectionClosed")),
+            Ok(_) => {}
+            Err(AGAIN) => return Err(Stop::Again),
+            Err(_) => return Err(closed("ECONNRESET")),
+        }
+        while let Some(head) = Head::take(&mut self.input).map_err(|why| self.malformed(why))? {
+            // Hints that come before the answer.
+            if matches!(head.status, 100 | 102..=199) {
+                continue;
+            }
+            return self.answered(head);
+        }
+        Ok(())
+    }
+
+    /// Bun's words for a connection that did not come about.
+    fn unreachable(&self) -> Failure {
+        let refused = || {
+            let message = "Unable to connect. Is the computer able to access the url?";
+            Failure::type_error(message, "ConnectionRefused")
+        };
+        match self.stream.failure() {
+            Some(failure) if failure.syscall.as_deref() == Some("getaddrinfo") => Failure {
+                name: "TypeError".to_owned(),
+                ..failure.clone()
+            },
+            _ => refused(),
+        }
+    }
+
+    fn malformed(&self, why: Malformed) -> Stop {
+        let code = match why {
+            Malformed::Protocol => return closed("ConnectionClosed"),
+            Malformed::Header => "Malformed_HTTP_Response",
+            Malformed::ContentLength => "InvalidContentLength",
+        };
+        Stop::Failed(self.failed_to_fetch(code))
+    }
+
+    fn failed_to_fetch(&self, code: &str) -> Failure {
+        let message = explained(&format!("{code} fetching \"{}\"", self.requested));
+        Failure::type_error(message, code)
+    }
+
+    /// Sends what fits. When the server takes no more, its answer says why.
+    fn send(&mut self) {
+        while self.sent < self.unsent.len() {
+            match self.stream.write(&self.unsent[self.sent..]) {
+                Ok(count) => self.sent += count,
+                Err(AGAIN) => return,
+                Err(_) => {
+                    self.take_no_more();
+                    break;
+                }
+            }
+        }
+        self.unsent.clear();
+        self.sent = 0;
+    }
+
+    fn take_no_more(&mut self) {
+        if let Content::Written(body) = &mut self.content {
+            body.ended = true;
+        }
+    }
+
+    fn answered(&mut self, head: Head) -> Result<(), Stop> {
+        if self.is_relayed
+            && let Some(failure) = head.header(service::FAILURE)
+        {
+            let failure = serde_json::from_str(failure);
+            return Err(Stop::Failed(failure.unwrap_or_else(|_| {
+                Failure::type_error("Failed to fetch", "FetchError")
+            })));
+        }
+        if !matches!(head.status, 301 | 302 | 303 | 307 | 308) {
+            return self.respond(head);
+        }
+        match (self.redirect, head.header("location")) {
+            // Bun refuses these also when they don't say where to go.
+            (Redirect::Error, _) => Err(Stop::Failed(self.failed_to_fetch("UnexpectedRedirect"))),
+            (Redirect::Follow, Some(location)) => {
+                // Only a 303 drops the body, which nobody can send a second time.
+                if matches!(self.content, Content::Written(_)) && head.status != 303 {
+                    let message =
+                        "Request body is a ReadableStream and cannot be replayed for this redirect";
+                    return Err(Stop::Failed(Failure::new("TypeError", message, None)));
+                }
+                let next = self.redirected(location)?;
+                self.follow(head.status, next);
+                Ok(())
+            }
+            _ => self.respond(head),
+        }
+    }
+
+    /// Where an answer sends this request, if it may go there.
+    fn redirected(&self, location: &str) -> Result<Url, Stop> {
+        let mut next = self.url.join(location).map_err(|_| {
+            let message = "RedirectURLInvalid: Redirect URL in Location header is invalid.";
+            Stop::Failed(Failure::type_error(message, "RedirectURLInvalid"))
+        })?;
+        if !matches!(next.scheme(), "http" | "https") {
+            return Err(Stop::Failed(
+                self.failed_to_fetch("UnsupportedRedirectProtocol"),
+            ));
+        }
+        if self.redirects == MOST_REDIRECTS {
+            let message = explained("The response redirected too many times");
+            return Err(Stop::Failed(Failure::type_error(
+                message,
+                "TooManyRedirects",
+            )));
+        }
+        if self.is_for_packages() && may_hold_credentials(&next) {
+            let message = "Credential-bearing or unsupported package redirect URL";
+            return Err(Stop::Failed(Failure::type_error(
+                message,
+                "ERR_INVALID_URL",
+            )));
+        }
+        if next.fragment().is_none() {
+            next.set_fragment(self.url.fragment());
+        }
+        Ok(next)
+    }
+
+    fn follow(&mut self, status: u16, next: Url) {
+        if self.url.origin() != next.origin() {
+            drop_headers(&mut self.headers, &CREDENTIALS);
+        }
+        let becomes_get = match status {
+            303 => self.method != "HEAD",
+            301 | 302 => self.method == "POST",
+            _ => false,
+        };
+        if becomes_get {
+            self.method = get();
+            self.content = Content::None;
+            drop_headers(&mut self.headers, &ABOUT_A_BODY);
+        }
+        self.redirects += 1;
+        self.url = next;
+        self.set_out();
+    }
+
+    fn respond(&mut self, mut head: Head) -> Result<(), Stop> {
+        let has_no_body = self.method == "HEAD" || matches!(head.status, 204 | 205 | 304);
+        let body = if has_no_body {
+            Body::EMPTY
+        } else {
+            head.body().map_err(|why| self.malformed(why))?
+        };
+        let from = head.header(service::URL).filter(|_| self.is_relayed);
+        let url = from.map_or_else(|| self.url.to_string(), str::to_owned);
+        let was_redirected = self.is_relayed && head.header(service::REDIRECTED).is_some();
+        if self.is_relayed {
+            head.headers.retain(|(name, _)| !service::is_own(name));
+        }
+        // The service has unpacked the body already.
+        let packed = head.header("content-encoding").filter(|_| !self.is_relayed);
+        let packed = packed.map(|coding| coding.trim().to_ascii_lowercase());
+        let answer = Answer {
+            status: head.status,
+            status_text: &head.reason,
+            url: &url,
+            redirected: self.redirects > 0 || was_redirected,
+            body_encoding: packed.as_deref().filter(|coding| can_unpack(coding)),
+            headers: &head.headers,
+        };
+        self.response = Some(Response {
+            head: serde_json::to_vec(&answer).expect("strings and numbers"),
+            body,
+        });
+        if body.is_over() {
+            self.stop();
+        }
+        Ok(())
+    }
+
+    /// The answer's head as JSON.
+    pub fn answer(&mut self) -> Result<Vec<u8>, i32> {
+        self.advance();
+        match (&self.response, &self.failure) {
+            (Some(response), _) => Ok(response.head.clone()),
+            (None, Some(_)) => Err(ERROR),
+            (None, None) => Err(AGAIN),
+        }
+    }
+
+    /// Bytes of the answer's body, and none at its end.
+    pub fn read(&mut self, into: &mut [u8]) -> Result<usize, i32> {
+        self.advance();
+        if self.failure.is_some() {
+            return Err(ERROR);
+        }
+        let response = self.response.as_mut().ok_or(AGAIN)?;
+        let read = response.body.read(&mut self.input, &mut self.stream, into);
+        if read == Err(Dry::Broken)
+            && let Stop::Failed(failure) = closed("ECONNRESET")
+        {
+            self.fail(failure);
+        } else if response.body.is_over() {
+            self.stop();
+        }
+        Ok(read?)
+    }
+
+    /// Adds to the body of a request that was started with [`Upload::Written`].
+    pub fn write(&mut self, bytes: &[u8]) -> i32 {
+        self.advance();
+        let Content::Written(body) = &mut self.content else {
+            // Without one from the start, or a redirect has dropped it.
+            return if self.redirects > 0 { ERROR } else { BADF };
+        };
+        if body.ended {
+            return ERROR;
+        }
+        if bytes.is_empty() {
+            return 0;
+        }
+        if self.unsent.len() - self.sent >= MOST_UNSENT {
+            return AGAIN;
+        }
+        body.bytes += bytes.len() as u64;
+        match body.declared {
+            Some(declared) if body.bytes > declared => {
+                let failure = body.mismatch(declared);
+                self.fail(failure);
+            }
+            Some(_) => self.unsent.extend_from_slice(bytes),
+            None => {
+                let size = format!("{:x}\r\n", bytes.len());
+                self.unsent.extend_from_slice(size.as_bytes());
+                self.unsent.extend_from_slice(bytes);
+                self.unsent.extend_from_slice(b"\r\n");
+            }
+        }
+        if self.failure.is_none() {
+            self.send();
+        }
+        bytes.len() as i32
+    }
+
+    /// The body is complete.
+    pub fn end(&mut self) -> i32 {
+        let Content::Written(body) = &mut self.content else {
+            return if self.redirects > 0 { 0 } else { BADF };
+        };
+        if std::mem::replace(&mut body.ended, true) {
+            return 0;
+        }
+        match body.declared {
+            Some(declared) if body.bytes < declared => {
+                let failure = body.mismatch(declared);
+                self.fail(failure);
+            }
+            Some(_) => {}
+            None => self.unsent.extend_from_slice(b"0\r\n\r\n"),
+        }
+        self.advance();
+        0
+    }
+
+    pub fn failure(&self) -> Option<&Failure> {
+        self.failure.as_ref()
+    }
+
+    /// What brings the answer, or with `writes` room for more of the body.
+    pub fn wait_for(&self, writes: bool) -> Vec<Watch> {
+        let sending = writes || self.sent < self.unsent.len();
+        let sending = self.stream.wait_for(true).filter(|_| sending);
+        let reading = self.stream.wait_for(false).filter(|_| !writes);
+        reading.into_iter().chain(sending).collect()
+    }
+}
+
+const CREDENTIALS: [&str; 5] = [
+    "authorization",
+    "cookie",
+    "cookie2",
+    "proxy-authorization",
+    "www-authenticate",
+];
+const ABOUT_A_BODY: [&str; 5] = [
+    "content-encoding",
+    "content-language",
+    "content-length",
+    "content-location",
+    "content-type",
+];
+
+fn is_same(name: &str, other: &str) -> bool {
+    name.eq_ignore_ascii_case(other)
+}
+
+fn drop_headers(headers: &mut Vec<(String, String)>, names: &[&str]) {
+    headers.retain(|(name, _)| !names.iter().any(|other| is_same(name, other)));
+}
+
+fn declared(headers: &[(String, String)]) -> Option<u64> {
+    let mut found = headers
+        .iter()
+        .filter(|(name, _)| is_same(name, "content-length"));
+    found.next()?.1.trim().parse().ok()
+}
+
+fn is_token(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+/// Names of tokens, and values of one byte for each character.
+fn check_header((name, value): &(String, String)) -> Result<(), Failure> {
+    if name.is_empty() || !name.bytes().all(is_token) {
+        let message = format!("Invalid header name: '{name}'");
+        return Err(Failure::type_error(message, "ERR_INVALID_HTTP_TOKEN"));
+    }
+    let is_allowed = |char: char| match u8::try_from(u32::from(char)) {
+        Ok(byte) => byte == b'\t' || byte >= b' ' && byte != 0x7f,
+        Err(_) => false,
+    };
+    if !value.chars().all(is_allowed) {
+        let message = format!("Invalid header value for '{name}'");
+        return Err(Failure::type_error(message, "ERR_INVALID_CHAR"));
+    }
+    Ok(())
+}
+
+/// What `DecompressionStream` of the runtime has.
+fn can_unpack(coding: &str) -> bool {
+    matches!(coding, "gzip" | "x-gzip" | "deflate" | "br" | "zstd")
+}
+
+fn may_hold_credentials(url: &Url) -> bool {
+    const OPTIONS: [&str; 5] = [
+        ":_authtoken=",
+        ":_auth=",
+        ":username=",
+        ":_username=",
+        ":_password=",
+    ];
+    let text = url.as_str().to_ascii_lowercase();
+    !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || OPTIONS.iter().any(|option| text.contains(option))
+}
+
+fn host_and_port(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
+}

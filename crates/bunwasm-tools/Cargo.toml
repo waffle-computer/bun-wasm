@@ -24,6 +24,8 @@ serde_json = "1"
 bunwasm-lint-native = { path = "../bunwasm-lint-native" }
 bunwasm-glue = { path = "../bunwasm-glue" }
 bunwasm-posix = { path = "../bunwasm-posix" }
+bunwasm-process = { path = "../bunwasm-process" }
+libc = "0.2"
 
 # Used by the pinned typescript_libs.rs included with #[path].
 [package.metadata.cargo-machete]
