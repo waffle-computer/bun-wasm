@@ -248,10 +248,20 @@ pub fn clear_cache_dir_preserving_live_bunx(cache: &Path) -> io::Result<()> {
     }
     let is_empty = children(&bunx)?.is_some_and(|left| left.len() == 1);
     if entries.is_some() && is_empty {
-        // Whoever waits for this lock makes the directory again.
-        remove(&bunx)?;
+        remove_empty(&bunx)?;
     }
     Ok(())
+}
+
+/// Removes the directory of `bun x` when only the lock file is left. The caller has
+/// [`lock_entries`]. Whoever waits for that lock makes the directory again, and whoever comes
+/// between the two steps has a lock file of their own in it, so it stays theirs.
+fn remove_empty(bunx: &Path) -> io::Result<()> {
+    fs::remove_file(bunx.join(LOCK_FILE))?;
+    match fs::remove_dir(bunx) {
+        Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
+        removed => removed,
+    }
 }
 
 pub struct LegacyTmpBunxOutcome {

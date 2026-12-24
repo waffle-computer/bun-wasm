@@ -54,6 +54,15 @@ fn install(directory: &Path, marker: &str) {
     write(&directory.join(BUNX_READY_MARKER), &fingerprint);
 }
 
+/// Ends the threads that look at it, also when a test fails.
+struct Over<'a>(&'a AtomicBool);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -249,6 +258,25 @@ fn the_cache_can_be_cleared_by_several_at_once() {
         });
         assert_eq!(fs::read_dir(&cache.0).unwrap().count(), 0);
     }
+}
+
+#[test]
+fn an_install_can_begin_while_the_cache_is_cleared() {
+    const ROUNDS: usize = 200;
+    let cache = Cache::new("clear-install");
+    let is_over = AtomicBool::new(false);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_over.load(Ordering::Relaxed) {
+                cache.clear();
+            }
+        });
+        let _over = Over(&is_over);
+        for round in 0..ROUNDS {
+            let staging = Staging::create(&cache.bunx()).unwrap();
+            assert!(staging.path().is_dir(), "round {round}");
+        }
+    });
 }
 
 #[test]
