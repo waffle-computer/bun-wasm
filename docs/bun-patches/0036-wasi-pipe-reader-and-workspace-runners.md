@@ -8,14 +8,13 @@ File `0036-wasm-add-WASI-pipe-reader-hooks-and-enable-filter_ru.patch`. Class
 
 Upstream `bun --filter`, `bun --workspaces`, `bun run --parallel`, and
 `bun run --sequential` run child scripts concurrently and stream their stdout
-and stderr through `bun_io::BufferedReader` (`PosixBufferedReader`). On
-`wasm32-wasip1`, child pipe handles come from `runtime_proc` rather than WASI
-filesystem descriptors, and WASI has no `kqueue`/`epoll` or `sigaction`.
+and stderr through `bun_io::BufferedReader` (`PosixBufferedReader`), which waits with
+`kqueue` or `epoll`. This target has neither.
 
 The patch adds four link-time WASI hooks in `PosixBufferedReader`
 (`__bun_wasi_pipe_read`, `__bun_wasi_pipe_watch`, `__bun_wasi_pipe_unwatch`,
 and `__bun_wasi_pipe_close`) implemented in `crates/bunwasm-pm/src/wasi_spawn.rs`
-over `runtime_proc` pipe reads, closes, and readiness polling, closing the
+over the C library's `read`, `close` and `poll`, closing the
 reader handle before dispatching `Self::done`. It also enables
 the POSIX spawn/pipe arms of `filter_run.rs` and `multi_run.rs` on
 `target_os = "wasi"` using a lightweight resolver/env holder in `bunwasm-pm`
@@ -37,9 +36,9 @@ and `npm_package_*` env vars and explicit `--env-file` loading over
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| [0036](#0036-wasi-pipe-reader-hooks-and-upstream-workspace-script-runners) | WASI port | Add `runtime_proc` pipe hooks to `PosixBufferedReader` (closing handle before `Self::done`), enable `filter_run.rs` and `multi_run.rs` on `target_os = "wasi"`, and treat unmounted WASI ancestor directories as empty in `Resolver`. |
+| [0036](#0036-wasi-pipe-reader-hooks-and-upstream-workspace-script-runners) | WASI port | Add pipe hooks to `PosixBufferedReader` (closing handle before `Self::done`), enable `filter_run.rs` and `multi_run.rs` on `target_os = "wasi"`, and treat unmounted WASI ancestor directories as empty in `Resolver`. |
 | `crates/bunwasm-pm/src/cli.rs` (`script_or_command`, `run_command`) | Adapted port | Adapted from upstream `src/runtime/cli/script_or_command.rs` and `src/runtime/cli/run_command.rs` at `a7733435cf40429e3b35c36072769df2052b80f1` to run without `bun_bundler` or `bun_runtime`. |
-| `crates/bunwasm-pm/src/wasi_spawn.rs`, `crates/bunwasm-pm/src/main.rs` | Original adapter | Implement WASI `BufferedReader` pipe polling over `runtime_proc` and workspace/multi-run CLI argument parsing. |
+| `crates/bunwasm-pm/src/wasi_spawn.rs`, `crates/bunwasm-pm/src/main.rs` | Original adapter | Implement the `BufferedReader` hooks and workspace/multi-run CLI argument parsing. |
 
 [Parent context](bun-patch-series.md).
 

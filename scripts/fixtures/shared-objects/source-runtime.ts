@@ -31,6 +31,7 @@ interface PortsRuntime {
   __fixturePacket(port: SourcePort, sequence: number, graph: Graph): void;
 }
 const native = {
+  procAdopt: () => 0,
   utf8Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8"),
   base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
   base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),

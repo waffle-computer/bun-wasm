@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use bunwasm_process::{self as process, Bounds, Errno, Exit, Keep, Program, Source, Unfinished};
 
+/// The program that the tools belong to.
+const BUN: &str = "/usr/bin/bun";
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
@@ -14,29 +16,20 @@ pub(super) fn run(
     cwd: &str,
     variables: HashMap<String, String>,
 ) -> Result<Vec<u8>, Vec<u8>> {
-    let executable = configuration_executable(variables.get("PATH").map(String::as_str));
     let env: Vec<_> = variables
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     let program = Program {
-        file: executable,
+        file: BUN,
         search: None,
-        argv: &[executable, "--no-install", "-e", source].map(str::to_owned),
+        argv: &[BUN, "--no-install", "-e", source].map(str::to_owned),
         env: &env,
         cwd,
         descriptors: &[],
         detached: false,
     };
     evaluate(&program, Instant::now() + TIME_LIMIT)
-}
-
-fn configuration_executable(path: Option<&str>) -> &'static str {
-    match path.and_then(|value| value.split(':').next()) {
-        Some("/opt/bun/quickjs/bin") => "/opt/bun/quickjs/bin/bun",
-        Some("/opt/bun/jsc/bin") => "/opt/bun/jsc/bin/bun",
-        _ => "/bin/bun",
-    }
 }
 
 fn evaluate(program: &Program<'_>, deadline: Instant) -> Result<Vec<u8>, Vec<u8>> {
@@ -181,20 +174,5 @@ mod tests {
         let answer = evaluate(&missing, Instant::now() + TIME_LIMIT).unwrap_err();
         let text = String::from_utf8(answer).unwrap();
         assert!(text.contains("No such file or directory"), "{text}");
-    }
-
-    #[test]
-    fn the_engine_of_the_shell_runs_the_configuration() {
-        for (path, executable) in [
-            (Some("/bin:/usr/bin"), "/bin/bun"),
-            (
-                Some("/opt/bun/quickjs/bin:/bin"),
-                "/opt/bun/quickjs/bin/bun",
-            ),
-            (Some("/opt/bun/jsc/bin:/bin"), "/opt/bun/jsc/bin/bun"),
-            (None, "/bin/bun"),
-        ] {
-            assert_eq!(configuration_executable(path), executable);
-        }
     }
 }

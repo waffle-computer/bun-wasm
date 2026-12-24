@@ -8,9 +8,8 @@ Upstream `src/bun_core/output.rs`, `src/http/Cargo.toml`, `src/http/error.rs`,
 
 Upstream `bun_install` talks to registries over `bun_http`, extracts tarballs through
 `bun_libarchive`, and runs lifecycle scripts and helper binaries through `bun_spawn`.
-On `wasm32-wasip1`, BoringSSL/uSockets, C libarchive, and POSIX `posix_spawn` / `waitpid`
-do not exist; the guest instead receives HTTP and child-process capabilities through the
-`runtime_net` and `runtime_proc` host imports (documented in `docs/host-abi.md`).
+On `wasm32-wasip1` there is no BoringSSL, uSockets or C libarchive. HTTP goes through the
+page or to a server of this computer ([Network](../network.md)), and children start through the C library.
 
 The patch adds `#[cfg(target_os = "wasi")]` arms across these three boundaries:
 
@@ -29,8 +28,8 @@ The patch adds `#[cfg(target_os = "wasi")]` arms across these three boundaries:
 - `bun_core::output`: disables ANSI color emission by default when stdout/stderr are not
   TTYs on WASI.
 
-`crates/bunwasm-pm` (`dist/bun-pm.wasm`) implements these `extern "Rust"` symbols on top
-of the host ABI and pure-Rust `flate2` + `tar`.
+`crates/bunwasm-pm` (`dist/bun-pm.wasm`) implements these `extern "Rust"` symbols with
+`crates/bunwasm-net`, `crates/bunwasm-process` and pure-Rust `flate2` + `tar`.
 
 ## Classification
 

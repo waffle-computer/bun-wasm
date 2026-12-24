@@ -54,6 +54,7 @@ The runtime's JavaScript gets this as natives:
 | Native | Answers |
 | --- | --- |
 | `processIdentity()` | `[pid, ppid]` |
+| `userIdentity()` | `[uid, gid]`, which never change |
 | `procCanRun(path)` | Whether it is a file that this process may run |
 | `procSpawn(file, search, argv, env, cwd, descriptors, detached)` | A process number. `search` is a PATH or `undefined`. `descriptors[n]` is what the child has as `n`, with `null` for `/dev/null` |
 | `procPipe(keep)`, `procAdopt(fd)`, `procClose(fd)` | Descriptors |

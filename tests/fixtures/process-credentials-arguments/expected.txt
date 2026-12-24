@@ -25,6 +25,8 @@ setgroups type TypeError ERR_INVALID_ARG_TYPE
 setgroups hole TypeError ERR_INVALID_ARG_TYPE
 initgroups unknown uid Error ERR_UNKNOWN_CREDENTIAL
 initgroups type TypeError ERR_INVALID_ARG_TYPE
+setuid other SystemError EPERM
+setgroups SystemError EPERM
 seteuid same 0 true
 setegid same 0 true
 userInfo ids true true

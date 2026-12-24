@@ -143,6 +143,10 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
     t.add("processIdentity", |_| {
         Ok(pair(process::id(), process::parent_id()))
     });
+    t.add("userIdentity", |_| {
+        let (user, group) = process::user_and_group();
+        Ok(Val::Array(vec![user.into(), group.into()]))
+    });
     t.add("procCanRun", |a| Ok(process::can_run(a.str(0)?).into()));
     let st = state.clone();
     t.add("procSpawn", move |a| {

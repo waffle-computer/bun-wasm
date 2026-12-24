@@ -26,7 +26,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
     worker_channel: { open: () => ({ send() {} }) },
   };
   const internal = Object.assign(target.internal, {
-    native: {}, realTimers: { setImmediate() {} }, messagePortRefs: new Set<object>(), addIoWaiter() {},
+    native: { procAdopt: () => 0 }, realTimers: { setImmediate() {} }, messagePortRefs: new Set<object>(), addIoWaiter() {},
     require(name: string) { if (!(name in modules)) throw new Error(name); return Reflect.get(modules, name); },
     builtin: () => ({ createRequire: () => (name: string) => preloads.push(name) }),
   });

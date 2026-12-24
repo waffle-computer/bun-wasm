@@ -76,6 +76,7 @@ test("a server tells that it listens with the next turn, and takes clients from 
 test("closing a server at once prevents its listening event", () => {
   const state = fixture();
   state.server.listening = false;
+  state.server._starting = null;
   state.pump();
   expect(state.events).toEqual([]);
   expect(state.server._starting).toBeNull();

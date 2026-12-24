@@ -234,11 +234,11 @@
     };
     const { argv, cwd, stdin, stdout, stderr } = spec.meta;
     const env = Object.entries(spec.meta.env).map(([key, value]) => `${key}=${value}`);
-    /** A pair of pipes. The child learns its descriptors from the variable `name`. */
-    const channel = (name: string): BunWasm.IpcDescriptors => {
+    /** A pair of pipes. The child learns its descriptors from the variable `name`, with what is in `more`. */
+    const channel = (name: string, more = {}): BunWasm.IpcDescriptors => {
       const toChild = pipe(true);
       const fromChild = pipe(false);
-      env.push(`${name}=${JSON.stringify({ input: hand(toChild[0]), output: hand(fromChild[1]) })}`);
+      env.push(`${name}=${JSON.stringify({ input: hand(toChild[0]), output: hand(fromChild[1]), ...more })}`);
       return { input: fromChild[0], output: toChild[1] };
     };
     try {
@@ -254,7 +254,7 @@
         if (fd === 0) stdinFd = write;
         else outputFds[fd - 1] = read;
       }
-      const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL") : null;
+      const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL", { program: internal.programIdentity }) : null;
       const ipc = spec.options._ipc || spec.options.ipc ? channel("BUNWASM_IPC_CHANNEL") : null;
       const detached = Boolean(spec.options.detached);
       const pid = native.procSpawn(argv[0], spec.meta.env.PATH, argv, env, cwd, descriptors, detached);

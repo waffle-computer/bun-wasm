@@ -198,6 +198,8 @@ declare namespace BunWasm {
   }
   interface Native {
     processIdentity(): [pid: number, parentPid: number];
+    /** The user and the group that this program runs as. */
+    userIdentity(): [uid: number, gid: number];
     sharedObjects?: SharedObjects;
     /** The heap size the collection measured, where the engine keeps one apart from memoryUsage. */
     gc(): number | undefined;
@@ -300,6 +302,8 @@ declare namespace BunWasm {
     readonly ended: boolean;
   }
   interface Internal {
+    /** `process.pid` and `process.ppid`. A Worker has those of the program that it is a thread of. */
+    programIdentity: [pid: number, parentPid: number];
     require(name: "process"): GuestProcess;
     require(name: "worker_codec"): { create(hooks: WorkerCodecHooks): WorkerCodec };
     require(name: "worker_channel"): { open(input: number, output: number): WorkerChannel };

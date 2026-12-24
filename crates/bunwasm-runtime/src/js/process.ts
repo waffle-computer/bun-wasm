@@ -431,7 +431,10 @@
   }
   let finalization: ReturnType<typeof createFinalization> | undefined;
 
-  const [pid, ppid] = native.processIdentity();
+  // A Worker is a child process, but it shows the numbers of the program that it is a thread of.
+  const thread = envTarget.BUNWASM_WORKER_CONTROL as string | undefined;
+  internal.programIdentity = thread ? (JSON.parse(thread) as { program: [number, number] }).program : native.processIdentity();
+  const [pid, ppid] = internal.programIdentity;
   const props = {
     title: "bun",
     version: `v${NODE_VERSION}`,

@@ -51,6 +51,7 @@ function guestPipes(trace: Trace) {
     procWriteResult: (fd: number, high: number, low: number) => last.fd === fd && last.token === high * 2 ** 32 + low ? last.result : -(2 ** 63),
     procPoll: () => new Uint8Array(0),
     procClose() {},
+    procAdopt: () => 0,
   });
   /** Opens one of this guest's channels over a pipe pair; `from` labels what it writes in the trace. */
   return function open(input: PipeEndpoint, output: PipeEndpoint, from: string) {

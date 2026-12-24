@@ -19,7 +19,7 @@ test.each(["polyfill", "native"] as const)("fetch(request, headers) with %s stre
   expect((await pending).status).toBe(204);
   expect(sent).toHaveLength(1);
   expect(new TextDecoder().decode(sent[0]!.body)).toBe("fetch payload");
-  expect(JSON.parse(sent[0]!.meta)).toMatchObject({ method: "POST", redirect: "manual", headers: [["x-copy", "yes"], ["user-agent", "Bun/fixture"]] });
+  expect(JSON.parse(sent[0]!.meta)).toMatchObject({ method: "POST", redirect: "manual", headers: [["x-copy", "yes"], ["user-agent", "Bun/fixture"], ["accept", "*/*"], ["accept-encoding", "gzip, deflate, br, zstd"]] });
   expect(closed).toEqual([1]);
   expect(internal.ioPending()).toBe(0);
   expect(source.body?.locked).toBe(true);

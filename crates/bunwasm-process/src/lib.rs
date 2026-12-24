@@ -51,6 +51,11 @@ pub fn parent_id() -> i32 {
     unsafe { libc::getppid() }
 }
 
+pub fn user_and_group() -> (u32, u32) {
+    // SAFETY: neither takes anything, and neither can fail.
+    unsafe { (libc::getuid(), libc::getgid()) }
+}
+
 /// Whether `path` is a regular file that this process may run.
 pub fn can_run(path: &str) -> bool {
     let Ok(name) = CString::new(path) else {
