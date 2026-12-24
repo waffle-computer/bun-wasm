@@ -5,6 +5,9 @@ import { bytesOf, type FixtureOutcome, type FixturePlan, Program } from "./plan.
 
 const ROOT = join(import.meta.dir, "../..");
 const FIXTURES = join(ROOT, "tests/fixtures");
+/** Which engines a fixture is for. */
+const CHECKS = join(ROOT, "checks");
+const ENGINE = "browser";
 /** Several programs of a system together, in a shell script. */
 const CASES = join(import.meta.dir, "cases");
 const RULES = join(ROOT, "tests/normalize.sed");
@@ -31,8 +34,19 @@ const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").fil
 /** Without the folders that other tests use. */
 export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES))
   .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).sort();
+interface Check { readonly engines?: readonly string[]; readonly profile?: string }
+const checkOf = (name: string): Check => {
+  const path = join(CHECKS, `native-${name}.json`);
+  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Check : {};
+};
 /** Why the engine of a browser doesn't run it. */
-export const reasonToSkip = (name: string): string | undefined => linesOf(read(name, "skip-browser"))[0];
+export function reasonToSkip(name: string): string | undefined {
+  const [reason] = linesOf(read(name, "skip-browser"));
+  if (reason) return reason;
+  const { engines, profile } = checkOf(name);
+  if (profile) return `for the profile ${profile}`;
+  return engines && !engines.includes(ENGINE) ? `for ${engines.join(", ")}` : undefined;
+}
 /** Whether the browser has to be started with `gc()`. */
 export const needsGc = (name: string): boolean => existsSync(join(folderOf(name), "expose-gc"));
 
