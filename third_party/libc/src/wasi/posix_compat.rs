@@ -33,10 +33,11 @@ extern "C" {
     pub fn madvise(addr: *mut c_void, len: size_t, advice: c_int) -> c_int;
 }
 
-// ── signal.h (Linux numbering; nothing is ever delivered) ───────────────
+// ── signal.h (Linux numbering) ───────────────────────────────────────────
 pub type sighandler_t = size_t;
 pub const SIG_DFL: sighandler_t = 0;
-pub const SIG_IGN: sighandler_t = 1;
+// 1 is a function here, as every small number is.
+pub const SIG_IGN: sighandler_t = !1;
 pub const SIG_ERR: sighandler_t = !0;
 pub const SIGHUP: c_int = 1;
 pub const SIGINT: c_int = 2;
@@ -99,10 +100,11 @@ s! {
         pub si_signo: c_int,
         pub si_errno: c_int,
         pub si_code: c_int,
+        __align: c_int,
         __pid: pid_t,
         __uid: uid_t,
         __status: c_int,
-        __pad: [c_int; 26],
+        __pad: [c_int; 27],
     }
 
     pub struct signalfd_siginfo {
@@ -299,7 +301,7 @@ pub const RTLD_LAZY: c_int = 1;
 pub const RTLD_NOW: c_int = 2;
 pub const RTLD_NOLOAD: c_int = 4;
 pub const RTLD_GLOBAL: c_int = 0x100;
-pub const RTLD_LOCAL: c_int = 0;
+pub const RTLD_LOCAL: c_int = 8;
 pub const RTLD_DEFAULT: *mut c_void = 0 as *mut c_void;
 s! {
     pub struct Dl_info {
