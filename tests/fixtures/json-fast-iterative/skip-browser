@@ -1,0 +1,1 @@
+docs/engine-browser.md: the stack of a page's Worker ends before JSON.stringify with a replacer has gone through 4096 levels.

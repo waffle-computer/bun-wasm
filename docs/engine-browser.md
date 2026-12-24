@@ -109,11 +109,11 @@ Anything else keeps the ordinary late instantiation, and so does an early instan
 
 The host engine owns the microtask queue and the worker's task loop, so the runtime cannot run a loop of its own. `engine-host.js` drives the polyfill timers:
 
-- **`pump()`** is one macrotask. It runs due timers and immediates through `internal.runTimers()`, flushes output, and schedules the next turn: a `MessageChannel` post when something is due now, a native `setTimeout` for the next deadline. Microtasks run natively between turns.
+- **`pump()`** is one macrotask. It runs due timers and immediates through `internal.runTimers()`, flushes output, and schedules the next turn: a `MessageChannel` post when something is due now, a native `setTimeout` for the next deadline. Microtasks run natively between turns. A page reports a turn's unhandled rejections in a task of its own right after that turn, so the message is sent a second time before the next turn begins.
 - **Waking the loop:** the polyfill's timer insertion and `setImmediate` call `native.wake(ms)`, so a timer created while the loop is waiting re-arms it. This covers timers from a `then` callback or under top-level await (fixture `tla-timers`).
 - **`track(promise)`** counts host async work: native fetch and dynamic imports. The program isn't idle while that count is non-zero.
 - **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onExit(code)`.
-- **`process.exit()`** calls `onExit`, then throws an `ExitSignal` that unwinds the current JS stack. The guards and the rejection watcher ignore that signal.
+- **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards. A host whose `onExit` returns gets an `ExitSignal` thrown instead, which unwinds the current JS stack; the guards and the rejection watcher ignore it.
 - **`process.nextTick`:** the tick queue is drained by a native microtask. Bun runs ticks before promise jobs that were queued earlier, but the host's job queue can't be reordered. Instead, `Promise.prototype.then` is wrapped, and each callback drains pending ticks before it runs. `queueMicrotask` goes through `then`, so the fixtures' orderings match Bun. The same wrapper restores the AsyncLocalStorage context the callback was registered in.
 - **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as on the other engines. They come in from the worker's `error`/`unhandledrejection` events, or Node's `process` events headlessly.
 
@@ -240,8 +240,11 @@ These follow from running on a standard JS engine without engine hooks. Every fi
 | Import cycles | Linked by the module records, with or without a service worker. |
 | `Function.prototype.toString` of module code | The printed record's text: names and structure as written, formatting, comments and literal spelling may differ. |
 | Proxy detection, Map/Set iterator entries in `console.log` | Inspection prints less, e.g. a Proxy prints as its target. |
-| `process.memoryUsage()` | `performance.memory` where available (Chromium), else zeros. `rss` equals `heapUsed`. |
-| `await using` at the top of a module | A `SyntaxError`: the module records run a module as a generator, which cannot hold it. Inside an `async` function it works. |
+| `process.memoryUsage()` | `performance.memory` where available (Chromium), else zeros. `rss` equals `heapUsed`. JavaScript buffers are the page's memory, not the program's linear memory. |
+| `process.versions` | Names no engine: a page's Worker reports no engine version. |
+| State of a web stream | Streams are the page's own and don't tell their state. `console.log` prints `ReadableStream {}`, `node:stream`'s `isReadable()` answers `null` and `isDisturbed()` `false`. |
+| Depth of recursion | A page's Worker has a stack of about 500 KB in Chromium. `JSON.stringify` with a replacer, a getter that calls itself or a chain of `else if` reaches its `RangeError` earlier than in Bun, somewhere below 4,000 levels. |
+| Unhandled rejections | The page reports them one at a time, and the microtasks that a listener queued run before the next report. Bun reports all of a turn first. Both do so before the next timer or immediate. |
 | `process.env.TZ` | Changes the variable only: the page's `Date` and `Intl` keep the host's zone. |
 | Stack strings | `err.stack` read directly is V8's `    at f (url:line:col)` or JSC's `f@url:line:col`, with module URLs. Bun-style printing (uncaught errors, `console.log(err)`, `bun test`) is mapped and matches the other engines. |
 | `process.nextTick` vs `await` continuations | Ticks run before `.then`/`queueMicrotask` callbacks queued earlier, but not before `await` continuations queued earlier. |
