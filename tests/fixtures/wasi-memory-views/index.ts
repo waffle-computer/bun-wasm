@@ -19,7 +19,7 @@ if (shared) {
   checkMemoryGrowth(WASI, shared, true);
   console.error("PASS WASI shared memory growth");
 } else {
-  assert.notEqual(process.env.BUNWASM_TEST_HOST, "node", "Browser must execute shared growth");
+  assert.notEqual(process.env.BUNWASM_TEST_HOST, "browser", "Browser must execute shared growth");
   console.error("SKIP WASI shared memory growth: unsupported in this guest profile");
 }
 console.log("PASS WASI shared memory capability control");

@@ -113,7 +113,8 @@ export function adapter() {
     return loaded;
   }
   const native = {
-    hostCaps: { connect: true, listen: false, fetch: false }, domainToASCII, getAsyncContext: () => undefined,
+    domainToASCII, getAsyncContext: () => undefined,
+    hostWants: () => new Uint8Array(0),
     hostConnect(host: string, port: number) { counters.opens++; return host && port ? counters.opens : -1; },
     hostWrite(_handle: number, bytes: Uint8Array) {
       if (!state.tcpReady) return -2;

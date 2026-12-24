@@ -1,0 +1,7 @@
+change a
+rename a
+rename b
+status 0
+1
+2
+status 0

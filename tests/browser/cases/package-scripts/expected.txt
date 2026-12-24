@@ -1,0 +1,18 @@
+before prebuild
+part one part
+part two build
+built
+after
+status 0
+$ echo before $npm_lifecycle_event
+$ bun run part one && bun part.js two | cat; echo built
+$ bun part.js one
+$ echo after
+no
+status 7
+part a both
+a over
+part b both
+status 0
+same
+status 143

@@ -26,7 +26,7 @@ const order: string[] = [];
 const label = { [Symbol.toPrimitive](hint: string) { order.push("label:" + hint); return "UTF-8"; } };
 const options = new Proxy({}, { get(_target, key) { order.push(String(key)); return key === "fatal"; } });
 const converted = decoder(label, options);
-const expectedOrder = process.env.BUNWASM_TEST_HOST === "node"
+const expectedOrder = process.env.BUNWASM_TEST_HOST === "browser"
   ? ["label:string", "fatal", "ignoreBOM", "ignoreBOM", "fatal"]
   : process.env.BUNWASM_TEST_HOST === "native"
     ? ["label:string", "fatal", "ignoreBOM"]
@@ -64,7 +64,7 @@ const shadowed = Uint8Array.of(65);
 Object.defineProperty(shadowed, "byteLength", { value: 0 });
 assert.equal(
   await text(decoder(), [shadowed]),
-  process.env.BUNWASM_TEST_HOST === "node" ? "" : "A",
+  process.env.BUNWASM_TEST_HOST === "browser" ? "" : "A",
 );
 const detachedAb = new ArrayBuffer(4);
 const detachedDv = new DataView(detachedAb);
@@ -83,7 +83,7 @@ console.log("surrogates and string coercion");
 
 for (const constructor of [TextDecoderStream, TextEncoderStream]) {
   const instance = new constructor();
-  const expectedBrand = process.env.BUNWASM_TEST_HOST === "node" ? "[object Object]" : `[object ${constructor.name}]`;
+  const expectedBrand = process.env.BUNWASM_TEST_HOST === "browser" ? "[object Object]" : `[object ${constructor.name}]`;
   assert.equal(Object.prototype.toString.call(instance), expectedBrand);
   for (const member of ["encoding", "readable", "writable"]) {
     const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, member);

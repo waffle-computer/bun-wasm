@@ -1,1 +1,1 @@
-filesystem readiness preserves the host's watcher behavior
+a watcher that has just been made sees the next change

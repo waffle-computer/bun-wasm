@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, test } from "bun:test";
 
-const browserHost = process.env.BUNWASM_TEST_HOST === "node";
+const browserHost = process.env.BUNWASM_TEST_HOST === "browser";
 
 async function checkPoisoned(property: string, configurable: boolean) {
   const originals = new Set<Promise<unknown>>();
