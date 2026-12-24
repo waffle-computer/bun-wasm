@@ -13,7 +13,7 @@ import type { ProcessService } from "waffle";
 import type { ProcessRuntime } from "../../src/process-runtime.js";
 import type { RunRequest } from "../src/bun-executor";
 import type { SharedObjects } from "../src/shared-objects/protocol";
-import { memoryViews } from "waffle/adapter/worker";
+import { memoryViews } from "../src/memory-views.ts";
 import { outcomeWord } from "waffle/adapter/host";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../src/buffer-transfer";
 import { createScriptEvaluation } from "../src/script-evaluation.ts";

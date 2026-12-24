@@ -12,6 +12,13 @@
       "node": "./dist/package/index.js",
       "default": "./src/index.ts"
     },
+    "./adapter": {
+      "types": "./web/src/program-adapter.ts",
+      "bun": "./web/src/program-adapter.ts",
+      "browser": "./web/src/program-adapter.ts",
+      "node": "./dist/package/program-adapter.js",
+      "default": "./web/src/program-adapter.ts"
+    },
     "./worker": {
       "types": "./src/worker-entry.ts",
       "bun": "./src/worker-entry.ts",
@@ -50,6 +57,8 @@
     "src/index.ts",
     "src/process-runtime.ts",
     "src/assets.ts",
+    "src/install-bun.ts",
+    "src/program-files.ts",
     "src/quickjs-program.ts",
     "src/engine-kind.ts",
     "src/program-memory.ts",
@@ -71,7 +80,9 @@
     "web/src/worker.ts",
     "web/src/worker-main.ts",
     "web/src/early-instance.ts",
+    "web/src/program-adapter.ts",
     "web/src/engine-host.js",
+    "web/src/memory-views.ts",
     "web/src/engine-codec.ts",
     "web/src/wasm-call-trap.ts",
     "web/src/script-evaluation.ts",
