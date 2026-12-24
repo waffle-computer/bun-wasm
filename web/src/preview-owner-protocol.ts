@@ -55,7 +55,7 @@ function input(value: unknown): value is PreviewHostInput {
 }
 function output(value: unknown): value is PreviewHostOutput {
   if (!record(value)) return false;
-  if (value.type === "accepted" || value.type === "end") return true;
+  if (value.type === "accepted" || value.type === "pull" || value.type === "end") return true;
   if (value.type === "error") return text(value.message);
   if (value.type === "data") return value.chunk instanceof Uint8Array && value.chunk.byteLength <= MAX_BODY;
   return value.type === "head" && typeof value.status === "number" && Number.isInteger(value.status)
