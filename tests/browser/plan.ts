@@ -29,9 +29,9 @@ export interface FixtureOutcome {
 /** Paths that the page asks its server for. */
 export const Served = {
   Adapter: "/bun-adapter.js",
-  Bun: "/guests/bun-browser.wasm",
-  PackageManager: "/guests/bun-pm.wasm",
-  Tools: "/guests/bun-tools.wasm",
+  Bun: "/guests/bun-browser",
+  PackageManager: "/guests/bun-pm",
+  Tools: "/guests/bun-tools",
   Fixtures: "/fixtures/",
   Servers: "/servers.tar",
 } as const;

@@ -18,6 +18,7 @@ bun "$root/scripts/optimize-tools.ts" "$CARGO_TARGET_DIR/wasm32-wasip1/release/b
   "$root/dist/bun-pm.named.wasm" "$CARGO_TARGET_DIR/pm-optimized" -- \
   -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals
 bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-pm.named.wasm" "$root/dist/bun-pm.wasm"
+bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-pm.wasm"
 bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-pm.wasm" "$guest_inputs"
 printf 'dist/bun-pm.wasm: %s bytes, named copy %s bytes\n' \
   "$(stat -c %s "$root/dist/bun-pm.wasm")" "$(stat -c %s "$root/dist/bun-pm.named.wasm")"

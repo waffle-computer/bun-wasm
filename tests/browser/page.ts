@@ -1,6 +1,6 @@
 /** Runs fixtures as an app runs Bun: a runtime, `installBun()`, and commands. Each fixture gets a system of its own. */
 import { createRuntime, type Runtime } from "@waffle-os/runtime";
-import { installBun } from "../../src/install-bun.js";
+import { type BunProgram, installBun } from "../../src/install-bun.js";
 import { bytesOf, type FixtureOutcome, type FixturePlan, Program, Served, textOf } from "./plan.js";
 
 const OUTPUT_BYTES = 32 * 1024 * 1024;
@@ -17,11 +17,17 @@ const bytesAt = async (path: string): Promise<Uint8Array> => {
 };
 /** A page asks for a program once, however many fixtures run in it. */
 const loaded = new Map<string, Promise<Uint8Array>>();
-const program = (path: string) => (): Promise<Uint8Array> => {
+const bytesOnce = (path: string) => (): Promise<Uint8Array> => {
   const bytes = loaded.get(path) ?? bytesAt(path);
   loaded.set(path, bytes);
   return bytes;
 };
+async function program(path: string): Promise<BunProgram> {
+  const prepared = JSON.parse(textOf(await bytesOnce(`${path}.prepared.json`)())) as BunProgram["prepared"];
+  return { source: bytesOnce(`${path}.wasm`), prepared };
+}
+/** A build may have left it out. */
+const tools = (): Promise<BunProgram | undefined> => program(Served.Tools).catch(() => undefined);
 
 /** As the user of the programs, so that they can change the files. */
 async function unpack(runtime: Runtime, archive: string, folder: string): Promise<void> {
@@ -65,7 +71,7 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
   await runtime.filesystem.chmod("/", OPEN_FOLDER);
   await installBun(runtime, {
     adapter: new URL(Served.Adapter, location.href),
-    programs: { bun: program(Served.Bun), packageManager: program(Served.PackageManager), tools: program(Served.Tools) },
+    programs: { bun: await program(Served.Bun), packageManager: await program(Served.PackageManager), tools: await tools() },
   });
   await unpack(runtime, `${Served.Fixtures}${plan.name}.tar`, "/");
   const env = { ...BASE_ENV, TEST_SERVER: plan.needsServer ? await startServer(runtime) : "", ...plan.env };

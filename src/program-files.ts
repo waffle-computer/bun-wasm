@@ -7,6 +7,21 @@ export interface BunWasmFile {
   readonly bytes: number;
 }
 
+interface FileIdentity {
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+/** What `wafflify process --receipt` writes about a program that it prepared. */
+export interface PreparedReceipt {
+  readonly revision: number;
+  readonly source: FileIdentity;
+  readonly output: FileIdentity;
+  readonly profile: "ordinary" | "supervised-thread";
+  readonly fork: "continuation" | null;
+  readonly functions: readonly (readonly [output: number, source: number, count: number])[];
+}
+
 export class BunWasmAssetError extends Error {
   readonly code = "BUN_WASM_ASSET_INVALID";
   constructor(message: string) { super(message); this.name = "BunWasmAssetError"; }

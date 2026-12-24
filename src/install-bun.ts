@@ -1,15 +1,25 @@
 /** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch`. */
 import { startFetchService, type FetchServiceRuntime, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
-import { loadFile, type BunWasmFile } from "./program-files.js";
+import { loadFile, type BunWasmFile, type PreparedReceipt } from "./program-files.js";
 
-export type ProgramSource = BunWasmFile | (() => Promise<Uint8Array>);
+export interface BunProgram {
+  readonly source: BunWasmFile | (() => Promise<Uint8Array>);
+  /** The `.prepared.json` beside the file. Without it each page has to prepare the program itself. */
+  readonly prepared?: PreparedReceipt;
+}
 
 export interface BunPrograms {
-  readonly bun: ProgramSource;
+  readonly bun: BunProgram;
   /** What `bun install` and the other package commands run. */
-  readonly packageManager: ProgramSource;
+  readonly packageManager: BunProgram;
   /** What `bun lint`, `bun fmt` and `bun check` run. Without it they say that it is missing. */
-  readonly tools?: ProgramSource;
+  readonly tools?: BunProgram;
+}
+
+interface ProgramDefinition {
+  readonly adapter?: string;
+  readonly source: () => Promise<Uint8Array>;
+  readonly prepared?: PreparedReceipt;
 }
 
 interface Folder {
@@ -23,7 +33,7 @@ interface Folder {
 export interface BunRuntime extends FetchServiceRuntime {
   readonly filesystem: FetchServiceRuntime["filesystem"] & { root(path: string): Promise<Folder> };
   registerAdapter(name: string, module: string | URL): () => void;
-  registerProgram(path: string, program: { readonly adapter?: string; readonly source: () => Promise<Uint8Array> }): () => void;
+  registerProgram(path: string, program: ProgramDefinition): () => void;
 }
 
 export interface InstallBunOptions extends StartFetchServiceOptions {
@@ -53,8 +63,10 @@ export class BunNameTakenError extends Error {
   }
 }
 
-const loaderOf = (source: ProgramSource) => (): Promise<Uint8Array> =>
-  typeof source === "function" ? source() : loadFile(source, url => globalThis.fetch(url));
+const definitionOf = ({ source, prepared }: BunProgram): ProgramDefinition => ({
+  source: typeof source === "function" ? source : () => loadFile(source, url => globalThis.fetch(url)),
+  prepared,
+});
 
 const isOurs = async (folder: Folder, name: string): Promise<boolean> =>
   new TextDecoder().decode(await folder.readlink(name)) === PROGRAM;
@@ -92,9 +104,9 @@ export async function installBun(runtime: BunRuntime, { adapter, programs, ...se
   };
   try {
     undo.push(runtime.registerAdapter(ADAPTER, adapter));
-    undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { adapter: ADAPTER, source: loaderOf(programs.bun) }));
-    undo.push(runtime.registerProgram(COMPANIONS.packageManager, { source: loaderOf(programs.packageManager) }));
-    if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, { source: loaderOf(programs.tools) }));
+    undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER }));
+    undo.push(runtime.registerProgram(COMPANIONS.packageManager, definitionOf(programs.packageManager)));
+    if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, definitionOf(programs.tools)));
     await inFolder(runtime, async folder => {
       for (const name of OTHER_NAMES) {
         await linkName(folder, name);

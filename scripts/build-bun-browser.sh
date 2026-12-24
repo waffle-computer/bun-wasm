@@ -33,6 +33,7 @@ wasm-opt -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to
   --enable-mutable-globals "$raw" -o "$root/dist/bun-browser.named.wasm"
 bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-browser.named.wasm" "$root/dist/bun-browser.wasm"
 bun "$root/scripts/wasm-name-sections.ts" check "$root/dist/bun-browser.wasm"
+bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-browser.wasm"
 bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-browser.wasm" "$guest_inputs"
 printf 'dist/bun-browser.wasm: %s bytes, named copy %s bytes (cargo output: %s bytes)\n' \
   "$(stat -c %s "$root/dist/bun-browser.wasm")" "$(stat -c %s "$root/dist/bun-browser.named.wasm")" "$(stat -c %s "$raw")"

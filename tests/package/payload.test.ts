@@ -70,7 +70,7 @@ test("packed package includes a working public worker, no demo or guest binaries
       export const previewHost = (request: Request) => handlePreviewOriginRequest(request, { domain: previewConfig.domain, ideOrigins: ["https://ide.example.dev"], asset: name => name });
       export const previewFrame = () => showPreviewFrame(previewConfig);
       export async function install(runtime: Runtime) { return installBunAdapters(runtime, { workerUrl: "https://example.test/worker.js", notificationWorkerUrl: "https://example.test/notification-worker.js" }); }
-      const none = async () => new Uint8Array();
+      const none = { source: async () => new Uint8Array() };
       export const add = (runtime: BunRuntime) => installBun(runtime, { adapter: "https://example.test/adapter.js", programs: { bun: none, packageManager: none } });
       export { loadBunWasm, BunWasmExecutableConflictError };
     `);

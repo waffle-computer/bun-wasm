@@ -10,10 +10,41 @@ source. The guest `.wasm` file downloads at run time.
 
 Exports are explicit:
 
-- `bun-wasm`: adapter installation, `runBun` and `startBun` for running commands, engine types, verified guest loader, and asset metadata.
+- `bun-wasm`: `installBun`, and what the older interface below needs.
+- `bun-wasm/adapter`: the JavaScript that the runtime loads beside Bun. Bundle it into one file and give its URL to `installBun`.
 - `bun-wasm/worker`: module-worker entry; bundle it as a worker, never import it into the page.
 - `bun-wasm/notification-worker`: helper worker that wakes `fs.watch` on filesystem commits.
 - `bun-wasm/asset`: guest metadata and the verified loader without any worker or demo code.
+
+### Add Bun to a runtime
+
+`installBun` makes Bun a program of the runtime like any other: a shell finds it as `/usr/bin/bun`, and as `bunx`, `node` and `nodejs`.
+
+```ts
+import { createRuntime } from "@waffle-os/runtime";
+import { installBun } from "bun-wasm";
+
+const runtime = createRuntime();
+const load = (name: string) => async () => new Uint8Array(await (await fetch(`/bun/${name}.wasm`)).arrayBuffer());
+const prepared = async (name: string) => (await fetch(`/bun/${name}.prepared.json`)).json();
+
+const installation = await installBun(runtime, {
+  adapter: new URL("/bun-adapter.js", location.href), // `bun-wasm/adapter`, bundled into one file
+  programs: {
+    bun: { source: load("bun-browser"), prepared: await prepared("bun-browser") },
+    packageManager: { source: load("bun-pm"), prepared: await prepared("bun-pm") },
+  },
+});
+
+const { exit, stdout } = await runtime.run("/usr/bin/bun", ["-e", "console.log(1 + 1)"]);
+```
+
+- **`source`** is asked when somebody first runs the program. It can also be `{ url, sha256, bytes }`; then the file is checked against its hash.
+- **`prepared`** says that the build has prepared the file for the kernel (`scripts/prepare-guest.ts`). Without it, each page does that at the first start.
+- **`tools`** in `programs` is what `bun lint`, `bun fmt` and `bun check` run.
+- **`fetch`** and **`rewritePackageUrl`** decide how requests to other computers leave the page, see [Network](network.md).
+- **`installation.remove()`** takes the programs away. Those that run go on.
+- A name that is another program already is a `BunNameTakenError`, and nothing is installed.
 
 ### Installation and ownership
 
