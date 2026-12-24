@@ -916,6 +916,13 @@ fn run_info_flag(flag: InfoFlag) -> Command {
     Command::Exit(0)
 }
 
+/// `bun x --version` asks for Bun's. With a package, the flag is for `bun x` or for the package.
+fn x_command(args: Vec<String>) -> Command {
+    let names_nothing = args.iter().all(|arg| arg.starts_with('-'));
+    let info = trailing_info_flag(&args).filter(|_| names_nothing);
+    info.map_or_else(|| Command::X(args), run_info_flag)
+}
+
 fn trailing_info_flag(args: &[String]) -> Option<InfoFlag> {
     let mut found: Option<InfoFlag> = None;
     let mut at = 0;
@@ -1146,7 +1153,7 @@ fn parse_command_with_flags(
             "build" | "bun" => return Command::Build(rest.collect()),
             "install" | "i" | "ci" | "add" | "a" | "remove" | "rm" | "r" | "uninstall" | "pm"
             | "update" | "up" => return Command::HandOver(Companion::PackageManager),
-            "x" | "bunx" => return Command::X(rest.collect()),
+            "x" | "bunx" => return x_command(rest.collect()),
             "create" | "c" => return create_command(rest.collect()),
             "init" => return Command::Init(rest.collect()),
             "repl" => {
@@ -1344,6 +1351,16 @@ mod tests {
         for (env, expected) in cases {
             assert_eq!(tool_args::bun_options(env), expected, "{env:?}");
         }
+    }
+
+    #[test]
+    fn bun_x_answers_questions_about_bun_only_without_a_package() {
+        for flag in ["--version", "-v", "--revision", "--help"] {
+            let command = parse_command(vec!["x".into(), flag.into()], false);
+            assert!(matches!(command, Command::Exit(0)), "{flag}");
+        }
+        let command = parse_command(vec!["x".into(), "tool".into(), "--version".into()], false);
+        assert!(matches!(command, Command::X(args) if args == ["tool", "--version"]));
     }
 
     #[test]
