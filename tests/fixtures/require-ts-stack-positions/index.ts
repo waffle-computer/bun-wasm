@@ -2,8 +2,7 @@
 // disk, whether the file is loaded with require() or import(), is an ES module or CommonJS,
 // and throws inside a function or at its top level. The last error is never caught, so its
 // printed location and source excerpt are checked too. Frames are read from the inspected
-// error, which every engine prints in Bun's format. The TSX cases print only the throwing
-// frame: the JSX call site's column differs on the JSC engine, for require() and import().
+// error. For TSX only the throwing frame has a stable column.
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 

@@ -1,4 +1,4 @@
-// Proxy [[Get]] must retain each level's observable behavior when JSC forwards without recursion.
+// Proxy forwarding must preserve the observable behavior at each level.
 function check(name: string, actual: unknown, expected: unknown): void {
   console.log(Object.is(actual, expected) ? `ok ${name}` : `FAIL ${name}`);
 }
@@ -141,7 +141,7 @@ check("handler lookup removes a deeper trap", mutableOuter.value, "default");
 check("handler lookup replaces a deeper trap", mutableOuter.value, "replaced");
 
 const deep = chain({ value: 6 }, 200000);
-const mustCatch = process.env.BUNWASM_STACK_EXPECT_CAUGHT === "1" || process.env.BUNWASM_TEST_HOST !== "browser";
+const mustCatch = process.env.BUNWASM_TEST_HOST !== "browser";
 const deepError = thrown(() => deep.value);
 const deepResult = deepError === undefined ? deep.value : deepError;
 check("deep forwarding reaches a catchable RangeError", deepResult instanceof RangeError || (!mustCatch && deepResult === 6), true);

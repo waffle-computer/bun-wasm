@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { bunStringRoundTrip, linearMemoryBytes } from "bun:internal-for-testing";
 
@@ -16,15 +17,16 @@ async function outputs(): Promise<string[]> {
 
 const before = await outputs();
 
-// Live ballast in 16 MiB blocks until memory passes 560 MiB. The core and the engine allocate
-// from one linear memory and one malloc, so the core reads that memory's size; engines report
-// process.memoryUsage().rss differently (JSC reports null). The allocator gives each block the
-// smallest free chunk that fits, so afterwards no free chunk below the ballast reaches 16 MiB.
-const ballast: Uint8Array[] = [];
+// A database in the guest keeps the allocations live in Wasm memory. Worker buffers
+// occupy the browser heap and cannot exercise encoded pointers at high addresses.
+const ballast = new Database(":memory:");
+ballast.run("CREATE TABLE ballast (data BLOB)");
+const insert = ballast.query("INSERT INTO ballast VALUES (zeroblob(?))");
+let blocks = 0;
 while (linearMemoryBytes() < 560 * MiB) {
-  const block = new Uint8Array(16 * MiB);
-  block.fill(ballast.length & 0xff);
-  ballast.push(block);
+  if (blocks >= 560) throw new Error("SQLite did not fill the guest memory");
+  insert.run(MiB);
+  blocks++;
 }
 console.log("memory above 512 MiB", linearMemoryBytes() > 512 * MiB);
 
@@ -43,4 +45,6 @@ for (const [encoding, bytes] of Object.entries(payloads)) {
 
 const after = await outputs();
 console.log("outputs", after.length, "identical", after.every((text, index) => text === before[index]));
-console.log("ballast intact", ballast.every((block, index) => block[block.length - 1] === (index & 0xff)));
+const rows = ballast.query("SELECT count(*) AS n FROM ballast WHERE length(data) = ?").get(MiB) as { n: number };
+console.log("ballast intact", rows.n === blocks);
+ballast.close();

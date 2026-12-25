@@ -1,8 +1,6 @@
 import { computedGetterSemantics } from "./computed";
 
-// What a getter read must mean however the engine calls the getter. JavaScriptCore on wasm
-// calls `object.name` and `super.name` getters inside its running interpreter loop, and every
-// numeric-index and non-ordinary getters from C++ (docs/bun-patches/jsc-getter-dispatch.md).
+// Check getters reached by ordinary, super and indexed reads.
 // Each static read below also has a computed-key twin.
 // Run as a guest TypeScript entry; the eval and Function inputs deliberately build JavaScript.
 function check(name: string, actual: unknown, expected: unknown): void {

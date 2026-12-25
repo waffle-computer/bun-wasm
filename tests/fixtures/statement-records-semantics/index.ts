@@ -1,10 +1,4 @@
-// JSC parses a nest of blocks and `if` statements in one parseStatement activation instead of one
-// native call per level (docs/bun-patches/jsc-statement-records.md). Every statement form a block
-// or a branch can start with, function declarations as branches, dangling `else`, `else if` chains,
-// `using` placement, closures and the end of a statement list must match native Bun on every
-// engine. Deep rows follow one outcome rule: a nest either runs with the right effects, or is
-// refused with a RangeError before any of its code runs and a shallow nest of the same shape still
-// runs afterwards. Either prints `ok`. Every body reaches the engine as a string.
+// Check statement forms, closures and recovery from parser limits.
 const indirectEval = eval;
 // oxlint-disable-next-line no-new-func -- The parser under test compiles each generated body.
 const compile = (params: string[], body: string) => new Function(...params, body);
@@ -117,7 +111,6 @@ for (const depth of [300, 1000, 4096, 10000]) {
   }
 }
 
-// Portable deep semantics permit clean refusal. The exact JSC record cap needs its own guest gate.
 // Each source level below contributes one block or one bare `if`; a function body is additional.
 const mixedRecords = (n: number) => `var x = 0; ${r(n, i => (i % 2 ? "{" : "if (t) "))} x = 1; ${"}".repeat(Math.floor(n / 2))} return x;`;
 const functionMarker = { began: false };
