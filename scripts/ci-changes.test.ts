@@ -23,13 +23,13 @@ const documented = commit("docs/one.md", "one");
 const changed = commit("crates/one.rs", "two");
 
 test.each([
-  "crates/bunwasm-cli/src/main.rs", "patches/bun/0001.patch", "Cargo.lock", "package.json", "src/install-bun.ts", "web/src/engine-host.js",
+  "crates/bunwasm-cli/src/main.rs", "patches/bun/0001.patch", "Cargo.lock", "package.json", "src/install-bun.ts", "web/src/engine-host.js", "web/src/playground/playground.ts", "sandbox/src/sandbox.ts",
   "tests/fixtures/spawn/index.js", "tests/browser/run.ts", "tests/browser/cases/shell-basics/run.sh", "checks/native-spawn.json", "checks/runtime-events.json",
   "scripts/build-bun-browser.sh", "scripts/base-programs.json", ".github/workflows/ci.yml", "a-new-folder/file.ts",
 ])("%s needs the programs", path => expect(needsPrograms(["docs/network.md", path])).toBe(true));
 
 test.each([
-  "README.md", "docs/network.md", "crates/bunwasm-net/README.md", "site/build.ts", "sandbox/src/sandbox.ts", "web/src/playground/playground.ts",
+  "README.md", "docs/network.md", "crates/bunwasm-net/README.md", "site/build.ts",
   "web/tests/fs.test.ts", "tests/package/install-bun.test.ts", "checks/web-fs.json", "checks/web-browser-dev-html.json",
 ])("%s does not need the programs", path => expect(needsPrograms([path])).toBe(false));
 
