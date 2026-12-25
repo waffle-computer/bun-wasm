@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { templateFiles as exportTemplateFiles } from "../../sandbox/template-files";
 import { defaultTemplate, selectTemplate, templates } from "../../sandbox/src/template-catalog";
 import { templateFiles } from "../../sandbox/src/template";
+import { cases, skips } from "../../tests/browser/sandbox/cases";
 import { projectTemplates } from "../src/playground/project-templates";
 
 const viteTemplates = templates.filter(template => template.id === "vite-react" || template.id === "vanilla");
@@ -19,6 +20,12 @@ test("template selection uses the same catalog as the dropdown and build", () =>
   expect(new Set(ids).size).toBe(ids.length);
   for (const template of projectTemplates) expect(ids).toContain(template.id);
   expect(selectTemplate("vite-react").label).toBe("Vite + React");
+});
+
+test("the template that opens without a choice is not one that is known to fail", () => {
+  const name = `shows and updates ${defaultTemplate.id}`;
+  expect(Object.keys(cases)).toContain(name);
+  expect(skips.flatMap(skip => skip.cases)).not.toContain(name);
 });
 
 test("every picker entry exports a project and its initial editor file", async () => {
