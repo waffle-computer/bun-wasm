@@ -128,11 +128,11 @@ test("CMake preflight fails closed on incomplete compiler metadata", () => {
 
 function wasiEntryPoint(build: string, entry: string) {
   const root = join(build, "..", entry.replaceAll("/", "_"));
-  const bin = join(root, "bin"), sdk = join(root, "sdk"), jsc = join(root, "jsc");
+  const bin = join(root, "bin"), sdk = join(root, "sdk"), yarr = join(root, "yarr");
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(sdk, "bin"), { recursive: true });
-  mkdirSync(join(jsc, "build"), { recursive: true });
-  symlinkSync(build, join(jsc, "build/jsc"), "dir");
+  mkdirSync(join(yarr, "build"), { recursive: true });
+  symlinkSync(build, join(yarr, "build/yarr"), "dir");
   const marker = join(root, "unexpected-build"), guardTool = "#!/bin/sh\nprintf 'unexpected build\\n' >> \"$CMAKE_PREFLIGHT_MARKER\"\nexit 91\n";
   for (const tool of [join(bin, "systemd-run"), join(sdk, "bin/clang"), join(sdk, "bin/clang++")]) {
     writeFileSync(tool, guardTool);
@@ -145,19 +145,19 @@ function wasiEntryPoint(build: string, entry: string) {
   const cache = readFileSync(join(build, "CMakeCache.txt")), rules = readFileSync(join(build, "CMakeFiles/rules.ninja"));
   const result = Bun.spawnSync(args, {
     stdout: "pipe", stderr: "pipe",
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, WASI_SDK_PATH: sdk, JSC_BUILD_DIR: jsc, BUN_WASM_SYSROOT: root, CAGE: "", CMAKE_PREFLIGHT_MARKER: marker },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, WASI_SDK_PATH: sdk, YARR_BUILD_DIR: yarr, BUN_WASM_SYSROOT: root, CAGE: "", CMAKE_PREFLIGHT_MARKER: marker },
   });
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr.toString()).toContain("CMake toolchain mismatch");
   expect(existsSync(marker)).toBe(false);
-  expect(existsSync(join(jsc, "shim"))).toBe(false);
+  expect(existsSync(join(yarr, "shim"))).toBe(false);
   expect(readFileSync(join(build, "CMakeCache.txt"))).toEqual(cache);
   expect(readFileSync(join(build, "CMakeFiles/rules.ninja"))).toEqual(rules);
 }
 
 test("configure and build entry points refuse native caches before shim, configure or Ninja work", () => {
   fixture(build => {
-    for (const entry of ["jsc/configure.sh", "jsc/build.sh", "scripts/real-runtime-network-tls.sh"]) {
+    for (const entry of ["yarr/configure.sh", "yarr/build.sh"]) {
       wasiEntryPoint(build, entry);
     }
   });

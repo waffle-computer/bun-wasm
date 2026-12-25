@@ -1,33 +1,16 @@
-# Sourced by the jsc/*.sh scripts: paths and the memory cage.
+# Sourced by the yarr/*.sh scripts: paths and the memory cage.
 set -euo pipefail
-JSC_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$JSC_SRC/.." && pwd)"
-# The jsc shell links at bun-wasm's guest memory maximum (docs/memory-ceiling.md); configure.sh
-# reads it through scripts/src/program-profile.ts, and the input hash covers the file.
-JSC_MAX_MEMORY_FILE="$REPO/crates/bunwasm-cli/max-memory.txt"
+YARR_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$YARR_SRC/.." && pwd)"
 # shellcheck source=/dev/null
 source "$REPO/env.sh"
-JSC_BUILD_DIR="${JSC_BUILD_DIR:-/work/tmp/bun-wasm-jsc}"
-# JSC_PROFILE=shared-group: real wasm atomics for a memory-group side (docs/shared-group-profile.md).
-JSC_PROFILE="${JSC_PROFILE:-split}"
-case "$JSC_PROFILE" in
-  split) JSC_PROFILE_FLAGS="" ;;
-  shared-group)
-    JSC_PROFILE_FLAGS="-matomics -mbulk-memory -mmutable-globals -DBUN_WASM_SHARED_GROUP=1"
-    if [[ "${BUN_WASM_SYSROOT:-}" != "${BUN_WASM_SHARED_SYSROOT:-unset}" ]]; then
-      echo "error: JSC_PROFILE=shared-group needs BUN_WASM_SYSROOT and BUN_WASM_SHARED_SYSROOT set to the same shared-pic sysroot" >&2
-      exit 1
-    fi
-    ;;
-  *) echo "error: unsupported JSC_PROFILE $JSC_PROFILE" >&2; exit 1 ;;
-esac
-WEBKIT_DIR="$JSC_BUILD_DIR/webkit"
-ICU_DIR="$JSC_BUILD_DIR/icu"
+YARR_BUILD_DIR="${YARR_BUILD_DIR:-/work/tmp/bun-wasm-yarr}"
+WEBKIT_DIR="$YARR_BUILD_DIR/webkit"
+ICU_DIR="$YARR_BUILD_DIR/icu"
 ICU_PREFIX="$ICU_DIR/prefix"
-LIBCXX_DIR="$JSC_BUILD_DIR/libcxx"
-JSC_OBJ="$JSC_BUILD_DIR/build/jsc"
-JSC_CONFIG_DIR="$JSC_BUILD_DIR/inputs"
-JSC_TOOLCHAIN_FILE="$JSC_CONFIG_DIR/wasi-jsc.cmake"
+YARR_OBJ="$YARR_BUILD_DIR/build/yarr"
+YARR_CONFIG_DIR="$YARR_BUILD_DIR/inputs"
+YARR_TOOLCHAIN_FILE="$YARR_CONFIG_DIR/wasi.cmake"
 JOBS="${JOBS:-6}"
 # The commit Bun pins (oven-sh/bun scripts/build/deps/webkit.ts) and its ICU (icu/source.json there).
 WEBKIT_COMMIT=3d3257150c40a1aabdc5f8b48d5b33d0413674cb
@@ -36,38 +19,27 @@ ICU_SHA256=3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0
 # Every compile step runs in a memory cage: this machine also runs production services.
 # CAGE= disables it (e.g. on a build box).
 CAGE="${CAGE-systemd-run --user --scope -q -p MemoryMax=5G -p CPUWeight=20 nice -n 10}"
-# clang runs wasm-opt after any optimized link when it finds it in PATH: that strips the name
-# section and takes minutes on JSC. Links here run without it; finalize.sh runs it explicitly.
-WASM_OPT="$(command -v wasm-opt)"
-PATH_NO_BINARYEN="$(echo "$PATH" | tr ':' '\n' | grep -v binaryen | paste -sd:)"
-mkdir -p "$JSC_BUILD_DIR"
+mkdir -p "$YARR_BUILD_DIR"
 
-JSC_INPUTS_STAMP="$JSC_BUILD_DIR/build/jsc/.bunwasm-inputs"
-JSC_ARTIFACTS=("$JSC_OBJ"/lib/lib{JavaScriptCore,WTF,bmalloc}.a "$ICU_PREFIX"/lib/libicu{uc,i18n,data}.a "$JSC_OBJ/CMakeCache.txt" "$JSC_OBJ/compile_commands.json" "$JSC_OBJ/cmakeconfig.h")
-# The jsc shell is a standalone split program; a group side has no shell.
-if [[ "$JSC_PROFILE" == split ]]; then
-  JSC_ARTIFACTS+=("$JSC_BUILD_DIR/jsc.wasm")
-else
-  JSC_ARTIFACTS+=("$LIBCXX_DIR/lib/libc++.a" "$LIBCXX_DIR/lib/libc++abi.a")
-fi
+YARR_INPUTS_STAMP="$YARR_BUILD_DIR/build/yarr/.bunwasm-inputs"
+YARR_ARTIFACTS=("$YARR_OBJ"/lib/lib{WTF,bmalloc}.a "$ICU_PREFIX"/lib/libicu{uc,i18n,data}.a "$YARR_OBJ/CMakeCache.txt" "$YARR_OBJ/compile_commands.json" "$YARR_OBJ/cmakeconfig.h")
+YARR_ARTIFACTS+=("$YARR_OBJ"/JavaScriptCore/DerivedSources/yarr/{YarrCanonicalizeUnicode.cpp,UnicodePatternTables.h,RegExpJitTables.h})
+YARR_ARTIFACTS+=("$YARR_OBJ"/JavaScriptCore/PrivateHeaders/JavaScriptCore/JSCWebPreferenceOptions.h)
 
-jsc_source_hashes() (
-  cd "$JSC_SRC" || return 1
+yarr_source_hashes() (
+  cd "$YARR_SRC" || return 1
   find . -type f \
     ! -name README.md \
-    ! -name real-runtime-probe.py \
-    ! -name real-runtime-tls-smoke.cpp \
     -print0 | sort -z | while IFS= read -r -d '' file; do
     sha256sum "$file" || exit 1
   done
 )
 
-jsc_inputs_hash() {
+yarr_inputs_hash() {
   local variable compiler file
   local -a command
   {
     printf 'format=3\n'
-    printf 'JSC_PROFILE=%s\n' "$JSC_PROFILE"
     printf 'WEBKIT_COMMIT=%s\n' "$WEBKIT_COMMIT"
     printf 'ICU_VERSION=%s\n' "$ICU_VERSION"
     printf 'ICU_SHA256=%s\n' "$ICU_SHA256"
@@ -82,13 +54,11 @@ jsc_inputs_hash() {
       command -v "${command[0]}" || return 1
       "${command[@]}" --version || return 1
     done
-    printf 'scripts/build-jsc.sh='
-    sha256sum "$REPO/scripts/build-jsc.sh" | cut -d' ' -f1 || return 1
-    printf 'embedded/wasi-jsc.cmake='
-    sha256sum "$JSC_TOOLCHAIN_FILE" | cut -d' ' -f1 || return 1
-    printf 'crates/bunwasm-cli/max-memory.txt='
-    sha256sum "$JSC_MAX_MEMORY_FILE" | cut -d' ' -f1 || return 1
-    jsc_source_hashes || return 1
+    printf 'scripts/build-yarr.sh='
+    sha256sum "$REPO/scripts/build-yarr.sh" | cut -d' ' -f1 || return 1
+    printf 'embedded/wasi.cmake='
+    sha256sum "$YARR_TOOLCHAIN_FILE" | cut -d' ' -f1 || return 1
+    yarr_source_hashes || return 1
     printf 'patched-sysroot/receipt\n'
     cat "$BUN_WASM_SYSROOT/bun-wasm-sysroot.json" || return 1
     printf 'wasi-sdk/VERSION\n'
@@ -101,16 +71,14 @@ jsc_inputs_hash() {
     cmake --version | head -1 || return 1
     printf 'ninja: '
     ninja --version || return 1
-    printf 'wasm-opt: '
-    wasm-opt --version | head -1 || return 1
   } | sha256sum | cut -d' ' -f1
 }
 
-copy_jsc_config_inputs() {
-  mkdir -p "$JSC_CONFIG_DIR"
+copy_yarr_config_inputs() {
+  mkdir -p "$YARR_CONFIG_DIR"
   # Preserve the timestamp of an identical file: every object depends on it.
-  if ! cmp -s "$JSC_SRC/wasi-jsc.cmake" "$JSC_TOOLCHAIN_FILE"; then
-    cp "$JSC_SRC/wasi-jsc.cmake" "$JSC_TOOLCHAIN_FILE"
+  if ! cmp -s "$REPO/scripts/wasi.cmake" "$YARR_TOOLCHAIN_FILE"; then
+    cp "$REPO/scripts/wasi.cmake" "$YARR_TOOLCHAIN_FILE"
   fi
 }
 
@@ -118,7 +86,7 @@ copy_jsc_config_inputs() {
 # any new objects and the worktree comparison's index refresh all live in a private
 # scratch directory; the original objects are read through alternates and nothing is
 # fetched, so a missing object fails instead of downloading.
-check_jsc_webkit_tree() (
+check_yarr_webkit_tree() (
   [[ "$(git -C "$WEBKIT_DIR" rev-parse HEAD)" == "$WEBKIT_COMMIT" ]] || return 1
   [[ -z "$(git -C "$WEBKIT_DIR" ls-files --others --exclude-standard)" ]] || return 1
   local scratch expected git_dir common_dir
@@ -131,36 +99,36 @@ check_jsc_webkit_tree() (
   cp --preserve=timestamps -- "$git_dir/index" "$scratch/worktree-index" || return 1
   export GIT_OBJECT_DIRECTORY="$scratch/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$common_dir/objects" GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0
   GIT_INDEX_FILE="$scratch/index" git -C "$WEBKIT_DIR" read-tree HEAD || return 1
-  GIT_INDEX_FILE="$scratch/index" git -C "$WEBKIT_DIR" apply --cached "$JSC_SRC/webkit-wasi.patch" || return 1
+  GIT_INDEX_FILE="$scratch/index" git -C "$WEBKIT_DIR" apply --cached "$YARR_SRC/webkit-wasi.patch" || return 1
   # --missing-ok gives the same tree id without checking that every blob exists: in this
   # blobless clone that check fetched all of WebKit (~1.8 GB) into .git, which CI then shipped.
   expected=$(GIT_INDEX_FILE="$scratch/index" git -C "$WEBKIT_DIR" write-tree --missing-ok) || return 1
   GIT_INDEX_FILE="$scratch/worktree-index" git -C "$WEBKIT_DIR" diff --quiet "$expected" --
 )
 
-write_jsc_inputs_stamp() {
-  mkdir -p "$(dirname "$JSC_INPUTS_STAMP")"
-  sha256sum "${JSC_ARTIFACTS[@]}" > "$JSC_BUILD_DIR/.bunwasm-artifacts" || return 1
-  check_jsc_webkit_tree || return 1
-  jsc_inputs_hash > "$JSC_INPUTS_STAMP"
+write_yarr_inputs_stamp() {
+  mkdir -p "$(dirname "$YARR_INPUTS_STAMP")"
+  sha256sum "${YARR_ARTIFACTS[@]}" > "$YARR_BUILD_DIR/.bunwasm-artifacts" || return 1
+  check_yarr_webkit_tree || return 1
+  yarr_inputs_hash > "$YARR_INPUTS_STAMP"
 }
 
-check_jsc_inputs_stamp() {
+check_yarr_inputs_stamp() {
   local expected actual
-  expected="$(jsc_inputs_hash)" || return 1
-  actual="$(cat "$JSC_INPUTS_STAMP" 2>/dev/null || true)"
+  expected="$(yarr_inputs_hash)" || return 1
+  actual="$(cat "$YARR_INPUTS_STAMP" 2>/dev/null || true)"
   if [[ "$actual" != "$expected" ]]; then
-    echo "error: the JSC prebuild at $JSC_BUILD_DIR was built from different JSC inputs; rebuild with JSC_BUILD_DIR=$JSC_BUILD_DIR scripts/build-jsc.sh (or point JSC_BUILD_DIR at a fresh directory)." >&2
+    echo "error: the YARR prebuild at $YARR_BUILD_DIR was built from different YARR inputs; rebuild with YARR_BUILD_DIR=$YARR_BUILD_DIR scripts/build-yarr.sh (or point YARR_BUILD_DIR at a fresh directory)." >&2
     return 1
   fi
   local file
-  for file in "${JSC_ARTIFACTS[@]}"; do
+  for file in "${YARR_ARTIFACTS[@]}"; do
     if [[ ! -s "$file" ]]; then
-      echo "error: incomplete JSC prebuild: $file" >&2
+      echo "error: incomplete YARR prebuild: $file" >&2
       return 1
     fi
   done
-  sha256sum "${JSC_ARTIFACTS[@]}" | cmp -s "$JSC_BUILD_DIR/.bunwasm-artifacts" - || return 1
-  check_jsc_webkit_tree || return 1
-  bash "$REPO/scripts/check-wasi-cmake-cache.sh" "$JSC_OBJ" "$JSC_TOOLCHAIN_FILE"
+  sha256sum "${YARR_ARTIFACTS[@]}" | cmp -s "$YARR_BUILD_DIR/.bunwasm-artifacts" - || return 1
+  check_yarr_webkit_tree || return 1
+  bash "$REPO/scripts/check-wasi-cmake-cache.sh" "$YARR_OBJ" "$YARR_TOOLCHAIN_FILE"
 }

@@ -11,17 +11,15 @@ function fixture(run: (root: string, invoke: (env?: NodeJS.ProcessEnv) => { exit
   // This fixture owns one temporary tree and synchronous children, never downloads
   // or configures real ICU, and installs teardown before invoking the build script.
   try {
-    for (const path of ["jsc", "bin", "sdk/bin", "sysroot", "icu"]) mkdirSync(join(root, path), { recursive: true });
-    copyFileSync(new URL("../jsc/build-icu.sh", import.meta.url), join(root, "jsc/build-icu.sh"));
-    writeFileSync(join(root, "jsc/common.sh"), `set -euo pipefail
-JSC_SRC=${JSON.stringify(join(root, "jsc"))}
+    for (const path of ["yarr", "bin", "sdk/bin", "sysroot", "icu"]) mkdirSync(join(root, path), { recursive: true });
+    copyFileSync(new URL("../yarr/build-icu.sh", import.meta.url), join(root, "yarr/build-icu.sh"));
+    writeFileSync(join(root, "yarr/common.sh"), `set -euo pipefail
+YARR_SRC=${JSON.stringify(join(root, "yarr"))}
 REPO=${JSON.stringify(root)}
 ICU_DIR=${JSON.stringify(join(root, "icu"))}
 ICU_PREFIX="$ICU_DIR/prefix"
 ICU_VERSION=78.3
 ICU_SHA256=fixture
-JSC_PROFILE="\${JSC_PROFILE:-split}"
-JSC_PROFILE_FLAGS=""
 BUN_WASM_SYSROOT=${JSON.stringify(join(root, "sysroot"))}
 WASI_SDK_PATH=${JSON.stringify(join(root, "sdk"))}
 `);
@@ -37,8 +35,8 @@ fi
 printf '%s\\n' "$@" > ${JSON.stringify(join(root, "sysroot-args"))}`);
     executable("bin/curl", "echo 'fixture rejects public curl downloads' >&2; exit 72");
     for (const tool of ["bin/cc", "bin/c++", "sdk/bin/clang", "sdk/bin/clang++"]) executable(tool, "echo 'fixture compiler version 1'");
-    const invoke = (env: NodeJS.ProcessEnv = {}) => Bun.spawnSync(["bash", join(root, "jsc/build-icu.sh")], {
-      env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, CC: join(root, "bin/cc"), CXX: join(root, "bin/c++"), CPATH: "", C_INCLUDE_PATH: "", CPLUS_INCLUDE_PATH: "", JSC_PROFILE: "split", ...env },
+    const invoke = (env: NodeJS.ProcessEnv = {}) => Bun.spawnSync(["bash", join(root, "yarr/build-icu.sh")], {
+      env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}`, CC: join(root, "bin/cc"), CXX: join(root, "bin/c++"), CPATH: "", C_INCLUDE_PATH: "", CPLUS_INCLUDE_PATH: "", ...env },
     });
     const cold = invoke();
     expect(cold.exitCode, cold.stderr.toString()).toBe(71);
@@ -88,21 +86,5 @@ test("ICU reuse fails closed when either SDK compiler probe fails", () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.stdout.toString()).not.toContain("already built");
     expect(readFileSync(join(root, "icu/.bunwasm-inputs"), "utf8")).toBe(receipt);
-  });
-});
-
-test("ICU reuse separates split and shared profile inputs and sysroot requests", () => {
-  fixture((root, invoke) => {
-    const receipt = readFileSync(join(root, "icu/.bunwasm-inputs"), "utf8");
-    const argumentsPath = join(root, "sysroot-args");
-    expect(readFileSync(argumentsPath, "utf8")).not.toContain("--shared-pic");
-    const changed = invoke({ JSC_PROFILE: "shared-group" });
-    expect(changed.exitCode).not.toBe(0);
-    expect(changed.stderr.toString()).toContain("ICU inputs changed");
-    expect(changed.stdout.toString()).not.toContain("already built");
-    expect(readFileSync(argumentsPath, "utf8")).toContain("--shared-pic");
-    expect(readFileSync(join(root, "icu/.bunwasm-inputs"), "utf8")).toBe(receipt);
-    expect(readFileSync(join(root, "icu/prefix/lib/libicuuc.a"), "utf8")).toBe("fixture icuuc");
-    expect(invoke().exitCode).toBe(0);
   });
 });

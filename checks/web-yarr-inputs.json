@@ -1,5 +1,5 @@
 {
   "owner": "web",
-  "path": "scripts/jsc-inputs.test.ts",
+  "path": "scripts/yarr-inputs.test.ts",
   "batch": "11-web"
 }

@@ -22,7 +22,7 @@ fn check_crypto_cache(manifest: &Path, build: &Path, wasm: bool, guard: &Path) {
             format!("-DEXPECTED_SYSROOT={sysroot}"),
             format!(
                 "-DEXPECTED_TOOLCHAIN_FILE={}",
-                manifest.join("../../jsc/wasi-jsc.cmake").display()
+                manifest.join("../../scripts/wasi.cmake").display()
             ),
         ]);
     } else {
@@ -55,7 +55,7 @@ fn crypto(manifest: &Path, out: &Path) {
     println!("cargo:rerun-if-changed=c/pqc.c");
     println!("cargo:rerun-if-changed=c/spkac.c");
     println!("cargo:rerun-if-changed=src/tls.rs");
-    println!("cargo:rerun-if-changed=../../jsc/wasi-jsc.cmake");
+    println!("cargo:rerun-if-changed=../../scripts/wasi.cmake");
     let source = std::env::var_os("BUNWASM_BORINGSSL_SOURCE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| manifest.join("../../vendor/boringssl"));
@@ -96,7 +96,7 @@ fn crypto(manifest: &Path, out: &Path) {
             configure
                 .arg(format!(
                     "-DCMAKE_TOOLCHAIN_FILE={}",
-                    manifest.join("../../jsc/wasi-jsc.cmake").display()
+                    manifest.join("../../scripts/wasi.cmake").display()
                 ))
                 .args([
                     format!("-DCMAKE_C_FLAGS={flags}"),

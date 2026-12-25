@@ -15,8 +15,7 @@ implements with ICU in `src/jsc/bindings/bun_icu_normalize.cpp`. ICU's NFKC and
 NFKD load `nfkc.nrm`, and referencing it links all of ICU's data, 8.1 MB, into
 `dist/bun-tools.wasm` (31.7 MB against 23.6 MB, measured). So
 `crates/bunwasm-lint-native/src/normalize.rs` is an original implementation of
-the same function over ICU4X's `icu_normalizer` 2.4.0 and its compiled tables,
-the version the SpiderMonkey engine already uses. It has the binding's contract:
+the same function over ICU4X's `icu_normalizer` 2.4.0 and its compiled tables. It has the binding's contract:
 all four forms, the needed length when the buffer is too small, and unpaired
 surrogates kept as they are (ICU4X alone would replace them). No Bun or ICU
 source is copied.
@@ -42,27 +41,21 @@ local rules or CLI can require `bun/format`. An unusable optional ancestor ends
 the search. Named and required configs retain their diagnostics.
 
 `crates/bunwasm-lint-native/build.rs` extracts the `RegularExpression` struct and
-compile/execute/deinit bindings from `src/jsc/bindings/RegularExpression.cpp`.
-It omits the BunString entry points and replaces the runtime headers with JSC's
+compile/execute/deinit bindings from `src/jsc/bindings/RegularExpression.cpp`. It omits the BunString entry points and replaces the runtime headers with JSC's
 headers. It also compiles `src/jsc/bindings/NumberConversions.cpp`, replacing
 `root.h` with `config.h` and removing the Bun-specific export annotation, to
 retain Bun's fixed, precision, and exponential number formatting. The original
 initialization shim initializes WTF and the options read by Yarr's bytecode
 interpreter, without starting the VM. The build reads those option names from
-WebKit's Yarr sources and their default values from `runtime/OptionsList.h`.
-Calling the full options initializer also retains the VM through its validation
-and notification code, so this interpreter-only entry point avoids it.
-Only `dist/bun-tools.wasm` links these bindings against the prebuilt WebKit
+WebKit's Yarr sources and their default values from `runtime/OptionsList.h`. Calling the full options initializer also retains the VM through its validation
+and notification code, so this interpreter-only entry point avoids it. Only `dist/bun-tools.wasm` links these bindings against the prebuilt WebKit
 WTF/ICU archives. The tools build compiles WebKit's Yarr sources and its generated
 Unicode canonicalization table as separate objects, using the prebuilt engine's
 compiler flags and headers. It does not link `libJavaScriptCore.a`. Pulling Yarr
 from that unified archive also retained unrelated VM code and ICU data. This
-change removes that archive dependency without changing Yarr's source.
-WebKit revision is `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`. Direct sources are
-`Source/JavaScriptCore/yarr/{YarrPattern,YarrInterpreter,YarrCanonicalizeUCS2,YarrUnicodeProperties,YarrErrorCode,YarrFlags}.cpp`.
-`YarrCanonicalizeUnicode.cpp` comes from the same build's generated sources.
-Default engines do not link the tools or their native dependencies. This keeps
-Bun's Yarr regex semantics for native lint rules. The build flag selection follows `crates/bunwasm-jsc/build.rs`. `zstd-sys` supplies the zstd
+change removes that archive dependency without changing Yarr's source. WebKit revision is `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`. Direct sources are
+`Source/JavaScriptCore/yarr/{YarrPattern,YarrInterpreter,YarrCanonicalizeUCS2,YarrUnicodeProperties,YarrErrorCode,YarrFlags}.cpp`. `YarrCanonicalizeUnicode.cpp` comes from the same build's generated sources. Default engines do not link the tools or their native dependencies. This keeps
+Bun's Yarr regex semantics for native lint rules. `zstd-sys` supplies the zstd
 symbols used to read Bun's bundled TypeScript libraries and rule data.
 
 JavaScript lint plugins require `src/jsc/bindings/Lint*.cpp`, whose node, token,
@@ -90,7 +83,6 @@ marker. The site ships a
 gzip artifact and build hash in both sandbox and playground. The Bun service
 worker forwards tools requests. The runner verifies their manifest fingerprint
 before compilation and publishes only verified bytes to its startup cache.
-
 
 ## Classification
 

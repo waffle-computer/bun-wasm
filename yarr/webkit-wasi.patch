@@ -1,0 +1,328 @@
+diff --git i/Source/WTF/wtf/PlatformHave.h w/Source/WTF/wtf/PlatformHave.h
+index 8ea6ff0b..a770ad6a 100644
+--- i/Source/WTF/wtf/PlatformHave.h
++++ w/Source/WTF/wtf/PlatformHave.h
+@@ -188,7 +188,7 @@
+ #define HAVE_BROKEN_STATIC_ANALYZER_INT128_OVERFLOW 1
+ #endif
+ 
+-#if OS(UNIX) && !OS(FUCHSIA)
++#if OS(UNIX) && !OS(FUCHSIA) && !OS(WASI)
+ #define HAVE_RESOURCE_H 1
+ #endif
+ 
+diff --git i/Source/WTF/wtf/PlatformOS.h w/Source/WTF/wtf/PlatformOS.h
+index e3184e90..9ef88309 100644
+--- i/Source/WTF/wtf/PlatformOS.h
++++ w/Source/WTF/wtf/PlatformOS.h
+@@ -126,6 +126,11 @@
+ #define WTF_OS_QNX 1
+ #endif
+ 
++/* OS(WASI) - WebAssembly System Interface (wasi-libc) */
++#if defined(__wasi__)
++#define WTF_OS_WASI 1
++#endif
++
+ /* OS(WINDOWS) - Any version of Windows */
+ #if defined(WIN32) || defined(_WIN32)
+ #define WTF_OS_WINDOWS 1
+@@ -142,6 +147,7 @@
+     || OS(LINUX)            \
+     || OS(NETBSD)           \
+     || OS(OPENBSD)          \
++    || OS(WASI)             \
+     || defined(unix)        \
+     || defined(__unix)      \
+     || defined(__unix__)
+diff --git i/Source/WTF/wtf/PlatformRegisters.h w/Source/WTF/wtf/PlatformRegisters.h
+index 37efb86d..3b9b9c85 100644
+--- i/Source/WTF/wtf/PlatformRegisters.h
++++ w/Source/WTF/wtf/PlatformRegisters.h
+@@ -39,7 +39,7 @@
+ typedef ucontext_t mcontext_t;
+ #elif OS(QNX)
+ #include <ucontext.h>
+-#else
++#elif !OS(WASI)
+ #include <sys/ucontext.h>
+ #endif
+ 
+diff --git i/Source/WTF/wtf/RandomDevice.cpp w/Source/WTF/wtf/RandomDevice.cpp
+index 55ca3c18..d0876371 100644
+--- i/Source/WTF/wtf/RandomDevice.cpp
++++ w/Source/WTF/wtf/RandomDevice.cpp
+@@ -55,6 +55,11 @@
+ #include <zircon/syscalls.h>
+ #endif
+ 
++#if OS(WASI)
++#include <algorithm>
++#include <unistd.h>
++#endif
++
+ namespace WTF {
+ 
+ #if OS(WINDOWS)
+@@ -93,7 +98,7 @@ NEVER_INLINE NO_RETURN_DUE_TO_CRASH static void crashUnableToReadFromURandom()
+ #if !OS(DARWIN) && !OS(FUCHSIA) && !OS(WINDOWS)
+ RandomDevice::RandomDevice()
+ {
+-#if !OS(LINUX)
++#if !OS(LINUX) && !OS(WASI)
+     openURandom();
+ #endif
+ }
+@@ -126,6 +131,10 @@ void RandomDevice::cryptographicallyRandomValues(std::span<uint8_t> buffer)
+     RELEASE_ASSERT(!CCRandomGenerateBytes(buffer.data(), buffer.size()));
+ #elif OS(FUCHSIA)
+     zx_cprng_draw(buffer.data(), buffer.size());
++#elif OS(WASI)
++    // WASI's random_get, which getentropy() wraps 256 bytes at a time.
++    for (size_t offset = 0; offset < buffer.size(); offset += 256)
++        RELEASE_ASSERT(!getentropy(buffer.subspan(offset).data(), std::min<size_t>(256, buffer.size() - offset)));
+ #elif OS(UNIX)
+     ssize_t amountRead = 0;
+ #if OS(LINUX)
+diff --git i/Source/WTF/wtf/RawHex.h w/Source/WTF/wtf/RawHex.h
+index ad348c93..99418330 100644
+--- i/Source/WTF/wtf/RawHex.h
++++ w/Source/WTF/wtf/RawHex.h
+@@ -51,7 +51,7 @@ public:
+         : RawHex(static_cast<uintptr_t>(value))
+     { }
+ 
+-#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU)
++#if CPU(ADDRESS64) || OS(DARWIN) || OS(HAIKU) || OS(WASI)
+     // These causes build errors for CPU(ADDRESS32) on some ports because int32_t
+     // is already handled by intptr_t, and uint32_t is handled by uintptr_t.
+     explicit RawHex(int32_t value)
+diff --git i/Source/WTF/wtf/StackBounds.cpp w/Source/WTF/wtf/StackBounds.cpp
+index 8cea1e87..2c53b5b9 100644
+--- i/Source/WTF/wtf/StackBounds.cpp
++++ w/Source/WTF/wtf/StackBounds.cpp
+@@ -102,6 +102,39 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+     return StackBounds { origin, bound };
+ }
+
++#elif OS(WASI)
++
++#include <cstdlib>
++
++// wasm-ld places the C (shadow) stack in linear memory between these symbols; it grows down.
++extern "C" {
++extern char __stack_low;
++extern char __stack_high;
++}
++
++StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle)
++{
++    return currentThreadStackBoundsInternal();
++}
++
++StackBounds StackBounds::currentThreadStackBoundsInternal()
++{
++    // The wasm host's call stack can run out long before this 8 MiB shadow stack.
++    // Native recursion gets a measured budget, which a host with less call stack
++    // lowers with BUN_WASM_STACK_KIB, plus a 128 KiB error reserve.
++    size_t budget = 320 * 1024;
++    const char* kib = getenv("BUN_WASM_STACK_KIB");
++    if (kib && *kib >= '0' && *kib <= '9') {
++        // Past 7 MiB the guard would never trip; the clamp also keeps value * 1024 from wrapping.
++        if (unsigned long long value = strtoull(kib, nullptr, 10))
++            budget = std::min<unsigned long long>(value, 7 * 1024) * 1024;
++    }
++    auto low = reinterpret_cast<uintptr_t>(&__stack_low);
++    auto high = reinterpret_cast<uintptr_t>(&__stack_high);
++    auto bound = high - std::min<size_t>(budget + 128 * 1024, high - low);
++    return StackBounds { static_cast<void*>(&__stack_high), reinterpret_cast<void*>(bound) };
++}
++
+ #elif OS(UNIX) || OS(HAIKU)
+ 
+ #if OS(OPENBSD)
+diff --git i/Source/WTF/wtf/dtoa/utils.h w/Source/WTF/wtf/dtoa/utils.h
+index 3d374cf7..a3da710e 100644
+--- i/Source/WTF/wtf/dtoa/utils.h
++++ w/Source/WTF/wtf/dtoa/utils.h
+@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
+     defined(__AARCH64EL__) || defined(__aarch64__) || defined(__AARCH64EB__) || \
+     defined(__riscv) || \
+     defined(__or1k__) || defined(__arc__) || \
+-    defined(__EMSCRIPTEN__)
++    defined(__EMSCRIPTEN__) || defined(__wasm__)
+ #define DOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS 1
+ #elif defined(__mc68000__) || \
+     defined(__pnacl__) || defined(__native_client__)
+diff --git i/Source/bmalloc/libpas/src/libpas/pas_lock.h w/Source/bmalloc/libpas/src/libpas/pas_lock.h
+index 58409f6b..ef2a5073 100644
+--- i/Source/bmalloc/libpas/src/libpas/pas_lock.h
++++ w/Source/bmalloc/libpas/src/libpas/pas_lock.h
+@@ -165,7 +165,7 @@ static inline void pas_lock_testing_assert_held(pas_lock* lock)
+ 
+ PAS_END_EXTERN_C;
+ 
+-#elif PAS_OS(LINUX) || PAS_OS(WINDOWS) || PAS_OS(FREEBSD)
++#elif PAS_OS(LINUX) || PAS_OS(WINDOWS) || PAS_OS(FREEBSD) || defined(__wasi__)
+ 
+ PAS_BEGIN_EXTERN_C;
+ 
+diff --git i/Source/cmake/OptionsJSCOnly.cmake w/Source/cmake/OptionsJSCOnly.cmake
+index 06c78e32..e139ceee 100644
+--- i/Source/cmake/OptionsJSCOnly.cmake
++++ w/Source/cmake/OptionsJSCOnly.cmake
+@@ -105,7 +105,7 @@ else ()
+     set(ENABLE_INSPECTOR_ALTERNATE_DISPATCHERS OFF)
+ endif ()
+ 
+-if (WIN32)
++if (WIN32 OR WTF_OS_WASI)
+     set(ENABLE_API_TESTS OFF)
+ else ()
+     set(ENABLE_API_TESTS ON)
+diff --git i/Source/cmake/WebKitCommon.cmake w/Source/cmake/WebKitCommon.cmake
+index dedf2254..3e454fbf 100644
+--- i/Source/cmake/WebKitCommon.cmake
++++ w/Source/cmake/WebKitCommon.cmake
+@@ -228,6 +228,9 @@ if (NOT HAS_RUN_WEBKIT_COMMON)
+         set(WTF_OS_WINDOWS 1)
+     elseif (CMAKE_SYSTEM_NAME MATCHES "Fuchsia")
+         set(WTF_OS_FUCHSIA 1)
++    elseif (CMAKE_SYSTEM_NAME MATCHES "WASI")
++        set(WTF_OS_UNIX 1)
++        set(WTF_OS_WASI 1)
+     else ()
+         message(FATAL_ERROR "Unknown OS '${CMAKE_SYSTEM_NAME}'")
+     endif ()
+diff --git a/Source/WTF/wtf/posix/CPUTimePOSIX.cpp b/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
+--- a/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
++++ b/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
+@@ -49,3 +49,8 @@
+     struct timespec ts { };
++#if OS(WASI)
++    // The C library has no clock for the time of one thread.
++    int ret = clock_gettime(CLOCK_MONOTONIC, &ts);
++#else
+     int ret = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
++#endif
+     RELEASE_ASSERT(!ret);
+diff --git a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -415,2 +415,9 @@
+ {
++#if OS(WASI)
++    UNUSED_PARAM(context);
++    UNUSED_PARAM(stackSpec);
++    UNUSED_PARAM(qos);
++    UNUSED_PARAM(schedulingPolicy);
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
++#else
+     pthread_t threadHandle;
+@@ -458,2 +465,3 @@
+     return true;
++#endif
+ }
+@@ -583,2 +591,5 @@
+ {
++#if OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
++#else
+     pthread_t handle;
+@@ -605,2 +616,3 @@
+     return joinResult;
++#endif
+ }
+@@ -609,2 +621,5 @@
+ {
++#if OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
++#else
+     Locker locker { m_mutex };
+@@ -616,2 +631,3 @@
+         didBecomeDetached();
++#endif
+ }
+@@ -639,4 +655,9 @@
+         return false;
++#if OS(WASI)
++    UNUSED_PARAM(signalNumber);
++    return false;
++#else
+     int errNo = pthread_kill(m_handle, signalNumber);
+     return !errNo; // A 0 errNo means success.
++#endif
+ }
+@@ -653,2 +674,4 @@
+     return { };
++#elif OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
+ #else
+@@ -682,2 +705,4 @@
+     thread_resume(m_platformThread);
++#elif OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
+ #else
+diff --git a/Source/JavaScriptCore/yarr/YarrInterpreter.cpp b/Source/JavaScriptCore/yarr/YarrInterpreter.cpp
+--- a/Source/JavaScriptCore/yarr/YarrInterpreter.cpp
++++ b/Source/JavaScriptCore/yarr/YarrInterpreter.cpp
+@@ -1822,2 +1822,3 @@
+     {
++        WASM_RESERVE_STACK(2048);
+         if (!isSafeToRecurse()) [[unlikely]]
+@@ -2338,1 +2339,6 @@
++#if OS(WASI)
++        if (result == JSRegExpResult::ErrorNoMemory)
++            return static_cast<unsigned>(JSRegExpResult::ErrorNoMemory);
++#endif
++
+         return output[0];
+@@ -2782,2 +2788,3 @@
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]]
+diff --git a/Source/JavaScriptCore/yarr/YarrPattern.cpp b/Source/JavaScriptCore/yarr/YarrPattern.cpp
+--- a/Source/JavaScriptCore/yarr/YarrPattern.cpp
++++ b/Source/JavaScriptCore/yarr/YarrPattern.cpp
+@@ -1964,2 +1964,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]] {
+@@ -2034,2 +2035,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]] {
+@@ -2185,2 +2187,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]]
+@@ -2337,2 +2340,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]]
+@@ -2665,2 +2669,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]] {
+@@ -2942,2 +2947,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]]
+@@ -3207,2 +3213,3 @@ public:
+     {
++        WASM_RESERVE_STACK(1024);
+         if (!isSafeToRecurse()) [[unlikely]]
+diff --git a/Source/WTF/wtf/StackBounds.h b/Source/WTF/wtf/StackBounds.h
+--- a/Source/WTF/wtf/StackBounds.h
++++ b/Source/WTF/wtf/StackBounds.h
+@@ -29,2 +29,10 @@
+ #include <algorithm>
++
++// The Wasm host stack is outside linear memory. Account for native recursion
++// with few address-taken locals so the existing shadow-stack guard can see it.
++#if OS(WASI)
++#define WASM_RESERVE_STACK(bytes) asm volatile("" : : "r"(__builtin_alloca(bytes)) : "memory")
++#else
++#define WASM_RESERVE_STACK(bytes) do { } while (false)
++#endif
+ #include <wtf/StackPointer.h>

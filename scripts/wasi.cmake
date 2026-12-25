@@ -1,5 +1,4 @@
-# CMake toolchain for JavaScriptCore (PORT=JSCOnly, C loop) on wasm32-wasip1 with wasi-sdk.
-# Compiler flags and link flags are passed by jsc/configure.sh.
+# WASI SDK toolchain shared by BoringSSL and the linter.
 set(WASI_SDK_PREFIX "$ENV{WASI_SDK_PATH}" CACHE PATH "wasi-sdk root")
 if(NOT EXISTS "$ENV{BUN_WASM_SYSROOT}/bun-wasm-sysroot.json")
   message(FATAL_ERROR "Build the patched sysroot with scripts/build-wasi-sysroot.ts first")

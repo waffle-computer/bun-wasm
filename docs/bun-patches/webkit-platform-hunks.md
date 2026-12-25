@@ -1,13 +1,9 @@
-### WebKit platform hunks
+# WebKit inputs for the linter
 
-File `jsc/webkit-wasi.patch`. The following hunks have class **Port**.
+Class **Port**. [The patch](../../yarr/webkit-wasi.patch) applies to Bun's WebKit fork at `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`. The linter builds the following files for WASI.
 
 | WebKit file | Change | What breaks without it |
 | --- | --- | --- |
-| `Source/JavaScriptCore/CMakeLists.txt` | Link the two LLInt extractors with imported memory. | wasm-ld trims trailing zero data that offlineasm expects to scan. |
-| `Source/JavaScriptCore/heap/RegisterState.h` | Avoid `setjmp` and provide an inert WASI register-state structure. | WASI has no supported native register-spill API. Wasm locals need the separate spill-pointers finalization. |
-| `Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp` | Exclude `dlfcn.h` for WASI. | The dynamic-loader header is unavailable. |
-| `Source/JavaScriptCore/runtime/Options.cpp` | Add the WASI `size_t` parser specialization. | WASI's distinct integer types leave the option parser without an implementation. |
 | `Source/WTF/wtf/PlatformHave.h` | Disable the resource-header capability on WASI. | Native resource API assumptions fail. |
 | `Source/WTF/wtf/PlatformOS.h` | Define `OS(WASI)` and include it in Unix-like selection. | WASI gets no usable platform selection. |
 | `Source/WTF/wtf/PlatformRegisters.h` | Avoid the native ucontext header. | The header is unavailable. |
@@ -20,16 +16,10 @@ File `jsc/webkit-wasi.patch`. The following hunks have class **Port**.
 | `Source/bmalloc/libpas/src/libpas/pas_lock.h` | Accept WASI in the lock platform selection. | The header rejects this target even though bmalloc is disabled. |
 | `Source/cmake/OptionsJSCOnly.cmake` | Disable native API tests for WASI. | The cross-build includes unsupported test targets. |
 | `Source/cmake/WebKitCommon.cmake` | Recognize CMake's WASI system name. | Configure rejects the OS. |
+| `Source/WTF/wtf/StackBounds.h`, `Source/JavaScriptCore/yarr/YarrInterpreter.cpp` and `YarrPattern.cpp` | Reserve stack space for recursion and propagate failed matches. | The WebAssembly call stack is outside linear memory. Recursive matches need a guard the library can observe. |
 
-`jsc/wasi-jsc.cmake` and `jsc/configure.sh` are our **Port** configuration and glue, not edits to upstream source. They select the C-loop interpreter, system malloc, single-thread GC, and disabled JIT/Wasm tiers, and link the C library's emulation libraries. Without them the target cannot configure or link. `jsc/finalize.sh` runs Binaryen's `--spill-pointers`, without which conservative GC misses references in wasm locals. See [the JSC notes](../jsc-build.md).
+## Original adapters
 
+`scripts/build-yarr.sh` builds [ICU](icu.md), configures the WebKit project, then asks Ninja for WTF, bmalloc, the Yarr Unicode data, regex tables and the headers that the linter includes. The shared toolchain is `scripts/wasi.cmake`.
 
-## Classification
-
-| Patch or source | Class | Change |
-| --- | --- | --- |
-| [`jsc/webkit-wasi.patch`, platform hunks](#webkit-platform-hunks) | Port | Compile the C-loop interpreter and WTF for WASI. |
-
-[Parent context](bun-patch-series.md).
-
-[Ledger scope and pinned revisions](scope.md).
+`crates/bunwasm-lint-native/build.rs` compiles the interpreter sources with the compilation database's Yarr flags and reads option defaults from the same source tree. It extracts the bindings from Bun's `src/jsc/bindings/RegularExpression.cpp` and `NumberConversions.cpp` at `a7733435cf40429e3b35c36072769df2052b80f1`. The bindings need only regex operations, numeric conversion and library initialization. The tools never evaluate a script through WebKit.

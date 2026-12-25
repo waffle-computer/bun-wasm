@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=JSC_BUILD_DIR");
+    println!("cargo:rerun-if-env-changed=YARR_BUILD_DIR");
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
     println!("cargo:rerun-if-env-changed=BUN_WASM_SYSROOT");
     if env::var("TARGET").unwrap() != "wasm32-wasip1" {
@@ -25,10 +25,10 @@ fn main() {
         .split_once("extern \"C\" Bun::RegularExpression* Yarr__RegularExpression__compile")
         .unwrap()
         .1;
-    let jsc = PathBuf::from(
-        env::var("JSC_BUILD_DIR").unwrap_or_else(|_| "/work/tmp/bun-wasm-jsc".into()),
+    let prebuild = PathBuf::from(
+        env::var("YARR_BUILD_DIR").unwrap_or_else(|_| "/work/tmp/bun-wasm-yarr".into()),
     );
-    let options = yarr_options(&jsc.join("webkit/Source/JavaScriptCore"));
+    let options = yarr_options(&prebuild.join("webkit/Source/JavaScriptCore"));
     let mut source = format!(
         r#"#include "config.h"
 #include <wtf/Threading.h>
@@ -52,7 +52,7 @@ extern "C" void bunwasm_yarr_initialize() {{ WTF::initialize(); using namespace 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     fs::write(out.join("yarr.cpp"), source).unwrap();
 
-    let obj = jsc.join("build/jsc");
+    let obj = prebuild.join("build/yarr");
     let sdk = PathBuf::from(env::var("WASI_SDK_PATH").expect("source env.sh"));
     let sysroot = PathBuf::from(env::var("BUN_WASM_SYSROOT").expect("source env.sh"));
     let database = obj.join("compile_commands.json");
@@ -66,13 +66,13 @@ extern "C" void bunwasm_yarr_initialize() {{ WTF::initialize(); using namespace 
             entry["file"]
                 .as_str()
                 .unwrap()
-                .ends_with("/Source/JavaScriptCore/jsc.cpp")
+                .ends_with("/unified-sources/UnifiedSource-yarr-1.cpp")
         })
         .unwrap();
     let command = entry["command"].as_str().unwrap();
     let flags = compiler_flags(command);
     let mut objects = Vec::new();
-    let yarr = jsc.join("webkit/Source/JavaScriptCore/yarr");
+    let yarr = prebuild.join("webkit/Source/JavaScriptCore/yarr");
     let sources = [
         "YarrPattern.cpp",
         "YarrInterpreter.cpp",
@@ -115,19 +115,19 @@ extern "C" void bunwasm_yarr_initialize() {{ WTF::initialize(); using namespace 
         .status()
         .unwrap();
     assert!(status.success());
-    link(&out, &obj, &jsc, &sysroot);
+    link(&out, &obj, &prebuild, &sysroot);
 }
 
 // Yarr's VM-free interpreter reads three options. Initialize the defaults from
 // the same WebKit checkout, without Options.cpp's VM/JIT initialization graph.
-fn yarr_options(jsc: &Path) -> String {
+fn yarr_options(prebuild: &Path) -> String {
     let mut names = std::collections::BTreeSet::new();
     for file in [
         "yarr/YarrInterpreter.cpp",
         "yarr/YarrPattern.cpp",
         "yarr/YarrParser.h",
     ] {
-        let path = jsc.join(file);
+        let path = prebuild.join(file);
         println!("cargo:rerun-if-changed={}", path.display());
         let source = fs::read_to_string(path).unwrap();
         for call in source.split("Options::").skip(1) {
@@ -139,7 +139,7 @@ fn yarr_options(jsc: &Path) -> String {
             }
         }
     }
-    let path = jsc.join("runtime/OptionsList.h");
+    let path = prebuild.join("runtime/OptionsList.h");
     println!("cargo:rerun-if-changed={}", path.display());
     let source = fs::read_to_string(path).unwrap();
     let mut output = String::new();
@@ -174,11 +174,11 @@ fn compiler_flags(command: &str) -> Vec<String> {
     flags
 }
 
-fn link(out: &Path, obj: &Path, jsc: &Path, sysroot: &Path) {
+fn link(out: &Path, obj: &Path, prebuild: &Path, sysroot: &Path) {
     for directory in [
         out.to_path_buf(),
         obj.join("lib"),
-        jsc.join("icu/prefix/lib"),
+        prebuild.join("icu/prefix/lib"),
         sysroot.join("lib/wasm32-wasip1/noeh"),
         sysroot.join("lib/wasm32-wasip1"),
     ] {

@@ -17,10 +17,10 @@ if [[ "$(git -C "$WEBKIT_DIR" rev-parse HEAD 2>/dev/null)" != "$WEBKIT_COMMIT" ]
   git -C "$WEBKIT_DIR" fetch -q --depth 1 --filter=blob:none origin "$WEBKIT_COMMIT"
   git -C "$WEBKIT_DIR" checkout -q --detach "$WEBKIT_COMMIT"
 fi
-if git -C "$WEBKIT_DIR" apply --check "$JSC_SRC/webkit-wasi.patch" 2>/dev/null; then
-  git -C "$WEBKIT_DIR" apply --index "$JSC_SRC/webkit-wasi.patch"
+if git -C "$WEBKIT_DIR" apply --check "$YARR_SRC/webkit-wasi.patch" 2>/dev/null; then
+  git -C "$WEBKIT_DIR" apply --index "$YARR_SRC/webkit-wasi.patch"
   echo "webkit: applied webkit-wasi.patch"
-elif git -C "$WEBKIT_DIR" apply --reverse --check "$JSC_SRC/webkit-wasi.patch" 2>/dev/null; then
+elif git -C "$WEBKIT_DIR" apply --reverse --check "$YARR_SRC/webkit-wasi.patch" 2>/dev/null; then
   echo "webkit: patch already applied"
 else
   echo "webkit: webkit-wasi.patch neither applies nor is applied; reset $WEBKIT_DIR" >&2
