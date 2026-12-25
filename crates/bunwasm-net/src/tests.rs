@@ -221,14 +221,18 @@ fn waiting_fetch(net: &mut Net) -> (i32, i32, i32) {
     let meta = format!(r#"{{"url":"http://127.0.0.1:{port}/"}}"#);
     let fetch = net.fetch(meta.as_bytes(), whole(b""));
     assert!(fetch > 0);
-    let peer = wait(net, |net| net.accept(listener));
+    // Asking for the answer is what connects and sends the request.
+    let asked = |net: &mut Net| assert!(matches!(net.fetch_head(fetch), Err(AGAIN)));
+    let peer = wait(net, |net| {
+        asked(net);
+        net.accept(listener)
+    });
     assert!(peer > 0);
     let mut request = Vec::new();
     let mut buf = [0u8; 4096];
     while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
         let count = wait(net, |net| {
-            // Asking for the answer is what sends the request.
-            assert!(matches!(net.fetch_head(fetch), Err(AGAIN)));
+            asked(net);
             net.read(peer, &mut buf)
         });
         assert!(count > 0);

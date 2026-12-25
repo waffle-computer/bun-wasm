@@ -11,9 +11,9 @@ pub struct Failure {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub errno: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub syscall: Option<String>,
+    pub syscall: Option<Box<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hostname: Option<String>,
+    pub hostname: Option<Box<str>>,
 }
 
 impl Failure {
@@ -33,12 +33,12 @@ impl Failure {
     }
 
     pub fn with_syscall(mut self, syscall: &str) -> Failure {
-        self.syscall = Some(syscall.to_owned());
+        self.syscall = Some(syscall.into());
         self
     }
 
     pub fn with_hostname(mut self, hostname: &str) -> Failure {
-        self.hostname = Some(hostname.to_owned());
+        self.hostname = Some(hostname.into());
         self
     }
 
