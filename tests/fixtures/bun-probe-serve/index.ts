@@ -1,5 +1,5 @@
 // Bun.serve as a Bun author tries it first: routes, WebSocket upgrade with pub/sub, streaming
-// responses (docs/bun-api-probe.md). Each check prints one line.
+// responses. Each check prints one line.
 async function check(name: string, body: () => unknown): Promise<void> {
   try {
     const value = await body();

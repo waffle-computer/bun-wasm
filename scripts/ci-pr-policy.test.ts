@@ -88,8 +88,7 @@ test("artifact transport failures release the runner within five minutes and sta
       const artifact = record(step.with);
       expect(step["timeout-minutes"]).toBe(5);
       expect(step["continue-on-error"]).toBeUndefined();
-      const retainWeek = jobId === "web-unit" && step.name === "Retain first C1 WebKit admission failure";
-      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(retainWeek ? 7 : 1);
+      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(1);
       transfers++;
     }
   }

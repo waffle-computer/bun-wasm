@@ -1,4 +1,4 @@
-// mock.module resolution as native Bun does it (docs/bun-api-probe.md).
+// mock.module resolution as native Bun does it.
 import { expect, mock, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

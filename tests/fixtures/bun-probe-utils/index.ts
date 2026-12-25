@@ -1,4 +1,4 @@
-// Bun utility APIs a Bun author tries first (docs/bun-api-probe.md). Each check prints one
+// Bun utility APIs a Bun author tries first. Each check prints one
 // line, so a failure names itself and the rest still run.
 async function check(name: string, body: () => unknown): Promise<void> {
   try {

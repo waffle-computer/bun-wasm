@@ -293,8 +293,7 @@ impl QuickJs {
 /// Bytes of C shadow stack QuickJS may use before it throws RangeError. It must
 /// trip before the host's separate wasm call stack runs out. The default fits
 /// wasmtime's default 512 KiB stack and Chromium; hosts set `BUN_WASM_STACK_KIB`
-/// for their own stack: the launcher and the Node host raise it, browsers off
-/// V8 lower it (see docs/stack-limits.md).
+/// for their own stack, and browsers off V8 need less (see docs/stack-limits.md).
 fn stack_budget() -> usize {
     // The shadow stack is 8 MiB (crates/bunwasm-cli/build.rs). A larger budget would never
     // trip, and `kib * 1024` must not wrap to 0, which QuickJS reads as "no limit".

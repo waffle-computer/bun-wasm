@@ -1,5 +1,5 @@
 // Bun.file, Bun.write, Bun.stdin, Bun.spawn and Bun.$ as a Bun author tries them first
-// (docs/bun-api-probe.md). Each check prints one line.
+//. Each check prints one line.
 import { $ } from "bun";
 
 async function check(name: string, body: () => unknown): Promise<void> {
@@ -75,9 +75,9 @@ await check("$ interpolation", async () => {
   const name = "it's a $test";
   return (await $`echo ${name}`.text()).trim();
 });
-// Only commands both Bun's shell and bash-web run without coreutils (the native launcher has none):
-// echo, pwd, cd, exit, true, false and bun. The playground runner checks ls, mkdir, rm and friends
-// (scripts/bun-api-probe.ts).
+// Only commands that Bun's shell runs itself:
+// echo, pwd, cd, exit, true, false and bun.
+//
 const upper = "console.log((await Bun.stdin.text()).trim().toUpperCase())";
 await check("$ pipes + env", async () => (await $`echo $GREETING | bun -e ${upper}`.env({ ...process.env, GREETING: "piped" }).text()).trim());
 await check("$ json + lines", async () => {
