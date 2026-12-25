@@ -19,11 +19,11 @@ const shell = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x04]), Buffer.al
 const shellBrotli = brotliCompressSync(shell);
 const shellGzip = gzipSync(shell);
 const shellPaths = ["/programs/shell-engine.wasm", "/playground/programs/shell-engine.wasm"];
-// Bun guests ship only their twins: jsc-engine.wasm is over the 25 MiB asset limit raw.
+// Bun guests ship only their twins: the raw files are absent.
 const guest = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x02]), Buffer.alloc(32 * 1024)]);
 const guestBrotli = brotliCompressSync(guest);
 const guestGzip = gzipSync(guest);
-const guestPaths = ["/bun-browser.wasm", "/playground/bun-browser.wasm", "/profiles/shared-group/bun.wasm", "/playground/profiles/shared-group/quickjs.wasm"];
+const guestPaths = ["/bun-browser.wasm", "/playground/bun-browser.wasm", "/bun-pm.wasm", "/playground/bun-tools.wasm"];
 const networkPaths = ["/network.wasm", "/__bunwasm/chunks/network.wasm"];
 let root: string;
 let origin: string;
@@ -298,7 +298,7 @@ test.each(guestPaths)("a twin-only Bun guest at %s keeps HEAD, Range, validator 
   expect((await get(path, "br;q=2")).status).toBe(400);
 });
 
-test.each(["/bun-jsc.wasm", "/playground/jsc-engine.wasm"])("a guest with no representation at %s keeps the native missing response", async path => {
+test.each(["/bun-tools.wasm", "/playground/bun-pm.wasm"])("a guest with no representation at %s keeps the native missing response", async path => {
   const [worker, publicHost, native] = await Promise.all([get(path, "identity"), get(path, "identity", { origin: publicOrigin }), get(path, "identity", { origin: nativeOrigin })]);
   for (const response of [worker, publicHost]) {
     expect(response.status).toBe(native.status);

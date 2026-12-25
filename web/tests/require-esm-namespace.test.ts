@@ -31,7 +31,7 @@ test("bootstrap trusts native namespace branding instead of public tags and prot
   expect(isNamespace(new Proxy(namespace, {}))).toBe(false);
 });
 
-test("unsupported native brands preserve the Browser, SpiderMonkey and Hermes recognition path", () => {
+test("unsupported native brands preserve browser recognition", () => {
   for (const native of [{}, { isModuleNamespaceObject: () => undefined }]) {
     const isNamespace = predicate(native);
     expect(isNamespace(tagged(null))).toBe(true);

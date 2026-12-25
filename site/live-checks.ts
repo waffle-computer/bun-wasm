@@ -41,7 +41,7 @@ function siteFiles(): string[] {
   return [
     "index.html", "main.js", "worker.js", "sw.js",
     "playground/index.html", "playground/main.js", "playground/sw.js",
-    "deployment.json", "engine-builds.json", "playground/engine-builds.json",
+    "deployment.json",
   ].concat(hashedEntries, chunkFiles, templates.map(template => template.file), projectTemplates.map(template => `playground/${template.file}`));
 }
 

@@ -11,7 +11,6 @@ import { errorText } from "../startup";
 import { createTerminal, openTerminal } from "../terminal-mount";
 import { type Undo, Workspace, WorkspaceState, workspaceTrouble } from "../workspace";
 import { demo as findDemo, type Demo } from "./demos";
-import { Engine, isEngine, isInThisBuild } from "./engines";
 import { installPreviewLinks } from "./preview-links";
 import { prepareWorkspace } from "./files";
 import { projectTemplate, type ProjectTemplate } from "./project-templates";
@@ -77,7 +76,6 @@ const isErrno = (error: unknown, errno: ErrnoCode): boolean => error instanceof 
 /** The playground page: one Waffle runtime with Bun, the ~ workspace, and a shell. */
 export class Playground extends TypedEventTarget<{ change: Event }> {
   readonly tabId = crypto.randomUUID();
-  readonly engine: Engine;
   readonly template: ProjectTemplate | undefined;
   /** The demo the visitor last started; `?demo=<id>` starts one when the page is ready. */
   activeDemo: Demo | undefined;
@@ -121,9 +119,6 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     this.template = projectTemplate(this.params.get("template"));
     this.startupDemo = this.template ? undefined : findDemo(this.params.get("demo"));
     this.activeDemo = this.startupDemo;
-    const requested = this.params.get("engine") ?? Engine.Browser;
-    if (!isEngine(requested)) throw new TypeError(`Unknown Bun engine: ${requested}`);
-    this.engine = requested;
     this.workspace = new Workspace({
       name: this.isKept ? this.workspaceName : undefined,
       prepare: (files, signal) => prepareWorkspace(files, this.template, signal),
@@ -134,7 +129,7 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
 
   get status(): Status { return this.message; }
 
-  /** New file, engine and file choices need a started workspace this tab still owns. */
+  /** File controls need a started workspace this tab still owns. */
   get locked(): boolean {
     return !this.ready || (this.failure !== undefined && this.failure !== "shell");
   }
@@ -166,9 +161,7 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     this.term = createTerminal();
     this.term.loadAddon(this.fit);
     this.changed();
-    if (isInThisBuild(this.engine)) return this.workspace.start();
-    this.failure = "startup";
-    this.setStatus(`${copy.engineOptions[this.engine]} is not in this build.`, "error");
+    this.workspace.start();
   }
 
   private async attach(runtime: Runtime, undo: Undo): Promise<void> {
@@ -183,8 +176,8 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     this.printWelcomeBanner(term);
     await this.startShell(runtime, term, undo);
     this.ready = true;
-    Object.assign(globalThis, { playground: { runtime, fs: runtime.filesystem, shell: this.shell, term, editor, previews: this.previews, engine: this.engine, dispose: () => this.workspace.leave() } });
-    this.setStatus(`Bun ready · ${copy.engineOptions[this.engine]} · started in ${(performance.now() / 1000).toFixed(1)} s`, "ok");
+    Object.assign(globalThis, { playground: { runtime, fs: runtime.filesystem, shell: this.shell, term, editor, previews: this.previews, dispose: () => this.workspace.leave() } });
+    this.setStatus(`Bun ready · started in ${(performance.now() / 1000).toFixed(1)} s`, "ok");
     this.startRequestedDemo();
   }
 
@@ -316,13 +309,6 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
   openTerminal(term: Terminal, node: HTMLElement, signal: AbortSignal): void {
     openTerminal(term, this.fit, node, signal);
     this.terminalOpen.resolve();
-  }
-
-  chooseEngine(engine: string): void {
-    const next = new URL(location.href);
-    if (engine === Engine.Browser) next.searchParams.delete("engine");
-    else next.searchParams.set("engine", engine);
-    location.assign(next);
   }
 
   /** Saves the open file and runs it by absolute path. Resolves when the command ends. */

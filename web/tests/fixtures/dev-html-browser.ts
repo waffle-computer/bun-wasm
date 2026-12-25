@@ -19,7 +19,7 @@ export async function developmentFixture() {
   const internal = {
     primordials: { Boolean },
     native: {
-      engine: "quickjs", platformInfo: { version: "test", arch: "x64" },
+      platformInfo: { version: "test", arch: "x64" },
       utf8Encode: (text: string) => new TextEncoder().encode(text),
       utf8Decode: (data: Uint8Array, fatal: boolean) => new TextDecoder("utf-8", { fatal }).decode(data),
       timeOrigin: () => 0, now: () => 0,

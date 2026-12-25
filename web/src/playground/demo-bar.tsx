@@ -5,7 +5,7 @@ import { copy } from "./showcase-copy";
 
 type Props = { playground: Playground };
 
-/** One-click Bun API demos, the engine that runs them, and the measured compatibility line. */
+/** Bun API demos and compatibility notes. */
 export function DemoBar(handle: Handle<Props>) {
   return () => {
     const { playground } = handle.props;
@@ -23,9 +23,7 @@ export function DemoBar(handle: Handle<Props>) {
           </ul>
         </div>
         <p class="demo-meta">
-          <span class="engine-note">{copy.engineNotes[playground.engine]}</span>
-          <span class="compat" title={copy.compat.title}>
-            {copy.compat.text}{" "}
+          <span class="compat">
             <a href={copy.compat.href} target="_blank" rel="noopener">{copy.compat.linkText}</a>
           </span>
         </p>

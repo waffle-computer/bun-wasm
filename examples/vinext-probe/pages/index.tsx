@@ -17,9 +17,9 @@ export default function Home({ timestamp }: HomeProps) {
   return (
     <>
       <Head>
-        <title>vinext QuickJS probe</title>
+        <title>vinext bun-wasm probe</title>
       </Head>
-      <h1>Hello from vinext on QuickJS!</h1>
+      <h1>Hello from vinext on bun-wasm!</h1>
       <p>Rendered at: {timestamp}</p>
       <Counter />
     </>
