@@ -70,7 +70,7 @@ const DEMO_IDLE_MS = 15_000;
 /** The welcome banner wraps at words, at most this wide (narrower on phones). */
 const BANNER_COLUMNS = 60;
 const SHELL_ENV = { HOME, USER: "user", SHELL: "/usr/bin/bash", PATH: "/usr/bin:/bin", TERM: "xterm-256color", COLORTERM: "truecolor", TMPDIR: "/tmp", LANG: "C.UTF-8" };
-export const START_FRESH_BUSY = "This workspace is open in another tab. Close the other tabs, then press Start fresh again.";
+const START_FRESH_BUSY = "This workspace is open in another tab. Close the other tabs, then press Start fresh again.";
 
 const isErrno = (error: unknown, errno: ErrnoCode): boolean => error instanceof VfsErrnoError && error.errno === errno;
 

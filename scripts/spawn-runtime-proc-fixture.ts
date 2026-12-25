@@ -267,21 +267,3 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
   };
   return { module, process, internal, waiters, pump, pumpTurn, ipc: modules.child_ipc as { open(target: EventEmitter, descriptors: { input: number; output: number }, childSide?: boolean): { connected: boolean; send(message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean; disconnect(): void; close(): void; ref(): unknown; unref(): unknown } } };
 }
-
-export function loadExit(fake: ReturnType<typeof service>, options: { workerError?: (error: unknown) => void; workerExit?: (code: number) => void } = {}) {
-  const loaded = load(fake);
-  const errors: unknown[] = [];
-  const cleanup: string[] = [];
-  const bootstrap = readFileSync(new URL("../crates/bunwasm-runtime/src/js/bootstrap.js", import.meta.url), "utf8");
-  const source = bootstrap.slice(bootstrap.indexOf("  function emitExit(code)"), bootstrap.indexOf("  internal.emitExit = emitExit;"));
-  Object.assign(loaded.internal, options, { cancelIoWaiters() { cleanup.push("cancelIoWaiters"); } });
-  const emitExit: (code: number) => void = runInNewContext(`${source}; emitExit`, {
-    primordials: { Boolean },
-    process: loaded.process, internal: loaded.internal,
-    native: { tlsDispose() {}, closeAllDirs() { cleanup.push("closeAllDirs"); } },
-    printError(error: unknown) { errors.push(error); },
-    // No uncaught exception handler claims an exit listener's error here.
-    dispatchUncaught: () => false,
-  });
-  return { ...loaded, emitExit, errors, cleanup };
-}
