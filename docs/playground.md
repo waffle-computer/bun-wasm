@@ -28,6 +28,9 @@ The page can lie on any host for plain files, under these conditions:
   browser gives the page no shared memory, and the runtime doesn't start.
 - `worker.js`, `lane-worker.js`, `programs/` and the runtime's other files lie at the root of the site.
 - If it sends a Content-Security-Policy, `script-src` allows `blob:`, which the module loader needs.
+- For previews it needs a second address: a domain where every name under it leads to a host that answers as
+  [Hosting](preview-origins.md#hosting) says, with a certificate for `*.<domain>`. On your own computer
+  `*.localhost` does that already. Everything else works without one.
 
 The programs are published compressed, as `.br` and `.gz`. `web/serve.ts` sends one of them at the plain address. If a
 host doesn't do that, the page loads the `.gz` file and unpacks it itself. `LATENCY_MS=70 bun run preview` delays each

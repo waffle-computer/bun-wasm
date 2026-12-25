@@ -102,6 +102,11 @@ the `url` query parameter, as `showPreviewFrame` does.
 
 ## Hosting
 
+Whoever hosts the page needs a domain for its previews, with a wildcard DNS record and a certificate for
+`*.<domain>`, and builds the page with `BUN_WASM_PREVIEW_ORIGIN=<domain>`. On your own computer `*.localhost`
+needs neither. Previews never run on the page's own origin: an app there could read what the page has stored
+and reach its runtime.
+
 `handlePreviewOriginRequest` serves four fixed files for preview hosts and nothing else:
 
 | Request | Response |
