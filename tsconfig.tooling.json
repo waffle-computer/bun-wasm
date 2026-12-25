@@ -21,7 +21,6 @@
     "web/preview-build.ts",
     "web/preview-origin-build.ts",
     "spidermonkey/*.ts",
-    "tests/wasm-tables/client.ts",
     "tests/linker/quickjs/smoke.ts"
   ],
   "exclude": [

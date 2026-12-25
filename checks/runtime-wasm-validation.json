@@ -1,6 +1,0 @@
-{
-  "owner": "runtime",
-  "isolation": "process",
-  "path": "scripts/wasm-validation.test.ts",
-  "localRuntime": true
-}

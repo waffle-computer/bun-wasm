@@ -1351,7 +1351,7 @@ mod tests {
         assert!(weak.upgrade().is_none());
     }
     fn fixture_runtime() -> Runtime {
-        let bytes = include_bytes!("../../../tests/wasm-tables/table.wasm");
+        let bytes = include_bytes!("../../../tests/fixtures/wasm-tables/table.wasm");
         let mut runtime = Runtime::default();
         runtime.compile(bytes).unwrap();
         runtime.instantiate(0, &[tagged("callback", 7)]).unwrap();

@@ -1,3 +1,7 @@
+#[cfg(unix)]
+#[path = "io_copy_tests.rs"]
+mod io_copy_tests;
+
 use super::*;
 
 struct Fixture {

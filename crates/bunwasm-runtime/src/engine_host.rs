@@ -543,6 +543,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn script_import_rewrite_keeps_arguments_newlines_and_unicode() {
+        use crate::transpiler::{ModuleImport, ModuleImportKind};
+        let source = "/* 🥞 */ import\n('./a.mjs', options);\nimport('./b.mjs');";
+        let imports: Vec<_> = source
+            .match_indices("import")
+            .map(|(start, keyword)| ModuleImport {
+                start,
+                end: start + keyword.len(),
+                kind: ModuleImportKind::Dynamic,
+            })
+            .collect();
+        let hook = r#"(function(){})["__bunwasmFunctionImport"]("/a\"b.cjs")"#;
+        assert_eq!(
+            host_dynamic_imports(source, "/a\"b.cjs", &imports),
+            format!("/* 🥞 */ {hook}\n('./a.mjs', options);\n{hook}('./b.mjs');")
+        );
+        assert_eq!(
+            host_dynamic_imports("console.log(1);", "/m.cjs", &[]),
+            "console.log(1);"
+        );
+    }
+
+    #[test]
     fn codec_roundtrip() {
         let v = Val::Array(vec![
             Val::Str("héllo".into()),

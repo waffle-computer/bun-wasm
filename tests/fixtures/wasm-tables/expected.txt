@@ -1,0 +1,18 @@
+PASS correction Instance.exports uses the native prototype accessor
+PASS correction anyfunc omitted set defaults to null
+PASS correction anyfunc explicit undefined set/grow rejects without mutation
+PASS correction externref omitted and explicit undefined remain distinct from null
+PASS correction Table element descriptor converts to string once
+PASS correction Memory.shared getter read once in descriptor order
+PASS correction retained buffer flush after wrapper GC
+PASS correction retained buffer refresh after wrapper GC
+PASS correction retained buffer grow detaches after wrapper GC
+PASS correction wrapper-only retention keeps live buffer
+PASS correction re-export shares live buffer and cross-instance growth
+PASS correction repeated grow removes detached buffer anchors
+PASS correction cross-instance retained buffer survives Memory wrapper GC
+PASS native WebAssembly memory and table checks
+PASS real native table aliases/imports/callables/owner/externrefs
+PASS standalone tables/signatures/reused imports/reentry/throw/cross-instance memory grow
+PASS numeric conversion preserves existing WebAssembly coercion
+PASS provider GC retains table/callable/callback and externref roots

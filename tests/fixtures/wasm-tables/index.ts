@@ -1,5 +1,13 @@
-declare function fixture(name: string): WebAssembly.Module;
-declare function check(condition: unknown, message: string): void;
+import { readFileSync } from "node:fs";
+import { check, fixture } from "./helpers";
+import "./corrections";
+
+const bytes = readFileSync("./numeric.wasm");
+check(WebAssembly.validate(bytes), "valid module");
+const compiled = new WebAssembly.Module(bytes);
+bytes.fill(0);
+check(!WebAssembly.validate(bytes), "mutated module");
+check(new WebAssembly.Instance(compiled).exports.integer, "compiled module owns its input");
 function equal(actual: unknown, expected: unknown, label: string) { check(Object.is(actual, expected), label); }
 function throws(action: () => unknown, name: string) {
   try { action(); }
@@ -101,3 +109,32 @@ throws(() => call(numeric, 'float', Object(42n)), 'TypeError');
 throws(() => call(numeric, 'wide', 42), 'TypeError');
 for (const value of [-0, NaN, Infinity, -Infinity]) equal(call(numeric, 'float', value), value, 'numeric special values');
 console.log('PASS numeric conversion preserves existing WebAssembly coercion');
+
+function collectGarbage() {
+  Bun.gc(true);
+}
+async function lifetime() {
+  const retained = (() => {
+    const instance = new WebAssembly.Instance(fixture('table'), { env: { callback: (value: number) => value + 50 } });
+    return { entries: table(instance), callback: callable(table(instance).get(1)) };
+  })();
+  for (let i = 0; i < 12; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    collectGarbage();
+  }
+  equal(retained.callback(2), 52, 'retained callback callable after GC');
+  equal(callable(retained.entries.get(0))(2), 3, 'retained table function after GC');
+  const rooted = (() => {
+    const object = { rooted: true };
+    references.set(0, object);
+    return new WeakRef(object);
+  })();
+  for (let i = 0; i < 12; i++) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    collectGarbage();
+  }
+  equal(references.get(0), rooted.deref(), 'table externref rooted across GC');
+  check(rooted.deref(), 'table retains object');
+  console.log('PASS provider GC retains table/callable/callback and externref roots');
+}
+await lifetime();

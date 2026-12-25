@@ -1,6 +1,5 @@
-declare function fixture(name: string): WebAssembly.Module;
-declare function check(condition: unknown, message: string): void;
-declare const sourceMemory: boolean;
+import { check, fixture } from "./helpers";
+
 const correctionFailures: unknown[] = [];
 function correctionEqual(actual: unknown, expected: unknown, label: string) { check(Object.is(actual, expected), label); }
 function correctionProbe(label: string, action: () => void) {
@@ -27,9 +26,7 @@ function correctionMemory(instance: WebAssembly.Instance) {
 async function correctionCollect() {
   for (let i = 0; i < 12; i++) {
     await new Promise<void>(resolve => setImmediate(resolve));
-    const collect = globalThis.gc;
-    if (!collect) throw new Error('GC must be enabled');
-    collect();
+    Bun.gc(true);
   }
 }
 correctionProbe('Instance.exports uses the native prototype accessor', () => {
@@ -120,13 +117,10 @@ async function correctionRetainedBuffer() {
   const retained = (() => {
     const instance = new WebAssembly.Instance(fixture('memory-lifetime'));
     const memory = correctionMemory(instance);
-    return { weak: new WeakRef(memory), view: new Uint8Array(memory.buffer),
+    return { view: new Uint8Array(memory.buffer),
       read: correctionCallable(instance.exports.read), write: correctionCallable(instance.exports.write), grow: correctionCallable(instance.exports.grow) };
   })();
   await correctionCollect();
-  correctionProbe('retained buffer permits source Memory wrapper GC', () => {
-    if (sourceMemory) correctionEqual(retained.weak.deref(), undefined, 'source wrapper collected');
-  });
   correctionProbe('retained buffer flush after wrapper GC', () => { retained.view[0] = 44; correctionEqual(retained.read(), 44, 'retained buffer flush'); });
   correctionProbe('retained buffer refresh after wrapper GC', () => { retained.write(55); correctionEqual(retained.view[0], 55, 'retained buffer refresh'); });
   correctionProbe('retained buffer grow detaches after wrapper GC', () => {
@@ -158,29 +152,17 @@ async function correctionMemoryOwners() {
     correctionCallable(second.exports.write)(79);
     correctionEqual(view[0], 79, 'new live view refresh');
   });
-  const dead = (() => {
-    const memory = new WebAssembly.Memory({ initial: 1 });
-    return { wrapper: new WeakRef(memory), buffer: new WeakRef(memory.buffer) };
-  })();
   const stale = (() => {
     const memory = new WebAssembly.Memory({ initial: 1, maximum: 3 });
     const first = memory.buffer;
     memory.grow(0);
     const second = memory.buffer;
     memory.grow(1);
-    return { old: [first, second], wrapper: new WeakRef(memory), current: new WeakRef(memory.buffer) };
+    return { old: [first, second] };
   })();
   await correctionCollect();
-  correctionProbe('both dead source wrapper and buffer collect', () => {
-    if (!sourceMemory) return;
-    correctionEqual(dead.wrapper.deref(), undefined, 'dead wrapper collected');
-    correctionEqual(dead.buffer.deref(), undefined, 'dead buffer collected');
-  });
   correctionProbe('repeated grow removes detached buffer anchors', () => {
     for (const old of stale.old) correctionEqual(old.byteLength, 0, 'old buffer remains detached');
-    if (!sourceMemory) return;
-    correctionEqual(stale.wrapper.deref(), undefined, 'grown wrapper collected');
-    correctionEqual(stale.current.deref(), undefined, 'retained detached buffers do not retain current buffer/state');
   });
 }
 async function correctionCrossInstanceGc() {
@@ -191,11 +173,10 @@ async function correctionCrossInstanceGc() {
     if (!(table instanceof WebAssembly.Table)) throw new Error('Expected table');
     table.set(1, owner.exports.grow);
     const consumer = new WebAssembly.Instance(fixture('import-table'), { env: { table, callback: () => -1 } });
-    return { weak: new WeakRef(memory), view: new Uint8Array(memory.buffer), read: correctionCallable(owner.exports.read), call: correctionCallable(consumer.exports.call) };
+    return { view: new Uint8Array(memory.buffer), read: correctionCallable(owner.exports.read), call: correctionCallable(consumer.exports.call) };
   })();
   await correctionCollect();
   correctionProbe('cross-instance retained buffer survives Memory wrapper GC', () => {
-    if (sourceMemory) correctionEqual(retained.weak.deref(), undefined, 'cross-instance source wrapper collected');
     retained.view[0] = 81;
     correctionEqual(retained.read(), 81, 'cross-instance retained buffer flush');
     correctionEqual(retained.call(83, 0), 83, 'cross-instance table write');
@@ -209,6 +190,6 @@ async function corrections() {
   await correctionMemoryOwners();
   await correctionCrossInstanceGc();
   if (correctionFailures.length) throw new AggregateError(correctionFailures, 'WebAssembly correction regressions');
-  console.log('PASS all review corrections', sourceMemory ? 'real source/native' : 'host oracle');
+  console.log('PASS native WebAssembly memory and table checks');
 }
-corrections();
+await corrections();

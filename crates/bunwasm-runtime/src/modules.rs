@@ -958,64 +958,38 @@ mod tests {
         assert_eq!(positions.original_position(2, 1), (4, 6));
     }
 
-    #[cfg(feature = "engine-split")]
+    #[cfg(feature = "engine-host")]
     struct RecordTranspiler;
 
-    #[cfg(feature = "engine-split")]
+    #[cfg(feature = "engine-host")]
     impl crate::Transpiler for RecordTranspiler {
         fn transpile(&self, source: &str, _: &str, _: SourceLoader) -> Result<String, String> {
             Ok(source.to_owned())
         }
 
-        fn register(&self, source: &str, _: &str) -> Result<crate::Transpiled, crate::RecordError> {
+        fn register_module(
+            &self,
+            source: &str,
+            _: &str,
+        ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
                 code: source.to_owned(),
                 mappings: Some("AAAA".into()),
                 ..Default::default()
             })
         }
-
-        fn module_imports(
-            &self,
-            source: &str,
-            _: &str,
-        ) -> Result<Vec<crate::transpiler::ModuleImport>, String> {
-            Ok(source
-                .match_indices("import")
-                .map(|(start, _)| crate::transpiler::ModuleImport {
-                    start,
-                    end: start + 6,
-                    kind: crate::transpiler::ModuleImportKind::Dynamic,
-                })
-                .collect())
-        }
     }
 
-    #[cfg(feature = "engine-split")]
+    #[cfg(feature = "engine-host")]
     #[test]
     fn module_records_use_the_native_module_prologue_and_remember_map() {
         let state = State::new(Vec::new(), Box::new(RecordTranspiler));
         let source = "console.log(require('fs'), import.meta.url);";
         assert_eq!(
-            state.module_record("/m.mjs", source, false).unwrap(),
+            state.module_record("/m.mjs", source, true).unwrap(),
             esm_source(&state, "/m.mjs", source)
         );
         assert!(state.positions.borrow()["/m.mjs"].record.is_some());
-    }
-
-    #[cfg(feature = "engine-split")]
-    #[test]
-    fn script_import_rewrite_keeps_arguments_newlines_and_unicode() {
-        let state = State::new(Vec::new(), Box::new(RecordTranspiler));
-        let source = "/* 🥞 */ import\n('./a.mjs', options);\nimport('./b.mjs');";
-        assert_eq!(
-            state.lower_script(source, "/a\"b.cjs").unwrap(),
-            "/* 🥞 */ __bunwasm_import(\"/a\\\"b.cjs\")\n('./a.mjs', options);\n__bunwasm_import(\"/a\\\"b.cjs\")('./b.mjs');"
-        );
-        assert_eq!(
-            state.lower_script("console.log(1);", "/m.cjs").unwrap(),
-            "console.log(1);"
-        );
     }
 
     struct MappedTranspiler;

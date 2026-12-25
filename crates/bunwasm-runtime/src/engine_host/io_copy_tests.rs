@@ -1,20 +1,19 @@
-//! Direct Rust allocation coverage, with a companion shared-JS embedding check.
+//! Measure descriptor reads through the browser adapter's exported call and result buffers.
 
-use super::*;
+use super::{Fixture as Browser, call, decode};
+use crate::Val;
 use crate::compression::tests::measure;
-use crate::ops::Dispatcher;
-use std::cell::Cell;
+use std::fs::{self, File, OpenOptions};
 use std::hint::black_box;
+use std::io::Write;
 use std::io::{Seek, SeekFrom};
-use std::num::NonZeroU32;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MIB: usize = 1 << 20;
 const SIZE: usize = 40 * MIB;
 const LIMIT: usize = 8 * MIB;
-
-#[path = "io_embedding_tests.rs"]
-mod embedding;
 
 struct Fixture(PathBuf);
 
@@ -44,20 +43,15 @@ impl Drop for Fixture {
 }
 
 // Match the shared JS regular-file loop's requests, then run the real native and
-// physical transport. This deliberately does not stand in for executing that JS.
-fn read_pieces(
-    dispatch: &Dispatcher,
-    fd: i32,
-    target: &mut [u8],
-    position: Option<usize>,
-) -> usize {
+// browser codec. This deliberately does not stand in for executing that JS.
+fn read_pieces(index: u32, fd: i32, target: &mut [u8], position: Option<usize>) -> usize {
     let mut count = 0;
     while count < target.len() {
         let want = MIB.min(target.len() - count);
         let at = position.map_or(-1.0, |at| (at + count) as f64);
-        let value = dispatch
-            .call(vec![fd.into(), (want as f64).into(), at.into()])
-            .unwrap();
+        let (status, wire) = call(index, &[fd.into(), (want as f64).into(), at.into()]);
+        assert_eq!(status, 0);
+        let value = decode(&wire);
         let Val::Bytes(bytes) = value else {
             panic!("read must return bytes")
         };
@@ -78,39 +72,33 @@ fn allocation_sample(whole_copy_control: bool) -> (usize, usize) {
     let mut file = File::open(&fixture.0).unwrap();
     file.seek(SeekFrom::Start(0)).unwrap();
     let mut target = vec![0x9d; SIZE + 5];
-    let control_path = fixture.0.clone();
-    let copy_once = Cell::new(whole_copy_control);
-    let function: DataFn = Rc::new(move |args| {
-        if copy_once.replace(false) {
-            // Same requests and data as the bounded arm; hide a whole-file copy
-            // before the first piece. A wire-piece limit alone misses this.
-            let copy = fs::read(&control_path).unwrap();
+    let browser = Browser::new();
+    let index = browser.index("read");
+    let (_, largest, peak) = measure(|| {
+        if whole_copy_control {
+            let copy = fs::read(&fixture.0).unwrap();
             assert_eq!(copy.len(), SIZE);
             black_box(&copy);
         }
-        read_descriptor(args)
-    });
-    let dispatch = Dispatcher::new(NonZeroU32::MIN, 17, function).unwrap();
-    let (_, largest, peak) = measure(|| {
         assert_eq!(
-            read_pieces(&dispatch, file.as_raw_fd(), &mut target, Some(0)),
+            read_pieces(index, file.as_raw_fd(), &mut target, Some(0)),
             SIZE
         );
         assert_eq!(&target[..SIZE], data.as_slice());
         assert_eq!(&target[SIZE..], &[0x9d; 5]);
         assert_eq!(file.stream_position().unwrap(), 0);
         assert_eq!(
-            read_pieces(&dispatch, file.as_raw_fd(), &mut target[..3 * MIB], None),
+            read_pieces(index, file.as_raw_fd(), &mut target[..3 * MIB], None),
             3 * MIB
         );
         assert_eq!(&target[..3 * MIB], &data[..3 * MIB]);
         assert_eq!(
-            read_pieces(&dispatch, file.as_raw_fd(), &mut target[..3 * MIB], None),
+            read_pieces(index, file.as_raw_fd(), &mut target[..3 * MIB], None),
             3 * MIB
         );
         assert_eq!(&target[..3 * MIB], &data[3 * MIB..6 * MIB]);
         assert_eq!(
-            read_pieces(&dispatch, file.as_raw_fd(), &mut target[..SIZE], Some(MIB)),
+            read_pieces(index, file.as_raw_fd(), &mut target[..SIZE], Some(MIB)),
             SIZE - MIB
         );
         assert_eq!(&target[..SIZE - MIB], &data[MIB..]);
