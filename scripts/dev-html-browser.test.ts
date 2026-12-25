@@ -311,10 +311,8 @@ const Base = window.WebSocket; window.testSockets = []; window.WebSocket = class
           const port = transferred[0]!;
           ports.push(port);
           port.onmessage = async event => {
-            if (event.data.type !== "data" || ports.length === 1) return;
-            const text = new TextDecoder().decode(event.data.chunk);
-            if (!text.startsWith("GET ")) return;
-            const key = /Sec-WebSocket-Key:\s*([^\r\n]+)/i.exec(text)?.[1];
+            if (event.data.type !== "open" || ports.length === 1) return;
+            const [, key] = event.data.headers.find(([name]: [string]) => name.toLowerCase() === "sec-websocket-key");
             const hash = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
             const accept = btoa(String.fromCharCode(...new Uint8Array(hash)));
             const reply = `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`;
@@ -392,10 +390,8 @@ test("development HTML records genuine nonpersisted lifecycle and conditionally 
           ports.push(port);
           port.postMessage({ type: "accepted" });
           port.onmessage = async event => {
-            if (event.data.type !== "data" || ports.length === 1) return;
-            const text = new TextDecoder().decode(event.data.chunk);
-            if (!text.startsWith("GET ")) return;
-            const key = /Sec-WebSocket-Key:\s*([^\r\n]+)/i.exec(text)?.[1];
+            if (event.data.type !== "open" || ports.length === 1) return;
+            const [, key] = event.data.headers.find(([name]: [string]) => name.toLowerCase() === "sec-websocket-key");
             const hash = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
             const accept = btoa(String.fromCharCode(...new Uint8Array(hash)));
             port.postMessage({ type: "data", chunk: new TextEncoder().encode(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`) });

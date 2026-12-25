@@ -9,7 +9,6 @@
     "web/src/examples.ts",
     "web/src/bun-launcher.ts",
     "web/src/net/helper.ts",
-    "web/src/preview-navigation.ts",
     "web/src/playground/demo-bar.tsx",
     "web/src/playground/demos.ts",
     "web/src/playground/editor-pane.tsx",

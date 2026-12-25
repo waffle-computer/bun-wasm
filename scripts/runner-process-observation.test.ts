@@ -1,7 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createWorkerProcessTransport } from "waffle/adapter/host";
-import { WorkerJobs } from "../tests/shell-product/worker-jobs.ts";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -24,34 +22,6 @@ for (const mode of ["held", "void", "fulfilled", "throw", "reject", "reject-fals
   expect(result.stdout).toContain(`PASS late CPU root observation ${mode}`);
 });
 
-
-test("posted Worker ownership preserves its admitted lifetime and rejects old or foreign tokens", () => {
-  const transport = createWorkerProcessTransport({ pid: 23, job: 20 });
-  const { lifetime: _lifetime, ...oldShape } = transport;
-  for (const posted of [transport, oldShape, { ...transport, lifetime: new SharedArrayBuffer(16) }]) {
-    const worker = {};
-    const jobs = new WorkerJobs(new Set([worker]), () => false);
-    jobs.observe(worker, { runtimeProcess: posted });
-    if (posted === transport) expect(jobs.baseline(23).root.pid).toBe(23);
-    else expect(() => jobs.baseline(23)).toThrow();
-  }
-});
-
-test("posted Worker ownership requires its actual positive image generation", () => {
-  const transport = createWorkerProcessTransport({ pid: 23, job: 20 });
-  const { generation: _generation, ...missing } = transport;
-  const invalid = [missing].concat([0, -1, 1.5, NaN, Number.MAX_SAFE_INTEGER + 1].map(generation => ({ ...transport, generation })));
-  for (const posted of invalid) {
-    const worker = {};
-    const jobs = new WorkerJobs(new Set([worker]), () => false);
-    jobs.observe(worker, { runtimeProcess: posted });
-    expect(() => jobs.baseline(23)).toThrow();
-  }
-  const worker = {};
-  const jobs = new WorkerJobs(new Set([worker]), () => false);
-  jobs.observe(worker, { runtimeProcess: { ...transport, generation: 7 } });
-  expect(jobs.baseline(23).root.generation).toBe(7);
-});
 
 for (const mode of ["held", "throw", "reject", "reject-falsy"]) test(`real Node CPU root and child retain native-return observation: ${mode}`, () => {
   const result = spawnSync("node", ["--no-warnings", new URL("../web/tests/fixtures/node-observation-probe.ts", import.meta.url).pathname, mode], { encoding: "utf8", timeout: 60_000 });

@@ -96,12 +96,7 @@
         "scripts/http-suite-report.ts",
         "scripts/ci-report.ts",
         "scripts/ci-browser-guest-run.ts",
-        "scripts/ci-web-browser-run.ts",
-        "tests/shell-consumer/{main,worker,fs-worker,notification-worker,sw}.ts",
-        "scripts/storage-fs-observation.ts",
-        "scripts/storage-routing-collector.ts",
-        "scripts/storage-fs-page-prelude.ts",
-        "scripts/storage-fs-worker-prelude.ts"
+        "scripts/ci-web-browser-run.ts"
       ],
       "project": [
         "src/**/*.ts",
@@ -125,12 +120,10 @@
         "guest-tests/*.test.ts",
         "tests/fixtures/require-esm-meta/nested/meta.ts",
         "tests/browser-*.{ts,mjs}",
-        "tests/ten-app-finishline.ts",
         "tests/body-consumer-capability.ts",
         "scripts/*.{ts,mjs}",
         "src/fs-worker.ts",
         "src/notification-worker.ts",
-        "src/sw.ts",
         "src/preview-websocket-client.ts",
         "src/preview-origin/{sw,relay,bootstrap,page-shim,frame-entry}.ts",
         "preview-origin-build.ts",

@@ -30,13 +30,6 @@ export interface ModeMemoryFinding {
  * persistent IndexedDB filesystem.
  */
 const MODE_MEMORY_ALLOWLIST: Readonly<Record<string, readonly AllowlistRule[]>> = {
-  "scripts/multitab-browser.test.ts": [
-    {
-      scope: "verifyMemoryModePreviewIsolation",
-      count: 2,
-      reason: "Verifies same-port preview body isolation between two ?mode=memory tabs alongside persistent multi-tab tests.",
-    },
-  ],
   "web/tests/browser-editor.ts": [
     {
       scope: "filesystemInfoCheck",
@@ -59,13 +52,6 @@ const MODE_MEMORY_ALLOWLIST: Readonly<Record<string, readonly AllowlistRule[]>> 
       scope: "checkModes",
       count: 1,
       reason: "Explicitly tests ?mode=memory volatility on reload before verifying default persistent mode.",
-    },
-  ],
-  "web/tests/playground-start-fresh.test.ts": [
-    {
-      scope: 'test("a startup failure with a readable workspace offers no Start fresh")',
-      count: 1,
-      reason: "Explicitly verifies that a ?mode=memory startup failure offers no Start fresh button.",
     },
   ],
 };

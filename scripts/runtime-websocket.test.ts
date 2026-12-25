@@ -20,8 +20,8 @@ afterAll(() => {
 });
 
 test("preview bundles the shared typed WebSocket factory", async () => {
-  const { previewWebsocketScript } = await import("../web/preview-build");
-  const source = await previewWebsocketScript();
+  const { previewOriginShimScript } = await import("../web/preview-build");
+  const source = await previewOriginShimScript();
   expect(new Bun.Transpiler({ loader: "js" }).scan(source).imports).toEqual([]);
   expect(source).toContain("Invalid WebSocket handshake");
 });

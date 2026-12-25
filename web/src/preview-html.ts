@@ -1,5 +1,4 @@
-// Shared by the mounted preview service worker (sw-routing.ts) and the preview-origin one
-// (preview-origin/sw-core.ts): both put one script first in every HTML document they serve.
+// The service worker of a preview origin (preview-origin/sw-core.ts) puts one script first in every HTML document.
 
 /** Inserts `markup` right after the doctype, before any application script can run. */
 export function insertAfterDoctype(stream: ReadableStream<Uint8Array>, markup: string): ReadableStream<Uint8Array> {

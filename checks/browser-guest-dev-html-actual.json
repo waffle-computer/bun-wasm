@@ -7,7 +7,6 @@
     ".github/actions/native-production/action.yml",
     "crates/bunwasm-runtime/src/js/dev_html.ts",
     "web/src/dev-html-client.ts",
-    "web/src/preview-navigation.ts",
     "sandbox/template-hono/src/page.html",
     "sandbox/template-hono/counter.ts",
     "scripts/browser-guest-page.ts",

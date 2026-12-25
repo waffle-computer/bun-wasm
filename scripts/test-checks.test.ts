@@ -441,41 +441,10 @@ test("each discovery group retains one command owner and browser deadlines stay 
   expect(workflow).toContain("BUN_WASM_BROWSER_SITE: ${{ runner.temp }}/browser-guest-site");
   expect(workflow).not.toContain("web/build.ts");
   expect(workflow).toContain("bun scripts/ci-install.ts --cwd sandbox --frozen-lockfile --ignore-scripts");
-  const storage = discoverChecks().find(check => check.path === "scripts/sandbox-storage-browser.test.ts");
-  expect(storage?.owner).toBe("browser-guest");
-  expect(storage?.inputs).toContain("sandbox/template-sveltekit/src/routes/+page.svelte");
   const runtime = readFileSync(join(root, "scripts/check-runtime.sh"), "utf8");
   expect(runtime).toContain('bun "$root/scripts/test-checks.ts" runtime');
   expect(runtime).toContain('bun "$root/scripts/test-checks.ts" local-runtime');
   expect(runtime.indexOf('BUN_WASM_CI_CHECKS')).toBeLessThan(runtime.indexOf('"$root/web/node_modules/.bin/tsc" -p'));
-});
-
-function sandboxPageInputs(): string[] {
-  const pending = [join(root, "sandbox/src/main.ts")];
-  const inputs = new Set<string>();
-  while (pending.length) {
-    const path = pending.pop()!;
-    if (inputs.has(path)) continue;
-    inputs.add(path);
-    if (!/\.[jt]sx?$/.test(path)) continue;
-    const loader = path.endsWith("tsx") ? "tsx" : path.endsWith("js") ? "js" : "ts";
-    const imports = new Bun.Transpiler({ loader }).scan(readFileSync(path, "utf8")).imports;
-    for (const imported of imports) {
-      if (!imported.path.startsWith(".")) continue;
-      const input = Bun.resolveSync(imported.path, dirname(path));
-      if (input.startsWith(`${root}/`) && !input.includes("/node_modules/")) pending.push(input);
-    }
-  }
-  return Array.from(inputs, path => relative(root, path)).toSorted();
-}
-
-test("every consumed sandbox page input selects its real guest regression", () => {
-  const check = discoverChecks().find(check => check.path === "scripts/sandbox-storage-browser.test.ts");
-  expect(check?.owner).toBe("browser-guest");
-  for (const path of sandboxPageInputs()) {
-    expect(check?.inputs).toContain(path);
-    expect(needsRust([path])).toBe(true);
-  }
 });
 
 test("Web subprocess boundaries and fail-fast order are preserved by manifest batches", () => {
@@ -501,22 +470,19 @@ test("native-probe inputs are typed and the source utility retains its lightweig
 
 test("Browser guest matrix discovers each profile batch and runs every check exactly once", () => {
   const batches = namedCheckBatches("browser-guest");
-  expect(batches.map(batch => batch.name)).toEqual(["10-storage", "11-multitab", "12-playground-demos", "20-installer-links", "21-subprocess-aliases", "22-preview-websocket-headers", "23-engine-interruption", "24-worker-modules", "25-terminal-stdin", "26-tools-integrity", "default"]);
+  expect(batches.map(batch => batch.name)).toEqual(["11-multitab", "12-playground-demos", "20-installer-links", "21-subprocess-aliases", "22-preview-websocket-headers", "23-engine-interruption", "24-worker-modules", "25-terminal-stdin", "26-tools-integrity", "default"]);
   const paths = batches.flatMap(batch => selectCheckBatch("browser-guest", batch.name));
   expect(paths.toSorted()).toEqual(selectChecks("browser-guest").toSorted());
   expect(new Set(paths).size).toBe(paths.length);
-  expect(selectCheckBatch("browser-guest", "10-storage")).toEqual(["scripts/sandbox-fs-observation-browser.test.ts", "scripts/sandbox-storage-browser.test.ts"]);
-  expect(selectCheckBatch("browser-guest", "11-multitab")).toEqual(["scripts/isolated-preview-origins-browser.test.ts", "scripts/multitab-browser.test.ts"]);
+  expect(selectCheckBatch("browser-guest", "11-multitab")).toEqual(["scripts/isolated-preview-origins-browser.test.ts"]);
   expect(selectCheckBatch("browser-guest", "12-playground-demos")).toEqual(["scripts/playground-demos-browser.test.ts"]);
-  expect(selectChecks("web")).toContain("scripts/sandbox-editor-sync.test.ts");
-  expect(selectChecks("web")).toContain("scripts/sandbox-dev-server-coordinator.test.ts");
   expect(() => selectCheckBatch("browser-guest", "missing")).toThrow("Unknown check batch");
   const shared = namedCheckBatches("browser-guest", undefined, "shared-group");
   expect(shared.flatMap(batch => batch.paths)).toEqual(selectChecks("browser-guest", undefined, "shared-group"));
   const result = spawnSync("bun", ["./test-checks.ts", "browser-guest", "--batches"], { cwd: import.meta.dir, encoding: "utf8" });
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual(batches.map(batch => batch.name));
-  expect(checkArguments(["browser-guest", "--batch", "10-storage", "--list"])).toMatchObject({ batch: "10-storage", list: true });
+  expect(checkArguments(["browser-guest", "--batch", "12-playground-demos", "--list"])).toMatchObject({ batch: "12-playground-demos", list: true });
   for (const args of [["--batch"], ["--batch", "--list"], ["--batch", "default", "--batches"], ["--batches", "--list"]]) {
     expect(() => checkArguments(["browser-guest"].concat(args))).toThrow();
   }

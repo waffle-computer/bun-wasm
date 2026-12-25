@@ -422,9 +422,6 @@
     "scripts/runtime-util-controls.ts": [
       "c93a897d7eff9600"
     ],
-    "scripts/sandbox-readiness-browser.test.ts": [
-      "255be577cb82b8cf"
-    ],
     "scripts/selected-message-tasks.test.ts": [
       "6d541c283e70075c",
       "e9db286aaf3936c8",
@@ -441,18 +438,6 @@
     ],
     "scripts/stage-guest-wasm.ts": [
       "60b26cc23fd39b79"
-    ],
-    "scripts/storage-diagnostics-browser.test.ts": [
-      "eab62d82cb659c78"
-    ],
-    "scripts/storage-document-browser.test.ts": [
-      "a618b69dd09533b2"
-    ],
-    "scripts/storage-fs-metadata.ts": [
-      "eec8f29f57299d31"
-    ],
-    "scripts/storage-fs-observation.ts": [
-      "fe4e58ffc60c1862"
     ],
     "scripts/stream-polyfill-node-hooks.ts": [
       "1201084ad13e1338"
@@ -593,9 +578,6 @@
     "web/src/preview-origin/sw-core.ts": [
       "51d6abd46f08bba2"
     ],
-    "web/src/preview-owner-client.ts": [
-      "03591e22b56d87aa"
-    ],
     "web/src/promise-reactions.ts": [
       "744276c788098eb9"
     ],
@@ -611,10 +593,6 @@
     ],
     "web/tests/browser-process-hosted.ts": [
       "0be74277031cdfa0"
-    ],
-    "web/tests/browser-shell-product.ts": [
-      "118c0a71684dda8b",
-      "ad8964e5f7ba43b2"
     ],
     "web/tests/bun-executor.test.ts": [
       "3cfa3e172ac73d9f"
@@ -713,9 +691,6 @@
     ],
     "web/tests/tls-relay-page.ts": [
       "f625e47a430d55d3"
-    ],
-    "web/tests/ui-model-helpers.ts": [
-      "719228f9bc64bfe9"
     ]
   }
 }

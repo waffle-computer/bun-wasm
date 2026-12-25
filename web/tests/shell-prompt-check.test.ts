@@ -132,8 +132,6 @@ const nonTranscriptCallers = [
   "scripts/app-matrix/next-acceptance-observer-control.ts",
   // Navigation diagnostics and controls read public state, not terminal transcripts.
   "web/tests/playground-navigation.ts", "scripts/navigation-server-browser.test.ts",
-  // Storage and multi-tab checks use lifecycle, public state, and server helpers, never playground.mjs transcripts.
-  "scripts/sandbox-storage-browser.test.ts", "scripts/sandbox-fs-observation-browser.test.ts", "scripts/multitab-browser.test.ts",
   // Starts the server session only; its scenario module reads the transcript.
   "scripts/typescript-language-server-browser.test.ts",
   // The preview-origin check starts servers and reads preview frames; it uses playground.mjs only to serve the site.

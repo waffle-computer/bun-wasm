@@ -19,8 +19,6 @@
     "tests/real-oxc-consumer/**/*",
     "tests/rollup/**/*",
     "tests/servers/**/*",
-    "tests/shell-product/fixtures.ts",
-    "tests/ten-app-finishline/**/*",
     "tests/transpiler-hooks/input.mjs",
     "docs/app-matrix/repros/**/*",
     ".internal/**/*.ts",

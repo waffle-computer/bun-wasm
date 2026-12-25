@@ -1,23 +1,16 @@
-// The preview runs the runtime's existing WebSocket implementation over a MessagePort TCP stream.
+// A page on a preview origin runs the runtime's own WebSocket over a MessagePort. The page that shows the preview opens
+// the socket from structured fields (preview-origin/port-session.ts), so this side sends them and no raw upgrade.
 import websocketFactory from "bun-wasm:websocket";
 import { SOCKET_MISSED_PINGS, SOCKET_PING_MS, SW_SOCKET } from "./preview-origin/protocol";
 
 const nativeWebSocket = globalThis.WebSocket;
 // Captured before the previewed app can replace the global.
 const { Boolean } = globalThis;
-const script = document.currentScript;
-const previewPort = Number(script?.getAttribute("data-bun-port"));
-const previewPrefix = script?.getAttribute("data-bun-prefix") ?? "/__preview/";
-const previewRoute = script?.getAttribute("data-bun-route") || undefined;
-// On a preview origin the app owns `/`: the IDE page opens the socket from structured fields
-// (preview-origin/port-session.ts), so this side sends them instead of raw upgrade bytes.
-const rootOrigin = script?.getAttribute("data-bunwasm-preview") === "shim";
 const encoder = new TextEncoder();
 const latin1 = new TextDecoder("iso-8859-1");
 const accepts = new Map<string, string>();
 const connections = new Set<Connection>();
-const streams = new Map<number, { port: MessagePort; authority: string }>();
-let constructingAuthority: string | undefined;
+const streams = new Map<number, MessagePort>();
 let nextStream = 1;
 /**
  * How long an upgrade may wait for the server's complete response header. A tab can take a tunnel and
@@ -64,7 +57,6 @@ class Connection {
   onClose: (() => void) | null = null;
   onError: ((error: Error) => void) | null = null;
   private port: MessagePort;
-  private readonly authority: string;
   private sending = Promise.resolve();
   private timer: ReturnType<typeof setTimeout>;
   private acceptInput: string | null = null;
@@ -77,12 +69,10 @@ class Connection {
   private readonly peerGone = () => this.fail("The IDE tab serving this preview went away");
 
   constructor(handle: number) {
-    const stream = streams.get(handle);
-    if (!stream) throw new Error("Missing preview stream");
+    const port = streams.get(handle);
+    if (!port) throw new Error("Missing preview stream");
     streams.delete(handle);
-    const { port, authority } = stream;
     this.port = port;
-    this.authority = authority;
     connections.add(this);
     this.timer = setTimeout(() => this.fail("Preview WebSocket handshake timed out"), HANDSHAKE_MS);
     port.onmessage = (event: MessageEvent<unknown>) => this.receive(event.data);
@@ -143,8 +133,7 @@ class Connection {
     await this.room(bytes.length);
     this.queue.shift();
     if (this.closed) return;
-    if (upgrade instanceof Uint8Array) bytes = upgrade;
-    else if (upgrade) { this.port.postMessage(upgrade); return; }
+    if (upgrade) { this.port.postMessage(upgrade); return; }
     this.unread.push(bytes.length);
     this.unreadBytes += bytes.length;
     this.port.postMessage({ type: "data", chunk: bytes }, [bytes.buffer]);
@@ -163,7 +152,7 @@ class Connection {
     taken.resolve();
   }
 
-  private async upgradeRequest(bytes: Uint8Array): Promise<Uint8Array | ReturnType<typeof rootOpen>> {
+  private async upgradeRequest(bytes: Uint8Array): Promise<OpenFields> {
     this.upgrading = false;
     const request = new TextDecoder().decode(bytes);
     const key = /^sec-websocket-key:\s*(\S+)\r?$/im.exec(request)?.[1];
@@ -173,9 +162,7 @@ class Connection {
     this.acceptInput = input;
     const digest = await crypto.subtle.digest("SHA-1", encoder.encode(input));
     if (!this.closed) accepts.set(input, btoa(String.fromCharCode(...new Uint8Array(digest))));
-    if (rootOrigin) return rootOpen(request);
-    return encoder.encode(request.replace(/^host:[^\r\n]*/im, () => `host: ${this.authority}`)
-      .replace(/\r\n\r\n$/, () => `\r\norigin: ${location.origin}\r\n\r\n`));
+    return openFields(request);
   }
 
   startReading(): void {}
@@ -191,15 +178,16 @@ class Connection {
     this.queue.length = 0;
     this.taken.resolve();
     this.port.postMessage({ type: "end" });
-    // On a preview origin the other end travels page, service worker, IDE page. WebKit terminates the
-    // process of a page that closes a port whose other end is still in transit, so wait for an answer.
-    if (!rootOrigin || this.answered) this.port.close();
+    // The other end travels page, service worker, IDE page. WebKit terminates the process of a page that closes a port
+    // whose other end is still in transit, so wait for an answer.
+    if (this.answered) this.port.close();
     this.onClose?.();
   }
 }
 
+interface OpenFields { type: "open"; url: string; method: string; headers: [string, string][] }
 /** The upgrade as fields. The IDE page supplies Host, Cookie and the socket's Origin itself. */
-function rootOpen(request: string): { type: "open"; url: string; method: string; headers: [string, string][] } {
+function openFields(request: string): OpenFields {
   const [start = "", ...lines] = request.split("\r\n");
   const [method = "GET", target = "/"] = start.split(" ");
   const headers = lines.flatMap((line): [string, string][] => {
@@ -210,20 +198,13 @@ function rootOpen(request: string): { type: "open"; url: string; method: string;
   return { type: "open", url: new URL(target, location.origin).href, method, headers };
 }
 
-function socketRoute(): object {
-  if (rootOrigin) return { type: SW_SOCKET };
-  if (previewRoute) return { type: "preview-socket", port: previewPort, route: previewRoute };
-  return { type: "preview-socket", port: previewPort };
-}
-
 /** A tunnel the page cannot hand to its service worker fails at once: the runtime reports error and close for -1. */
 function connect(): number {
-  if (constructingAuthority === undefined) throw new Error("Missing preview request authority");
   const controller = navigator.serviceWorker.controller;
   if (!controller) return -1;
   const channel = new MessageChannel();
   try {
-    controller.postMessage(socketRoute(), [channel.port2]);
+    controller.postMessage({ type: SW_SOCKET }, [channel.port2]);
   } catch {
     // A failed postMessage transfers nothing, so neither end is in transit.
     channel.port1.close();
@@ -231,7 +212,7 @@ function connect(): number {
     return -1;
   }
   const handle = nextStream++;
-  streams.set(handle, { port: channel.port1, authority: constructingAuthority });
+  streams.set(handle, channel.port1);
   return handle;
 }
 
@@ -250,25 +231,13 @@ const runtime = websocketFactory({
 });
 const RuntimeWebSocket = runtime.clientClass(Connection);
 
-function tunnelUrl(input: string | URL): { url: URL; authority: string } | null {
+/** The address for the runtime, or null for another host, which the browser's own WebSocket reaches. */
+function tunnelUrl(input: string | URL): string | null {
   const url = new URL(String(input), location.href);
-  if (url.protocol === "http:") url.protocol = "ws:";
-  if (url.protocol === "https:") url.protocol = "wss:";
-  const sameHost = url.host === location.host;
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port || 80) === previewPort;
-  if (!sameHost && (rootOrigin || !loopback)) return null;
-  if (!["ws:", "wss:"].includes(url.protocol)) return null;
-  if (rootOrigin) {
-    url.protocol = "ws:";
-    return { url, authority: url.host };
-  }
-  const marker = `${previewPrefix}${previewPort}`;
-  if (url.pathname === marker) url.pathname = "/";
-  else if (url.pathname.startsWith(marker + "/")) url.pathname = url.pathname.slice(marker.length);
-  const authority = url.host;
+  if (url.host !== location.host || !["http:", "https:", "ws:", "wss:"].includes(url.protocol)) return null;
+  // The transport is a port of messages, whatever the page itself was loaded with.
   url.protocol = "ws:";
-  // connect() selects the guest port; the handshake keeps the requested authority.
-  return { url, authority };
+  return url.href;
 }
 
 class PreviewWebSocket extends RuntimeWebSocket {
@@ -279,10 +248,7 @@ class PreviewWebSocket extends RuntimeWebSocket {
   constructor(input: string | URL, protocols: string | string[] = []) {
     const target = tunnelUrl(input);
     if (!target) return new nativeWebSocket(input, protocols);
-    const previous = constructingAuthority;
-    constructingAuthority = target.authority;
-    try { super(target.url.href, protocols); }
-    finally { constructingAuthority = previous; }
+    super(target, protocols);
     Object.defineProperty(this, "url", { value: new URL(String(input), location.href).href.replace(/^http/, "ws") });
   }
 

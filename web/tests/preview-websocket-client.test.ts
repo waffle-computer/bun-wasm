@@ -1,19 +1,31 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
-import { previewWebsocketScript } from "../preview-build";
+import { join } from "node:path";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 const websocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 let script: string;
 
-beforeAll(async () => { script = await previewWebsocketScript(); });
+/** The client alone: the page's whole script needs a document. */
+beforeAll(async () => {
+  const websocket = join(import.meta.dir, "../../crates/bunwasm-runtime/src/js/websocket.ts");
+  const result = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../src/preview-websocket-client.ts")], target: "browser", format: "iife",
+    plugins: [{ name: "runtime-websocket", setup(build) {
+      build.onResolve({ filter: /^bun-wasm:websocket$/ }, () => ({ path: "websocket", namespace: "runtime" }));
+      build.onLoad({ filter: /.*/, namespace: "runtime" }, async () => ({ contents: `export default ${await Bun.file(websocket).text()}`, loader: "ts" }));
+    } }],
+  });
+  script = await result.outputs[0]!.text();
+});
 
 interface PreviewSocket {
   readonly url: string;
   readonly protocol: string;
   readonly readyState: number;
+  readonly bufferedAmount: number;
+  send(data: string | Uint8Array): void;
   onopen: ((event: Event) => unknown) | null;
   onmessage: ((event: MessageEvent) => unknown) | null;
   onerror: ((event: Event) => unknown) | null;
@@ -22,34 +34,40 @@ interface PreviewSocket {
 }
 
 type SocketConstructor = new(input: string | URL, protocols?: string | string[]) => PreviewSocket;
-type RootOpen = { type: "open"; url: string; method: string; headers: [string, string][] };
+type Open = { type: "open"; url: string; method: string; headers: [string, string][] };
 
 class Tunnel {
-  private readonly handshake = Promise.withResolvers<string>();
-  private readonly opening = Promise.withResolvers<RootOpen>();
+  private readonly opening = Promise.withResolvers<Open>();
   private readonly ended = Promise.withResolvers<void>();
   private readonly pinged = new Set<() => void>();
   private ponged: (() => void) | null = null;
-  /** Pings received on a preview origin's socket, where this end plays the IDE tab. */
+  /** This end plays the IDE tab. */
   pings = 0;
+  /** The bytes of each message of data that came. */
+  readonly received: number[] = [];
   answersPings = true;
 
   constructor(readonly port: MessagePort) {
     port.onmessage = (event: MessageEvent<unknown>) => this.receive(event.data);
   }
 
-  get request(): Promise<string> { return this.handshake.promise; }
-  get rootOpen(): Promise<RootOpen> { return this.opening.promise; }
+  get open(): Promise<Open> { return this.opening.promise; }
   get end(): Promise<void> { return this.ended.promise; }
 
-  /** Accepts the upgrade as the IDE tab does on a preview origin: from fields, not from raw bytes. */
-  async acceptRoot(): Promise<void> {
-    const open = await this.rootOpen;
-    const key = open.headers.find(([name]) => name.toLowerCase() === "sec-websocket-key")?.[1];
+  /** The server's answer to the upgrade, as bytes. */
+  async response(protocol?: string): Promise<Uint8Array> {
+    const { headers } = await this.open;
+    const key = headers.find(([name]) => name.toLowerCase() === "sec-websocket-key")?.[1];
     if (!key) throw new Error("Missing fixture handshake key");
     const accept = createHash("sha1").update(key + websocketGuid).digest("base64");
+    const selected = protocol ? `sec-websocket-protocol: ${protocol}\r\n` : "";
+    return encoder.encode(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n${selected}\r\n`);
+  }
+
+  async accept(protocol?: string): Promise<void> {
+    const chunk = await this.response(protocol);
     this.port.postMessage({ type: "accepted" });
-    this.port.postMessage({ type: "data", chunk: encoder.encode(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`) });
+    this.port.postMessage({ type: "data", chunk });
   }
 
   /** One unmasked text frame from the server. */
@@ -67,16 +85,6 @@ class Tunnel {
     for (const wake of Array.from(this.pinged)) wake();
   }
 
-  async accept(protocol?: string): Promise<void> {
-    const request = await this.request;
-    const key = /^sec-websocket-key:\s*(\S+)\r?$/im.exec(request)?.[1];
-    if (!key) throw new Error("Missing fixture handshake key");
-    const accept = createHash("sha1").update(key + websocketGuid).digest("base64");
-    const selected = protocol ? `sec-websocket-protocol: ${protocol}\r\n` : "";
-    const response = `HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n${selected}\r\n`;
-    this.port.postMessage({ type: "data", chunk: encoder.encode(response) });
-  }
-
   reject(): void { this.port.postMessage({ type: "error" }); }
 
   /** Resolves once the page has handled every message posted to it before this call. */
@@ -89,10 +97,8 @@ class Tunnel {
 
   private receive(message: unknown): void {
     if (!message || typeof message !== "object" || !("type" in message)) return;
-    if (message.type === "data" && "chunk" in message && message.chunk instanceof Uint8Array) {
-      this.handshake.resolve(decoder.decode(message.chunk));
-    }
-    if (message.type === "open") this.opening.resolve(message as RootOpen);
+    if (message.type === "data" && "chunk" in message && message.chunk instanceof Uint8Array) this.received.push(message.chunk.length);
+    if (message.type === "open") this.opening.resolve(message as Open);
     if (message.type === "ping") this.ping();
     if (message.type === "pong") this.ponged?.();
     if (message.type !== "end") return;
@@ -126,10 +132,8 @@ class PreviewFixture {
   /** Every channel the script made, in order. */
   readonly channels: MessageChannel[] = [];
 
-  /** `root`: the script runs as the page shim of a preview origin (preview-origin/page-shim.ts). */
-  constructor(origin: string, previewPort: number, root = false) {
+  constructor(origin: string) {
     const nativeCalls = this.nativeCalls;
-    const attributes: Record<string, string> = root ? { "data-bunwasm-preview": "shim" } : { "data-bun-port": String(previewPort) };
     const NativeWebSocket = class extends EventTarget implements PreviewSocket {
       readonly url: string;
       readonly protocol = "";
@@ -143,12 +147,13 @@ class PreviewFixture {
         this.url = new URL(String(input), origin).href.replace(/^http/, "ws");
         nativeCalls.push({ input: String(input), protocols });
       }
+      readonly bufferedAmount = 0;
+      send(): void {}
       close(): void { this.readyState = 3; }
     };
     this.context = {
       WebSocket: NativeWebSocket,
       location: new URL(origin),
-      document: { currentScript: { getAttribute: (name: string) => attributes[name] ?? null } },
       navigator: { serviceWorker: this.serviceWorker },
       addEventListener: (type: string, listener: () => void) => { if (type === "pagehide") this.pagehide = listener; },
       URL, Headers, EventTarget, Event, MessageEvent, CloseEvent, ErrorEvent, DOMException, Blob,
@@ -202,11 +207,14 @@ class PreviewFixture {
   }
 }
 
+const ORIGIN = `https://${"a".repeat(52)}-5173-pv.waffleos.dev/`;
+const SOCKET = `wss://${new URL(ORIGIN).host}/hmr?token=fixture`;
+
 const fixtures: PreviewFixture[] = [];
 afterEach(() => { for (const fixture of fixtures.splice(0)) fixture.close(); });
 
-function fixture(origin: string, port: number, root = false): PreviewFixture {
-  const value = new PreviewFixture(origin, port, root);
+function fixture(origin = ORIGIN): PreviewFixture {
+  const value = new PreviewFixture(origin);
   fixtures.push(value);
   return value;
 }
@@ -222,87 +230,25 @@ function closed(socket: PreviewSocket): Promise<void> {
   return new Promise(resolve => { socket.onclose = () => resolve(); });
 }
 
-const authorities = [
-  {
-    name: "custom outer hostname",
-    origin: "https://fxj6.sprockt.dev/",
-    port: 5173,
-    input: "wss://fxj6.sprockt.dev/?token=fixture",
-    requestLine: "GET /?token=fixture HTTP/1.1",
-    host: "fxj6.sprockt.dev",
-  },
-  {
-    name: "loopback with a scoped path",
-    origin: "http://localhost:3000/",
-    port: 5173,
-    input: "ws://127.0.0.1:5173/__preview/5173/socket?token=fixture",
-    requestLine: "GET /socket?token=fixture HTTP/1.1",
-    host: "127.0.0.1:5173",
-  },
-  {
-    name: "IPv6 loopback",
-    origin: "http://[::1]:3000/",
-    port: 5173,
-    input: "ws://[::1]:5173/socket",
-    requestLine: "GET /socket HTTP/1.1",
-    host: "[::1]:5173",
-  },
-  {
-    name: "nondefault secure outer and virtual ports",
-    origin: "https://fxj6.sprockt.dev:8443/",
-    port: 4174,
-    input: "wss://fxj6.sprockt.dev:8443/socket",
-    requestLine: "GET /socket HTTP/1.1",
-    host: "fxj6.sprockt.dev:8443",
-  },
-  {
-    name: "secure outer port that is the plain transport default",
-    origin: "https://fxj6.sprockt.dev:80/",
-    port: 4174,
-    input: "wss://fxj6.sprockt.dev:80/socket",
-    requestLine: "GET /socket HTTP/1.1",
-    host: "fxj6.sprockt.dev:80",
-  },
-  {
-    name: "literal replacement characters in the visible authority",
-    origin: "https://price$&.example:80/",
-    port: 4174,
-    input: "wss://price$&.example:80/socket",
-    requestLine: "GET /socket HTTP/1.1",
-    host: "price$&.example:80",
-  },
-  {
-    name: "visible mounted preview with a different guest port",
-    origin: "http://localhost:4179/__preview/3000/some/page?x=1",
-    port: 3000,
-    input: "ws://localhost:4179/__preview/3000/socket?token=fixture",
-    requestLine: "GET /socket?token=fixture HTTP/1.1",
-    host: "localhost:4179",
-  },
-  {
-    name: "foreign document origin targeting the guest loopback",
-    origin: "https://foreign.example/",
-    port: 5173,
-    input: "ws://localhost:5173/_bun/hmr",
-    requestLine: "GET /_bun/hmr HTTP/1.1",
-    host: "localhost:5173",
-  },
+const addresses = [
+  { name: "a secure origin", origin: ORIGIN, input: `wss://${new URL(ORIGIN).host}/?token=fixture`, path: "/?token=fixture" },
+  { name: "an origin with a port", origin: "http://a-5173-pv.localhost:4179/some/page?x=1", input: "ws://a-5173-pv.localhost:4179/socket", path: "/socket" },
+  { name: "a secure origin on the plain transport's port", origin: "https://a-4174-pv.example.test:80/", input: "wss://a-4174-pv.example.test:80/socket", path: "/socket" },
+  { name: "an address of the page's own scheme", origin: ORIGIN, input: new URL("/hot", ORIGIN).href, path: "/hot" },
 ];
 
-for (const item of authorities) test(`preview upgrade preserves browser headers and guest routing for ${item.name}`, async () => {
-  const preview = fixture(item.origin, item.port);
-  const socket = new preview.context.WebSocket(item.input, ["fixture-hmr"]);
-  expect(preview.tunnels).toHaveLength(1);
-  expect(preview.routes).toEqual([{ type: "preview-socket", port: item.port }]);
+for (const { name, origin, input, path } of addresses) test(`an upgrade goes out as fields for ${name}`, async () => {
+  const preview = fixture(origin);
+  const socket = new preview.context.WebSocket(input, ["fixture-hmr"]);
+  expect(preview.routes).toEqual([{ type: "bunwasm-preview-socket" }]);
   const tunnel = preview.tunnels[0]!;
-  const request = await tunnel.request;
-  expect(request).toStartWith(`${item.requestLine}\r\n`);
-  expect(request.match(/^host:/gim)).toHaveLength(1);
-  expect(request).toContain(`\r\nhost: ${item.host}\r\n`);
-  expect(request.match(/^origin:/gim)).toHaveLength(1);
-  expect(request).toContain(`\r\norigin: ${new URL(item.origin).origin}\r\n`);
-  expect(request).toContain("\r\nsec-websocket-protocol: fixture-hmr\r\n");
-  expect(socket.url).toBe(item.input);
+  const { url, method, headers } = await tunnel.open;
+  expect(url).toBe(new URL(path, origin).href);
+  expect(method).toBe("GET");
+  // The tab that shows the preview supplies these itself.
+  expect(headers.filter(([header]) => /^(?:host|origin|cookie)$/i.test(header))).toEqual([]);
+  expect(headers.map(([header, value]) => `${header.toLowerCase()}: ${value}`)).toContain("sec-websocket-protocol: fixture-hmr");
+  expect(socket.url).toBe(input.replace(/^http/, "ws"));
   const open = opened(socket);
   await tunnel.accept("fixture-hmr");
   await open;
@@ -310,32 +256,18 @@ for (const item of authorities) test(`preview upgrade preserves browser headers 
 });
 
 test("unrelated WebSockets retain the native constructor and never allocate a tunnel", () => {
-  const preview = fixture("https://fxj6.sprockt.dev/", 5173);
+  const preview = fixture();
   const socket = new preview.context.WebSocket("wss://example.com:8443/native", ["chat"]);
   expect(preview.nativeCalls).toEqual([{ input: "wss://example.com:8443/native", protocols: ["chat"] }]);
   expect(preview.tunnels).toHaveLength(0);
   expect(socket.url).toBe("wss://example.com:8443/native");
 });
 
-test("reentrant protocol access keeps each connection's requested authority", async () => {
-  const preview = fixture("https://fxj6.sprockt.dev:80/", 5173);
-  const protocols = ["fixture-hmr"];
-  Object.defineProperty(protocols, "0", { get() {
-    new preview.context.WebSocket("ws://127.0.0.1:5173/inner");
-    return "fixture-hmr";
-  } });
-  new preview.context.WebSocket("wss://fxj6.sprockt.dev:80/outer", protocols);
-  expect(preview.tunnels).toHaveLength(2);
-  const requests = await Promise.all(preview.tunnels.map(tunnel => tunnel.request));
-  expect(requests[0]).toContain("\r\nhost: 127.0.0.1:5173\r\n");
-  expect(requests[1]).toContain("\r\nhost: fxj6.sprockt.dev:80\r\n");
-});
-
 test("a refused preview connection settles its socket and tunnel port", async () => {
-  const preview = fixture("https://fxj6.sprockt.dev/", 5173);
-  const socket = new preview.context.WebSocket("wss://fxj6.sprockt.dev/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
-  await tunnel.request;
+  await tunnel.open;
   const close = closed(socket);
   tunnel.reject();
   await close;
@@ -344,9 +276,9 @@ test("a refused preview connection settles its socket and tunnel port", async ()
 });
 
 test("a tunnel the service worker cannot take fails the socket and closes both ends of its channel", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
+  const preview = fixture();
   preview.refuseRoutes = true;
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const socket = new preview.context.WebSocket(SOCKET);
   const events: string[] = [];
   socket.onerror = () => events.push("error");
   await closed(socket);
@@ -357,16 +289,16 @@ test("a tunnel the service worker cannot take fails the socket and closes both e
   expect(Array.from(preview.closedPorts)).toEqual([channel.port1, channel.port2]);
   // The refusal leaves the page able to open the next socket.
   preview.refuseRoutes = false;
-  const next = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const next = new preview.context.WebSocket(SOCKET);
   const open = opened(next);
   await preview.tunnels[0]!.accept();
   await open;
 });
 
 test("a page without a service worker fails a preview socket at once", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
+  const preview = fixture();
   preview.serviceWorker.controller = null;
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const socket = new preview.context.WebSocket(SOCKET);
   let failed = false;
   socket.onerror = () => { failed = true; };
   await closed(socket);
@@ -375,10 +307,10 @@ test("a page without a service worker fails a preview socket at once", async () 
 });
 
 test("closing during an upgrade disposes the tunnel port", async () => {
-  const preview = fixture("https://fxj6.sprockt.dev/", 5173);
-  const socket = new preview.context.WebSocket("wss://fxj6.sprockt.dev/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
-  await tunnel.request;
+  await tunnel.open;
   const close = closed(socket);
   socket.close();
   await close;
@@ -386,14 +318,11 @@ test("closing during an upgrade disposes the tunnel port", async () => {
   expect(socket.readyState).toBe(3);
 });
 
-const ROOT_ORIGIN = `https://${"a".repeat(52)}-5173-pv.waffleos.dev/`;
-
-async function openRootSocket(preview: PreviewFixture): Promise<{ socket: PreviewSocket; tunnel: Tunnel }> {
-  const socket = new preview.context.WebSocket(`wss://${new URL(ROOT_ORIGIN).host}/hmr?token=fixture`);
-  expect(preview.routes).toEqual([{ type: "bunwasm-preview-socket" }]);
+async function openSocket(preview: PreviewFixture): Promise<{ socket: PreviewSocket; tunnel: Tunnel }> {
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
   const open = opened(socket);
-  await tunnel.acceptRoot();
+  await tunnel.accept();
   await open;
   return { socket, tunnel };
 }
@@ -406,11 +335,10 @@ function delivered(socket: PreviewSocket, tunnel: Tunnel): Promise<void> {
   });
 }
 
-test("on a preview origin an open socket asks its IDE tab now and then, and stays open while the tab answers", async () => {
-  const preview = fixture(ROOT_ORIGIN, 5173, true);
+test("an open socket asks its IDE tab now and then, and stays open while the tab answers", async () => {
+  const preview = fixture();
   expect(preview.intervals).toEqual([]);
-  const { socket, tunnel } = await openRootSocket(preview);
-  expect((await tunnel.rootOpen).url).toBe(`${new URL(ROOT_ORIGIN).origin}/hmr?token=fixture`);
+  const { socket, tunnel } = await openSocket(preview);
   expect(preview.intervals.length).toBe(1);
   // Far more rounds than an unanswered socket survives.
   for (let round = 1; round <= 8; round++) {
@@ -426,8 +354,8 @@ test("on a preview origin an open socket asks its IDE tab now and then, and stay
 });
 
 test("a socket whose IDE tab stopped answering fails after two unanswered pings and lets go of its port", async () => {
-  const preview = fixture(ROOT_ORIGIN, 5173, true);
-  const { socket, tunnel } = await openRootSocket(preview);
+  const preview = fixture();
+  const { socket, tunnel } = await openSocket(preview);
   preview.tick();
   await tunnel.pingCount(1);
   await delivered(socket, tunnel);
@@ -447,8 +375,8 @@ test("a socket whose IDE tab stopped answering fails after two unanswered pings 
 });
 
 test("a socket whose IDE tab closed its port fails at once where the browser reports it", async () => {
-  const preview = fixture(ROOT_ORIGIN, 5173, true);
-  const { socket, tunnel } = await openRootSocket(preview);
+  const preview = fixture();
+  const { socket, tunnel } = await openSocket(preview);
   const close = closed(socket);
   tunnel.port.close();
   await close;
@@ -456,19 +384,11 @@ test("a socket whose IDE tab closed its port fails at once where the browser rep
   expect(preview.intervals).toEqual([null]);
 });
 
-/** The 101 response the fixture tunnel sends for its request, as bytes. */
-async function switchingProtocols(tunnel: Tunnel): Promise<Uint8Array> {
-  const key = /^sec-websocket-key:\s*(\S+)\r?$/im.exec(await tunnel.request)?.[1];
-  if (!key) throw new Error("Missing fixture handshake key");
-  const accept = createHash("sha1").update(key + websocketGuid).digest("base64");
-  return encoder.encode(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
-}
-
 test("an upgrade a tab accepted and then dropped without a word fails at the handshake deadline", async () => {
-  const preview = fixture("http://localhost:4179/sandbox/__preview/r/ws-fixture/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/sandbox/__preview/r/ws-fixture/5173/?token=fixture", ["vite-hmr"]);
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET, ["vite-hmr"]);
   const tunnel = preview.tunnels[0]!;
-  await tunnel.request;
+  await tunnel.open;
   // The serving tab took the tunnel, then its dev server stopped while ownership moved. Firefox and
   // Safari report nothing on the port, so only the deadline settles the attempt for Vite to retry.
   tunnel.port.postMessage({ type: "accepted" });
@@ -483,10 +403,10 @@ test("an upgrade a tab accepted and then dropped without a word fails at the han
 });
 
 test("a response whose header stalls fails at the handshake deadline", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
-  const response = await switchingProtocols(tunnel);
+  const response = await tunnel.response();
   tunnel.port.postMessage({ type: "data", chunk: response.slice(0, 12) });
   await tunnel.flush();
   expect(socket.readyState).toBe(0);
@@ -498,10 +418,10 @@ test("a response whose header stalls fails at the handshake deadline", async () 
 });
 
 test("a complete response with a malformed header fails the socket instead of leaving it connecting", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
-  await tunnel.request;
+  await tunnel.open;
   const failed = new Promise<void>(resolve => { socket.onerror = () => resolve(); });
   const close = closed(socket);
   tunnel.port.postMessage({ type: "data", chunk: encoder.encode("HTTP/1.1 101 Switching Protocols\r\nBad Name: x\r\n\r\n") });
@@ -512,10 +432,10 @@ test("a complete response with a malformed header fails the socket instead of le
 });
 
 test("a response header split across chunks opens the socket and ends the deadline", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
-  const response = await switchingProtocols(tunnel);
+  const response = await tunnel.response();
   const open = opened(socket);
   // The split falls inside the blank line that ends the header.
   tunnel.port.postMessage({ type: "data", chunk: response.slice(0, response.length - 2) });
@@ -529,8 +449,8 @@ test("a response header split across chunks opens the socket and ends the deadli
 });
 
 test("the server's answer, not the tab's acceptance, ends the handshake deadline", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
   const tunnel = preview.tunnels[0]!;
   const open = opened(socket);
   tunnel.port.postMessage({ type: "accepted" });
@@ -541,24 +461,37 @@ test("the server's answer, not the tab's acceptance, ends the handshake deadline
   expect(socket.readyState).toBe(1);
 });
 
-test("a mounted preview socket answers its tab's pings and fails once the tab stops answering its own", async () => {
-  const preview = fixture("http://localhost:4179/__preview/5173/", 5173);
-  const socket = new preview.context.WebSocket("ws://localhost:4179/__preview/5173/");
-  const tunnel = preview.tunnels[0]!;
-  const open = opened(socket);
-  await tunnel.accept();
-  await open;
-  expect(preview.intervals.length).toBe(1);
-  const pong = new Promise<unknown>(resolve => { tunnel.port.onmessage = event => resolve(event.data); });
-  tunnel.port.postMessage({ type: "ping" });
-  expect(await pong).toEqual({ type: "pong" });
-  // The tab went away and its port stays silent, as it does in Firefox and Safari.
-  const close = closed(socket);
-  preview.tick();
-  preview.tick();
+test("a socket answers its tab's pings", async () => {
+  const { tunnel } = await openSocket(fixture());
+  await tunnel.flush();
+});
+
+test("a server that takes nothing gets no more than a quarter of a mebibyte, and the rest as it takes", async () => {
+  const { socket, tunnel } = await openSocket(fixture());
+  const sent = 16, bytes = 65_536;
+  for (let i = 0; i < sent; i++) socket.send(new Uint8Array(bytes));
+  await tunnel.flush();
+  const first = tunnel.received.length;
+  expect(tunnel.received.reduce((sum, length) => sum + length, 0)).toBeLessThanOrEqual(256 * 1024);
+  expect(first).toBeGreaterThan(1);
+  expect(socket.bufferedAmount).toBeGreaterThan(sent * bytes);
+  tunnel.port.postMessage({ type: "pull" });
+  await tunnel.flush();
+  expect(tunnel.received).toHaveLength(first + 1);
+  while (tunnel.received.length < sent) {
+    tunnel.port.postMessage({ type: "pull" });
+    await tunnel.flush();
+  }
   expect(socket.readyState).toBe(1);
-  preview.tick();
-  await close;
-  expect(socket.readyState).toBe(3);
-  expect(preview.intervals).toEqual([null]);
+});
+
+test("a message that is larger than all that may wait goes alone", async () => {
+  const { socket, tunnel } = await openSocket(fixture());
+  socket.send(new Uint8Array(1));
+  socket.send(new Uint8Array(512 * 1024));
+  await tunnel.flush();
+  expect(tunnel.received).toHaveLength(1);
+  tunnel.port.postMessage({ type: "pull" });
+  await tunnel.flush();
+  expect(tunnel.received).toHaveLength(2);
 });

@@ -2,8 +2,6 @@ import { recordProgramMemory } from "../../src/program-memory.ts";
 import { pairedEngineKinds, programKind, programProfile, type Engine, type PairedEngine } from "../../src/engine-kind.ts";
 import { prepareProgram } from "../../src/assets.ts";
 // Engine metadata and downloads are usable before the execution/process graph loads.
-import { activated } from "./preview";
-import { swScriptUrl } from "./entry-assets.js";
 import { assetBuild, cachedEngine, cacheEngine, evictEngine } from "./startup-cache";
 import { measureStartup } from "./startup";
 import { observeCompile, withoutCompileSpans } from "./compile-observer";
@@ -476,19 +474,5 @@ async function cacheIfExpected(key: string, build: string, bytes: Uint8Array<Arr
   await cacheEngine(key, build, new Response(body, { headers }));
 }
 
-// The service worker at ./__bunwasm/ (sw.ts) serves the Bun worker's script with the headers a
-// cross-origin isolated worker needs. Guest modules never depend on it (module-records.ts).
+/** A worker's script can lie in a folder of its own. */
 export const MODULE_SCOPE = "./__bunwasm/";
-
-export async function registerModuleScope(): Promise<boolean> {
-  const container = navigator.serviceWorker;
-  if (!container) return false;
-  try {
-    const registration = await container.register(swScriptUrl(), { scope: MODULE_SCOPE, updateViaCache: "none" });
-    await activated(registration);
-    return registration.active !== null;
-  } catch (err) {
-    console.warn("module service worker registration failed:", err);
-    return false;
-  }
-}
