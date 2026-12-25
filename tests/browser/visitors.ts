@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
+import type { Sandbox } from "../../sandbox/src/sandbox.ts";
 
 export interface VisitorCases<V> {
   /** The folder of the built page, when `--site` names no other. */
@@ -40,7 +41,7 @@ export function withQuery(url: string, query: string): string {
 /** What a terminal of the page shows, with all that has scrolled away. `name` is the page's global that has it as `term`. */
 export function terminalText(page: Page, name: "playground" | "sandbox"): Promise<string> {
   return page.evaluate(async global => {
-    const { term } = Reflect.get(globalThis, global) as { term: import("@xterm/xterm").Terminal };
+    const { term } = Reflect.get(globalThis, global) as { term: NonNullable<Sandbox["term"]> };
     await new Promise<void>(done => term.write("", done));
     const { active } = term.buffer;
     const rows = Array.from({ length: active.length }, (_, y) => active.getLine(y)!);

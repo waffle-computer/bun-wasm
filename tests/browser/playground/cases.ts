@@ -136,10 +136,11 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     const tab = await visit.open();
     await tab.submit("OLD=yes");
     await tab.type("exit\n");
-    await tab.page.waitForFunction(async () => {
+    const isNew = () => tab.page.evaluate(async () => {
       const { shell } = globalThis.playground!;
       return shell.state === "ready" && await shell.submit('test -z "$OLD"').catch(() => undefined) === 0;
     });
+    while (!await isNew()) await tab.page.waitForTimeout(100);
   },
 
   async "keeps files, and starts with them"(visit) {

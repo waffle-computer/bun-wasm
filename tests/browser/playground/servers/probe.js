@@ -3,5 +3,5 @@
 addEventListener("message", ({ data, source }) => {
   if (typeof data?.ask !== "number") return;
   const answer = (given) => source.postMessage({ answer: data.ask, ...given }, "*");
-  Promise.resolve().then(() => (0, eval)(data.code)).then(value => answer({ value }), error => answer({ error: String(error) }));
+  Promise.resolve().then(() => new Function(`return ${data.code}`)()).then(value => answer({ value }), error => answer({ error: String(error) }));
 });

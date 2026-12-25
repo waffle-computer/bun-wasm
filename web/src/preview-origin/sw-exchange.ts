@@ -45,7 +45,8 @@ export class HttpExchange {
   output(message: PreviewHostOutput): void {
     if (this.state === "done") return;
     switch (message.type) {
-      case "accepted": return;
+      case "accepted":
+      case "pull": return; // Only the exchange of a WebSocket has to be asked for more.
       case "head": this.head(message); return;
       case "data": this.data(message.chunk); return;
       case "end": this.end(); return;
