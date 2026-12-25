@@ -22,7 +22,7 @@ const { Boolean } = globalThis;
 
 // The host engine (docs/engine-browser.md): run bun-wasm's runtime on the JS engine of
 // whatever runs this file (a browser Web Worker: V8 or JavaScriptCore with JIT; Node for
-// headless tests). bun-browser.wasm (cargo feature engine-host) keeps doing what is real Bun:
+// headless tests). bun-browser.wasm keeps doing what is real Bun:
 // transpiling, module resolution, `bun build`, sqlite, and every Rust native. This file:
 //
 // - calls those natives through the wasm's exports (arguments and results in a small binary

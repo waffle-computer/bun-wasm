@@ -142,29 +142,12 @@
   }
   hrtime.bigint = () => BigInt(Math.floor(internal.fakeTimers?.elapsedNanoseconds ?? native.nanoseconds()));
 
-  // A guest's resident memory is the core's linear memory, which every engine shares (on the
-  // Browser engine too, whose JS heap is the page's). The core reads its size directly, without
-  // the engine's heap counters; where it cannot, the engine record's figures stand in.
-  function residentBytes(usage?: ReturnType<BunWasm.Native["memoryUsage"]>) {
-    const linear = native.linearMemoryBytes?.();
-    if (typeof linear === "number") return linear;
-    const record = usage ?? native.memoryUsage();
-    return record.rss ?? record.wasmCapacity ?? 0;
-  }
-  // Node's five counters, as numbers. The engine's own extras stay readable but are not
-  // enumerable, so the result compares and prints like Node's and Bun's.
+  // The process owns its Wasm memory. The Worker supplies the JavaScript heap counters.
   function memoryUsage() {
-    const usage = native.memoryUsage();
-    const result = {
-      rss: residentBytes(usage), heapTotal: usage.heapTotal ?? 0, heapUsed: usage.heapUsed ?? 0,
-      external: usage.external ?? 0, arrayBuffers: usage.arrayBuffers ?? 0,
-    };
-    for (const key of ["arrayBufferCount", "wasmCapacity", "failedAllocation"] as const) {
-      if (key in usage) Object.defineProperty(result, key, { value: usage[key], writable: true, configurable: true, enumerable: false });
-    }
-    return result;
+    const { heapTotal, heapUsed, external, arrayBuffers } = native.memoryUsage();
+    return { rss: native.linearMemoryBytes(), heapTotal, heapUsed, external, arrayBuffers };
   }
-  memoryUsage.rss = () => residentBytes();
+  memoryUsage.rss = () => native.linearMemoryBytes();
 
   // Bun's lazily built process properties (PropertyCallback): the first read or write leaves an
   // ordinary writable data property behind.

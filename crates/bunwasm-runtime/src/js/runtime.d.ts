@@ -563,7 +563,7 @@ declare namespace BunWasm {
     /** Dotenv text to name/value pairs in file order (util.parseEnv, process.loadEnvFile). */
     parseEnv(content: string): [string, string][];
     /** The size of the core's linear memory in bytes, where the core runs as wasm32. */
-    linearMemoryBytes?(): number;
+    linearMemoryBytes(): number;
     argv(): string[];
     execArgv(): string[];
     execPath(): string;
@@ -573,7 +573,7 @@ declare namespace BunWasm {
     writeStdout(bytes: string | Uint8Array, flush?: boolean): void;
     writeStderr(bytes: string | Uint8Array, flush?: boolean): void;
     readStdin(): Uint8Array;
-    memoryUsage(): { rss: number | null; heapTotal: number | null; heapUsed: number | null; external: number | null; arrayBuffers: number | null; arrayBufferCount?: number | null; wasmCapacity?: number | null; failedAllocation?: { size: number | null; category: string } | null };
+    memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   }
   interface Internal {
     nextTick(callback: Function, ...args: unknown[]): void;

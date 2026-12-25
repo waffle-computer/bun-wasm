@@ -710,7 +710,7 @@
       fullGC: collectHeap,
       edenGC: collectHeap,
       heapSize: () => native.memoryUsage().heapUsed,
-      // Per-type cell counts come only from JSC; other engines report none.
+      // Browsers do not expose per-type cell counts.
       heapStats: () => ({
         heapSize: native.memoryUsage().heapUsed,
         heapCapacity: native.memoryUsage().heapTotal,
@@ -719,14 +719,13 @@
         protectedObjectCount: 0,
         globalObjectCount: 1,
         protectedGlobalObjectCount: 1,
-        objectTypeCounts: native.objectTypeCounts?.() ?? {},
+        objectTypeCounts: {},
         protectedObjectTypeCounts: {},
       }),
       // Bun's shape. A guest's resident memory is its linear memory, which never shrinks, so
       // the current size is also the peak, and all of it is committed.
       memoryUsage: () => {
-        const usage = native.linearMemoryBytes ? null : native.memoryUsage();
-        const current = usage ? usage.rss ?? usage.wasmCapacity ?? 0 : native.linearMemoryBytes();
+        const current = native.linearMemoryBytes();
         return { current, peak: current, currentCommit: current, peakCommit: current, pageFaults: 0 };
       },
       describe: (v) => String(v),
