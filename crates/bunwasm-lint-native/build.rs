@@ -77,8 +77,6 @@ extern "C" void bunwasm_yarr_initialize() {{ WTF::initialize(); using namespace 
         "YarrPattern.cpp",
         "YarrInterpreter.cpp",
         "YarrCanonicalizeUCS2.cpp",
-        "YarrErrorCode.cpp",
-        "YarrFlags.cpp",
         "YarrUnicodeProperties.cpp",
     ];
     let paths = std::iter::once(out.join("yarr.cpp"))

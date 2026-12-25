@@ -50,11 +50,11 @@ interpreter, without starting the VM. The build reads those option names from
 WebKit's Yarr sources and their default values from `runtime/OptionsList.h`. Calling the full options initializer also retains the VM through its validation
 and notification code, so this interpreter-only entry point avoids it. Only `dist/bun-tools.wasm` links these bindings against the prebuilt WebKit
 WTF/ICU archives. The tools build compiles WebKit's Yarr sources and its generated
-Unicode canonicalization table as separate objects, using the prebuilt engine's
-compiler flags and headers. It does not link `libJavaScriptCore.a`. Pulling Yarr
+Unicode canonicalization table as separate objects, using the compilation database's
+Yarr flags and the support library headers. It does not link `libJavaScriptCore.a`. Pulling Yarr
 from that unified archive also retained unrelated VM code and ICU data. This
 change removes that archive dependency without changing Yarr's source. WebKit revision is `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`. Direct sources are
-`Source/JavaScriptCore/yarr/{YarrPattern,YarrInterpreter,YarrCanonicalizeUCS2,YarrUnicodeProperties,YarrErrorCode,YarrFlags}.cpp`. `YarrCanonicalizeUnicode.cpp` comes from the same build's generated sources. Default engines do not link the tools or their native dependencies. This keeps
+`Source/JavaScriptCore/yarr/{YarrPattern,YarrInterpreter,YarrCanonicalizeUCS2,YarrUnicodeProperties}.cpp`. `YarrCanonicalizeUnicode.cpp` comes from the same build's generated sources. The binding receives parsed flags and checks error codes directly. The helpers for parsing flag strings and raising VM exceptions are unused. The browser and installer do not link the tools or their native dependencies. This keeps
 Bun's Yarr regex semantics for native lint rules. `zstd-sys` supplies the zstd
 symbols used to read Bun's bundled TypeScript libraries and rule data.
 

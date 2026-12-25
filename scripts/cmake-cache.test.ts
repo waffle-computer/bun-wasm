@@ -256,6 +256,7 @@ rule forbidden
   command = exit 1
 build bytecode: forbidden
 build WTF: generate
+build WTF_CopyHeaders: generate
 build bmalloc: generate
 build ${preferences}: generate
 ${outputs.map(output => `build ${output}: generate || bytecode`).join("\n")}
@@ -264,5 +265,5 @@ ${outputs.map(output => `build ${output}: generate || bytecode`).join("\n")}
     env: { ...process.env, YARR_BUILD_DIR: yarr, BUN_WASM_SYSROOT: root, CAGE: "" },
   });
   expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
-  for (const path of outputs.concat(["WTF", "bmalloc", preferences])) expect(existsSync(join(build, path)), path).toBe(true);
+  for (const path of outputs.concat(["WTF", "WTF_CopyHeaders", "bmalloc", preferences])) expect(existsSync(join(build, path)), path).toBe(true);
 });
