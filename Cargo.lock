@@ -1983,7 +1983,6 @@ dependencies = [
  "bunwasm-posix",
  "bunwasm-process",
  "libc",
- "serde_json",
 ]
 
 [[package]]
