@@ -380,7 +380,7 @@ slot. It kills a member before each memory access of an abort, a reuse and a tri
 that the next full sweep leaves the pool count equal to the pooled bytes. `ops/tests.rs` and `ops/memory_tests.rs` run a word call on a transport that can allocate
 nothing, beside a data call that fails there, and measure that it allocates nothing.
 `scripts/worker-group-lanes.test.ts` runs the real runtime JavaScript, `worker_lane.ts`
-included, over relay-mode Waffle pipes with a small model of the native contract, as a codec
+included, over control pipes that deliver nothing, with a small model of the native contract, as a codec
 and topology control. Its model can fail a data native before or after it ran, and names the
 natives called after detachment. `scripts/worker-codec.test.ts` fails the control pipe's write
 and its encoding the same way.
