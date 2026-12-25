@@ -7,7 +7,7 @@ const PACKAGE_MANAGER = "/usr/lib/bun/bun-pm";
 const TOOLS = "/usr/lib/bun/bun-tools";
 const adapter = "https://app.test/bun-adapter.js";
 
-function program(text: string): BunProgram {
+function program(text: string): BunProgram & Required<Pick<BunProgram, "prepared">> {
   const file = { bytes: text.length, sha256: "0".repeat(64) };
   return {
     source: async () => new TextEncoder().encode(text),

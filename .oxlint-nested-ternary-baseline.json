@@ -254,18 +254,11 @@
     "scripts/spidermonkey-side-core-receipt.ts": [
       "43b184eb7238d826"
     ],
-    "scripts/stage-guest-wasm.ts": [
-      "60b26cc23fd39b79"
-    ],
     "scripts/stream-polyfill-node-hooks.ts": [
       "1201084ad13e1338"
     ],
     "scripts/test-checks.test.ts": [
-      "260ac28a5802e0e7",
-      "e68bd782ef57a598"
-    ],
-    "scripts/test-checks.ts": [
-      "3a0031067751c674"
+      "260ac28a5802e0e7"
     ],
     "scripts/wasm-size-breakdown.ts": [
       "6f61427427b0678b",

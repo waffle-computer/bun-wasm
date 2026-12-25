@@ -15,7 +15,7 @@ export const DEV_PORT = 5173;
 const RETRIES = 4;
 const RETRY_MS = 250;
 
-export class Preview {
+class Preview {
   /** By port, the oldest first. */
   private readonly servers = new Map<number, symbol>();
   private frame: HTMLIFrameElement | undefined;
