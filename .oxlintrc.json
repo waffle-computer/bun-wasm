@@ -191,8 +191,6 @@
     {
       "files": [
         "tests/stack-depth.js",
-        "tests/wasm-tables/corrections.ts",
-        "tests/wasm-tables/lifetime.ts",
         "sandbox/template-qwik/src/main.tsx"
       ],
       "rules": {
