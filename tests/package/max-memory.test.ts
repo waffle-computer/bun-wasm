@@ -142,7 +142,6 @@ test("shell consumers read the maximum through the validating reader", () => {
   expect(group.stdout.toString()).toBe("2147483648\n");
 });
 
-// jsc/configure.sh's refusal is in scripts/engine-producer.test.ts, beside its other recipe checks.
 test("the QuickJS linker test refuses an out-of-range maximum before anything else", () => {
   const root = mkdtempSync(join(tmpdir(), "bun-wasm-max-memory-"));
   try {

@@ -28,6 +28,7 @@
   "exclude": [
     "**/node_modules/**",
     "**/dist/**",
+    "tests/browser/cases/**",
     "tests/browser/projects/*/**",
     "tests/browser/sandbox/apps/**",
     "web/tests/fixtures/**/*",

@@ -482,7 +482,7 @@ jobs:
     needs: [selection, guests]
     if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.selection.outputs.programs == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -517,6 +517,24 @@ jobs:
           bun scripts/base-programs.ts dist/programs
       - name: Run every fixture and case
         run: bun tests/browser/run.ts --browser ${{ matrix.browser }} --programs dist/programs --guests dist/guests
+      - name: Build the playground and use it as a visitor does
+        env:
+          BUN_WASM_GUESTS: dist/guests
+        run: |
+          bun scripts/ci-install.ts --cwd web --frozen-lockfile --ignore-scripts
+          bun web/build.ts
+          bun tests/browser/playground/run.ts --browser ${{ matrix.browser }}
+      - name: Use its previews at a public name
+        if: matrix.browser == 'chromium'
+        run: bun tests/browser/playground/run.ts --public server preview http origin
+      - name: Build the sandbox and use it as a visitor does
+        if: matrix.browser == 'chromium'
+        env:
+          BUN_WASM_GUESTS: dist/guests
+        run: |
+          bun scripts/ci-install.ts --cwd sandbox --frozen-lockfile --ignore-scripts
+          bun sandbox/build.ts
+          bun tests/browser/sandbox/run.ts
 
   ci-result:
     name: Code quality
