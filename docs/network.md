@@ -96,7 +96,8 @@ x-fetch-redirect: follow
 - The browser has unpacked the body. `content-encoding` and `content-length` still say how it came.
 - The body comes in chunks. If the connection ends without the last chunk, the answer broke off.
 - When the program closes the connection, the fetch is aborted.
-- Servers can't use the `x-fetch-` names: the service removes them from answers and requests.
+- Servers can't use the `x-fetch-` names: the service removes them from answers and requests. Scripts
+  can't either: Bun leaves them out of what it sends to the service.
 - `user-agent`, `accept-encoding` and the headers of the connection itself are left to the browser.
 - A browser doesn't stream a request's body over HTTP/1.1, so the service sends it when it has all
   of it. All bodies that wait like that share 256 MiB of the page's memory. A request with more fails

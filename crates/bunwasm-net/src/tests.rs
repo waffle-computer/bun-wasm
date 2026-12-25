@@ -761,7 +761,7 @@ fn requests_for_other_computers_go_to_the_service() {
         b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-encoding: gzip\r\nx-fetch-url: https://example.test/end\r\nx-fetch-redirected: 1\r\n\r\n2\r\nok\r\n0\r\n\r\n",
     );
     let mut net = Net::with_service(&path);
-    let meta = br#"{"url":"https://example.test/a?b#c","headers":[["x-a","1"]],"credentialPolicy":"package"}"#;
+    let meta = br#"{"url":"https://example.test/a?b#c","headers":[["x-a","1"],["X-Fetch-Redirect","manual"]],"credentialPolicy":"package"}"#;
     let handle = net.fetch(meta, whole(b""));
     let head = answer(&mut net, handle).unwrap();
     assert_eq!(head["url"], "https://example.test/end");
@@ -786,6 +786,8 @@ fn requests_for_other_computers_go_to_the_service() {
     ] {
         assert!(asked.contains(&format!("{line}\r\n")), "{line}: {asked}");
     }
+    // What the program itself says to the service has no place in a script's headers.
+    assert!(!asked.contains("X-Fetch-Redirect"), "{asked}");
 }
 
 #[test]
