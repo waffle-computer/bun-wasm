@@ -1,6 +1,6 @@
 # bun-wasm
 
-Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun test`, `bun build`, `bun install` and `Bun.serve` in a browser worker or under the native Wasmtime launcher. Read `docs/concepts/architecture.md` before changing crate boundaries or the host interface.
+Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun test`, `bun build`, `bun install` and `Bun.serve` as a program of the Waffle kernel in a browser page. Read `docs/concepts/architecture.md` before changing crate boundaries or the host interface.
 
 ## Environment
 
@@ -11,10 +11,9 @@ Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun
 
 ## Commands
 
-- Build guests: `scripts/sync-bun.sh`, then `scripts/build.sh` (`dist/bun.wasm`), `scripts/build-bun-browser.sh`, `scripts/build-jsc.sh` then `scripts/build-bun-jsc.sh`, `scripts/build-bun-tools.sh`, `scripts/build-bun-pm.sh`. Build the launcher with `cargo build -j 4 --release -p bunwasm-host`.
-- Run a guest with the launcher (`$CARGO_TARGET_DIR/release/bun-wasm --wasm dist/bun.wasm ...`). Plain `wasmtime run` fails because the guest imports `runtime_proc`.
-- Fixtures: `scripts/test.sh [--engine quickjs|jsc|browser] [name...]`. A runtime change must pass on all three engines.
-- Browser host: `scripts/test-web.sh`. Package: `bun run check && bun test ./tests/package/*.test.ts`. Lint, types, Rust: `bun run quality`.
+- Build Bun's programs: `scripts/sync-bun.sh`, then `scripts/build-bun-browser.sh`, `scripts/build-bun-pm.sh`, and `scripts/build-jsc.sh` with `scripts/build-bun-tools.sh`.
+- Programs in a page: `bun tests/browser/run.ts --programs dist/programs [--browser firefox] [name...]`, after `bun scripts/base-programs.ts dist/programs`. A runtime change must pass in Chromium, Firefox and WebKit.
+- Page side: `scripts/test-web-host.sh --unit`. Package: `bun run check && bun test ./tests/package/*.test.ts`. Lint, types, Rust: `bun run quality`.
 - `docs/development.md` has the full setup.
 
 ## Rules
@@ -35,7 +34,7 @@ Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun
 ## Docs
 
 - Public docs live in `README.md` and `docs/`. Plans, measurement dumps and working notes live in `.internal/`. Never link `.internal/` from the README or `docs/`.
-- `docs/app-matrix/` and `docs/bun-test-suite/` are tool-owned: scripts write and read them at those paths. Edit the generated tables only through `bun scripts/refresh-compatibility-docs.ts`, and run it with `--check` after any change in those directories.
+- `docs/app-matrix/` and `docs/bun-test-suite/` hold results of earlier versions. Leave them as they are: the projects that count now are in `tests/browser/sandbox/projects.ts`.
 - Source and scripts cite `docs/host-abi.md`, `docs/engine-browser.md`, `docs/stack-limits.md` and `docs/bun-patches.md` by path. Keep those paths.
 
 ## Direction (owner, 2026-10-15)

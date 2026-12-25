@@ -78,13 +78,8 @@ formats, usage checks, tamper rejection and key wrapping.
 [crypto-vectors](../tests/fixtures/crypto-vectors) checks 45 native Node vectors, including
 all GCM tag sizes, AES-192, non-96-bit GCM IVs, CTR field wrap and binary OAEP labels.
 `scripts/generate-crypto-vectors.mjs` regenerates those vectors with native Node.
-`scripts/check-crypto-review.sh <report-dir>` replays the SHA-1 JWK, P-384/SHA-1 and
-required-HMAC-hash generation/derivation regressions in every engine and verifies the runtime outputs in both
-native Node and Bun. `scripts/webcrypto-browser.test.ts` (a `browser-guest` check) runs
-those fixtures, AES-192, ChaCha20-Poly1305, ML-KEM, ML-DSA, Bun's error messages, keys sent
-to a page Worker and settlement order on the browser engine in Chromium and WebKit.
 [webcrypto-settlement](../tests/fixtures/webcrypto-settlement) checks the receiver and
-settlement order on every engine.
+settlement order.
 
 Measured against main `6f1e576` on 2026-10-16, all 24 selected upstream crypto files run
 without timeouts. Observed passing tests rise from 165 to 185 on QuickJS and browser, and

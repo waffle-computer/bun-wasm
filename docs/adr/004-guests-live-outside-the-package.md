@@ -9,7 +9,7 @@ The `bun-wasm` package is a Git dependency that a page installs with Bun's `prep
 
 ## Decision
 
-The package ships no `.wasm` file. `loadBunWasm` downloads the published guest from an immutable, hash-addressed object store, checks its decompressed byte count and SHA-256 against the descriptor in `src/guest-asset.generated.ts`, and only then compiles it. Publishing uploads a guest only after the matching builds pass the browser interruption gate in Chromium, Firefox and WebKit, and writes the descriptor only after reading the public URL back. A compiled `module` option skips the network for offline pages.
+The package ships no `.wasm` file. The kernel downloads a published program from an immutable, hash-addressed object store when somebody first starts it. Its decompressed byte count and SHA-256 are checked against the descriptor in `src/published-programs.generated.ts` before it is compiled. A publication takes the files of a CI run on `main` that tested them in Chromium, Firefox and WebKit, never builds them again, and writes the descriptor only after reading the public addresses back. A page can give a function that answers with the bytes instead, for example to work offline.
 
 ## Alternatives considered
 
@@ -19,4 +19,4 @@ The package ships no `.wasm` file. `loadBunWasm` downloads the published guest f
 
 ## Consequences
 
-Every consumer fetches 14.5 MB on first load unless it passes `module`. The release flow has real cost: matching builds of all three guests, a three-browser gate, and an upload. Only the default browser guest has a published descriptor. QuickJS and JSC users supply their own. See [Browser package](../browser-package.md) and [Guest artifact publishing](../guest-publishing.md).
+Every consumer fetches Bun on first use, about 13 MB before compression. A release needs a full CI run and an upload. Only the programs for the browser's own engine are published. See [The package](../browser-package.md) and [Publish Bun's programs](../program-publishing.md).

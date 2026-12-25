@@ -34,8 +34,7 @@ as written.
 
 Install host tools with `source env.sh` and `bun install --cwd web --frozen-lockfile`.
 Run `scripts/check-runtime.sh` for strict checking, embedding integration tests,
-emission regressions and negative native-type probes. `scripts/test.sh` runs this
-gate for every engine, including `--no-build` runs. GitHub CI runs the identical
+emission regressions and negative native-type probes. GitHub CI runs the identical
 runtime `tsc -p` command after installing web dependencies, plus the portable
 emission and type regressions. Those CI tests need neither Rust nor wasm artifacts.
 

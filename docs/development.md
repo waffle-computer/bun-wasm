@@ -4,7 +4,7 @@ How to build bun-wasm from source, run its tests, and change it. To use bun-wasm
 
 ## What you need
 
-The native build runs on Linux x86_64. The CI job "Rust workspace tests (QuickJS host)" is the reference setup, and `.github/workflows/ci.yml` has its exact steps. The playground build and preview also run on macOS.
+The native build runs on Linux x86_64. The CI job "Bun's programs" is the reference setup, and `.github/workflows/ci.yml` has its exact steps. The playground build and preview also run on macOS.
 
 | Tool | Version | Used for |
 | --- | --- | --- |
@@ -17,69 +17,81 @@ The native build runs on Linux x86_64. The CI job "Rust workspace tests (QuickJS
 
 `env.sh` sets the toolchain environment, and every build script sources it. Its defaults point at the maintainer's workstation layout under `/work/cache`. Override `RUSTUP_HOME`, `CARGO_HOME`, `WASM_TOOLS`, `WASI_SDK_PATH`, `BUN_WASM_SYSROOT` and `CARGO_TARGET_DIR` before sourcing it to use your own paths. The default `BUN_WASM_SYSROOT` is named after the libc builder and patch pinned in `scripts/waffle-release-inputs.json`, so the first guest build after a Waffle update builds a matching sysroot. Large builds need several GB of RAM, so lower `-j` on a small machine.
 
-## Build the guests and the launcher
+## Build Bun's programs
 
-Dev builds and tests keep function names and file/line backtraces with
-`line-tables-only` debug info. For local-variable inspection, set
-`CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2` before the command.
-Release profiles are unchanged.
-
-Run a build through `bash scripts/with-build-cache.sh <command...>` to use
-sccache when it is installed. The wrapper also works inside the heavy runner:
-
-```sh
-bun /work/heavy-runner/current/run.js --class build bun-host -- bash scripts/with-build-cache.sh cargo build -j 2 -p bunwasm-host
-```
-
-Set `CARGO_TARGET_DIR` to a checkout-owned path before running the wrapper.
-Rust dependencies and CMake C/C++ objects share the disk object cache
-(`/work/cache/sccache` on the maintainer's mounted data drive, or sccache's native
-default elsewhere). Each invocation owns
-and stops a private sccache server; local crates keep Cargo's incremental builds.
-Rust `staticlib` packaging runs directly through rustc because the pinned cache
-does not hash all transitive native inputs. Other Rust crate types still use the
-cache. See [the cache contract and regression](bun-patches/rust-compiler-cache.md).
-Set `SCCACHE_DIR` to choose another cache or `BUILD_CACHE=0` to bypass it.
-
-Run each command from the repository root.
+Bun is three Wasm files. A page needs the first; the kernel loads the other two when a command asks for them.
 
 ```sh
 source env.sh
 scripts/sync-bun.sh                          # clone oven-sh/bun at the pinned commit and apply patches/bun
-scripts/build.sh                             # dist/bun.wasm, the QuickJS guest
-scripts/build-bun-browser.sh                 # dist/bun-browser.wasm, the host-engine guest
-scripts/build-jsc.sh && scripts/build-bun-jsc.sh   # dist/bun-jsc.wasm, JavaScriptCore (about 10 minutes at -j6 on the maintainer's machine)
-scripts/build-bun-tools.sh                   # dist/bun-tools.wasm, lint and fmt
-scripts/build-bun-pm.sh                      # dist/bun-pm.wasm, package manager (install, add, remove, update, pm)
-cargo build -j 4 --release -p bunwasm-host   # the native launcher, $CARGO_TARGET_DIR/release/bun-wasm
+scripts/build-bun-browser.sh                 # dist/bun-browser.wasm: bun run, test, build, exec
+scripts/build-bun-pm.sh                      # dist/bun-pm.wasm: install, add, remove, update, pm
+scripts/build-jsc.sh && scripts/build-bun-tools.sh   # dist/bun-tools.wasm: lint, fmt, check
 ```
 
-The shipped browser, QuickJS, JSC and tools guests, their cores and their engine sides have no Wasm `name` section: users would download several MB of debug names for nothing. (The experimental SpiderMonkey and Hermes builds still keep names.) Each producer also writes a named copy for profilers and symbolizers that is never shipped: `dist/bun-browser.named.wasm`, `dist/bun-tools.named.wasm`, the untagged `bun-core.named.wasm` in the core build directory (`$CARGO_TARGET_DIR/split-common` by default), and `engine.named.wasm` in the QuickJS and JSC engine build directories. Wasmtime backtraces from the launcher show only function indices; map them to names with the named copy of the same build (for example `wasm-tools print` on it). The browser and tools named copies run as they are: to profile one in a local playground or sandbox build, point its variable (for example `BUN_BROWSER_WASM`) at it and set `BUN_WASM_KEEP_NAMES=1`. Without that variable the site builds, CI export and publication reject a guest that carries names (`scripts/wasm-name-sections.ts`).
+The linter uses the regular expressions of JavaScriptCore, so the tools need its libraries. They take about 10 minutes at `-j6` on a workstation. Leave the tools out until you work on them: everything else runs without.
 
-You do not need all of them. `dist/bun.wasm` plus the launcher runs programs from a terminal; build `dist/bun-pm.wasm` next to it for `bun install` and package-manager subcommands. The playground needs the guests you want in its engine picker. Every build writes a `.build.json` receipt next to the artifact ([Guest build receipts](guest-build-receipts.md)).
+Next to each file a build writes
 
-Run a program with the launcher. Use it, not plain `wasmtime run`, because it supplies the `runtime_proc` imports:
+- `<file>.prepared.json`: how the kernel has to load it. A page without this receipt prepares the program itself, once, which takes seconds.
+- `<file>.build.json`: from which sources it was built ([Guest build receipts](guest-build-receipts.md)).
+- `<name>.named.wasm`: the same module with its function names, for profilers. The shipped file has none, because every visitor would download several MB for nothing. To profile a local playground or sandbox, copy it as `bun-browser.wasm` into a folder of its own, run `bun scripts/prepare-guest.ts` on the copy, and build the page with `BUN_WASM_GUESTS=<folder>` and `BUN_WASM_KEEP_NAMES=1`. Without the second variable the page builds, CI and a publication refuse a file with names (`scripts/wasm-name-sections.ts`).
+
+Run a build through `bash scripts/with-build-cache.sh <command...>` to use sccache when it is installed. Rust dependencies and CMake's C and C++ objects share the disk cache, and each call owns and stops a private sccache server. Local crates keep Cargo's incremental builds, and Rust `staticlib` packaging always runs through rustc, because the cache does not see all of its native inputs ([the cache contract](bun-patches/rust-compiler-cache.md)). `SCCACHE_DIR` chooses another cache and `BUILD_CACHE=0` turns it off. Set `CARGO_TARGET_DIR` to a folder of this checkout first.
+
+Dev builds and tests keep function names and lines in backtraces with `line-tables-only`. For local variables set `CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2`. Release profiles are unchanged.
+
+`scripts/build.sh`, `scripts/build-bun-jsc.sh`, `scripts/build-bun-spidermonkey.sh` and `scripts/build-bun-hermes.sh` build Bun with an engine inside Wasm. Nothing runs those files at the moment: they are two modules each, and the kernel loads programs of one.
+
+## Run a program
+
+There is no command that starts Bun outside a page. `web/` is the quickest way to try something ([Playground](playground.md)):
 
 ```sh
-printf 'console.log("hello from bun-wasm");\n' > index.ts
-"$CARGO_TARGET_DIR/release/bun-wasm" --wasm "$PWD/dist/bun.wasm" \
-	--dir "$PWD::/" --env PWD=/ -- run /index.ts
+cd web && bun install --frozen-lockfile && bun run dev
 ```
 
-`bun-wasm --launcher-help` lists the launcher options.
+A repeatable program is a fixture, below.
 
 ## Run the tests
 
 | Command | What it checks |
 | --- | --- |
-| `scripts/test.sh [--engine quickjs\|jsc\|browser] [name...]` | The end-to-end fixtures in `tests/fixtures/`. Each runs a program and diffs its output against what native Bun 1.4.2 printed. |
-| `scripts/test-web.sh` | The playground: type check, unit tests, network fixtures, then Chromium and WebKit ([Browser gate coverage](browser-gates.md)). |
-| `bun run quality` | Lint, types, unused code, duplicates and Rust checks ([Code quality](code-quality.md)). |
-| `bun run check && bun test ./tests/package/*.test.ts` | The `bun-wasm` package. |
-| `bun scripts/refresh-compatibility-docs.ts --check` | The generated tables in the compatibility records. |
-| `bun sandbox/tests/page-load-profile.ts --out <dir>` | Not a gate: cold and warm page-load waterfalls of the built playground and sandbox in Chromium and Firefox, from the pages' `bunwasm:stage:*` marks. `--variant name=<web dist>,<sandbox dist>` compares builds interleaved. `--template <id>` picks the sandbox template. Each run also counts the IndexedDB reads and SHA-256 digests of every page worker per boot stage, naming the most-read stored files by their size, and keeps the raw reads in `<run>.reads.json`. A worker's counter is installed shortly after the worker starts, so the report says how late each one landed and names workers whose reads could not be collected. Keep `--profiles` off `/work`, whose disk makes Firefox storage 50 to 100 times slower. |
+| `bun tests/browser/run.ts --programs dist/programs [NAME…]` | Programs that Bun runs in a page, on the kernel: `tests/fixtures/` and `tests/browser/cases/` |
+| `bun tests/browser/playground/run.ts` | The built playground, driven like a visitor |
+| `bun tests/browser/sandbox/run.ts` | Real projects from npm in the built sandbox |
+| `scripts/test-web-host.sh --unit` | Types and unit tests of the page's side |
+| `bun run quality` | Lint, types, unused code, duplicates and Rust checks ([Code quality](code-quality.md)) |
+| `bun run check && bun test ./tests/package/*.test.ts` | The package |
 
-`scripts/test.sh --update` regenerates a fixture's `expected.txt` with native Bun. Review the diff before you commit it. To add a fixture, create `tests/fixtures/<name>/` with an `index.ts` and an `expected.txt`. The header of `scripts/test.sh` documents the optional files.
+The first needs the programs of the base system beside Bun's own, and a browser:
+
+```sh
+bun scripts/base-programs.ts dist/programs
+bunx playwright install chromium
+bun tests/browser/run.ts --programs dist/programs console-colors
+```
+
+`--browser firefox` and `--browser webkit` run the others. Without names it runs all of them, about 650.
+
+To add a fixture, make `tests/fixtures/<name>/` with an `index.ts` and an `expected.txt` that says what Bun itself prints:
+
+```sh
+cd tests/fixtures/<name> && bun index.ts | sed -E -f ../../normalize.sed > expected.txt
+```
+
+Optional files beside it:
+
+| File | What it does |
+| --- | --- |
+| `cmd` | The arguments of Bun, one per line, in place of `run /index.ts` |
+| `run.sh` | A shell script in the system, in place of `cmd`. For several programs together |
+| `args`, `env`, `stdin` | Arguments of the script, its environment and its input |
+| `expected_exit`, `expected_stderr.txt` | The status, and what it writes to the error output |
+| `limit_seconds` | How long it may take. The default is 60 |
+| `skip-browser` | Why no browser can run it, in one line |
+
+What only Firefox or only Safari does otherwise stands in the table `tests/browser/differences.ts`.
 
 ## Update the Waffle release closure
 
@@ -98,9 +110,7 @@ Validation or staging failures keep `scripts/waffle-release-inputs.json` unchang
 The completed record replaces the old file through an atomic sibling rename.
 
 Regenerate the lockfiles with Bun, then verify frozen installs in all three scopes.
-Run the normal quality, package, and Web gates. Use the shared-group CI checks for
-both existing engine producers and their Chromium consumers. Keep these gates
-blocking while a matching program family or reviewed Bash source is unpublished.
+Run the normal quality and package checks, and every program in a page.
 
 ## Change Bun's source
 
@@ -124,40 +134,12 @@ blocking while a matching program family or reviewed Bash source is unpublished.
 | To change | Read |
 | --- | --- |
 | The browser engine or module loading | [The browser engine](engine-browser.md) |
-| Network or process functions | [Host ABI](host-abi.md) |
-| Relay server qualification | [Relay guest matrix](relay-guest-matrix.md) |
+| Files, processes, waiting | [What Bun needs from the system](host-abi.md) |
+| Network functions | [Network](network.md) |
 | JavaScriptCore | [JavaScriptCore for wasm32-wasip1](jsc-build.md), [A portable backend for Bun's Rust host functions](bun-jsc-backend.md) |
 | The installer | [Installing npm packages](install.md), [Installer fixtures](install-fixtures.md) |
-| Publishing a guest | [Guest artifact publishing](guest-publishing.md) |
+| A release | [Publish Bun's programs](program-publishing.md) |
 | Stack behavior | [Stack overflow in wasm](stack-limits.md) |
 | How it all fits | [Architecture](concepts/architecture.md) |
 
 The repository takes no GitHub issues. [Agent instructions](../AGENTS.md) hold the conventions agents follow.
-
-## Diagnose a browser PostgreSQL TLS control
-
-For ordinary development, run one control against the existing private Pi
-PostgreSQL fixture and loopback relay. This builds the current TLS page and
-worker, uses your existing browser guest, and seeds unmodified `pg` 8.16.3 from
-an installed dependency directory. It does not consume or rewrite release
-handoffs, deliveries, or historical results.
-
-```sh
-source env.sh
-bun web/tests/tls-development.ts \
-  --wasm /work/path/to/bun-browser.wasm \
-  --pg-modules /work/path/to/pg-project/node_modules \
-  --output /work/tmp/bun-wasm-tls-result
-```
-
-The default case is `no-extra-ca`. `--case` also accepts `verified`, `hostname`,
-`rejection`, and `plaintext`. Use the fleet runner's `browser` class on the PC.
-The Pi owner-busy check and shared lane lock still apply. The fixture image
-must already be prepared. The driver creates only its uniquely named container,
-volume and scratch, and closes them on completion or interruption.
-
-Read `result.json` for the guest's original error, bounded diagnostic records,
-observer delivery and cleanup. Only the exact expected certificate or protocol
-rejection passes a negative control. A connection closing without that error
-is a failure, not evidence of certificate verification. These development runs
-do not establish application TLS acceptance.

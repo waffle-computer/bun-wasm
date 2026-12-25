@@ -102,12 +102,7 @@ peer's retained queue, synchronous draining, later delivery, and explicit closur
 The worker-execution fixture checks isolated globals, cyclic data, buffer and port
 transfers, queued messages, metadata, environment data, stdio, preload flags,
 errors, explicit exit, termination of an infinite loop and a message flood,
-nested workers, and references. The same fixture runs through real browser Web
-Workers in Chromium and WebKit for all engines. Acyclic browser modules use blob
-URLs because WebKit can start a fresh worker outside the module service worker's
-control. Import cycles retain named module URLs and require service-worker
-control, as before. This also applies to file workers and subprocesses.
-
+nested workers, and references. 
 The `worker-review` cases also run directly on Node. They check unhandled errors
 and throwing lifecycle listeners, two-million-byte messages during explicit exit
 and exit listeners, atomic transfer rejection and constructor cleanup, termination
@@ -155,11 +150,6 @@ support.
 
 The focused fixture is `web-worker`.
 
-## Measurements
+## Known gaps
 
-These counts come from the upstream Bun suite at revision `5e0baa66516f3af00b008cdf1521c681317741e8`, run with `scripts/bun-suite.sh` through the measurement scripts below. Each script takes an engine (`quickjs`, `jsc` or `browser`) and a result path.
-
-- `node:worker_threads` execution: of the 120 tracked files in Node's parallel suite that construct a `Worker`, 64 pass on each engine. The browser engine has one known timeout, a 10,000-round-trip test at the 15-second file deadline. The official esbuild synchronous worker check fails 0/3 because shared buffers cannot cross guest boundaries. Reproduce with `scripts/measure-worker-execution.sh <engine> <result.json>`.
-- Main-thread import: the first 160 files of `test/js/node/test/parallel` pass 61 (QuickJS), 61 (JSC) and 60 (browser), up from 0 before `worker_threads` existed. Reproduce with `scripts/measure-worker-threads.sh <engine> <result.json>`.
-- Global `Worker`: the eleven `web-worker` cause files pass 3/11 on every engine, with 60 (QuickJS), 58 (JSC) and 61 (browser) observed assertions. `worker.test.ts` completes with 31 passes and 11 failures on each engine. Reproduce with `scripts/measure-web-workers.sh <engine> <result.json>`.
-- Open gaps: `SharedArrayBuffer` between workers, environment-proxy cloning, unsupported execution flags and VM APIs, loader-error diagnostics, `BroadcastChannel` close and inspection behavior, and shared object-URL lifetime.
+`SharedArrayBuffer` between workers, cloning of the environment proxy, unsupported execution flags and `vm` APIs, diagnostics of loader errors, closing and inspection of `BroadcastChannel`, and the lifetime of shared object URLs. In October 2026, 64 of the 120 files in Node's parallel suite that make a `Worker` passed.

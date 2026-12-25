@@ -39,16 +39,7 @@ status checked separately. The native smoke run and all wasm engines pass.
 
 ## Verification
 
-All 65 fixtures pass on each of QuickJS, browser, and JSC. `scripts/test-web.sh`
-passes type checking, six web unit tests, the CLI network checks, Chromium,
-and WebKit. All Cargo builds use six jobs inside a 4 GiB systemd scope, with
-private target directories. Rebuilding the locked Temporal bundle produces
-identical bytes.
-
-The comparison uses the unchanged suite runner, launcher, dependencies, test
-selection, and per-test timeout. The primary before and after runs use the
-original 15-second file limit. A separate 60-second run lets the JSONL stress
-file finish.
+These numbers are from October 2026, when Bun's own suite ran on the native launcher with the engines inside Wasm. The selection was `js/bun/glob`, `js/node/fs/glob.test.ts`, `js/bun/{toml,yaml,json5,jsonc,jsonl}` and `js/bun/resolve/{toml,yaml,json5,jsonc.test.ts}`. The primary runs used the suite's limit of 15 seconds per file. A separate 60-second run lets the JSONL stress file finish.
 
 | Matched 15-second runs | Before | After |
 |---|---:|---:|
@@ -60,13 +51,11 @@ file finish.
 | Collection errors | 12 | 1 |
 | File timeouts | 0 | 1 |
 
-Only the wasm hash differs between these two runs' provenance records.
 More assertions register after the API imports succeed, so the number of
 observed failures can rise while thousands of additional tests pass.
-The 60-second after run records 4,433 passes, 794 failures, 17 todos, eight
+The 60-second run records 4,433 passes, 794 failures, 17 todos, eight
 fully passing files, and no timeouts. Its extra passes are in the JSONL stress
-file. The original before record is `before.json`, the matched after record
-is `after-matched.json`, and the longer after record is `after-final.json`.
+file.
 
 The completed focused runs include:
 
@@ -87,24 +76,6 @@ call stack can overflow before Bun's linear-memory stack check. Parsed graph
 materialization also limits depth to 4,096. A deep input throws a catchable
 `RangeError` instead of trapping the instance. Ordinary JSONL parsing and
 stream progress remain iterative in JS.
-
-Run the selection:
-
-```sh
-source env.sh
-scripts/bun-suite.sh --jobs 2 --timeout 15 \
-  --launcher /path/to/bun-wasm \
-  --dependencies docs/bun-test-suite/dependencies/node_modules \
-  --output parsers-glob-recheck.json \
-  'js/bun/glob' 'js/node/fs/glob.test.ts' 'js/bun/toml' 'js/bun/yaml' \
-  'js/bun/json5' 'js/bun/jsonc' 'js/bun/jsonl' 'js/bun/resolve/toml' \
-  'js/bun/resolve/yaml' 'js/bun/resolve/json5' 'js/bun/resolve/jsonc.test.ts' \
-  'regression/issue/yaml-parse-syntax-error.test.ts'
-scripts/test.sh --no-build
-scripts/test.sh --no-build --engine browser
-scripts/test.sh --no-build --engine jsc
-scripts/test-web.sh
-```
 
 ## Remaining upstream blockers
 
@@ -136,13 +107,3 @@ scripts/test-web.sh
 - `regression/issue/yaml-parse-syntax-error.test.ts` passes its YAML checks,
   then compares the engine's ordinary `JSON.parse` error wording. QuickJS
   does not use native Bun's `JSON Parse error` prefix.
-
-## Cleanup
-
-The verification removes its three private Cargo target directories, temporary npm
-installation, generated `web/dist`, and temporary dependency symlink after
-verification. Test and browser servers exit through the existing scripts'
-cleanup paths. The suite runner removes its execution copies and process
-groups. Shared caches, the existing native launcher, and owner services remain.
-
-The `vendor/bun` symlink points to the existing pinned checkout.

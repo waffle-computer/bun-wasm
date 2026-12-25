@@ -1,5 +1,7 @@
 # Bun's Wasm memory maximum
 
+> No page or program of ours runs an engine inside Wasm at the moment ([Compatibility](compatibility.md#engines)). This page is about the build, which stays for the day when the kernel can load a program made of two modules. Measurements on "the native launcher" are from a host that is gone.
+
 Bun core and its QuickJS, JavaScriptCore or SpiderMonkey engine share one wasm32 linear
 memory. Its maximum is 1 GiB, or 1073741824 bytes (16384 pages). It was 512 MiB until
 stage 1 of the plan below.
@@ -17,7 +19,7 @@ Safari allocates requested WebAssembly memory ahead of time, while Chrome and Fi
 | --- | --- | --- | --- |
 | Guest memory maximum | `crates/bunwasm-cli/max-memory.txt` | 1 GiB | Split links, engine heap sizing, the single-memory Store limit, and the pages a group's members may hold together |
 | Group address space | `crates/bunwasm-cli/group-address-space.txt` | 2 GiB | The maximum every shared-group core and side declares, and the native host's group policy |
-| Browser backing capacity | `BUN_MEMORY_GROUP_POLICY` in `src/engine-kind.ts` | 2 GiB default | The supplied Waffle shared-group backing maximum, checked separately against both source imports and static layout. Smaller policies require separate qualification. |
+| Browser backing capacity | `BUN_MEMORY_GROUP_POLICY` in `scripts/engine-kind.ts` | 2 GiB default | The supplied Waffle shared-group backing maximum, checked separately against both source imports and static layout. Smaller policies require separate qualification. |
 
 Each file holds one line of decimal bytes and is the only copy of its number.
 
@@ -46,11 +48,7 @@ Each file holds one line of decimal bytes and is the only copy of its number.
 - both shared-group receipts' link lists (`sharedGroupCoreLink`, `sharedGroupSideLink`);
 - the page maximum a shared-group core and side must declare, checked on the decoded
   import when each is converted (`scripts/src/engine-explicit-init.ts`,
-  `scripts/spidermonkey-side-core-receipt.ts`) and when the native host admits them
-  (`crates/bunwasm-host/src/linked_group.rs`);
-- the Bun group policy `bun_policy()` on the native host, and the exact source declaration
-  check in the browser host's staging validator. Browser backing capacity is a separate host
-  policy and may be smaller. It preserves the guest member allowance and stack limits.
+  `scripts/spidermonkey-side-core-receipt.ts`).
 
 Rust reads the files in `crates/bunwasm-cli/max_memory.rs` and
 `crates/bunwasm-cli/group_address_space.rs`, TypeScript in
@@ -214,24 +212,7 @@ At 2 GiB the last valid byte is `0x7fffffff`. The one-past-end address
 `0x80000000` is legal as a range end or a stack top, and is `i32::MIN` in the i32
 globals and arguments that carry it.
 
-- `crates/bunwasm-host/src/linked_group_boundary_tests.rs` fills a real Bun group
-  exactly: page zero, the Rolldown reservation, and a member whose stack is the
-  last chunk. Through the production carve, core instantiation, preview1 view,
-  guest memory accessor and `runtime_shm` imports it checks the stack top at
-  `0x80000000`, the final word and byte, iovecs, data and result cells in the final
-  page, spans that reach or wrap past the end, and that one more page or region is
-  refused with the owner's accounting unchanged, then that everything is returned.
-- `crates/bunwasm-host/src/shm/member_cap_tests.rs` checks the cap: two members
-  reaching it together, a refused or failed grow leaving state identical, release
-  and reuse, a partial admission, a retained member, regions, and the default for a
-  custom maximum.
-- `web/tests/group-address-space.test.ts` does the same on the Browser host's
-  adapters: Waffle's group owner under `BUN_MEMORY_GROUP_POLICY`, the real nested
-  host and Waffle's preview1 over the group memory.
-  `web/tests/spidermonkey-group-stack.test.ts` runs the Browser executor with a
-  member stack whose top is `0x80000000`.
-- `tests/fixtures/shared-group-address-space` runs on real shared-group guests on
-  both hosts, on every engine the shared job builds. It constructs Rolldown's
+- `tests/fixtures/shared-group-address-space` needs a real shared-group guest. It constructs Rolldown's
   descriptor, requires a second one to be refused whole, reads and writes a file
   from views at the top of the region, shares the memory with a worker, fills the
   group to within 208 MiB of its end and round-trips Latin-1, UTF-8 and UTF-16

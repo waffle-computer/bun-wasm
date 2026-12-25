@@ -1,5 +1,7 @@
 # A portable backend for Bun's Rust host functions
 
+> No page or program of ours runs an engine inside Wasm at the moment ([Compatibility](compatibility.md#engines)). This page is about the build, which stays for the day when the kernel can load a program made of two modules. Measurements on "the native launcher" are from a host that is gone.
+
 The first slice compiles Bun's 71-line [SemverObject.rs](https://github.com/oven-sh/bun/blob/a7733435cf40429e3b35c36072769df2052b80f1/src/semver_jsc/SemverObject.rs) unchanged against a small
 `bun_jsc` facade. Its public `Bun.semver.order` and `Bun.semver.satisfies` functions
 come from that module. The same module also supplies
@@ -190,31 +192,15 @@ platform limitations regardless of which JavaScript engine supplies values.
 
 ## Verification and size
 
-Run the focused probe after building all three artifacts:
-
-```sh
-source env.sh
-bash scripts/test-bun-jsc-backend.sh
-```
-
 The fixture covers valid and invalid versions, prereleases, build metadata,
 Unicode, intersections, argument counts, coercion order, thrown-object identity,
 and 500 consecutive calls. A separate fixture replaces global `gc` with a user
 wrapper and verifies that `Bun.gc` still calls the captured host capability.
-`scripts/test.sh`, `scripts/test.sh --engine jsc` and `scripts/test.sh --engine browser`
-each pass 89 fixtures with 0 failures.
 
 The optimized artifacts are `bun.wasm` (QuickJS) at 10,867,162 bytes,
 `bun-jsc.wasm` at 46,232,098 bytes, and `bun-browser.wasm` at 10,144,959 bytes.
 No speed claim is made. Measure the string copies before using this design for
 large buffers.
-
-The targeted upstream selection is `cli/install/semver.test.ts` and
-`regression/issue/08040.test.ts`, run through `scripts/bun-suite.sh` with
-`--network loopback --jobs 1` and the pinned supplemental dependencies. QuickJS,
-JSC and the browser host each pass 346 tests, fail 5, and time out on none. The five
-failures are package-manager cases: `--lockfile-only`, `bun pm version`, and the
-diagnostic for an invalid range when the package exists.
 
 ## Next step
 
@@ -222,4 +208,3 @@ Proceed module by module for host functions whose inputs and outputs are plain
 data, keeping the source unchanged where possible. Wholesale replacement of
 `bun_jsc` over today's `Engine` trait is out of scope: the next design step is a
 rooted-value adapter with a host-engine implementation and GC and reentrancy tests.
-
