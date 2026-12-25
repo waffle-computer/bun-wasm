@@ -13,7 +13,7 @@ import type { ProcessService } from "waffle";
 import type { ProcessRuntime } from "../../src/process-runtime.js";
 import type { RunRequest } from "../src/bun-executor";
 import type { SharedObjects } from "../src/shared-objects/protocol";
-import { memoryViews } from "waffle/adapter/worker";
+import { memoryViews } from "../src/memory-views.ts";
 import { outcomeWord } from "waffle/adapter/host";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../src/buffer-transfer";
 import { createScriptEvaluation } from "../src/script-evaluation.ts";
@@ -24,7 +24,7 @@ const tick = () => new Promise<void>(resolve => setTimeout(resolve, 5));
 const source = readFileSync(new URL("../src/engine-host.js", import.meta.url), "utf8")
   .replace(/^import .*;\n/gm, "").replace("export function startEngineHost", "function startEngineHost");
 const engine = runInNewContext(source + "\n({ EngineHost, startEngineHost });", {
-  TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask, SLOT_NAMES: [],
+  TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask,
   isWasmMemoryBuffer, transferArrayBuffers, bindSharedObjectHost, createScriptEvaluation, memoryViews,
 });
 const EngineHost = engine.EngineHost;
@@ -267,7 +267,7 @@ test("explicit revocation releases a native executor route before hard worker st
 test("failed engine construction closes its supplied backing service", async () => {
   const runtime = fixtureRuntime(); install(runtime);
   const receiver = connect(await launch(runtime, processContext().context));
-  await expect(engine.startEngineHost({ instance: { exports: {} }, sharedObjects: receiver })).rejects.toThrow("toResizableBuffer");
+  await expect(engine.startEngineHost({ instance: { exports: {} }, sharedObjects: receiver })).rejects.toThrow("memory.buffer");
   expect(receiver.inspect()).toEqual({ buffers: 0, pending: 0, staged: 0, closed: true });
 });
 

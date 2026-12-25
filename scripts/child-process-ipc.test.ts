@@ -205,8 +205,8 @@ test("child listener-held liveness follows actual message/disconnect listener co
   const { EventEmitter } = await import("node:events");
   const fake = service();
   const { ipc, waiters, pump } = load(fake);
-  const input = fake.native.procPipe() as [number, number];
-  const output = fake.native.procPipe() as [number, number];
+  const input = fake.native.procPipe(true) as [number, number];
+  const output = fake.native.procPipe(false) as [number, number];
   const target = new EventEmitter();
   const channel = ipc.open(target, { input: input[0], output: output[1] }, true);
   expect(waiters[0]!.ref).toBe(false);
@@ -221,6 +221,29 @@ test("child listener-held liveness follows actual message/disconnect listener co
   expect(waiters[0]!.ref).toBe(false);
   channel.ref();
   expect(waiters[0]!.ref).toBe(true);
+  channel.close();
+  fake.native.procClose(input[1]);
+  fake.native.procClose(output[0]);
+  await pump();
+  expect(fake.open()).toBe(0);
+});
+
+test("a message that comes before the child listens waits for its listener", async () => {
+  const { EventEmitter } = await import("node:events");
+  const fake = service();
+  const { ipc, waiters, pump, pumpTurn } = load(fake);
+  const input = fake.native.procPipe(true) as [number, number];
+  const output = fake.native.procPipe(false) as [number, number];
+  const target = new EventEmitter();
+  const channel = ipc.open(target, { input: input[0], output: output[1] }, true);
+  fake.native.procWrite(input[1], new TextEncoder().encode('"early"\n'));
+  await pump();
+  expect(waiters[0]!.subscriptions!().length).toBe(0);
+  const heard: unknown[] = [];
+  target.once("message", message => heard.push(message));
+  pumpTurn();
+  await Promise.resolve();
+  expect(heard).toEqual(["early"]);
   channel.close();
   fake.native.procClose(input[1]);
   fake.native.procClose(output[0]);

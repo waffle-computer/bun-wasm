@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build JavaScriptCore (Bun's WebKit fork) for wasm32-wasip1: WebKit checkout, ICU, configure,
 # build, finalize. Outputs go to ${JSC_BUILD_DIR:-/work/tmp/bun-wasm-jsc}, never the repo:
-#   build/jsc/lib/lib{JavaScriptCore,WTF,bmalloc}.a  icu/prefix/lib/libicu*.a  shim/libwasi-compat.a
+#   build/jsc/lib/lib{JavaScriptCore,WTF,bmalloc}.a  icu/prefix/lib/libicu*.a
 #   jsc.wasm (the jsc shell, finalized)
 # See docs/jsc-build.md.
 set -euo pipefail

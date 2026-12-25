@@ -36,28 +36,18 @@
     const attempt = unsettled;
     if (attempt) finish(attempt, native.procWriteResult(attempt.output, Math.floor(attempt.token / WORD), attempt.token % WORD));
   }
-  const READABLE = 0;
-  const WRITABLE = 1;
-
-  // One 16-byte procPoll subscription: u32 kind, u32 id, u64 userdata.
-  function subscription(kind: number, id: number): Uint8Array {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, id >>> 0, true);
-    return bytes;
-  }
+  const poll = internal.require("poll");
+  const lines = internal.require("message_lines");
 
   function open(input: number, output: number): BunWasm.WorkerChannel {
-    const decoder = new TextDecoder();
     /** Frames not yet written: text until its first write is tried, then bytes. */
     const outgoing: (Uint8Array | string)[] = [];
     let offset = 0;
-    let incoming = "";
+    const incoming = lines.open();
     let ended = false;
     let writeClosed = false;
     function fail(message: string): never {
-      incoming = "";
+      incoming.clear();
       ended = true;
       throw new Error(message);
     }
@@ -118,12 +108,11 @@
     return {
       send(frame) { if (!writeClosed) outgoing.push(JSON.stringify(frame) + "\n"); flush(); },
       drain() {
-        // Sleep until the pipe can take more, never longer than the poll bound.
-        while (outgoing.length) if (!flush()) native.procPoll(subscription(WRITABLE, output), 100);
+        while (outgoing.length) if (!flush()) native.procPoll(poll.writable(output), poll.FOREVER);
       },
       subscriptions() {
-        const reading = ended ? new Uint8Array(0) : subscription(READABLE, input);
-        return outgoing.length && !writeClosed ? internal.concatBytes([reading, subscription(WRITABLE, output)]) : reading;
+        const reading = ended ? poll.nothing : poll.readable(input);
+        return outgoing.length && !writeClosed ? internal.concatBytes([reading, poll.writable(output)]) : reading;
       },
       pump(receive) {
         let progress = flush();
@@ -132,21 +121,15 @@
           if (bytes === AGAIN) break;
           if (typeof bytes === "number") { ended = true; break; }
           progress = true;
-          incoming += decoder.decode(bytes, { stream: true });
-          if (incoming.length > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
-          let end = incoming.indexOf("\n");
-          while (end >= 0) {
-            const line = incoming.slice(0, end);
-            incoming = incoming.slice(end + 1);
-            receive(JSON.parse(line));
-            end = incoming.indexOf("\n");
-          }
+          incoming.add(bytes);
+          if (incoming.waiting > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
+          for (let line = incoming.next(); line !== null; line = incoming.next()) receive(JSON.parse(line));
         }
-        if (ended && incoming.length) fail("Incomplete worker message");
+        if (ended && incoming.waiting) fail("Incomplete worker message");
         return flush() || progress;
       },
       close() {
-        native.procClose(input); native.procClose(output); ended = true; incoming = ""; outgoing.length = 0;
+        native.procClose(input); native.procClose(output); ended = true; incoming.clear(); outgoing.length = 0;
         // A write to a pipe that is now closed has nothing left to count.
         if (unsettled?.output === output) unsettled = null;
       },

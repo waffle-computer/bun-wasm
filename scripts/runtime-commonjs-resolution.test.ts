@@ -48,7 +48,7 @@ const runtime = bootstrap({
     if (name === "process") return () => process;
     if (name === "console") return () => console;
     if (name === "bun") return () => Bun;
-    if (name === "web" || name === "crypto") return () => () => {};
+    if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
     return () => ({});
   },
 });
@@ -129,7 +129,7 @@ function moduleHookScenario(program: string): unknown {
       if (name === "process") return () => realm.process;
       if (name === "console") return () => console;
       if (name === "bun") return () => Bun;
-      if (name === "web" || name === "crypto") return () => () => {};
+      if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
       return () => ({});
     },
   });

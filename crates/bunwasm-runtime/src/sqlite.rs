@@ -2,9 +2,9 @@
 //!
 //! SQLite itself is the amalgamation bundled by `libsqlite3-sys`, compiled for
 //! wasm32-wasip1 with wasi-sdk (extra flags: .cargo/config.toml). Connections
-//! use the "unix-none" VFS: WASI has no `fcntl` locks, and lock files would be
-//! left behind whenever the wasm instance traps, so a database file must not
-//! be written by two processes at once.
+//! name the "unix" VFS, whose `fcntl` locks end with their process. SQLite's
+//! own default for this target is lock files, which a killed program leaves
+//! behind.
 //!
 //! Databases and statements are referenced from JS by numeric handles into a
 //! [`Registry`]. The JS side decides what to bind (it maps named parameters to
@@ -655,7 +655,7 @@ fn install_databases(t: &mut Table, reg: &Shared) {
         let mut db = ptr::null_mut();
         // SAFETY: valid C strings; `db` receives a connection (even on error).
         let rc =
-            unsafe { ffi::sqlite3_open_v2(path.as_ptr(), &mut db, flags, c"unix-none".as_ptr()) };
+            unsafe { ffi::sqlite3_open_v2(path.as_ptr(), &mut db, flags, c"unix".as_ptr()) };
         if rc != ffi::SQLITE_OK {
             let err = sqlite_error(db);
             unsafe { sqlite3_close_v2(db) };

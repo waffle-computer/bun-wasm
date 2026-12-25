@@ -6,7 +6,6 @@ import { templates } from "../sandbox/src/template-catalog";
 import { Playground } from "../web/src/playground/playground";
 import { projectTemplates } from "../web/src/playground/project-templates";
 import { templateProfile } from "../web/src/playground/program-profile";
-import { needsSharedNative } from "./ci-changes";
 
 const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
 beforeEach(() => Object.defineProperty(globalThis, "location", { configurable: true, value: new URL("https://example.test/") }));
@@ -57,10 +56,4 @@ test("Nuxt's Oxc shared memory requirement keeps overrides and Browser's split p
   expect(() => templateProfile("browser", "nuxt", "shared-group")).toThrow("does not support");
   expect(() => new Playground("?engine=browser&template=nuxt&profile=shared-group")).toThrow("does not support");
   expect(() => new Sandbox("?engine=browser&template=nuxt&profile=shared-group")).toThrow("does not support");
-});
-
-test("worker policy edits select the blocking shared producer and browser check", () => {
-  for (const path of ["web/src/playground/project-templates.ts", "web/src/playground/program-profile.ts", "sandbox/src/template-catalog.ts", "sandbox/src/sandbox.ts"]) {
-    expect(needsSharedNative([path])).toBe(true);
-  }
 });

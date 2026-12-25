@@ -1,11 +1,7 @@
 # Streamed fetch request bodies
 
-Class **Host feature**, **original adapters** in the native reqwest binding
-(`crates/bunwasm-host/src/net/fetch.rs`, `mod.rs`, `slots.rs`), the guest slot table
-(`crates/bunwasm-runtime/src/host.rs`, `natives.rs`), the runtime's fetch
-(`crates/bunwasm-runtime/src/js/net.js`, `fetch_lifetime.ts`, `body_streams.ts`), and
-the Browser engine's Node test host (`web/scripts/node-net.mjs`,
-`web/src/net/trampoline.ts`). No upstream code is copied or adapted. The behavioral
+Class **Host feature**, **original adapters** in `crates/bunwasm-net/src/{request,body}.rs` and the
+runtime's fetch (`crates/bunwasm-runtime/src/js/net.js`, `fetch_lifetime.ts`, `body_streams.ts`). No upstream code is copied or adapted. The behavioral
 reference is Bun's HTTP client at revision `9510e74152073d850a18758ca41114d8f214ffa6`
 (`test/js/web/fetch/client-fetch.test.ts` and `body.test.ts`), checked against native
 Bun 1.4.4.
@@ -14,11 +10,10 @@ Before this change the runtime read a `ReadableStream` request body to its end a
 it with a Content-Length. Bun streams it instead, so an upload starts before its source
 finishes, and a stream that waits on the server (a duplex exchange) can complete.
 
-- The host ABI gains slot 18, `fetch_stream(meta, meta_len)` (see
-  [Host ABI](../host-abi.md#fetch_streammeta_ptr-meta_len---handle)). The guest writes
-  body bytes to the handle with `write` and ends the body with `shutdown`. A host that
-  leaves the slot at 0 keeps the old whole-body upload; real browsers do, since a page's
-  `fetch` cannot stream an HTTP/1.1 upload.
+- `hostFetchStream(meta)` starts a request without its body ([Network](../network.md#natives)). The runtime
+  writes the bytes with `hostWrite` and ends them with `hostShutdown`.
+- To a server of this computer the body goes out as it comes. A page's `fetch` can't stream an upload over
+  HTTP/1.1, so the page collects the body of a request to another computer first.
 - The runtime streams a body that is a stream with no bytes in memory behind it. A
   string, a Blob, or an untouched stream over either (`new Response("x").body`,
   `blob.stream()`, a Request's body moved into another Request) is still sent whole with

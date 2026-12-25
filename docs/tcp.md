@@ -1,10 +1,9 @@
-# TCP on the host ABI
+# TCP
 
 `node:net` Socket and Server, `net.connect`, `net.createConnection`,
-`net.createServer`, `Bun.connect`, and `Bun.listen` share the TCP handles already
-used by Bun.serve, HTTP previews, and WebSockets. QuickJS and JavaScriptCore use
-the native wasmtime launcher's TCP sockets. The browser-engine Node host uses
-Node sockets. In a web browser, all three engines use guest loopback pipes.
+`net.createServer`, `Bun.connect` and `Bun.listen` use the kernel's sockets, like `Bun.serve`, the HTTP
+client and WebSockets ([Network](network.md)). A server is there for every program of the system, and a
+page reaches it with `runtime.network()`.
 
 Sockets extend Duplex. They buffer writes made before connection completion,
 report connection failure before emitting `connect`, buffer paused reads,
@@ -29,25 +28,16 @@ so Bun's Node wrappers can collect their tests.
 
 ## Browser and adapter limits
 
-A browser can connect a guest client to a guest listener in the same worker.
-Its local pipes preserve FIN in each direction and bound queued bytes to 1 MiB
-per direction. Connecting to a missing guest listener fails with ECONNREFUSED.
-Raw outbound TCP to the internet fails with ENOTSUP because browsers have no
-raw TCP socket API. This does not restrict fetch or the existing WebSocket
-preview relay.
+A program can connect to any server of the same system. Connecting to a port where nobody listens fails
+with ECONNREFUSED. Raw TCP to other computers fails, because browsers have no API for it. This does not
+restrict `fetch`.
 
-TLS sockets, Unix sockets, native file descriptors, keepalive tuning, and local
-address/port binding for outbound connections are not implemented. The native
-host resolves and connects addresses itself. With a BlockList, outbound
-hostnames are rejected with ERR_IP_BLOCKED before opening a handle, because
-the host ABI cannot expose the resolved address for validation before dialing.
-This includes localhost and legacy numeric spellings such as 127.1. Supply a
-literal IP, or a custom lookup that returns a literal IP, to apply the rules
-to that address. The address-family defaults are
-retained for the Node API, but do not add Node's timed Happy Eyeballs algorithm
-to that host. `setNoDelay`, `setKeepAlive`, and corking return the socket; the
-native host already disables Nagle's algorithm. These are compatibility
-methods, not implementations of kernel tuning or write batching.
+Keepalive tuning and the choice of a local address or port for outbound connections are not implemented.
+With a BlockList, outbound hostnames are rejected with ERR_IP_BLOCKED before a connection is made,
+because the name is looked up as a part of connecting. This includes localhost and legacy numeric
+spellings such as 127.1. Supply a literal IP, or a custom lookup that returns a literal IP, to apply the
+rules to that address. The address-family defaults are there for the Node API, without Node's timed Happy
+Eyeballs algorithm. `setNoDelay`, `setKeepAlive` and corking return the socket and change nothing.
 
 ## Reproduce the comparison
 

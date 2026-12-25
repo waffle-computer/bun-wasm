@@ -1,0 +1,1 @@
+docs/engine-browser.md: process.memoryUsage() reports the page's own JavaScript heap, not the program's linear memory.

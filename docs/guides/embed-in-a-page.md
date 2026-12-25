@@ -60,6 +60,8 @@ installation.dispose();
 
 Package-manager commands (`bun install`, `add`, `remove`, `update`, `pm`, `why`, `outdated`, `link`, `unlink`, `patch`, `dedupe`, `prune`) run in a separate lazy module, `bun-pm.wasm`. `installBunAdapters` loads it lazily with SHA-256 and byte-length verification from `asset.pm` (including the published `BUN_WASM_ASSET.pm` descriptor) or `pmAsset`; pass `pmUrl` or `loadPm` to explicitly opt into an unpinned URL or custom loader.
 
+Next.js sends usage data to its makers unless `NEXT_TELEMETRY_DISABLED` is set. Bun sets it to `1` for itself and its children, because a visitor of your page was never asked. Give `NEXT_TELEMETRY_DISABLED` in `env` to decide it yourself.
+
 The default `browser` guest downloads on the first spawn, not during installation, using `BUN_WASM_ASSET` and verifying its uncompressed byte count and SHA-256 before compiling. You do not need to pass `asset` or `module` for the default `browser` engine.
 
 ## Run a command

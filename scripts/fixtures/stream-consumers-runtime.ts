@@ -102,7 +102,7 @@ export function prepareSourceRuntime(scratch: string) {
 
 export function sourceRuntime(scratch: string, options: {
   processIdentity?(): [number, number];
-  hostSignal?(signal: number, mode: number): number;
+  procKill?(pid: number, signal: number): number;
 } = {}) {
   prepareSourceRuntime(scratch);
   const emitted = new Map<string, string>();
@@ -130,8 +130,7 @@ export function sourceRuntime(scratch: string, options: {
     argv: () => ["bun", "/entry.ts"],
     execArgv: () => [], processIdentity: options.processIdentity ?? (() => [42, 7]),
     execPath: () => "/bun",
-    hostSignal: options.hostSignal ?? (() => 0),
-    hostCaps: {},
+    signalDisposition: () => 0, procKill: options.procKill,
     setAsyncContext: (_value: unknown) => {},
     isatty,
     now: () => performance.now(),

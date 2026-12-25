@@ -80,10 +80,15 @@ export class NativeHTTPExchange {
   }
 }
 
+/** So many pieces of a socket may wait for the server. The kernel ends one that has 1 MiB waiting, and a piece has up to 64 KiB. */
+const MOST_UNANSWERED = 4;
+
 export class NativeSocketExchange {
   private id = "";
   private ended = false;
   private accepted = false;
+  /** Pieces that the server has no room for yet. */
+  private unanswered = 0;
   constructor(private readonly socket: Duplex, private readonly head: Buffer, private readonly transport: NativeExchangeTransport) {}
 
   start(open: PreviewHostOpen): void {
@@ -95,12 +100,21 @@ export class NativeSocketExchange {
     catch { this.finish(); }
   }
   private input(chunk: Buffer): void {
+    this.unanswered++;
+    if (this.unanswered >= MOST_UNANSWERED) this.socket.pause();
     try { this.transport.input(this.id, { type: "data", chunk: Uint8Array.from(chunk) }); }
     catch { this.finish(); }
+  }
+  /** The server has room for the oldest of them. */
+  private pull(): void {
+    if (this.unanswered === 0) { this.finish(); return; }
+    this.unanswered--;
+    if (this.unanswered < MOST_UNANSWERED) this.socket.resume();
   }
   private output(message: PreviewHostOutput): void {
     if (this.ended) return;
     if (message.type === "accepted") { this.accept(); return; }
+    if (message.type === "pull") { this.pull(); return; }
     if (message.type !== "data") { this.finish(message.type === "end"); return; }
     if (!this.accepted || this.socket.writableLength > MAX_FRAME) { this.finish(); return; }
     this.socket.write(message.chunk);
@@ -108,7 +122,7 @@ export class NativeSocketExchange {
   private accept(): void {
     if (this.accepted) { this.finish(); return; }
     this.accepted = true;
-    if (this.head.byteLength) this.transport.input(this.id, { type: "data", chunk: Uint8Array.from(this.head) });
+    if (this.head.byteLength) this.input(this.head);
     this.socket.resume();
   }
   private finish(graceful = false): void {

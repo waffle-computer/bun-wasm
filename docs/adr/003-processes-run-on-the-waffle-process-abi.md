@@ -1,6 +1,6 @@
 # 003. Run Bun processes on Waffle's process ABI
 
-Status: accepted
+Status: replaced by [006](006-bun-is-a-program-of-the-kernel.md)
 Date: 2026-10-18
 
 ## Context

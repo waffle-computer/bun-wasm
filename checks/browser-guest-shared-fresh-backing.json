@@ -3,7 +3,6 @@
   "path": "scripts/shared-fresh-backing-browser.test.ts",
   "inputs": [
     ".github/actions/native-setup/action.yml",
-    ".github/actions/native-seed/action.yml",
-    ".github/actions/native-production/action.yml"
+    ".github/actions/native-seed/action.yml"
   ]
 }

@@ -1,6 +1,5 @@
 // Argument handling for process.umask and process.cpuUsage, after Bun's Process_functionUmask and
-// Process_functionCpuUsage (src/jsc/bindings/BunProcess.cpp) and its validators. The mask is
-// remembered here: the guest has no host umask to change.
+// Process_functionCpuUsage (src/jsc/bindings/BunProcess.cpp) and its validators.
 (function (internal: BunWasm.Internal) {
   "use strict";
   type Coded = Error & { code: string };
@@ -28,11 +27,8 @@
     return value;
   }
 
-  // The process keeps the low nine permission bits, as the kernel does.
-  let mask = 0o22;
   function umask(value: unknown): number {
-    const previous = mask;
-    if (value === undefined) return previous;
+    if (value === undefined) return internal.native.umask();
     let next: number;
     if (typeof value === "string") {
       // Bun's WTF::parseInteger<mode_t>(string, 8): ASCII whitespace around an optional "+" and
@@ -45,8 +41,7 @@
     } else {
       next = validateUint32(value, "mask");
     }
-    mask = next & 0o777;
-    return previous;
+    return internal.native.umask(next & 0o777);
   }
 
   // The comparison value of process.cpuUsage(prevValue): both fields must be numbers in 0..2^53-1.

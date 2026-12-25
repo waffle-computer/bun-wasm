@@ -71,7 +71,7 @@ test("Bun worker bootstrap dispatches kept messages again after installing its h
   let stopped = 0;
   const scope = {
     crossOriginIsolated: true, location: { href: "https://fixture.test/worker.js" },
-    postMessage() {}, addEventListener() {}, removeEventListener() {}, fetch() { return Promise.resolve(new Response()); },
+    postMessage() {}, addEventListener() {}, removeEventListener() {},
     onmessage: undefined as unknown,
     dispatchEvent(event: { data: unknown; ports: readonly unknown[] }) { events.push({ data: event.data, handler: typeof scope.onmessage, ports: event.ports.length }); return true; },
   };
@@ -84,7 +84,7 @@ test("Bun worker bootstrap dispatches kept messages again after installing its h
   expect(events).toEqual([{ data: { diagnostic: true }, handler: "function", ports: 0 }, { data: { start: true }, handler: "function", ports: 0 }]);
 });
 
-test("Bun worker captures host messaging, events and native fetch before guest replacement", async () => {
+test("Bun worker captures host messaging and events before guest replacement", async () => {
   const messages: unknown[] = [], events: string[] = [];
   let captured!: RuntimeWorkerHost & BunExecutorHost;
   const scope = {
@@ -92,7 +92,6 @@ test("Bun worker captures host messaging, events and native fetch before guest r
     postMessage(message: unknown) { expect(this).toBe(scope); messages.push(message); },
     addEventListener() { expect(this).toBe(scope); events.push("add"); },
     removeEventListener() { expect(this).toBe(scope); events.push("remove"); },
-    fetch() { expect(this).toBe(scope); return Promise.resolve(new Response("native")); },
     onmessage: undefined as unknown as (event: { data: RunRequest }) => Promise<void>,
   };
   const request = {} as RunRequest;
@@ -104,11 +103,10 @@ test("Bun worker captures host messaging, events and native fetch before guest r
   });
   await scope.onmessage({ data: request });
   const replaced = () => { throw new Error("guest replacement was called"); };
-  Object.assign(scope, { postMessage: replaced, fetch: replaced, addEventListener: replaced, removeEventListener: replaced });
+  Object.assign(scope, { postMessage: replaced, addEventListener: replaced, removeEventListener: replaced });
   captured.postMessage({ type: "exit", code: 0 });
   const listener = () => {};
   captured.addEventListener!("error", listener); captured.removeEventListener!("error", listener);
-  expect(await (await captured.fetch("https://fixture.test/")).text()).toBe("native");
   expect(messages).toEqual([{ type: "exit", code: 0 }]);
   expect(events).toEqual(["add", "remove"]);
   expect(Object.isFrozen(captured)).toBe(true);

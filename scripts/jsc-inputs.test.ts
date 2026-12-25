@@ -11,7 +11,7 @@ type Shell = (command: string, env?: Record<string, string>) => string;
 function fixture(run: (root: string, shell: Shell) => void) {
   const root = mkdtempSync(join(tmpdir(), "bun-wasm-jsc-inputs-"));
   try {
-    mkdirSync(join(root, "jsc", "shim"), { recursive: true });
+    mkdirSync(join(root, "jsc"), { recursive: true });
     mkdirSync(join(root, "scripts"));
     mkdirSync(join(root, "crates", "bunwasm-cli"), { recursive: true });
     copyFileSync(new URL("../jsc/common.sh", import.meta.url), join(root, "jsc", "common.sh"));
@@ -21,9 +21,6 @@ function fixture(run: (root: string, shell: Shell) => void) {
     copyFileSync(new URL("./check-wasi-cmake-cache.sh", import.meta.url), join(root, "scripts/check-wasi-cmake-cache.sh"));
     writeFileSync(join(root, "scripts", "build-jsc.sh"), "# fixture build recipe\n");
     writeFileSync(join(root, "jsc", "wasi-jsc.cmake"), "# fixture toolchain\n");
-    for (const file of ["wasi-compat.h", "wasi-compat.c", "madvise.c"]) {
-      writeFileSync(join(root, "jsc", "shim", file), `// fixture ${file}\n`);
-    }
     // Input-stamp tests need identities, not a real SDK or workstation tools.
     const sdk = join(root, "sdk"), sysroot = join(root, "sysroot"), bin = join(root, "bin");
     for (const path of [join(sdk, "bin"), sysroot, bin]) mkdirSync(path, { recursive: true });
@@ -64,7 +61,7 @@ test("JSC stamp ignores scratch policy but fingerprints effective compiler input
     expect(shell("jsc_inputs_hash")).not.toBe(original);
     writeFileSync(authority, maximum);
     expect(shell("jsc_inputs_hash")).toBe(original);
-    writeFileSync(join(root, "jsc", "shim", "wasi-compat.h"), "// changed injected header\n");
+    writeFileSync(join(root, "jsc", "wasi-jsc.cmake"), "# changed toolchain\n");
     expect(shell("jsc_inputs_hash")).not.toBe(original);
   });
 });
@@ -72,19 +69,15 @@ test("JSC stamp ignores scratch policy but fingerprints effective compiler input
 test("JSC config refresh preserves identical input timestamps and copies changed bytes", () => {
   fixture((root, shell) => {
     shell(":");
-    const header = join(root, "build", "inputs", "shim", "wasi-compat.h");
     const toolchain = join(root, "build", "inputs", "wasi-jsc.cmake");
     const timestamp = new Date("2000-01-01T00:00:00Z");
-    utimesSync(header, timestamp, timestamp);
     utimesSync(toolchain, timestamp, timestamp);
     shell(":");
-    expect(statSync(header).mtimeMs).toBe(timestamp.getTime());
     expect(statSync(toolchain).mtimeMs).toBe(timestamp.getTime());
-    writeFileSync(join(root, "jsc", "shim", "wasi-compat.h"), "// changed injected header\n");
+    writeFileSync(join(root, "jsc", "wasi-jsc.cmake"), "# changed toolchain\n");
     shell(":");
-    expect(readFileSync(header, "utf8")).toBe("// changed injected header\n");
-    expect(statSync(header).mtimeMs).not.toBe(timestamp.getTime());
-    expect(statSync(toolchain).mtimeMs).toBe(timestamp.getTime());
+    expect(readFileSync(toolchain, "utf8")).toBe("# changed toolchain\n");
+    expect(statSync(toolchain).mtimeMs).not.toBe(timestamp.getTime());
   });
 });
 

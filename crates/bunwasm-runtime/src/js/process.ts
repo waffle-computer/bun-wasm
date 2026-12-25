@@ -17,24 +17,16 @@
   const processBase: BunWasm.NodeEmitter = Object.create(EventEmitter.prototype);
   EventEmitter.call(processBase);
 
-  function errnoException(syscall: string) {
-    const err: Error & { code?: string; errno?: number; syscall?: string } = new Error(`ENOSYS: function not implemented, ${syscall}`);
-    err.code = "ENOSYS";
-    err.errno = -38;
-    err.syscall = syscall;
-    return err;
-  }
-
-  // runtime_proc.signal and runtime_proc.kill report negated WASI errnos: -28 EINVAL,
-  // -52 ENOSYS, -58 ENOTSUP, -63 EPERM, and -71 ESRCH. Node reports the same codes from
+  // The signal natives answer negated WASI errnos. Node reports the same codes from
   // uv_signal_start and kill, with libuv's errno values.
+  const NO_SUCH_PROCESS = -71;
   const signalErrors: Record<number, readonly [string, number]> = {
     [-28]: ["EINVAL", -22],
-    [-52]: ["ENOSYS", -38],
-    [-58]: ["ENOTSUP", -95],
     [-63]: ["EPERM", -1],
-    [-71]: ["ESRCH", -3],
+    [NO_SUCH_PROCESS]: ["ESRCH", -3],
   };
+  /** Beyond it a number is no process ID, and would lose bits on its way to the kernel. */
+  const MAX_PID = 0x7fffffff;
   function signalFailure(result: number, syscall: string) {
     const [code, errno] = signalErrors[result] ?? ["EIO", -5];
     return Object.assign(new Error(`${syscall} ${code}`), { code, errno, syscall });
@@ -346,7 +338,7 @@
     signalNames.get(number)!.push(name);
   }
   const dispositions = new Map<number, number>();
-  // Signals whose disposition is "handled" (2): the only ones the host queues for pumpSignals.
+  // Signals whose disposition is "handled" (2): the only ones that pumpSignals gets.
   let handledSignals = 0;
   function publishSignalDisposition(number: number) {
     if (number === 9) return; // SIGKILL cannot acquire a handler or ignored disposition.
@@ -356,7 +348,7 @@
     const handled = signalNames.get(number)!.some((name) => processBase.listenerCount(name) > 0);
     const disposition = handled ? 2 : dispositions.get(number) === 1 ? 1 : 0;
     if ((dispositions.get(number) || 0) === disposition) return;
-    const result = native.hostSignal(number, disposition);
+    const result = native.signalDisposition(number, disposition);
     if (result < 0) throw signalFailure(result, "uv_signal_start");
     // Plain operators: guest code can replace globals such as Number.
     handledSignals += (disposition === 2 ? 1 : 0) - (dispositions.get(number) === 2 ? 1 : 0);
@@ -371,7 +363,7 @@
     } else if (Object.hasOwn(signals, name)) publishSignalDisposition(signals[name]);
   };
   // Publish the runtime's JS-only startup default before user code can write to stdio.
-  const startup = native.hostSignal(13, 1);
+  const startup = native.signalDisposition(13, 1);
   if (startup < 0) throw signalFailure(startup, "uv_signal_start");
   dispositions.set(13, 1);
   internal.pumpSignals = internal.require("process_signals")(processBase, signalNames, () => handledSignals > 0);
@@ -439,7 +431,10 @@
   }
   let finalization: ReturnType<typeof createFinalization> | undefined;
 
-  const [pid, ppid] = native.processIdentity();
+  // A Worker is a child process, but it shows the numbers of the program that it is a thread of.
+  const control = envTarget.BUNWASM_WORKER_CONTROL as string | undefined;
+  const thread = control ? JSON.parse(control) as { program: [number, number] } : undefined;
+  internal.programIdentity = () => thread?.program ?? native.processIdentity();
   const props = {
     title: "bun",
     version: `v${NODE_VERSION}`,
@@ -462,8 +457,7 @@
     execPath: native.execPath(),
     env,
     loadEnvFile,
-    pid,
-    ppid,
+    pid: internal.programIdentity()[0],
     noDeprecation: false,
     isBun: true,
     browser: false,
@@ -525,19 +519,9 @@
       if (!Number.isInteger(number) || number < 0 || number > 64) {
         throw Object.assign(new TypeError(`Unknown signal: ${signal}`), { code: "ERR_UNKNOWN_SIGNAL" });
       }
-      if (target === process.pid) {
-        if (number === 0) return true;
-        const result = native.hostSignal(number, 3);
-        if (result < 0) throw signalFailure(result, "kill");
-        return true;
-      }
-      if (number === 0 && target > 0) {
-        if (target > 0x7fffffff) throw signalFailure(-71, "kill");
-        const result = native.procProbeProcess(target);
-        if (result < 0) throw signalFailure(result, "kill");
-        return true;
-      }
-      throw errnoException("kill");
+      const result = Math.abs(target) > MAX_PID ? NO_SUCH_PROCESS : native.procKill(target, number);
+      if (result < 0) throw signalFailure(result, "kill");
+      return true;
     },
     nextTick: internal.nextTick,
     hrtime,
@@ -618,6 +602,8 @@
     stdout: { get: () => stdout || (guardedStdio() ? (stdout = makeWriter(1)) : undefined), configurable: true, enumerable: true },
     stderr: { get: () => stderr || (guardedStdio() ? (stderr = makeWriter(2)) : undefined), configurable: true, enumerable: true },
     stdin: { get: () => stdin || (guardedStdio() ? (stdin = makeReader()) : undefined), configurable: true, enumerable: true },
+    // Another program becomes the parent when the first one ends.
+    ppid: { get: () => internal.programIdentity()[1], configurable: true, enumerable: true },
     mainModule: lazyData("mainModule", () => internal.getMainModule()),
     exitCode: { get: () => exitByte, set: setExitCode, configurable: true, enumerable: true },
     finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: false },

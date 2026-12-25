@@ -1,11 +1,11 @@
 // Component control for shared-group lanes: the real worker_threads, worker_codec and
-// worker_channel sources, two or three source runtimes standing in for guests, and real Waffle
-// pipes wired as spawn wires them, so the pipe to each child is in relay mode and its relay is
-// never serviced. The lane provider is the topology model in fixtures/shared-objects/group-lanes.ts;
+// worker_channel sources, and two or three source runtimes standing in for guests. What a parent
+// writes to a child's control pipe never arrives, unless a case asks for it: the lanes have to do
+// without. The lane provider is the topology model in fixtures/shared-objects/group-lanes.ts;
 // lane.rs's own unit tests cover the Rust algorithm.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { PipeController, type PipeEndpoint } from "../node_modules/waffle/proc/pipes.ts";
+import { controlPipe, type PipeEnd } from "./fixtures/shared-objects/control-pipe";
 import { createGroupLaneModel, groupSharedObjects } from "./fixtures/shared-objects/group-lanes";
 import { sourceChannels, sourcePorts, type SourcePort, type TransferHooks } from "./fixtures/shared-objects/source-runtime";
 
@@ -25,7 +25,7 @@ const pipeFault: { next: "before" | "after" | null } = { next: null };
  * core keeps a single last write attempt for the whole guest.
  */
 function guestPipes(trace: Trace) {
-  const ends = new Map<number, { endpoint: PipeEndpoint; from: string }>();
+  const ends = new Map<number, { endpoint: PipeEnd; from: string }>();
   let last = { fd: 0, token: 0, result: 0 };
   let nextFd = 3;
   const end = (fd: number) => {
@@ -36,7 +36,7 @@ function guestPipes(trace: Trace) {
   const channels = sourceChannels({
     procRead(fd: number) {
       const buffer = new Uint8Array(65536);
-      const read = end(fd).endpoint.tryRead([buffer]);
+      const read = end(fd).endpoint.tryRead(buffer);
       return read > 0 ? buffer.slice(0, read) : read;
     },
     procWriteOnce(fd: number, bytes: Uint8Array, token: number) {
@@ -44,16 +44,17 @@ function guestPipes(trace: Trace) {
       pipeFault.next = null;
       if (failing === "before") throw new Error("core data allocation failed");
       trace.push({ from: end(fd).from, text: Buffer.from(bytes).toString("utf8") });
-      last = { fd, token, result: end(fd).endpoint.tryWrite([bytes]) };
+      last = { fd, token, result: end(fd).endpoint.tryWrite(bytes) };
       if (failing === "after") throw new Error("core data allocation failed");
       return last.result;
     },
     procWriteResult: (fd: number, high: number, low: number) => last.fd === fd && last.token === high * 2 ** 32 + low ? last.result : -(2 ** 63),
     procPoll: () => new Uint8Array(0),
     procClose() {},
+    procAdopt: () => 0,
   });
   /** Opens one of this guest's channels over a pipe pair; `from` labels what it writes in the trace. */
-  return function open(input: PipeEndpoint, output: PipeEndpoint, from: string) {
+  return function open(input: PipeEnd, output: PipeEnd, from: string) {
     const [inputFd, outputFd] = [nextFd++, nextFd++];
     ends.set(inputFd, { endpoint: input, from });
     ends.set(outputFd, { endpoint: output, from });
@@ -61,25 +62,13 @@ function guestPipes(trace: Trace) {
   };
 }
 
-/**
- * Pipes as spawn creates them: the child's reader is retained before the parent's closes, so
- * the pipe to the child relays and its relay is never serviced. `direct` keeps one reader, for
- * cases about what the parent sends the child rather than about lane visibility.
- */
+/** The two pipes of a child. `direct` is for cases about what the parent sends the child rather than about the lanes. */
 function spawnPipes(pid: number, trace: Trace, direct: boolean, parentOpen: ReturnType<typeof guestPipes>) {
-  const down = new PipeController({ capacity: 65536, relay: "manual" });
-  const parentWrite = down.retain(1, "write");
-  const original = direct ? undefined : down.retain(1, "read");
-  const childRead = down.retain(pid, "read");
-  original?.close();
-  const up = new PipeController({ capacity: 65536 });
-  const childWrite = up.retain(pid, "write");
-  const parentRead = up.retain(1, "read");
-  cleanup.add(() => { for (const end of [parentWrite, childRead, childWrite, parentRead]) end.close(); down.dispose?.(); up.dispose?.(); });
+  const down = controlPipe({ isStuck: !direct }), up = controlPipe();
   return {
-    parentWrite, childRead,
-    parent: parentOpen(parentRead, parentWrite, `parent to ${pid}`),
-    child: guestPipes(trace)(childRead, childWrite, `child ${pid}`),
+    parentWrite: down.write, childRead: down.read,
+    parent: parentOpen(up.read, down.write, `parent to ${pid}`),
+    child: guestPipes(trace)(down.read, up.write, `child ${pid}`),
   };
 }
 
@@ -242,11 +231,11 @@ function closeEvent(port: SourcePort): Promise<void> {
   });
 }
 
-test("the child's pipe is in relay mode and its relay is never serviced", () => {
+test("what the parent writes to the child's pipe does not arrive", () => {
   const { spawn } = group();
   const { pipes } = spawn();
-  expect(pipes.parentWrite.tryWrite([new TextEncoder().encode("control\n")])).toBe(8);
-  expect(pipes.childRead.tryRead([new Uint8Array(64)])).toBe(AGAIN);
+  expect(pipes.parentWrite.tryWrite(new TextEncoder().encode("control\n"))).toBe(8);
+  expect(pipes.childRead.tryRead(new Uint8Array(64))).toBe(AGAIN);
 });
 
 for (const [name, bytes] of [["an 818-byte", 818], ["a 197,589-byte", 197_589]] as const) {

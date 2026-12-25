@@ -1,0 +1,15 @@
+1
+2
+FROM STDIN
+300000
+child
+a 3
+20 children
+shell
+status 1
+1
+status 7
+1
+true
+1
+status 5

@@ -11,10 +11,7 @@ empty-name child when watching `/` under its own parent. A directory scan then
 removes that child recursively and reports unchanged config files as deleted.
 A native host A/B with the same readable fixture reproduces that removal at
 `/` and stays quiet at `/app`. This is a workspace setup choice, not an engine
-or watch-event workaround. The separate
-[WASI metadata adapter](filesystem-options.md) supplies readable presentation
-modes because Preview1 has no POSIX permission bits. Both conditions are needed
-for a quiet config watch in the retained diagnostic pair.
+or watch-event workaround.
 
 Reference: Vite npm tarball `vite-7.1.12.tgz`, SHA256
 `85f5144ff94a0ee96ae48b142fb4f26a704381723702c6acd467020d43c657bf`,

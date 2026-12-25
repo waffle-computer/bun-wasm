@@ -1,6 +1,6 @@
-//! bun-wasm additions: POSIX declarations wasi-libc does not provide.
-//! Values follow Linux/musl so code written against Linux constants behaves
-//! the same; the functions are implemented by the `bunwasm-posix` crate.
+//! bun-wasm additions: POSIX declarations that the published crate lacks for
+//! wasm32-wasip1. The C library in the sysroot implements most of them, with
+//! musl's values; the `bunwasm-posix` crate has the few it leaves out.
 use super::*;
 
 // ── sys/mman.h (musl values) ────────────────────────────────────────────
@@ -33,10 +33,11 @@ extern "C" {
     pub fn madvise(addr: *mut c_void, len: size_t, advice: c_int) -> c_int;
 }
 
-// ── signal.h (Linux numbering; nothing is ever delivered) ───────────────
+// ── signal.h (Linux numbering) ───────────────────────────────────────────
 pub type sighandler_t = size_t;
 pub const SIG_DFL: sighandler_t = 0;
-pub const SIG_IGN: sighandler_t = 1;
+// 1 is a function here, as every small number is.
+pub const SIG_IGN: sighandler_t = !1;
 pub const SIG_ERR: sighandler_t = !0;
 pub const SIGHUP: c_int = 1;
 pub const SIGINT: c_int = 2;
@@ -84,6 +85,10 @@ pub const SIG_UNBLOCK: c_int = 1;
 pub const SIG_SETMASK: c_int = 2;
 
 s! {
+    pub struct sigset_t {
+        __bits: [c_ulong; 32],
+    }
+
     pub struct sigaction {
         pub sa_sigaction: sighandler_t,
         pub sa_mask: sigset_t,
@@ -95,7 +100,19 @@ s! {
         pub si_signo: c_int,
         pub si_errno: c_int,
         pub si_code: c_int,
-        _pad: [c_int; 29],
+        __align: c_int,
+        __pid: pid_t,
+        __uid: uid_t,
+        __status: c_int,
+        __pad: [c_int; 27],
+    }
+
+    pub struct signalfd_siginfo {
+        pub ssi_signo: u32,
+        pub ssi_errno: i32,
+        pub ssi_code: i32,
+        pub ssi_pid: u32,
+        __rest: [u64; 14],
     }
 
     pub struct stack_t {
@@ -105,7 +122,20 @@ s! {
     }
 }
 
+impl siginfo_t {
+    pub unsafe fn si_pid(&self) -> pid_t {
+        self.__pid
+    }
+    pub unsafe fn si_status(&self) -> c_int {
+        self.__status
+    }
+}
+
+pub const SFD_CLOEXEC: c_int = crate::O_CLOEXEC;
+pub const SFD_NONBLOCK: c_int = crate::O_NONBLOCK;
+
 extern "C" {
+    pub fn signalfd(fd: c_int, mask: *const sigset_t, flags: c_int) -> c_int;
     pub fn sigaction(signum: c_int, act: *const sigaction, oldact: *mut sigaction) -> c_int;
     pub fn sigemptyset(set: *mut sigset_t) -> c_int;
     pub fn sigfillset(set: *mut sigset_t) -> c_int;
@@ -123,6 +153,11 @@ extern "C" {
 // ── processes: unistd.h / sys/wait.h ────────────────────────────────────
 pub const WNOHANG: c_int = 1;
 pub const WUNTRACED: c_int = 2;
+pub const WEXITED: c_int = 4;
+pub const WNOWAIT: c_int = 0x01000000;
+pub type idtype_t = c_int;
+pub type id_t = c_uint;
+pub const P_PID: idtype_t = 1;
 
 pub const fn WIFEXITED(status: c_int) -> bool {
     (status & 0x7f) == 0
@@ -148,6 +183,7 @@ extern "C" {
     pub fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
     pub fn execvp(file: *const c_char, argv: *const *const c_char) -> c_int;
     pub fn waitpid(pid: pid_t, status: *mut c_int, options: c_int) -> pid_t;
+    pub fn waitid(idtype: idtype_t, id: id_t, info: *mut siginfo_t, options: c_int) -> c_int;
     pub fn getpid() -> pid_t;
     pub fn getppid() -> pid_t;
     pub fn getpgid(pid: pid_t) -> pid_t;
@@ -265,7 +301,7 @@ pub const RTLD_LAZY: c_int = 1;
 pub const RTLD_NOW: c_int = 2;
 pub const RTLD_NOLOAD: c_int = 4;
 pub const RTLD_GLOBAL: c_int = 0x100;
-pub const RTLD_LOCAL: c_int = 0;
+pub const RTLD_LOCAL: c_int = 8;
 pub const RTLD_DEFAULT: *mut c_void = 0 as *mut c_void;
 s! {
     pub struct Dl_info {
@@ -284,9 +320,8 @@ extern "C" {
 }
 
 // ── fcntl / flock ───────────────────────────────────────────────────────
-// wasi-libc's fcntl rejects these with EINVAL, so dup paths fail cleanly.
-pub const F_DUPFD: c_int = 0;
-pub const F_DUPFD_CLOEXEC: c_int = 1030;
+pub const F_DUPFD: c_int = 5;
+pub const F_DUPFD_CLOEXEC: c_int = 6;
 pub const LOCK_SH: c_int = 1;
 pub const LOCK_EX: c_int = 2;
 pub const LOCK_NB: c_int = 4;
@@ -363,6 +398,11 @@ extern "C" {
     ) -> c_int;
 }
 
+// ── netdb.h getaddrinfo flags (musl values) ─
+pub const AI_V4MAPPED: c_int = 0x08;
+pub const AI_ALL: c_int = 0x10;
+pub const AI_ADDRCONFIG: c_int = 0x20;
+
 // ── netdb.h getaddrinfo errors (musl values; p2.rs only has EAI_SYSTEM) ─
 pub const EAI_BADFLAGS: c_int = -1;
 pub const EAI_NONAME: c_int = -2;
@@ -375,7 +415,7 @@ pub const EAI_SERVICE: c_int = -8;
 pub const EAI_MEMORY: c_int = -10;
 pub const EAI_OVERFLOW: c_int = -12;
 
-// ── spawn.h / wait4 (process creation always fails with ENOSYS) ─────────
+// ── spawn.h / wait4 ─────────
 pub const AF_UNIX: c_int = 3;
 pub const AF_LOCAL: c_int = AF_UNIX;
 pub const POSIX_SPAWN_RESETIDS: c_int = 0x01;
@@ -395,7 +435,7 @@ s! {
         __prio: c_int,
         __pol: c_int,
         __fn: *mut c_void,
-        __pad: [c_char; 64],
+        __pad: [c_char; 60],
     }
     pub struct posix_spawn_file_actions_t {
         __pad0: [c_int; 2],

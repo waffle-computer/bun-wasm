@@ -87,7 +87,6 @@
         if (this._tlsTransferred) throw error(Error, "ERR_TLS_SOCKET_OWNERSHIP", "Socket ownership has transferred to TLS");
         const [options, callback] = _normalizeArgs(args);
         if (options.host && typeof options.host !== "string") throw error(TypeError, "ERR_INVALID_ARG_TYPE", 'The "options.host" property must be of type string');
-        if (!native.hostCaps.connect) throw error(Error, "ENOTSUP", "net.connect is not supported in bun-wasm without a networking host");
         if (this.connecting) {
           internal.nextTick(() => this.destroy(error(Error, "EALREADY", "Socket is already connecting")));
           return this;
@@ -131,8 +130,8 @@
         try { target = internal.require("net_hostname")(options.host || "localhost"); }
         catch (err) { internal.nextTick(() => this.destroy(err)); return; }
         const family = internal.require("net_address").isIP(target);
-        // The host ABI resolves names only after opening a connection. Deny names when a
-        // BlockList is present so DNS cannot bypass the address check.
+        // A connection looks its name up by itself. Deny names when a BlockList is present, so that
+        // no name leads past the check of its address.
         if (options.blockList && (!family || options.blockList.check(target, family === 6 ? "ipv6" : "ipv4"))) {
           internal.nextTick(() => this.destroy(error(Error, "ERR_IP_BLOCKED", family ? "IP address is blocked" : "Hostnames with a BlockList require a lookup that returns a literal IP address")));
           return;
@@ -147,7 +146,10 @@
         this._attempt = { address: target, port: targetPort, family: family || 4 };
         this.emit("connectionAttempt", target, targetPort, family || 4);
         if (this.destroyed) return this;
-        this._connecting = addWaiter(bindResource({ ref: this._referenced, step: () => this._connectStep(target, targetPort), fail: err => this.destroy(err) }));
+        this._connecting = addWaiter(bindResource({
+          ref: this._referenced, step: () => this._connectStep(target, targetPort), fail: err => this.destroy(err),
+          subscriptions: () => native.hostWants(handle, true),
+        }));
         return this;
       }
       _connectStep(target, targetPort) {
@@ -318,31 +320,7 @@
         catch (err) { internal.nextTick(() => this.emit("error", err)); return this; }
         this.listening = true;
         this._closing = false;
-        const startup = { ref: true, phase: "binding", step: () => {
-          if (this._starting !== startup) return true;
-          if (startup.phase === "announcing") return false;
-          if (!this.listening) return true;
-          const address = native.hostLocalAddr(this._listener);
-          if (address === -2) return false;
-          if (typeof address === "string") {
-            startup.phase = "announcing";
-            this.emit("listening");
-            if (this._starting !== startup) return true;
-            this._starting = null;
-          } else {
-            this._starting = null;
-            const err = hostError(this._listener, "listen failed");
-            waiters.delete(this._accepting);
-            this._accepting = null;
-            native.hostClose(this._listener);
-            this.listening = false;
-            this.emit("error", err);
-          }
-          return true;
-        } };
-        this._starting = addWaiter(bindResource(startup));
-        this._accepting = bindResource(acceptLoop(this._listener, conn => this._accept(conn)));
-        this._accepting.ref = this._referenced;
+        internal.require("net_listener").start(this, { addWaiter, accept: () => acceptLoop(this._listener, conn => this._accept(conn)) });
         if (options.signal) {
           const abort = () => this.close();
           if (options.signal.aborted) internal.nextTick(abort);

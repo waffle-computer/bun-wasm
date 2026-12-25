@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { assertIdentityTree, assertNonrootTree, assertParentExit, decodeExitObservation, decodeIdentity, decodeThread, decodeTree } from "./oracle.ts";
 
 const identity = () => ({ pid: process.pid, ppid: process.ppid });
@@ -70,15 +70,18 @@ async function parentExit() {
 
 async function exitParticipant(): Promise<boolean> {
   const gate = process.argv.at(-1);
+  const ready = `${gate}.ready`;
   if (process.argv.includes("--orphan-parent")) {
     const child = Bun.spawn([process.execPath, "run", import.meta.filename, "--orphan", String(gate)], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     child.unref();
+    while (!existsSync(ready)) await Bun.sleep(1);
     console.log(JSON.stringify({ kind: "creator", identity: identity(), child: child.pid }));
     return true;
   }
   if (!process.argv.includes("--orphan")) return false;
   assert.ok(gate);
   const before = identity();
+  writeFileSync(ready, "");
   while (!existsSync(gate)) await Bun.sleep(1);
   console.log(JSON.stringify({ kind: "survivor", before, after: identity() }));
   return true;
@@ -90,7 +93,7 @@ async function main() {
     if (workerData === true) { parentPort.postMessage(identity()); return; }
     const descendant = await child();
     const nested = decodeIdentity(await worker(true));
-    parentPort.postMessage({ identity: identity(), child: descendant, nested });
+    parentPort.postMessage({ identity: identity(), process: Number(readlinkSync("/proc/self")), child: descendant, nested });
     return;
   }
   if (process.argv.includes("--child")) { console.log(JSON.stringify(identity())); return; }
@@ -102,10 +105,10 @@ async function main() {
   const snapshot = { root, siblings, thread };
   if (process.argv.includes("--leader")) console.log(JSON.stringify(snapshot));
   else diagnostic(snapshot);
-  assertIdentityTree(snapshot, process.argv.includes("--virtual-root"));
+  assertIdentityTree(snapshot);
   if (process.argv.includes("--leader")) return;
   await nonroot(root);
-  if (process.argv.includes("--virtual-root")) await parentExit();
+  if (process.argv.includes("--parent-exit")) await parentExit();
   console.log("process identity: root, siblings, threads and child-from-thread");
 }
 

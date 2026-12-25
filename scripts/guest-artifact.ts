@@ -6,6 +6,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { parseArgs } from "node:util";
+import { isPreparedReceipt, readFileDescriptor, type PreparedReceipt } from "../src/program-files.ts";
+import { readPrepared } from "./prepared-receipt.ts";
 
 export const GUEST_ORIGIN = "https://bun-artifacts.shaulavo.dev";
 export const GUEST_BUCKET = "bun-wasm-guests";
@@ -16,7 +18,12 @@ export interface GuestFileDescriptor {
   /** Both integrity fields cover decompressed WASM, never its gzip representation. */
   readonly sha256: string;
   readonly bytes: number;
+  /** For the programs that a page starts as they are, without another engine's file. */
+  readonly prepared?: PreparedReceipt;
 }
+
+/** What `scripts/prepare-guest.ts` wrote about each program. Pages would have to prepare one without it themselves. */
+export interface GuestReceipts { readonly core?: unknown; readonly pm?: unknown }
 
 export type GuestDescriptor = ProgramFiles<GuestFileDescriptor> & { readonly pm?: GuestFileDescriptor };
 
@@ -65,20 +72,28 @@ export function prepareArtifact(input: Uint8Array, origin = GUEST_ORIGIN, name =
   return { descriptor, key: `${descriptor.sha256}/${validName}.gz`, gzip: gzipSync(bytes, { level: 9 }) };
 }
 
-export function prepareGuest(input: ProgramFiles<Uint8Array> & { readonly pm?: Uint8Array }, origin = GUEST_ORIGIN): GuestArtifact {
+function withPrepared(file: GuestFile, prepared: unknown): GuestFile {
+  const { sha256, bytes, url } = file.descriptor;
+  if (!isPreparedReceipt(prepared)) throw new Error(`${url} has no receipt that says how it was prepared`);
+  if (prepared.output.sha256 !== sha256 || prepared.output.bytes !== bytes) throw new Error(`The receipt for ${url} is about another file`);
+  return { ...file, descriptor: { ...file.descriptor, prepared } };
+}
+
+export function prepareGuest(input: ProgramFiles<Uint8Array> & { readonly pm?: Uint8Array; readonly receipts?: GuestReceipts }, origin = GUEST_ORIGIN): GuestArtifact {
   const coreBytes = decodeGuest(input.core);
   if (programKind(new WebAssembly.Module(Uint8Array.from(coreBytes))) !== input.kind) throw new Error("Guest program does not match core engine declaration");
   const core = prepareArtifact(coreBytes, origin, input.kind === "single" ? "bun.wasm" : programProfile(input.kind).core);
-  const pm = input.pm ? prepareArtifact(decodeGuest(input.pm), origin, "bun-pm.wasm") : undefined;
+  const pm = input.pm ? withPrepared(prepareArtifact(decodeGuest(input.pm), origin, "bun-pm.wasm"), input.receipts?.pm) : undefined;
   if (pm && programKind(new WebAssembly.Module(Uint8Array.from(decodeGuest(pm.gzip)))) !== "single") {
     throw new Error("Package-manager guest must be a standalone single-module WASM file");
   }
   const pmFiles = pm ? { pm } : undefined;
   const pmDesc = pm ? { pm: pm.descriptor } : undefined;
   if (input.kind === "single") {
+    const prepared = withPrepared(core, input.receipts?.core);
     return {
-      files: { kind: "single", core, ...pmFiles },
-      descriptor: { kind: "single", core: core.descriptor, ...pmDesc },
+      files: { kind: "single", core: prepared, ...pmFiles },
+      descriptor: { kind: "single", core: prepared.descriptor, ...pmDesc },
     };
   }
   const sideBytes = decodeGuest(input.side);
@@ -89,12 +104,9 @@ export function prepareGuest(input: ProgramFiles<Uint8Array> & { readonly pm?: U
 }
 
 export function parseGuestFileDescriptor(value: unknown): GuestFileDescriptor {
-  if (!value || typeof value !== "object" || !("url" in value) || typeof value.url !== "string"
-    || !("sha256" in value) || typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256)
-    || !("bytes" in value) || typeof value.bytes !== "number" || !Number.isSafeInteger(value.bytes) || value.bytes < 8) {
-    throw new TypeError("Invalid guest file descriptor");
-  }
-  return { url: value.url, sha256: value.sha256, bytes: value.bytes };
+  const file = readFileDescriptor(value);
+  if (typeof file === "string") throw new TypeError(`Invalid guest file descriptor: ${file}`);
+  return file;
 }
 
 export function parseGuestDescriptor(value: unknown): GuestDescriptor {
@@ -106,9 +118,8 @@ export function parseGuestDescriptor(value: unknown): GuestDescriptor {
   return pm === undefined ? base : { ...base, pm: parseGuestFileDescriptor(pm) };
 }
 
-const BUN_GUEST_IMPORT_MODULES = new Set(["bun_package_scripts"]);
 const BUN_GUEST_EXPORTS = new Set(
-  ["bun_wasm_host_slots", "bun_core_bind_engine", "bunwasm_ready", "bunwasm_alloc", "bunwasm_call", "bunwasm_describe"]
+  ["bun_core_bind_engine", "bunwasm_ready", "bunwasm_alloc", "bunwasm_call", "bunwasm_describe"]
     .concat(pairedEngineKinds.flatMap(kind => {
       const profile = programProfile(kind);
       const names: string[] = [profile.run];
@@ -119,9 +130,6 @@ const BUN_GUEST_EXPORTS = new Set(
 export function assertStandaloneArtifactModule(module: WebAssembly.Module): void {
   if (programKind(module) !== "single") {
     throw new Error("Standalone artifact must be a single-module WASM file, not a Bun paired core");
-  }
-  if (WebAssembly.Module.imports(module).some(entry => BUN_GUEST_IMPORT_MODULES.has(entry.module))) {
-    throw new Error("Bun guest modules must use the default Bun guest publication path without --name");
   }
   if (WebAssembly.Module.exports(module).some(entry => BUN_GUEST_EXPORTS.has(entry.name))) {
     throw new Error("Bun guest or engine modules must use the default Bun guest publication path without --name");
@@ -134,13 +142,13 @@ export async function readArtifactFile(path: string, origin = GUEST_ORIGIN, name
   return prepareArtifact(bytes, origin, name);
 }
 
-/** Reads and validates the `bun-pm.wasm` Bun guest binary (which exports `bun_wasm_host_slots`). */
+/** Reads and validates the `bun-pm.wasm` Bun guest binary. */
 export async function readPmArtifactFile(path: string, origin = GUEST_ORIGIN): Promise<GuestFile> {
   const bytes = decodeGuest(await readFile(path));
   if (programKind(new WebAssembly.Module(Uint8Array.from(bytes))) !== "single") {
     throw new Error("Package-manager guest must be a standalone single-module WASM file");
   }
-  return prepareArtifact(bytes, origin, "bun-pm.wasm");
+  return withPrepared(prepareArtifact(bytes, origin, "bun-pm.wasm"), await readPrepared(path));
 }
 
 export async function readGuestArtifact(path: string, origin = GUEST_ORIGIN): Promise<GuestArtifact> {
@@ -148,10 +156,11 @@ export async function readGuestArtifact(path: string, origin = GUEST_ORIGIN): Pr
   const kind = programKind(new WebAssembly.Module(Uint8Array.from(core)));
   const siblingPm = join(dirname(path), "bun-pm.wasm");
   const pm = existsSync(siblingPm) ? await readFile(siblingPm) : undefined;
-  if (kind === "single") return prepareGuest({ kind, core, pm }, origin);
+  const receipts = { pm: pm && await readPrepared(siblingPm), core: kind === "single" ? await readPrepared(path) : undefined };
+  if (kind === "single") return prepareGuest({ kind, core, pm, receipts }, origin);
   const sidePath = join(dirname(path), programProfile(kind).side);
   const side = await readFile(sidePath);
-  return prepareGuest({ kind, core, side, pm }, origin);
+  return prepareGuest({ kind, core, side, pm, receipts }, origin);
 }
 
 export function verifyGuest(input: Uint8Array, expected: GuestFileDescriptor): void {

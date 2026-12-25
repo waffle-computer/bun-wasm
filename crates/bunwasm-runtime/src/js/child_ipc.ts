@@ -5,19 +5,13 @@
   const encoder = new TextEncoder();
   const HIGH_WATER_MARK = 128 * 1024;
   const frames = internal.require("resource_frame");
+  const poll = internal.require("poll");
+  const lines = internal.require("message_lines");
   type Callback = (error: Error | null) => void;
   interface Write { bytes: Uint8Array; offset: number; callback?: Callback }
 
   function channelError(code: string, message: string) {
     return Object.assign(new Error(message), { code });
-  }
-
-  function subscription(kind: number, fd: number) {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, fd, true);
-    return bytes;
   }
 
   function callbackOf(handle: unknown, options: unknown, callback: unknown): Callback | undefined {
@@ -39,12 +33,15 @@
 
   function open(target: BunWasm.NodeEmitter, descriptors: BunWasm.IpcDescriptors, childSide = false): BunWasm.ChildIpc {
     internal.require("net");
-    const decoder = new TextDecoder();
     const queue: Write[] = [];
     let state: "open" | "draining" | "closed" = "open";
-    let incoming = "";
+    const incoming = lines.open();
     let queuedBytes = 0;
     let explicitRef: boolean | undefined;
+    // Bun opens the channel of a child with the first of these listeners. Until then messages wait
+    // in the pipe, because a module that is still loading would miss them.
+    let isHeard = !childSide;
+    const hasListener = () => target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0;
     // Incoming messages and the channel's own disconnect (end of input, a read failure, the
     // child's exit) are queued in the frame current at open(), as the channel's events. Send
     // completions and a disconnect the caller asked for keep the frame they are queued in.
@@ -69,7 +66,7 @@
         native.procClose(descriptors.output);
         for (const write of queue.splice(0)) complete(write.callback, error);
         queuedBytes = 0;
-        incoming = "";
+        incoming.clear();
         disconnect();
       } finally {
         frame.release();
@@ -99,14 +96,11 @@
       return progressed;
     }
     function deliverLines() {
-      let end = incoming.indexOf("\n");
-      while (end >= 0) {
-        const message: unknown = JSON.parse(incoming.slice(0, end));
-        incoming = incoming.slice(end + 1);
+      for (let line = incoming.next(); line !== null; line = incoming.next()) {
+        const message: unknown = JSON.parse(line);
         frame.run(queueMessage, undefined, [message]);
-        end = incoming.indexOf("\n");
       }
-      if (incoming.length > 64 * 1024 * 1024) throw channelError("ERR_IPC_MESSAGE_TOO_LARGE", "IPC message exceeds 64 MiB");
+      if (incoming.waiting > 64 * 1024 * 1024) throw channelError("ERR_IPC_MESSAGE_TOO_LARGE", "IPC message exceeds 64 MiB");
     }
     function read(limit = 32) {
       let progressed = false;
@@ -115,11 +109,11 @@
         if (bytes === AGAIN) break;
         if (typeof bytes !== "number") {
           progressed = true;
-          incoming += decoder.decode(bytes, { stream: true });
+          incoming.add(bytes);
           deliverLines();
           continue;
         }
-        if (bytes < 0 || incoming.length) throw channelError("ERR_IPC_CHANNEL_CLOSED", "Invalid or incomplete IPC message");
+        if (bytes < 0 || incoming.waiting) throw channelError("ERR_IPC_CHANNEL_CLOSED", "Invalid or incomplete IPC message");
         end(); return true;
       }
       return progressed;
@@ -153,17 +147,18 @@
     Object.defineProperty(target, "connected", { configurable: true, get: () => channel.connected });
     Object.defineProperty(target, "channel", { configurable: true, value: channel });
     internal.addIoWaiter({
-      get ref() { return queue.length > 0 || state !== "closed" && (explicitRef ?? (!childSide || target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0)); },
+      get ref() { return queue.length > 0 || state !== "closed" && (explicitRef ?? (!childSide || hasListener())); },
       step() {
         if (state === "closed") return true;
-        const progress = read();
+        isHeard ||= hasListener();
+        const progress = isHeard && read();
         return flush() || progress ? "progress" : false;
       },
       fail(error) { end(error instanceof Error ? error : new Error(String(error))); },
       subscriptions() {
-        if (state === "closed") return new Uint8Array(0);
-        const reading = subscription(0, descriptors.input);
-        return queue.length ? internal.concatBytes([reading, subscription(1, descriptors.output)]) : reading;
+        if (state === "closed") return poll.nothing;
+        const reading = isHeard ? poll.readable(descriptors.input) : poll.nothing;
+        return queue.length ? internal.concatBytes([reading, poll.writable(descriptors.output)]) : reading;
       },
     });
     return channel;
@@ -178,6 +173,7 @@
     if (!value || typeof value !== "object" || !("input" in value) || !("output" in value)) throw new TypeError("Invalid IPC descriptors");
     const { input, output } = value;
     if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 3 || output < 3 || input === output) throw new TypeError("Invalid IPC descriptors");
+    for (const fd of [input, output]) if (native.procAdopt(fd) < 0) throw new TypeError("Invalid IPC descriptors");
     const channel = open(process, { input, output }, true);
     Object.assign(process, { send: channel.send, disconnect: channel.disconnect });
     process.once("exit", () => channel.close());

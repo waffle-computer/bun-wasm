@@ -67,11 +67,9 @@ named="$out/bun-core.named.wasm"
 if (( shared_group )); then
   bun "$root/scripts/src/program-profile.ts" link-proof "$BUN_WASM_CORE_LINK_MAP" "$out/cxx-runtime-members.json"
   node "$root/scripts/src/engine-explicit-init.ts" core "$raw" "$out/bun-core.explicit.wasm" --group
-  wasm-opt -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
-    --enable-mutable-globals --enable-threads "$out/bun-core.explicit.wasm" -o "$named"
+  wasm-opt "${guest_optimize[@]}" --enable-threads "$out/bun-core.explicit.wasm" -o "$named"
 else
-  wasm-opt -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
-    --enable-mutable-globals "$raw" -o "$named"
+  wasm-opt "${guest_optimize[@]}" "$raw" -o "$named"
 fi
 bun "$root/scripts/wasm-name-sections.ts" strip "$named" "$core"
 wasm-tools validate "$core"

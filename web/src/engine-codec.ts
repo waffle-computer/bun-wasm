@@ -70,6 +70,17 @@ function ascii(bytes: Uint8Array, start: number, end: number): boolean {
   return true;
 }
 
+// A pipe or a socket takes no more at a time.
+const MOST_WRITTEN = 1 << 16;
+
+/**
+ * The bytes to offer in one write. A call copies its arguments into the program's memory, so a long
+ * buffer that is taken bit by bit would be copied whole for every bit.
+ */
+export function beginning(bytes: Uint8Array): Uint8Array {
+  return bytes.length > MOST_WRITTEN ? bytesSubarray(bytes, 0, MOST_WRITTEN) : bytes;
+}
+
 /** Defines `key` as an own enumerable data field: a "__proto__" key or an inherited setter must not intercept it. */
 export function defineField(target: object, key: string, value: unknown): void {
   defineProperty(target, key, { __proto__: null, value, enumerable: true, writable: true, configurable: true } as PropertyDescriptor);

@@ -13,13 +13,13 @@ test.each(["polyfill", "native"] as const)("fetch(request, headers) with %s stre
     body: new web.ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("fetch payload")); controller.close(); } }),
   });
   const pending = net.fetch(source, { headers: { "x-copy": "yes" } });
-  for (let tick = 0; tick < 100 && !internal.ioPending(); tick++) await Promise.resolve();
+  for (let turn = 0; turn < 100 && !internal.ioPending(); turn++) await new Promise(resolve => setImmediate(resolve));
   expect(internal.ioPending()).toBe(1);
   internal.pumpIo();
   expect((await pending).status).toBe(204);
   expect(sent).toHaveLength(1);
   expect(new TextDecoder().decode(sent[0]!.body)).toBe("fetch payload");
-  expect(JSON.parse(sent[0]!.meta)).toMatchObject({ method: "POST", redirect: "manual", headers: [["x-copy", "yes"], ["user-agent", "Bun/fixture"]] });
+  expect(JSON.parse(sent[0]!.meta)).toMatchObject({ method: "POST", redirect: "manual", headers: [["x-copy", "yes"], ["user-agent", "Bun/fixture"], ["accept", "*/*"], ["accept-encoding", "gzip, deflate, br, zstd"]] });
   expect(closed).toEqual([1]);
   expect(internal.ioPending()).toBe(0);
   expect(source.body?.locked).toBe(true);

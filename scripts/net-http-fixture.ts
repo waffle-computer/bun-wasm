@@ -55,7 +55,8 @@ export function fixture() {
     return runInNewContext(code, context);
   }
   const native = {
-    hostCaps: { connect: true }, platformInfo: { version: "test" }, getAsyncContext: () => undefined,
+    platformInfo: { version: "test" }, getAsyncContext: () => undefined,
+    hostWants: () => new Uint8Array(0),
     hostFetch: () => 7,
     hostConnect: () => 9,
     hostFetchHead: () => JSON.stringify({ status: 200, headers: [], url: "https://localhost/" }),
@@ -96,6 +97,7 @@ export function fixture() {
     concatBytes: (parts: Uint8Array[]) => Buffer.concat(parts),
     pumpIo: () => false, ioPending: () => 0,
   };
+  modules.poll = load("poll")();
   modules.io_pump = load("io_pump")(internal);
   modules.tls_transport = load("tls_transport")(internal);
   modules.net_path = load("net_path")(internal);

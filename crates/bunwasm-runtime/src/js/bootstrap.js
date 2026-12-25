@@ -433,7 +433,7 @@
   // immediate queued at the start of an iteration (VirtualMachine::is_event_loop_alive); an
   // iteration that ran immediates still waits for and runs the next timer.
   let unclaimedErrors = 0;
-  // Whether an immediate ran since runTimers last found nothing due.
+  // Whether an immediate ran since runTimers last began with due timers or found none.
   let immediateRan = false;
   // Set when nothing was due after immediates ran: the loop then waits for the next timer,
   // through as many bounded waits as that takes. A timer that runs clears it.
@@ -770,6 +770,9 @@
     if (batchThrew) return 0;
     const now = native.now();
     if (timerQueue.length > 0 && timerQueue[0]._when <= now) {
+      // Bun looks at the count before an iteration, so a timer that came due meanwhile is left too.
+      if (unclaimedErrors > 0 && !immediateRan && !timerWait && !internal.entryPending) return -2;
+      immediateRan = false;
       timerPhaseEnd = now;
       runOneTimer(now);
       return 0;
@@ -1421,6 +1424,7 @@
     // The browser engine's loop may be asleep until a later timer: have it look now.
     if (native.wake) native.wake(0);
   }
+  internal.reportError = reportListenerError;
 
   // A promise got its first handler after it left the engine's rejection queue. Bun's
   // Bun__emitHandledPromiseEvent: 'rejectionHandled' with the promise, once, and only for
@@ -1479,6 +1483,7 @@
 
   internal.mainPath = native.mainPath();
   internal.require("web")(defineGlobal, defineLazyGlobal);
+  internal.require("global_events")(defineGlobal);
   // The ReadableStream programs construct runs its source in the stream's construction context.
   defineGlobal("ReadableStream", internal.require("stream_context").ReadableStream);
   internal.require("readable_stream_methods"); // Bun's ReadableStream text/json/bytes/blob
@@ -1575,10 +1580,6 @@
   internal.require("source_prepare");
   internal.require("function");
   internal.fakeTimers = internal.require("fake_timers");
-  // Networking factories require the installed web globals.
-  if (native.hostCaps?.lookup_start && native.hostCaps?.lookup_head) {
-    internal.require("host_lookup").install();
-  }
   if (process.env.BUNWASM_IPC_CHANNEL) internal.require("child_ipc").initialize();
   if (process.env.BUNWASM_WORKER_INIT) internal.require("worker_threads").initialize();
 

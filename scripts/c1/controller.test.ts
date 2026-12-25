@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { testSubreaper } from "../test-subreaper.ts";
 import { ProcessOwner } from "../process-owner.mts";
+import { preparedPath } from "../prepared-receipt.ts";
 import { handoffMemberPaths } from "../producer-closure.ts";
 import { SYSROOT_PROBE, Staging, environmentDifferences, nativeWitness, requireCanonicalBuildTools, requireNativeEntry, requireStagedWaffle } from "./admission.ts";
 import { FIXTURE_SOURCE, FIXTURE_TUPLE } from "./contract-fixture.ts";
@@ -206,7 +207,7 @@ test("repeated staging replaces task-owned copies of 0444 originals without touc
   const artifact = join(root, "artifact"), source = join(root, "source");
   const paths = handoffMemberPaths();
   const originals = ["split/dist/bun.wasm", "split/dist/quickjs.wasm", "split/dist/bun-jsc.wasm", "split/dist/jsc-engine.wasm", "split/dist/bun.wasm.build.json", "split/dist/bun-jsc.wasm.build.json"]
-    .concat([paths.browserGuest, paths.sourceCacheBrowserGuest, paths.toolsGuest, paths.pmGuest].flatMap(path => [`publication/${path}`, `publication/${path}.build.json`]));
+    .concat([paths.browserGuest, paths.sourceCacheBrowserGuest, paths.toolsGuest, paths.pmGuest].flatMap(path => [`publication/${path}`, `publication/${path}.build.json`, `publication/${preparedPath(path)}`]));
   for (const path of originals) write(join(artifact, path), `original ${path}`, 0o444);
   const before = originals.map(path => statSync(join(artifact, path), { bigint: true })).map(stat => [stat.ino, stat.mode, stat.size]);
   for (const variant of ["default", "source-cache", "matrix"] as const) smokeInputs({ sourceRoot: source, artifact }, variant);
@@ -467,7 +468,7 @@ function stampFixture(root: string, stamp: string) {
   write(join(root, "sdk/VERSION"), "1\n");
   write(join(root, "sysroot/bun-wasm-sysroot.json"), "{}");
   write(join(root, "jsc/build/jsc/.bunwasm-inputs"), stamp);
-  for (const file of ["wasi-jsc.cmake", "shim/wasi-compat.h", "shim/wasi-compat.c", "shim/madvise.c"]) write(join(root, "jsc/inputs", file), `${file}\n`);
+  for (const file of ["wasi-jsc.cmake"]) write(join(root, "jsc/inputs", file), `${file}\n`);
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, WASM_TOOLS: join(root, "tools"), WASI_SDK_PATH: join(root, "sdk"), BUN_WASM_SYSROOT: join(root, "sysroot"),
     JSC_BUILD_DIR: join(root, "jsc"), CARGO_HOME: join(root, "cargo"), RUSTUP_HOME: join(root, "rustup"), CARGO_TARGET_DIR: join(root, "t"), TMPDIR: join(root, "tmp"), BUN_EXE: process.execPath };
   mkdirSync(env.TMPDIR, { recursive: true });

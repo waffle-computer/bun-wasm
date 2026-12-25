@@ -27,7 +27,7 @@ export function bodyConsumerFactory(sources: ReturnType<typeof bodyConsumerSourc
   const internal = {
     primordials: { Boolean },
     native: {
-      engine: "host", platformInfo: { version: "probe", arch: "probe" }, hostCaps: { fetch: false },
+      engine: "host", platformInfo: { version: "probe", arch: "probe" },
       utf8Encode: (text: string) => encoder.encode(text), utf8Decode: (bytes: Uint8Array) => decoder.decode(bytes),
       timeOrigin: () => 0, now: () => 0,
       urlParse(input: string, base?: string) {

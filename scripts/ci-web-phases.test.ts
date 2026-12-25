@@ -6,7 +6,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { automaticChecks, checkCommand, discoverChecks, namedCheckBatches, parseCheck, selectCheckBatch, selectChecks } from "./test-checks";
 import { webBrowserShards } from "./ci-web-browser-shards";
 import { batchTasks } from "./ci-web-browser-run";
-import { needsRust } from "./ci-changes";
+import { needsPrograms } from "./ci-changes";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -29,7 +29,7 @@ function steps(job: Record<string, unknown>) {
 test("a package exact-exec fixture-only edit retains its blocking Web unit owner", () => {
   const fixture = "tests/package/fixtures/engine-host-exec.ts";
   const owner = "web/tests/bun-executor.test.ts";
-  expect(needsRust([fixture])).toBe(false);
+  expect(needsPrograms([fixture])).toBe(false);
   const pullRequest = object(object(workflow.on).pull_request);
   expect(pullRequest).not.toHaveProperty("paths");
   expect(pullRequest).not.toHaveProperty("paths-ignore");

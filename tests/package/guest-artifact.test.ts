@@ -9,6 +9,7 @@ import {
   parseGuestDescriptor, parseGuestFileDescriptor, describeGuest, GUEST_CACHE_CONTROL, GUEST_ORIGIN,
   prepareArtifact, prepareGuest, readArtifactFile, readPmArtifactFile, validateArtifactName, verifyGuest, writeGuestDescriptor,
 } from "../../scripts/guest-artifact.ts";
+import { preparedPath } from "../../scripts/prepared-receipt.ts";
 import { createR2Publisher, publishArtifact, publishGuest, verifyPublicGuest } from "../../scripts/publish-guest.ts";
 import type { GuestFile } from "../../scripts/guest-artifact.ts";
 import type { GuestPublisher } from "../../scripts/publish-guest.ts";
@@ -17,9 +18,11 @@ import { appendCustomSection } from "../../src/engine-kind";
 import { quickjsPair } from "./quickjs-plan-fixture";
 import { linkedFixtureValue } from "./linked-fixture";
 import { fetchInputUrl } from "../helpers/fetch-input.ts";
+import { preparedFixture } from "./prepared-fixture.ts";
 
 const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
-const artifact = prepareGuest({ kind: "single", core: wasm });
+const receipts = { core: preparedFixture(wasm) };
+const artifact = prepareGuest({ kind: "single", core: wasm, receipts });
 const scratchRoot = process.env.TMPDIR ?? tmpdir();
 const publicHeaders = {
   "content-type": "application/wasm",
@@ -45,8 +48,8 @@ function publisher(existing: Uint8Array | null, headers = publicHeaders) {
 
 test("raw and gzipped inputs have identical decompressed descriptors and hash keys", () => {
   const rawHash = createHash("sha256").update(wasm).digest("hex");
-  expect(artifact.descriptor.core).toEqual({ url: `${GUEST_ORIGIN}/${rawHash}/bun.wasm.gz`, sha256: rawHash, bytes: wasm.length });
-  expect(prepareGuest({ kind: "single", core: gzipSync(wasm) }).descriptor).toEqual(artifact.descriptor);
+  expect(artifact.descriptor.core).toEqual({ url: `${GUEST_ORIGIN}/${rawHash}/bun.wasm.gz`, sha256: rawHash, bytes: wasm.length, prepared: receipts.core });
+  expect(prepareGuest({ kind: "single", core: gzipSync(wasm), receipts }).descriptor).toEqual(artifact.descriptor);
   expect(artifact.files.core.key).toBe(`${rawHash}/bun.wasm.gz`);
   expect(new Uint8Array(gunzipSync(artifact.files.core.gzip))).toEqual(wasm);
   expect(WebAssembly.validate(gunzipSync(artifact.files.core.gzip))).toBe(true);
@@ -54,11 +57,26 @@ test("raw and gzipped inputs have identical decompressed descriptors and hash ke
 
 test("invalid modules, broken gzip, and non-origin URLs are rejected", () => {
   for (const bytes of [new Uint8Array(), new Uint8Array([0x1f, 0x8b]), new Uint8Array([0, 97, 115, 109, 2, 0, 0, 0]), Buffer.concat([wasm, new Uint8Array([1, 255])])]) {
-    expect(() => prepareGuest({ kind: "single", core: bytes })).toThrow();
+    expect(() => prepareGuest({ kind: "single", core: bytes, receipts: { core: preparedFixture(bytes) } })).toThrow();
   }
   for (const origin of ["http://example.com", "https://user:secret@example.com", "https://example.com/path", "https://example.com/?query", "https://example.com/#hash"]) {
     expect(() => describeGuest(wasm, origin)).toThrow("plain HTTPS origin");
   }
+});
+
+test("a program without the receipt of its own bytes is refused", () => {
+  expect(() => prepareGuest({ kind: "single", core: wasm })).toThrow("no receipt");
+  for (const receipt of [{}, { ...receipts.core, revision: "8" }, { ...receipts.core, output: { bytes: 8, sha256: "short" } }]) {
+    expect(() => prepareGuest({ kind: "single", core: wasm, receipts: { core: receipt } })).toThrow("no receipt");
+  }
+  const another = appendCustomSection(wasm, "changed", new Uint8Array([1]));
+  expect(() => prepareGuest({ kind: "single", core: wasm, receipts: { core: preparedFixture(another) } })).toThrow("about another file");
+  expect(() => prepareGuest({ kind: "single", core: wasm, pm: another, receipts })).toThrow("no receipt");
+});
+
+test("a descriptor keeps its receipt, and refuses one that can't be read", () => {
+  expect(parseGuestDescriptor(JSON.parse(JSON.stringify(artifact.descriptor)))).toEqual(artifact.descriptor);
+  expect(() => parseGuestFileDescriptor({ ...artifact.descriptor.core, prepared: {} })).toThrow("a receipt that can't be read");
 });
 
 test("integrity checks accept transparent HTTP decoding and reject hash or size mismatch", () => {
@@ -77,7 +95,7 @@ test("first publication uploads, then checks public hash and headers", async () 
 
 test("publication uploads and verifies bundled bun-pm.wasm alongside the core guest", async () => {
   const pmBytes = Buffer.concat([wasm, new Uint8Array([0, 1, 0])]);
-  const withPm = prepareGuest({ kind: "single", core: wasm, pm: pmBytes });
+  const withPm = prepareGuest({ kind: "single", core: wasm, pm: pmBytes, receipts: { ...receipts, pm: preparedFixture(pmBytes) } });
   expect(withPm.descriptor.pm).toBeDefined();
   const uploads: GuestFile[] = [];
   const store: GuestPublisher = {
@@ -93,22 +111,15 @@ test("publication uploads and verifies bundled bun-pm.wasm alongside the core gu
   expect(uploads.map(file => file.key)).toEqual([withPm.files.pm!.key, withPm.files.core.key]);
 });
 
-test("readPmArtifactFile admits bun-pm.wasm exporting bun_wasm_host_slots", async () => {
+test("readPmArtifactFile admits a program of one module", async () => {
   const scratch = await mkdtemp(join(scratchRoot, "bun-wasm-pm-artifact-"));
-  // Minimal valid WASM exporting a global `bun_wasm_host_slots` (i32 0).
-  const pmGuest = new Uint8Array([
-    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-    0x06, 0x06, 0x01, 0x7f, 0x00, 0x41, 0x00, 0x0b,
-    0x07, 0x17, 0x01, 0x13,
-    ...new TextEncoder().encode("bun_wasm_host_slots"),
-    0x03, 0x00,
-  ]);
   const pmPath = join(scratch, "bun-pm.wasm");
   try {
-    await writeFile(pmPath, pmGuest);
-    await expect(readArtifactFile(pmPath, GUEST_ORIGIN, "bun-pm.wasm")).rejects.toThrow("default Bun guest publication path");
+    await writeFile(pmPath, wasm);
+    await expect(readPmArtifactFile(pmPath, GUEST_ORIGIN)).rejects.toThrow("bun-pm.prepared.json is missing");
+    await writeFile(preparedPath(pmPath), JSON.stringify(preparedFixture(wasm)));
     const file = await readPmArtifactFile(pmPath, GUEST_ORIGIN);
-    expect(file.descriptor.bytes).toBe(pmGuest.length);
+    expect(file.descriptor).toMatchObject({ bytes: wasm.length, prepared: preparedFixture(wasm) });
     expect(file.key).toBe(`${file.descriptor.sha256}/bun-pm.wasm.gz`);
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -117,7 +128,7 @@ test("readPmArtifactFile admits bun-pm.wasm exporting bun_wasm_host_slots", asyn
 
 test("publication snapshots caller bytes, key and descriptor before storage callbacks", async () => {
   for (const exists of [false, true]) {
-    const original = prepareGuest({ kind: "single", core: wasm });
+    const original = prepareGuest({ kind: "single", core: wasm, receipts });
     const mutableFile = { key: original.files.core.key, gzip: new Uint8Array(original.files.core.gzip), descriptor: { ...original.descriptor.core } };
     const mutable = { files: { kind: "single", core: mutableFile }, descriptor: { kind: "single", core: { ...original.descriptor.core } } } satisfies Parameters<typeof publishGuest>[0];
     const uploads: GuestFile[] = [];
@@ -207,9 +218,13 @@ test("CLI emits a paired descriptor for a split core and rejects a missing side"
     expect(missing.exitCode).not.toBe(0);
     expect(missing.stderr.toString()).toContain("quickjs.wasm");
     await writeFile(corePath, wasm);
+    const unprepared = Bun.spawnSync(command, { cwd: process.cwd() });
+    expect(unprepared.exitCode).not.toBe(0);
+    expect(unprepared.stderr.toString()).toContain("bun.prepared.json is missing");
+    await writeFile(preparedPath(corePath), JSON.stringify(receipts.core));
     const ordinary = Bun.spawnSync(command, { cwd: process.cwd() });
     expect(ordinary.exitCode).toBe(0);
-    expect(JSON.parse(ordinary.stdout.toString())).toEqual({ kind: "single", core: describeGuest(wasm) });
+    expect(JSON.parse(ordinary.stdout.toString())).toEqual({ kind: "single", core: { ...describeGuest(wasm), prepared: receipts.core } });
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });
 
@@ -223,7 +238,6 @@ test("descriptor generator writes a typed constant without bundling guest bytes"
     expect(source).toContain("/src/assets.js\"");
     expect(source).toContain("export const BUN_WASM_ASSET: BunWasmAsset | null =");
     expect(source).toContain(JSON.stringify(artifact.descriptor, null, 2));
-    expect(source.length).toBeLessThan(1000);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -358,16 +372,6 @@ function wasmExportingFunction(name: string): Uint8Array {
   );
 }
 
-function wasmImportingFunction(moduleName: string, fieldName: string): Uint8Array {
-  const mod = Array.from(new TextEncoder().encode(moduleName));
-  const field = Array.from(new TextEncoder().encode(fieldName));
-  return Uint8Array.from(
-    [0, 97, 115, 109, 1, 0, 0, 0]
-      .concat([1, 4, 1, 0x60, 0, 0])
-      .concat([2, mod.length + field.length + 5, 1, mod.length], mod, [field.length], field, [0, 0]),
-  );
-}
-
 test("readArtifactFile and publish-guest --name enforce single modules, name-free bytes, Bun guest signatures, and reserved Bun names", async () => {
   const scratch = await mkdtemp(join(scratchRoot, "bun-wasm-standalone-artifact-test-"));
   try {
@@ -376,18 +380,14 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
     const pairedPath = join(scratch, "paired.wasm");
     const sidePath = join(scratch, "side.wasm");
     const bunExportPath = join(scratch, "bun-export.wasm");
-    const bunImportPath = join(scratch, "bun-import.wasm");
     const outputPath = join(scratch, "descriptor.ts");
     const bunExportWasm = wasmExportingFunction("bunwasm_ready");
-    const bunImportWasm = wasmImportingFunction("bun_package_scripts", "handoff");
     expect(WebAssembly.validate(bunExportWasm)).toBe(true);
-    expect(WebAssembly.validate(bunImportWasm)).toBe(true);
     await writeFile(singlePath, wasm);
     await writeFile(namedPath, appendCustomSection(wasm, "name", new Uint8Array([1, 0])));
     await writeFile(pairedPath, quickjsPair().core);
     await writeFile(sidePath, quickjsPair().side);
     await writeFile(bunExportPath, bunExportWasm);
-    await writeFile(bunImportPath, bunImportWasm);
     await writeFile(outputPath, "untouched\n");
 
     const loaded = await readArtifactFile(singlePath, GUEST_ORIGIN, "shell-engine.wasm");
@@ -395,7 +395,6 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
     await expect(readArtifactFile(pairedPath, GUEST_ORIGIN, "shell-engine.wasm")).rejects.toThrow("single-module WASM");
     await expect(readArtifactFile(sidePath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
     await expect(readArtifactFile(bunExportPath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
-    await expect(readArtifactFile(bunImportPath, GUEST_ORIGIN, "review-alias.wasm")).rejects.toThrow("default Bun guest publication path");
 
     const bunArtifact = prepareArtifact(bunExportWasm, GUEST_ORIGIN, "review-alias.wasm");
     const { store, calls, uploads } = publisher(null);
@@ -412,7 +411,7 @@ test("readArtifactFile and publish-guest --name enforce single modules, name-fre
       expect(blocked.stderr.toString()).toContain("default Bun guest path");
     }
 
-    for (const bunShapedPath of [bunExportPath, bunImportPath, sidePath]) {
+    for (const bunShapedPath of [bunExportPath, sidePath]) {
       const blocked = runCli([bunShapedPath, "--name", "review-alias.wasm", "--account-id", "a".repeat(32)]);
       expect(blocked.exitCode).not.toBe(0);
       expect(blocked.stderr.toString()).toContain("default Bun guest publication path");

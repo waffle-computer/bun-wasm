@@ -29,6 +29,9 @@ test("packed package includes a working public worker, no demo or guest binaries
     const archive = (await readdir(scratch)).find(name => name.endsWith(".tgz"))!;
     const { stdout: listing } = await execute("tar", ["-tzf", join(scratch, archive)], { timeout: 10_000 });
     const files = listing.trim().split("\n");
+    expect(files).toContain("package/src/install-bun.ts");
+    expect(files).toContain("package/web/src/program-adapter.ts");
+    expect(files).toContain("package/dist/package/program-adapter.js");
     expect(files).toContain("package/src/worker-entry.ts");
     expect(files).toContain("package/src/notification-worker-entry.ts");
     expect(files).toContain("package/src/quickjs-program.ts");
@@ -55,6 +58,8 @@ test("packed package includes a working public worker, no demo or guest binaries
     await symlink(join(root, "node_modules/@types"), join(scratch, "node_modules/@types"));
     await writeFile(join(scratch, "consumer.ts"), `
       import { installBunAdapters, BunWasmExecutableConflictError } from "bun-wasm";
+      import { installBun, type BunRuntime } from "bun-wasm";
+      import "bun-wasm/adapter";
       import { loadBunWasm } from "bun-wasm/asset";
       import "bun-wasm/worker";
       import "bun-wasm/notification-worker";
@@ -65,6 +70,8 @@ test("packed package includes a working public worker, no demo or guest binaries
       export const previewHost = (request: Request) => handlePreviewOriginRequest(request, { domain: previewConfig.domain, ideOrigins: ["https://ide.example.dev"], asset: name => name });
       export const previewFrame = () => showPreviewFrame(previewConfig);
       export async function install(runtime: Runtime) { return installBunAdapters(runtime, { workerUrl: "https://example.test/worker.js", notificationWorkerUrl: "https://example.test/notification-worker.js" }); }
+      const none = { source: async () => new Uint8Array() };
+      export const add = (runtime: BunRuntime) => installBun(runtime, { adapter: "https://example.test/adapter.js", programs: { bun: none, packageManager: none } });
       export { loadBunWasm, BunWasmExecutableConflictError };
     `);
     // Check the actual tarball and its exact peer, including the complete worker import

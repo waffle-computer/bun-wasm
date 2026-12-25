@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { resourceFrames } from "./resource-frame-source";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 type Waiter = { ref: boolean; step(): boolean | "progress"; fail(error: unknown): void; subscriptions?(): Uint8Array };
 const stripTypeScriptTypes = (text: string) => new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${text}`) + ";globalThis.factory";
@@ -16,7 +17,7 @@ function fixture() {
   const reads: number[] = [];
   const native = {
     platformInfo: {}, env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [45, 7], execPath: () => "/bin/bun", isatty: () => false,
-    hostSignal: () => 0,
+    signalDisposition: () => 0,
     readStdin() { throw new Error("synchronous read-to-EOF must not run"); },
     procRead(fd: number, size: number) { expect(fd).toBe(0); reads.push(size); return chunks.shift() ?? -6; },
     procClose(fd: number) { closes.push(fd); return 0; },
@@ -33,6 +34,7 @@ function fixture() {
       if (name === "buffer") return { Buffer };
       if (name === "net") return {};
       if (name === "resource_frame") return resourceFrames();
+      if (name === "poll") return poll;
       if (name === "process_stdin") {
         const text = readFileSync(new URL("../crates/bunwasm-runtime/src/js/process_stdin.ts", import.meta.url), "utf8");
         return runInNewContext(stripTypeScriptTypes(text), { Uint8Array, DataView, Error })(internal);
@@ -61,7 +63,7 @@ test("flowing stdin delivers before EOF and yields while input remains open", as
   f.pump();
   expect(seen).toEqual([]);
   expect(f.waiters.size).toBe(1);
-  expect(f.waiters.values().next().value?.subscriptions?.()).toEqual(new Uint8Array(16));
+  expect(f.waiters.values().next().value?.subscriptions?.()).toEqual(poll.readable(0));
   f.chunks.push(Buffer.from("hello\n"));
   f.pump();
   await tick();

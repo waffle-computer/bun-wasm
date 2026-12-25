@@ -10,8 +10,6 @@ mod error;
 mod fetch;
 mod resolver;
 mod tcp;
-#[cfg(test)]
-mod tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};

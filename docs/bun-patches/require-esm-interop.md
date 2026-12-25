@@ -23,7 +23,7 @@ with the complete exports as default and live named getters. Object and function
 wrappers use a weak cache. This deliberately does not unwrap a CommonJS object's
 `__esModule` marker, which does not make that file an ES module.
 
-`web/tests/fixtures/require-esm-interop/` is an original actual-guest regression.
+`tests/browser/cases/require-esm-interop/` is an original actual-guest regression.
 Both loader modes check default functions, named live exports, explicit required
 namespace identity and real CommonJS default imports. Public builds before and
 after the internal conversion must emit identical ordinary interop code. The

@@ -8,7 +8,6 @@ import { reportStorageFailure } from "./storage-failure-report";
 import protocol from "./fixtures/storage-ci/webkit.json";
 import restorationProtocol from "./fixtures/storage-ci/webkit-restoration.json";
 import { discoverChecks } from "./test-checks";
-import { needsJsc, needsRust } from "./ci-changes";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -28,8 +27,6 @@ test("evidence-only changes retain the quality and Browser guest owners", () => 
   const storage = checks.find(check => check.path === "scripts/sandbox-storage-browser.test.ts");
   expect(storage?.owner).toBe("browser-guest");
   expect(storage?.inputs).toContain("scripts/storage-browser-evidence.ts");
-  expect(needsRust(["scripts/storage-browser-evidence.ts"])).toBe(true);
-  expect(needsJsc(["scripts/storage-browser-evidence.ts"])).toBe(false);
   expect(checks.find(check => check.path === "scripts/storage-diagnostics-browser.test.ts")?.owner).toBe("web-browser");
 });
 

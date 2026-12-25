@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
@@ -19,20 +20,21 @@ function project(scripts: Record<string, string>, check: (cwd: string) => Promis
   writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ scripts }));
   return Promise.resolve(check(cwd)).finally(() => rmSync(cwd, { recursive: true, force: true }));
 }
-function runtime(cwd: string, name: string, args: string[] = [], options: { exits?: Record<string, Exit>; execArgv?: string[]; handoff?: (plan: string) => number; reads?: string[] } = {}) {
-  const spawned: { argv: string[]; event: string | undefined; script: string | undefined }[] = [];
+function runtime(cwd: string, name: string, args: string[] = [], options: { exits?: Record<string, Exit>; signalled?: string; execArgv?: string[]; reads?: string[] } = {}) {
+  const spawned: { argv: string[]; event: string | undefined; script: string | undefined; env: Record<string, string> }[] = [];
   const raised: string[] = [];
+  const signals = new EventEmitter();
   let stderr = "";
   const env: Record<string, string | undefined> = { PATH: "/bin" };
   const guest = {
     cwd: () => cwd, argv: ["bun", name].concat(args), execPath: "/bin/bun", execArgv: options.execArgv ?? [], env, exitCode: undefined as number | undefined,
+    on: signals.on.bind(signals), off: signals.off.bind(signals),
     pid: 7, kill(pid: number, signal: string) { if (pid === 7) raised.push(signal); },
     stderr: { isTTY: false, write: (chunk: string) => { stderr += chunk; } },
   };
   const scripts = factory({
     primordials: { Boolean },
     native: {
-      packageScriptsHandoff: options.handoff ?? (() => -58),
       platformInfo: { version: "1.4.4", arch: "wasm32" },
       mainArg: () => name, setMainPath() {}, exists: existsSync, readFileUtf8: (file: string) => { options.reads?.push(file); return readFileSync(file, "utf8"); },
       stat: (file: string, lstat: boolean) => lstat ? lstatSync(file) : statSync(file), readlink: (file: string) => readlinkSync(file, { encoding: "buffer" }), utf8Decode: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
@@ -49,15 +51,26 @@ function runtime(cwd: string, name: string, args: string[] = [], options: { exit
       if (module === "bun_shell") return { findShell: () => "/bin/bash", escape };
       if (module === "spawn") return {
         spawn(argv: string[], spawnOptions: { env: Record<string, string> }) {
-          spawned.push({ argv, event: spawnOptions.env.npm_lifecycle_event, script: spawnOptions.env.npm_lifecycle_script });
+          spawned.push({ argv, event: spawnOptions.env.npm_lifecycle_event, script: spawnOptions.env.npm_lifecycle_script, env: { ...spawnOptions.env } });
           const exit = options.exits?.[spawnOptions.env.npm_lifecycle_event ?? ""] ?? { code: 0 };
-          return { exited: Promise.resolve(exit.code), signalCode: exit.signal ?? null };
+          if (!options.signalled) return { exited: Promise.resolve(exit.code), signalCode: exit.signal ?? null, kill() {} };
+          const ended = Promise.withResolvers<number>();
+          const child = { exited: ended.promise, signalCode: null as string | null, kill(signal: string) { child.signalCode = signal; ended.resolve(1); } };
+          queueMicrotask(() => signals.emit(options.signalled!, options.signalled));
+          return child;
         },
       };
       throw new Error(`Unexpected module ${module}`);
     },
   });
-  return { scripts, spawned, guest, raised, stderr: () => stderr };
+  /** Runs the package script `name` and answers what the shell got for it. */
+  async function start() {
+    await scripts.run(scripts.resolve(path.join(cwd, name)));
+    const child = spawned.find(({ event }) => event === name);
+    if (!child) throw new Error(`The script ${name} did not start`);
+    return { command: child.argv[2]!, env: child.env };
+  }
+  return { scripts, spawned, guest, raised, signals, start, stderr: () => stderr };
 }
 
 test("a package script runs in the system shell with pre and post hooks and escaped arguments", () => project({ prebuild: "echo pre", build: "vite build", postbuild: "echo post" }, async cwd => {
@@ -65,7 +78,7 @@ test("a package script runs in the system shell with pre and post hooks and esca
   const command = scripts.resolve(path.join(cwd, "build"));
   expect(command).toEqual({ kind: "script", name: "build", args: ["--mode", "a b", "$HOME"] });
   await scripts.run(command);
-  expect(spawned).toEqual([
+  expect(spawned.map(({ argv, event, script }) => ({ argv, event, script }))).toEqual([
     { argv: ["/bin/bash", "-c", "echo pre"], event: "prebuild", script: "echo pre" },
     { argv: ["/bin/bash", "-c", 'vite build --mode "a b" "\\$HOME"'], event: "build", script: "vite build" },
     { argv: ["/bin/bash", "-c", "echo post"], event: "postbuild", script: "echo post" },
@@ -76,62 +89,18 @@ test("a package script runs in the system shell with pre and post hooks and esca
   expect(guest.exitCode).toBeUndefined();
 }));
 
-test("private continuation preparation snapshots the guest environment and prepared commands", () => project({ prebuild: "npm run before", build: "npx vite", postbuild: "pnpm run after" }, async cwd => {
-  const f = runtime(cwd, "build", ["a b", "$HOME"], { execArgv: ["--silent"] });
+test("each script gets the environment as it is when the run starts, and its own lifecycle names", () => project({ prebuild: "npm run before", build: "npx vite" }, async cwd => {
+  const f = runtime(cwd, "build", ["a b"], { execArgv: ["--silent"] });
   const command = f.scripts.resolve(path.join(cwd, "build"));
   f.guest.env.ACTUAL = "after resolve";
   f.guest.env.EMPTY = "";
-  const value = f.scripts.continuationPlan(command);
-  expect(value).toMatchObject({ version: 1, cwd, silent: true, color: false,
-    pre: { name: "prebuild", original: "npm run before", command: "bun run before" },
-    main: { name: "build", original: "npx vite", command: 'bun x vite "a b" "\\$HOME"' },
-    post: { name: "postbuild", original: "pnpm run after", command: "bun run after" },
-    env: { ACTUAL: "after resolve", EMPTY: "", npm_execpath: "/bin/bun", PATH: f.guest.env.PATH }, footer: "Bun v1.4.4 (WASI wasm32)\n" });
-  f.guest.env.ACTUAL = "later";
-  expect(value.env.ACTUAL).toBe("after resolve");
-  expect(Object.isFrozen(value.env)).toBe(true);
   expect(f.guest.env.npm_execpath).toBeUndefined();
-  expect(f.guest.env.npm_lifecycle_event).toBeUndefined();
-  expect(f.spawned).toHaveLength(0);
-  expect(f.stderr()).toBe("");
   await f.scripts.run(command);
-  expect(f.spawned).toHaveLength(3);
-}));
-
-for (const errno of [-58, -52]) {
-  test(`only precommit unsupported ${errno} enters the existing loop once`, () => project({ prebuild: "echo pre", build: "echo main", postbuild: "echo post" }, async cwd => {
-    const plans: unknown[] = [];
-    const f = runtime(cwd, "build", [], { handoff(plan) {
-      plans.push(JSON.parse(plan));
-      expect(f.guest.env.npm_lifecycle_event).toBeUndefined();
-      expect(f.guest.env.npm_execpath).toBeUndefined();
-      expect(f.stderr()).toBe("");
-      return errno;
-    } });
-    await f.scripts.run(f.scripts.resolve(path.join(cwd, "build")));
-    expect(plans).toHaveLength(1);
-    expect(f.spawned.map(child => child.event)).toEqual(["prebuild", "build", "postbuild"]);
-  }));
-}
-
-for (const result of [-21, -28, -44, 0, 128]) {
-  test(`handoff result ${result} cannot resume the old loop`, () => project({ build: "echo never" }, async cwd => {
-    const f = runtime(cwd, "build", [], { handoff: () => result });
-    await expect(f.scripts.run(f.scripts.resolve(path.join(cwd, "build")))).rejects.toThrow("Package continuation handoff failed");
-    expect(f.spawned).toHaveLength(0);
-    expect(f.stderr()).toBe("");
-    expect(f.guest.env.npm_lifecycle_event).toBeUndefined();
-    expect(f.guest.env.npm_execpath).toBeUndefined();
-  }));
-}
-
-test("committed replacement unwinds without running another phase", () => project({ prebuild: "echo never", build: "echo never" }, async cwd => {
-  const replacement = new Error("exec control transfer");
-  const f = runtime(cwd, "build", [], { handoff() { throw replacement; } });
-  await expect(f.scripts.run(f.scripts.resolve(path.join(cwd, "build")))).rejects.toBe(replacement);
-  expect(f.spawned).toHaveLength(0);
+  expect(f.spawned.map(({ argv }) => argv[2])).toEqual(["bun run before", 'bun x vite "a b"']);
+  for (const [index, name] of ["prebuild", "build"].entries()) {
+    expect(f.spawned[index]!.env).toMatchObject({ ACTUAL: "after resolve", EMPTY: "", npm_execpath: "/bin/bun", npm_lifecycle_event: name, PATH: f.guest.env.PATH! });
+  }
   expect(f.stderr()).toBe("");
-  expect(f.guest.env.npm_lifecycle_event).toBeUndefined();
 }));
 
 test("a failing script stops the run with Bun's message and its exit code", () => project({ test: "exit 3", posttest: "echo never", quiet: "exit 2", killed: "sleep 9", interrupted: "sleep 9" }, async cwd => {
@@ -148,6 +117,13 @@ test("a failing script stops the run with Bun's message and its exit code", () =
     expect(guest.exitCode).toBe(exit.code);
     expect(raised).toEqual("signal" in exit ? [exit.signal] : []);
   }
+}));
+
+test("a signal for Bun ends the script, and then Bun in the same way", () => project({ dev: "serve" }, async cwd => {
+  const { scripts, raised, signals } = runtime(cwd, "dev", [], { signalled: "SIGTERM" });
+  await scripts.run(scripts.resolve(path.join(cwd, "dev")));
+  expect(raised).toEqual(["SIGTERM"]);
+  expect(signals.eventNames()).toEqual([]);
 }));
 
 test("--silent hides the command lines and failure messages", () => project({ fails: "exit 5" }, async cwd => {
@@ -213,16 +189,11 @@ test("package script preparation resolves an unlinked manifest bin without sourc
   const f = runtime(cwd, "dev", ["tail", "$HOME", "a; echo injected"]);
   f.guest.execPath = process.execPath;
   f.guest.env.VALUE = "preserved";
-  const command = f.scripts.resolve(path.join(cwd, "dev"));
-  const plan = f.scripts.continuationPlan(command);
-  expect(plan.main.original).toBe('fixture-tool "two words"');
-  const child = Bun.spawnSync(["/bin/bash", "-c", plan.main.command], { cwd: plan.cwd, env: { ...plan.env, npm_lifecycle_event: "dev" } });
+  const { command, env } = await f.start();
+  expect(f.spawned[0]!.script).toBe('fixture-tool "two words"');
+  const child = Bun.spawnSync(["/bin/bash", "-c", command], { cwd, env });
   expect({ code: child.exitCode, error: child.stderr.toString() }).toEqual({ code: 0, error: "" });
   expect(JSON.parse(child.stdout.toString())).toEqual([["two words", "tail", "$HOME", "a; echo injected"], cwd, "preserved", "dev"]);
-  await f.scripts.run(command);
-  expect(f.spawned[0]?.argv[2]).toBe(plan.main.command);
-  expect(f.spawned[0]?.script).toBe(plan.main.original);
-  expect(f.guest.env.PATH).toBe(plan.env.PATH);
 }));
 
 for (const [name, original] of [
@@ -237,13 +208,10 @@ for (const [name, original] of [
   writeFileSync(path.join(directory, "cli.ts"), 'throw new Error("manifest bin replaced shell handling");');
   const f = runtime(cwd, "dev");
   f.guest.execPath = process.execPath;
-  const command = f.scripts.resolve(path.join(cwd, "dev"));
-  const plan = f.scripts.continuationPlan(command);
-  expect(plan.main.command).toBe(original);
-  const child = Bun.spawnSync(["/bin/bash", "-c", plan.main.command], { cwd, env: plan.env });
+  const { command, env } = await f.start();
+  expect(command).toBe(original);
+  const child = Bun.spawnSync(["/bin/bash", "-c", command], { cwd, env });
   expect({ code: child.exitCode, stdout: child.stdout.toString().trim(), stderr: child.stderr.toString() }).toEqual({ code: 0, stdout: "safe", stderr: "" });
-  await f.scripts.run(command);
-  expect(f.spawned[0]?.argv[2]).toBe(original);
 }));
 
 // A package-heavy tree where nothing links a `.bin` entry: the shape a cold Nuxt install has for a name like `bun`.
@@ -262,11 +230,7 @@ for (const command of ["bun run node_modules/nuxt/bin/nuxt.mjs dev --port 1", "n
     const reads: string[] = [];
     const f = runtime(cwd, "dev", [], { reads });
     f.guest.execPath = process.execPath;
-    const plan = f.scripts.continuationPlan(f.scripts.resolve(path.join(cwd, "dev")));
-    expect(plan.main.command).toBe(command);
-    expect(modulesReads(reads, cwd)).toEqual([]);
-    await f.scripts.run(f.scripts.resolve(path.join(cwd, "dev")));
-    expect(f.spawned[0]?.argv[2]).toBe(command);
+    expect((await f.start()).command).toBe(command);
     expect(modulesReads(reads, cwd)).toEqual([]);
   }));
 }
@@ -276,8 +240,7 @@ test("a script starting with a missing package binary still scans manifests and 
   const reads: string[] = [];
   const f = runtime(cwd, "dev", [], { reads });
   f.guest.execPath = process.execPath;
-  const plan = f.scripts.continuationPlan(f.scripts.resolve(path.join(cwd, "dev")));
-  expect(plan.main.command).toBe("missing-tool --flag");
+  expect((await f.start()).command).toBe("missing-tool --flag");
   expect(modulesReads(reads, cwd)).toHaveLength(5);
 }));
 
@@ -288,8 +251,7 @@ test("a binary linked in node_modules/.bin resolves without reading any manifest
   const reads: string[] = [];
   const f = runtime(cwd, "dev", [], { reads });
   f.guest.execPath = process.execPath;
-  const plan = f.scripts.continuationPlan(f.scripts.resolve(path.join(cwd, "dev")));
-  expect(plan.main.command).toBe("linked-tool --flag");
+  expect((await f.start()).command).toBe("linked-tool --flag");
   expect(modulesReads(reads, cwd)).toEqual([]);
 }));
 
@@ -307,7 +269,7 @@ for (const name of ["bun", "node"]) {
     manifestOnlyBin(cwd, name);
     const f = runtime(cwd, "dev");
     f.guest.execPath = process.execPath;
-    expect(f.scripts.continuationPlan(f.scripts.resolve(path.join(cwd, "dev"))).main.command).toBe(`${name} --flag`);
+    expect((await f.start()).command).toBe(`${name} --flag`);
   }));
 }
 
@@ -316,8 +278,7 @@ test("a script starting with bunx still runs a manifest-only bunx bin, since not
   const reads: string[] = [];
   const f = runtime(cwd, "dev", [], { reads });
   f.guest.execPath = process.execPath;
-  const plan = f.scripts.continuationPlan(f.scripts.resolve(path.join(cwd, "dev")));
-  expect(plan.main.command).toBe(`${escape(process.execPath)} ${escape(entry)} --version`);
+  expect((await f.start()).command).toBe(`${escape(process.execPath)} ${escape(entry)} --version`);
   expect(modulesReads(reads, cwd).length).toBeGreaterThan(0);
 }));
 

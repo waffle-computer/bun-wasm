@@ -26,7 +26,7 @@ const engineSource = readFileSync(new URL("../../../web/src/engine-host.js", imp
   .replace(/^import .*;\n/gm, "").replace("export function startEngineHost", "function startEngineHost");
 const EngineHost = runInNewContext(engineSource.concat("\nEngineHost;"), {
   TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask,
-  SLOT_NAMES: [], bindSharedObjectHost, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, hostCrypto() { return undefined; },
+  bindSharedObjectHost, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, hostCrypto() { return undefined; },
   // The real installer replaces its own realm's global; this fixture runs on the test thread.
   installSharedBufferRealm() {},
 });
@@ -48,12 +48,12 @@ export function startupRuntime(options: { service?: SharedObjectService; graph: 
   const modules: Record<string, unknown> = {
     process, structured_clone: { structuredClone }, net: {},
     text_decoder: TextDecoder, streams: {}, stream_context: {}, body_streams: {}, readable_stream_methods: {}, stream_inspect: {},
-    crypto: () => {}, console: {}, bun: {},
+    crypto: () => {}, global_events: () => {}, console: {}, bun: {},
     worker_channel: { open: () => channel }, process_warning: { configure() {} },
   };
   const empty = new Set(["stack_trace", "exit_provenance", "loop_scheduler", "builtins", "bun_builtin_globals", "function", "fake_timers"]);
   const native = {
-    engine: "host", contextHooks: false, prepareVersion: 6,
+    engine: "host", procAdopt: () => 0, contextHooks: false, prepareVersion: 6,
     platformInfo: { version: Bun.version, arch: "x64" }, timeOrigin: () => performance.timeOrigin,
     mainPath: () => "/entry.ts", now: () => performance.now(), getAsyncContext() {}, setAsyncContext() {},
     base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),

@@ -40,7 +40,6 @@ for (const type of ["error", "unhandledrejection"] as const) {
       addEventListener: events.addEventListener.bind(events),
       removeEventListener: events.removeEventListener.bind(events),
       postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-      async fetch() { throw new Error("unexpected fetch"); },
     };
     const request: RunRequest = { controlGrant: control.grant,
       engine: "browser", module: guest, args: ["bun"], env: {}, filesystem: connection.client,

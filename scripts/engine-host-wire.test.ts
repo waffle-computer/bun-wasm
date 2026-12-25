@@ -111,6 +111,20 @@ for (const count of [1, 2]) {
   });
 }
 
+test("a long write is offered bit by bit, and other natives get what they are called with", () => {
+  const source = host.replace(/^import .*;\n/gm, "").replace("export function startEngineHost", "function startEngineHost");
+  const buildNative = evaluate(`${source}\nEngineHost.prototype.buildNative`, { ...globals, Blob, URL, setTimeout, clearTimeout, queueMicrotask });
+  assert.ok(typeof buildNative === "function");
+  const calls: unknown[][] = [];
+  const natives = ["hostWrite", "procWriteOnce", "writeFile"];
+  const engine = { wasm: { call: (index: number, args: unknown[]) => calls.push(Array.of<unknown>(natives[index]).concat(args)) }, valueNatives: () => ({}) };
+  const native = Reflect.apply(buildNative, engine, [{ natives, constants: {} }]);
+  const bytes = new Uint8Array(100_000);
+  for (const name of natives) method(native, name)(3, bytes);
+  assert.deepEqual(calls.map(([name, to, given]) => [name, to, (given as Uint8Array).length]), [["hostWrite", 3, 65_536], ["procWriteOnce", 3, 65_536], ["writeFile", 3, 100_000]]);
+  assert.equal((calls[0]![2] as Uint8Array).buffer, bytes.buffer);
+});
+
 test("wire decoder preserves non-BOM Unicode, NUL, empty and nested strings across calls", () => {
   for (const text of ["", "Aé😀\0Z", "A\ufeffZ"]) assert.equal(roundTrip(text), text);
   const nested = roundTrip(["\ufefffirst", ["\ufeff\ufeffsecond", "last"]]);
@@ -159,10 +173,10 @@ test("public decoder model retains replacement versus fatal UTF-8 errors", () =>
 });
 
 const blobSource = sourceSection(web, "  function concatBytes(chunks)", "  const streamWeb =");
-const bodySource = sourceSection(web, "  function normalizeHeaderName(name)", "  // No sockets under WASI.");
+const bodySource = sourceSection(web, "  function normalizeHeaderName(name)", "  // Arguments are read and checked as Bun does");
 const bun = readFileSync(new URL("../crates/bunwasm-runtime/src/js/bun.js", import.meta.url), "utf8");
 const fileSource = sourceSection(bun, "  function toPath(target)", "  async function dataBytes(data)");
-const streamSource = sourceSection(bun, "  async function readableStreamToBytes(stream)", "  const noProcesses =");
+const streamSource = sourceSection(bun, "  async function readableStreamToBytes(stream)", "  const notYet =");
 const streamMethods = sourceSection(bun, "    readableStreamToBytes,", "    readableStreamToBlob:");
 // The consumers and codecs are production source. Only native file reads and the
 // Rust decoders are modeled; streams here are in-memory, not network or guest IO.

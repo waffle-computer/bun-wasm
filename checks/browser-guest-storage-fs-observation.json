@@ -11,7 +11,6 @@
     "scripts/storage-fs-worker-prelude.ts",
     "scripts/storage-fs-page-prelude.ts",
     ".github/actions/native-setup/action.yml",
-    ".github/actions/native-seed/action.yml",
-    ".github/actions/native-production/action.yml"
+    ".github/actions/native-seed/action.yml"
   ]
 }

@@ -45,7 +45,9 @@ For decompressed WASM bytes `W`:
 - object key: `<sha256>/bun.wasm.gz`.
 - object URL: `https://bun-artifacts.shaulavo.dev/<sha256>/bun.wasm.gz`.
 - object metadata: `Content-Type: application/wasm`, `Content-Encoding: gzip`, and `Cache-Control: public, max-age=31536000, immutable, no-transform`.
-- descriptor: `{ "url": ..., "sha256": ..., "bytes": ... }`.
+- descriptor: `{ "url": ..., "sha256": ..., "bytes": ..., "prepared": ... }`.
+
+`prepared` is what `scripts/prepare-guest.ts` wrote into `bun-browser.prepared.json` and `bun-pm.prepared.json`. The kernel starts a program with it at once. Without it each page would have to prepare the program first. The publisher reads the file beside the Wasm file, and refuses to go on when it is missing or belongs to other bytes. Only the files of a program that a page starts as they are have it, so the paired files of another engine don't.
 
 Raw and gzip input are accepted. The publisher always hashes decompressed bytes, creates a deterministic gzip upload, and never publishes a descriptor for an incompatible guest. The key is content-addressed, so concurrent valid publishers upload identical bytes. Before uploading, an existing object is read and must match the descriptor; a mismatched object is an error and is never overwritten. After uploading, the object is fetched from the public domain with an `Origin` header and checked for hash, size, status, content headers, immutable cache directives, and `Access-Control-Allow-Origin: *`.
 

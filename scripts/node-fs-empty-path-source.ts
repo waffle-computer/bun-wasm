@@ -14,7 +14,6 @@ async function checkSource(): Promise<void> {
   const helpers = runInNewContext(fs.readFileSync(optionsPath, "utf8"), { Date })({ primordials: { Boolean } });
   const buffersReaddir = runInNewContext(fs.readFileSync(buffersPath, "utf8"), { Uint8Array, ArrayBuffer, DataView })();
   const native = {
-    hostCaps: { proc_spawn: false },
     utf8Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString(),
     stat(file: string, link: boolean, bigint = false) { return link ? fs.lstatSync(file, { bigint }) : fs.statSync(file, { bigint }); },
     exists: fs.existsSync,

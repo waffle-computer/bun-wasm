@@ -27,7 +27,6 @@ function fixture(trace: string[], onPath: () => void): Api {
     },
   });`, realm);
   const native = {
-    hostCaps: { proc_spawn: false },
     stat(file: string) {
       trace.push("native");
       realm.info = { kind: "Error", message: `ENOENT: no such file or directory, stat '${file}'`,

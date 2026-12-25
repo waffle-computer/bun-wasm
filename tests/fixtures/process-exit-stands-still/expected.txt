@@ -1,0 +1,3 @@
+a microtask
+before
+exit 3

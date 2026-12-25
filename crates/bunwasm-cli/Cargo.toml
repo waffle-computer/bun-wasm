@@ -23,6 +23,7 @@ bun-transpiler = ["dep:bunwasm-transpiler"]
 bun-build = ["dep:bunwasm-build"]
 
 [dependencies]
+bunwasm-process = { path = "../bunwasm-process" }
 bunwasm-runtime = { path = "../bunwasm-runtime", default-features = false }
 bunwasm-transpiler = { path = "../bunwasm-transpiler", optional = true }
 bunwasm-build = { path = "../bunwasm-build", optional = true }

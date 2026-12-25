@@ -1,0 +1,1 @@
+globalThis.arguments = 42; console.log(arg\u0075ments, typeof arg\u0075ments);

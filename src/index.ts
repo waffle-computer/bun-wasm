@@ -1,3 +1,4 @@
+export { installBun, BunNameTakenError, type BunInstallation, type BunProgram, type BunPrograms, type BunRuntime, type InstallBunOptions } from "./install-bun.js";
 export { installBunAdapters, BunWasmExecutableConflictError, type BunAdapterInstallation, type BunAdapterOptions, type Engine } from "./bun-adapter.js";
 export { BUN_WASM_ASSET, BunWasmAssetError, loadBunPmWasm, loadBunWasm, type BunWasmAsset, type BunWasmFile, type LoadBunPmWasmOptions, type LoadBunWasmOptions } from "./assets.js";
 export { ENGINE_BIN, engineEnvironment } from "./executable-paths.js";

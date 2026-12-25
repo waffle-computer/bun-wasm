@@ -35,7 +35,7 @@ function fixture(moduleUrls: "blob" | "data" = "blob") {
   }
   const context = createContext({
     TextEncoder, TextDecoder, URL: ObservedURL, Blob, setTimeout, clearTimeout, queueMicrotask,
-    SLOT_NAMES: [], createModuleRecords: (host: RecordHost) => host,
+    createModuleRecords: (host: RecordHost) => host,
   });
   const prototype: unknown = runInContext(source + "\nEngineHost.prototype;", context, {
     async importModuleDynamically(url: string) {

@@ -12,7 +12,7 @@ interface Server {
   _referenced: boolean;
   _starting: Waiter | null;
   _accepting?: Waiter;
-  emit(event: string, error?: Error): void;
+  emit(event: string): void;
 }
 const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/net_listener.ts", import.meta.url), "utf8");
 const factory = runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.__factory = ${source}`));
@@ -33,47 +33,39 @@ function frameSlot() {
 }
 
 function fixture(referenced = true, listenFrame?: string) {
-  let address: string | number = -2;
-  const closed: number[] = [];
   const events: unknown[][] = [];
   const frames = frameSlot();
   // The frame each listener callback ran in.
   const seen: unknown[][] = [];
-  const error = Object.assign(new Error("bind failed"), { code: "EADDRINUSE" });
   const accepting: Waiter = { ref: referenced, step: () => { seen.push(["accept", frames.slot.current]); return false; } };
   const waiters = new Set<Waiter>();
   const server: Server = {
     listening: true, _listener: 7, _referenced: referenced,
     _starting: null,
-    emit(event, error) {
-      events.push(error ? [event, error] : [event]);
+    emit(event) {
+      events.push([event]);
       seen.push([event, frames.slot.current]);
     },
   };
   const native = {
     getAsyncContext: frames.getAsyncContext,
-    hostLocalAddr: () => address,
-    hostClose: (handle: number) => { closed.push(handle); return 0; },
   };
   frames.slot.current = listenFrame;
   factory({ primordials: { Boolean }, native, runInContext: frames.runInContext }).start(server, {
     addWaiter(waiter: Waiter) { waiters.add(waiter); return waiter; },
     accept() { waiters.add(accepting); return accepting; },
-    hostError: () => error,
   });
   frames.slot.current = undefined;
   function pump() {
     for (const waiter of Array.from(waiters)) if (waiter.step()) waiters.delete(waiter);
   }
-  return { server, accepting, waiters, events, seen, frames, error, closed, pump, ready(value: string | number) { address = value; } };
+  return { server, accepting, waiters, events, seen, frames, pump };
 }
 
-test("HTTP startup waits for the bound host address without timers", () => {
+test("a server tells that it listens with the next turn, and takes clients from then on", () => {
   const state = fixture();
-  state.pump();
   expect(state.events).toEqual([]);
   expect(state.waiters.size).toBe(1);
-  state.ready('{"address":"127.0.0.1","port":1234}');
   state.pump();
   state.pump();
   expect(state.events).toEqual([["listening"]]);
@@ -81,20 +73,10 @@ test("HTTP startup waits for the bound host address without timers", () => {
   expect(state.server._starting).toBeNull();
 });
 
-test("a late bind error closes its handle without starting acceptance", () => {
-  const state = fixture();
-  state.ready(-1);
-  state.pump();
-  expect(state.events).toEqual([["error", state.error]]);
-  expect(state.closed).toEqual([7]);
-  expect(state.server.listening).toBe(false);
-  expect(state.waiters.size).toBe(0);
-});
-
-test("closing a pending listener prevents a late listening event", () => {
+test("closing a server at once prevents its listening event", () => {
   const state = fixture();
   state.server.listening = false;
-  state.ready("{}");
+  state.server._starting = null;
   state.pump();
   expect(state.events).toEqual([]);
   expect(state.server._starting).toBeNull();
@@ -103,7 +85,6 @@ test("closing a pending listener prevents a late listening event", () => {
 test("readiness and acceptance run in the listen-time frame and restore the caller's", () => {
   const state = fixture(true, "listen-frame");
   state.frames.slot.current = "caller";
-  state.ready("{}");
   state.pump();
   state.pump();
   expect(state.seen).toEqual([["listening", "listen-frame"], ["accept", "listen-frame"]]);
@@ -113,19 +94,9 @@ test("readiness and acceptance run in the listen-time frame and restore the call
   expect(state.waiters.has(state.accepting)).toBe(true);
 });
 
-test("a late bind error is emitted in the listen-time frame", () => {
-  const state = fixture(true, "listen-frame");
-  state.frames.slot.current = "caller";
-  state.ready(-1);
-  state.pump();
-  expect(state.seen).toEqual([["error", "listen-frame"]]);
-  expect(state.frames.slot.current).toBe("caller");
-});
-
-test("an unreferenced server keeps its bind request alive until completion", () => {
+test("an unreferenced server stays alive until it has told that it listens", () => {
   const state = fixture(false);
   expect(state.server._starting?.ref).toBe(true);
-  state.ready("{}");
   state.pump();
   expect(state.server._starting).toBeNull();
   expect(state.accepting.ref).toBe(false);
@@ -134,7 +105,8 @@ test("an unreferenced server keeps its bind request alive until completion", () 
 function httpFixture(protocol: "http" | "tcp" = "http") {
   let listener = 6;
   let accepts = 0;
-  const listeners = new Map<number, { ready: boolean; failed?: boolean; open: boolean; connections: number[] }>();
+  let isRefused = false;
+  const listeners = new Map<number, { open: boolean; connections: number[] }>();
   const delivered: number[] = [];
   const ticks: (() => void)[] = [];
   const events: string[] = [];
@@ -146,22 +118,25 @@ function httpFixture(protocol: "http" | "tcp" = "http") {
   const frames = frameSlot();
   const native = {
     getAsyncContext: frames.getAsyncContext,
-    hostListen() { listeners.set(++listener, { ready: false, open: true, connections: [] }); return listener; },
+    hostListen() {
+      if (isRefused) return -1;
+      listeners.set(++listener, { open: true, connections: [] });
+      return listener;
+    },
     hostLocalPort: () => 1234,
-    hostLocalAddr(handle: number) { const state = listeners.get(handle); return state?.failed ? -1 : state?.ready ? "{}" : -2; },
     hostError: () => '{"message":"bind failed","code":"EADDRINUSE"}',
     hostAccept(handle: number) {
       accepts++;
       const state = listeners.get(handle);
-      if (!state?.open) return -1;
-      return state.ready ? state.connections.shift() ?? -2 : -2;
+      if (!state?.open) return -3;
+      return state.connections.shift() ?? -2;
     },
     hostClose(handle: number) { const state = listeners.get(handle); if (state) state.open = false; return 0; },
   };
   const ports = load("net_port.ts")();
   const addressModules = { net_address: load("net_address.ts")({ primordials: { Boolean }, require: () => ports }) };
   const modules = {
-    io_pump: load("io_pump.ts")({ primordials: { Boolean }, native }),
+    poll: load("poll.ts")(), io_pump: load("io_pump.ts")({ primordials: { Boolean }, native }),
     events: EventEmitter, buffer: { Buffer }, net_port: ports, net_address: addressModules.net_address, net_listener: factory({ primordials: { Boolean }, native, runInContext: frames.runInContext }),
     net_hostname: load("net_hostname.ts")({ primordials: { Boolean }, require: (name: keyof typeof addressModules) => addressModules[name] }),
     http_common: load("http_common.ts")(), http_agent: load("http_agent.ts")(), websocket: { clientClass: () => undefined },
@@ -186,47 +161,34 @@ function httpFixture(protocol: "http" | "tcp" = "http") {
   server._onConnection = (conn: { handle: number }) => { delivered.push(conn.handle); server.emit("connection"); };
   server.on("connection", () => events.push("connection"));
   server.on("listening", () => events.push("listening"));
-  function ready(connections = [8]) {
+  /** Clients that wait at the last listener. */
+  function queue(...connections: number[]) {
     const state = listeners.get(listener);
-    if (!state) throw new Error("Missing host listener");
-    state.ready = true;
+    if (!state) throw new Error("Missing listener");
     state.connections = connections;
-  }
-  function fail() {
-    const state = listeners.get(listener);
-    if (!state) throw new Error("Missing host listener");
-    state.failed = true;
   }
   function pump() {
     while (ticks.length) ticks.shift()?.();
     internal.pumpIo();
     while (ticks.length) ticks.shift()?.();
   }
-  return { server, events, internal, frames, delivered, accepts: () => accepts, ready, fail, pump };
+  return { server, events, internal, frames, delivered, accepts: () => accepts, queue, pump, refuse() { isRefused = true; } };
 
 }
 
 test("HTTP listening precedes delivery of an already queued connection", () => {
   const state = httpFixture();
   state.server.listen(1234);
-  state.ready();
+  state.queue(8);
   state.internal.pumpIo();
   state.internal.pumpIo();
   expect(state.events).toEqual(["listening", "connection"]);
 });
 
-test("HTTP does not accept queued connections while the bind is pending", () => {
-  const state = httpFixture();
-  state.server.listen(1234);
-  state.internal.pumpIo();
-  expect(state.accepts()).toBe(0);
-  expect(state.events).toEqual([]);
-});
-
 test("closing in the HTTP listen callback prevents queued connection delivery", () => {
   const state = httpFixture();
   state.server.listen(1234, () => state.server.close());
-  state.ready();
+  state.queue(8);
   state.internal.pumpIo();
   state.internal.pumpIo();
   expect(state.events).toEqual(["listening"]);
@@ -237,7 +199,7 @@ test("closing in the HTTP listen callback prevents queued connection delivery", 
 test("unref in the HTTP listen callback also unreferences acceptance", () => {
   const state = httpFixture();
   state.server.listen(1234, () => state.server.unref());
-  state.ready();
+  state.queue(8);
   state.internal.pumpIo();
   expect(state.events).toEqual(["listening"]);
   expect(state.internal.ioPending()).toBe(0);
@@ -247,13 +209,12 @@ test("unref in the HTTP listen callback also unreferences acceptance", () => {
 test("HTTP close and relisten in the listen callback has one startup and no leaked waiter", () => {
   const state = httpFixture();
   state.server.listen(1234, () => { state.server.close(); state.server.listen(2345); });
-  state.ready();
-  state.pump();
+  state.queue(8);
   state.pump();
   expect(state.events).toEqual(["listening"]);
   expect(state.accepts()).toBe(0);
   expect(state.internal.ioPending()).toBe(1);
-  state.ready([80, 81]);
+  state.queue(80, 81);
   state.pump();
   state.pump();
   expect(state.events).toEqual(["listening", "listening", "connection", "connection"]);
@@ -267,12 +228,9 @@ test("HTTP close and relisten in the listen callback has one startup and no leak
 test("TCP close and relisten in the listen callback has one startup and no leaked waiter", () => {
   const state = httpFixture("tcp");
   state.server.listen(1234, () => { state.server.close(); state.server.listen(2345); });
-  state.ready([]);
-  state.pump();
   state.pump();
   expect(state.events).toEqual(["listening"]);
-  expect(state.internal.ioPending()).toBe(2);
-  state.ready([]);
+  expect(state.internal.ioPending()).toBe(1);
   state.pump();
   state.pump();
   expect(state.events).toEqual(["listening", "listening"]);
@@ -285,9 +243,8 @@ test("TCP close and relisten in the listen callback has one startup and no leake
 test("HTTP close after a callback relisten leaves no waiter keeping the guest alive", () => {
   const state = httpFixture();
   state.server.listen(1234, () => { state.server.close(); state.server.listen(2345); });
-  state.ready();
+  state.queue(8);
   state.pump();
-  state.ready([]);
   state.pump();
   state.server.close();
   state.pump();
@@ -298,7 +255,7 @@ test("plain HTTP relisten delivers each queued connection once and closes cleanl
   const state = httpFixture();
   for (const connections of [[80, 81], [82, 83]]) {
     state.server.listen(1234);
-    state.ready(connections);
+    state.queue(...connections);
     state.pump();
     state.pump();
     state.pump();
@@ -314,7 +271,7 @@ test("plain HTTP relisten delivers each queued connection once and closes cleanl
 test("a nested I/O pump in the listen callback cannot announce the same startup twice", () => {
   const state = httpFixture();
   state.server.listen(1234, () => state.pump());
-  state.ready();
+  state.queue(8);
   state.pump();
   state.pump();
   expect(state.events).toEqual(["listening", "connection"]);
@@ -326,7 +283,6 @@ test("a nested I/O pump in the listen callback cannot announce the same startup 
 test("a nested I/O pump in the TCP listen callback cannot announce the same startup twice", () => {
   const state = httpFixture("tcp");
   state.server.listen(1234, () => state.pump());
-  state.ready([]);
   state.pump();
   state.pump();
   expect(state.events).toEqual(["listening"]);
@@ -340,12 +296,6 @@ function checkSiblingReplacement(protocol: "http" | "tcp") {
   const second = new state.server.constructor();
   const events: string[] = [];
   second.on("listening", () => events.push("second-listening"));
-  const listen = state.internal.native.hostListen;
-  state.internal.native.hostListen = () => {
-    const handle = listen();
-    state.ready([]);
-    return handle;
-  };
   state.server.listen(1234, () => { second.close(); second.unref().listen(2345); });
   second.unref().listen(3456);
   state.pump();
@@ -367,21 +317,18 @@ function checkUnreferencedProbe(protocol: "http" | "tcp") {
   state.server.unref();
   state.server.listen(1234, () => state.server.close(() => { closed = true; }));
   expect(state.internal.ioPending()).toBe(1);
-  state.pump();
   expect(state.events).toEqual([]);
-  state.ready([]);
   state.pump();
   expect(state.events).toEqual(["listening"]);
   expect(closed).toBe(true);
   expect(state.internal.ioPending()).toBe(0);
 }
 
-function checkUnrefDuringBind(protocol: "http" | "tcp") {
+function checkUnrefAfterListen(protocol: "http" | "tcp") {
   const state = httpFixture(protocol);
   state.server.listen(1234);
   state.server.unref();
   expect(state.internal.ioPending()).toBe(1);
-  state.ready([]);
   state.pump();
   expect(state.events).toEqual(["listening"]);
   expect(state.internal.ioPending()).toBe(0);
@@ -391,17 +338,17 @@ function checkUnrefDuringBind(protocol: "http" | "tcp") {
 
 for (const protocol of ["tcp", "http"] as const) {
   test(`${protocol} unref-before-listen completes the get-port-please probe`, () => checkUnreferencedProbe(protocol));
-  test(`${protocol} unref during bind affects acceptance without losing startup`, () => checkUnrefDuringBind(protocol));
+  test(`${protocol} unref after listen affects acceptance without losing the listening event`, () => checkUnrefAfterListen(protocol));
 }
 
 
 const closeCases: ["http" | "tcp", boolean][] = [["http", false], ["http", true], ["tcp", false], ["tcp", true]];
-for (const [protocol, bound] of closeCases) {
-  test(`${protocol} close releases retired waiter references after ${bound ? "ready" : "pending"} bind`, () => {
+for (const [protocol, isAnnounced] of closeCases) {
+  test(`${protocol} close releases retired waiter references ${isAnnounced ? "after" : "before"} the listening event`, () => {
     const state = httpFixture(protocol);
     try {
       state.server.listen(1234);
-      if (bound) { state.ready([]); state.pump(); }
+      if (isAnnounced) state.pump();
       state.server.close();
       state.pump();
       expect(state.server._starting).toBeNull();
@@ -414,26 +361,31 @@ for (const [protocol, bound] of closeCases) {
   });
 }
 
-test("TCP readiness and a late bind error run in the listen-time frame and retire acceptance", () => {
-  for (const failed of [false, true]) {
-    const state = httpFixture("tcp");
-    const seen: unknown[][] = [];
-    state.server.on("listening", () => seen.push(["listening", state.frames.slot.current]));
-    state.server.on("error", () => seen.push(["error", state.frames.slot.current]));
-    state.frames.slot.current = "listen-frame";
-    state.server.listen(1234);
-    state.frames.slot.current = "caller";
-    if (failed) state.fail();
-    else state.ready([]);
-    state.pump();
-    expect(seen).toEqual([[failed ? "error" : "listening", "listen-frame"]]);
-    expect(state.frames.slot.current).toBe("caller");
-    expect(state.server._starting).toBeNull();
-    // A failed bind drops its acceptance waiter and the frame it carries.
-    if (failed) expect(state.server._accepting).toBeNull();
-    expect(state.internal.ioPending()).toBe(failed ? 0 : 1);
-    state.server.close();
-    state.pump();
-    expect(state.internal.ioPending()).toBe(0);
-  }
+test("the TCP listening event runs in the listen-time frame", () => {
+  const state = httpFixture("tcp");
+  const seen: unknown[] = [];
+  state.server.on("listening", () => seen.push(state.frames.slot.current));
+  state.frames.slot.current = "listen-frame";
+  state.server.listen(1234);
+  state.frames.slot.current = "caller";
+  state.pump();
+  expect(seen).toEqual(["listen-frame"]);
+  expect(state.frames.slot.current).toBe("caller");
+  state.server.close();
+  state.pump();
+  expect(state.internal.ioPending()).toBe(0);
+});
+
+for (const protocol of ["tcp", "http"] as const) test(`a refused ${protocol} listen is told by an error event and leaves nothing behind`, () => {
+  const state = httpFixture(protocol);
+  const errors: unknown[] = [];
+  state.server.on("error", (error: unknown) => errors.push(error));
+  state.refuse();
+  state.server.listen(1234);
+  expect(errors).toEqual([]);
+  state.pump();
+  expect(errors).toMatchObject([{ code: "EADDRINUSE", syscall: "listen" }]);
+  expect(state.events).toEqual([]);
+  expect(state.server.listening).toBe(false);
+  expect(state.internal.ioPending()).toBe(0);
 });

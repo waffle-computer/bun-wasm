@@ -41,7 +41,13 @@ s! {
     #[repr(align(16))]
     pub struct sockaddr_storage {
         pub ss_family: sa_family_t,
-        pub __ss_data: [c_char; 32],
+        pub __ss_data: [c_char; 126],
+    }
+
+    #[repr(align(16))]
+    pub struct sockaddr_un {
+        pub sun_family: sa_family_t,
+        pub sun_path: [c_char; 108],
     }
 
     pub struct addrinfo {
@@ -76,7 +82,7 @@ pub const SHUT_WR: c_int = 1 << 1;
 pub const SHUT_RDWR: c_int = SHUT_RD | SHUT_WR;
 
 pub const MSG_NOSIGNAL: c_int = 0x4000;
-pub const MSG_PEEK: c_int = 0x0002;
+pub const MSG_PEEK: c_int = 0x0001;
 
 pub const SO_REUSEADDR: c_int = 2;
 pub const SO_TYPE: c_int = 3;
@@ -89,8 +95,8 @@ pub const SO_LINGER: c_int = 13;
 pub const SO_ACCEPTCONN: c_int = 30;
 pub const SO_PROTOCOL: c_int = 38;
 pub const SO_DOMAIN: c_int = 39;
-pub const SO_RCVTIMEO: c_int = 66;
-pub const SO_SNDTIMEO: c_int = 67;
+pub const SO_RCVTIMEO: c_int = 20;
+pub const SO_SNDTIMEO: c_int = 21;
 
 pub const SOCK_DGRAM: c_int = 5;
 pub const SOCK_STREAM: c_int = 6;

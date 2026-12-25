@@ -15,6 +15,7 @@ writeFileSync(file, `#![allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
 enum Entry { File(String), Eval(String), Test(Vec<String>) }
 mod bunwasm_runtime { pub const BUN_VERSION: &str = "test"; pub const BUN_REVISION: &str = "test"; }
+mod bunwasm_process { pub fn executable() -> Result<String, i32> { Err(0) } pub fn exec(_: &str, _: &[String]) -> i32 { 0 } }
 const HELP: &str = "help";
 mod tool_args { ${tool} }
 ${parser.replace("mod tool_args;", "")}

@@ -25,7 +25,7 @@
   }
 
   // Paths may be strings, Buffers or file: URLs. Relative paths resolve
-  // against process.cwd() (WASI has no kernel cwd of its own).
+  // against process.cwd().
   // The bytes of a path given as bytes: a Uint8Array, or, as Bun's PathLike also takes, a DataView
   // or an ArrayBuffer. Any other form is not bytes.
   function pathBytes(path) {
@@ -338,10 +338,6 @@
     return internal.concatBytes(chunks);
   }
 
-  function currentUmask() {
-    return typeof process !== "undefined" && typeof process.umask === "function" ? process.umask() : 0o022;
-  }
-
   function writeAllFd(fd, data) {
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
     let offset = 0;
@@ -362,7 +358,7 @@
       writeAllFd(path, bytes);
       return;
     }
-    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666), currentUmask()));
+    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666)));
   }
 
   function appendFileSync(path, data, options) {
@@ -405,7 +401,7 @@
     }
     const recursive = given === true;
     const mode = parseFileMode(options && typeof options === "object" ? options.mode : options, "mode", 0o777);
-    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode, currentUmask()));
+    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode));
     return recursive ? (created === null ? undefined : created) : undefined;
   }
 
@@ -541,7 +537,7 @@
       const suffix = Array.from(native.randomBytes(6), (b) => chars[b % chars.length]).join("");
       const path = given + suffix;
       try {
-        native.mkdir(absolute(path), false, 0o700, 0);
+        native.mkdir(absolute(path), false, 0o700);
       } catch (err) {
         if (err && err.code === "EEXIST") continue;
         if (!err || typeof err.code !== "string") throw err;
@@ -552,7 +548,7 @@
   }
 
   function openSync(path, flags, mode) {
-    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666), currentUmask()));
+    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666)));
   }
 
   function closeSync(fd) {
@@ -730,7 +726,7 @@
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const length = boundedVectorLength(views);
     // One bounded stdin read: after progress, never wait for another vector to fill.
-    if (fd === 0 && native.hostCaps.proc_spawn && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
+    if (fd === 0 && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
     const release = pinArguments(1, [fd, views]);
     let count = 0, error = null;
     try { count = readVectorViews(fd, views, readvPosition(position)); } catch (err) { error = err; }
@@ -885,7 +881,10 @@
     readFileSync, writeFileSync, appendFileSync, existsSync, statSync, lstatSync, mkdirSync, readdirSync,
     rmSync, rmdirSync, unlinkSync, renameSync, copyFileSync, cpSync, realpathSync, accessSync, mkdtempSync,
     openSync, closeSync, readSync, readvSync, writeSync, writevSync, globSync, opendirSync,
-    statfsSync: (path) => internal.require("fs_statfs")(statSync, toPath)(path),
+    statfsSync: (path, options) => {
+      const bigint = Boolean(options && options.bigint);
+      return internal.require("fs_statfs")(withPath(path, (abs) => native.statfs(abs, bigint)), bigint);
+    },
     fstatSync: (fd, options) => {
       validateFd(fd);
       return makeStats(native.fstat(fd, Boolean(options && options.bigint)), Boolean(options && options.bigint));
@@ -1078,7 +1077,7 @@
 
   callbackApi.read = function read(...callArgs) {
     const args = readCallArguments(callArgs);
-    if (args[0] !== 0 || !native.hostCaps.proc_spawn || isRegularReadFd(args[0])) return readCallback(...args);
+    if (args[0] !== 0 || isRegularReadFd(args[0])) return readCallback(...args);
     const callback = args.pop();
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const context = native.getAsyncContext();
@@ -1102,9 +1101,7 @@
       finish(null, chunk === 0 ? 0 : chunk.length);
       return true;
     };
-    // One 16-byte runtime_proc subscription: u32 READABLE (0), u32 fd, u64 userdata.
-    const subscription = new Uint8Array(16);
-    new DataView(subscription.buffer).setUint32(4, fd, true);
+    const subscription = internal.require("poll").readable(fd);
     try {
       internal.require("net");
       internal.addIoWaiter({ step, subscriptions: () => subscription, fail: error => finish(error, 0) });

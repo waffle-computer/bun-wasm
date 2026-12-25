@@ -1,10 +1,10 @@
-//! WASI `bun_spawn` backend wired to Waffle / `runtime_proc` imports.
+//! The part of `bun_spawn` that starts and watches children, over `bunwasm_process`. The package
+//! manager has one thread, so children and their output are looked at when its event loop turns.
 
 use core::cell::{Cell, RefCell};
 use core::ffi::{CStr, c_char};
-use std::collections::BTreeMap;
 
-use bun_errno::SystemErrno;
+use bun_errno::from_errno;
 use bun_io::pipe_reader::PosixBufferedReader;
 use bun_spawn::process::{
     Argv, Envp, Exited, PosixSpawnOptions, PosixSpawnResult, PosixStdio, Process, Status,
@@ -12,100 +12,84 @@ use bun_spawn::process::{
 };
 use bun_spawn::sync::{Options as SyncOptions, Result as SyncResult, Stdio as SyncStdio};
 use bun_sys::{Fd, Maybe};
-use serde_json::json;
+use bunwasm_process::{
+    self as process, Bounds, Errno, Exit, Keep, Program, Source, Unfinished, Watch,
+};
 
-use crate::host;
-
-const EAGAIN_NEG: i32 = -6;
 const MAX_PIPE_READ_BYTES: usize = 64 * 1024;
 
 thread_local! {
-    static WATCHED: RefCell<Vec<*mut Process>> = const { RefCell::new(Vec::new()) };
-    static WATCHED_PIPES: RefCell<Vec<(*mut PosixBufferedReader, Fd)>> = const { RefCell::new(Vec::new()) };
-    static DRAIN_FDS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
-    static PIPE_READ_PROGRESSED: Cell<bool> = const { Cell::new(false) };
+    static CHILDREN: RefCell<Vec<*mut Process>> = const { RefCell::new(Vec::new()) };
+    static PIPES: RefCell<Vec<(*mut PosixBufferedReader, Fd)>> = const { RefCell::new(Vec::new()) };
+    /// Whether a reader got something, or the end, in this turn.
+    static HAS_READ: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn has_pending() -> bool {
-    WATCHED.with(|list| !list.borrow().is_empty())
-        || WATCHED_PIPES.with(|list| !list.borrow().is_empty())
+    !CHILDREN.with_borrow(Vec::is_empty) || !PIPES.with_borrow(Vec::is_empty)
 }
 
+/// Tells readers and owners of children what is new. With `blocking`, waits for something new.
 pub fn tick(blocking: bool) -> bool {
-    let mut progressed = drain_discarded();
-    progressed |= poll_watched_pipes();
-    progressed |= poll_watched();
-    if !progressed && blocking && has_pending() {
-        let subs = build_poll_subscriptions();
-        let _ = host::proc_poll(&subs, 25);
-        progressed |= drain_discarded();
-        progressed |= poll_watched_pipes();
-        progressed |= poll_watched();
+    if turn() {
+        return true;
     }
-    progressed
-}
-
-fn build_poll_subscriptions() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    WATCHED_PIPES.with(|cell| {
-        for &(_, fd) in cell.borrow().iter() {
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(&(fd.native() as u32).to_le_bytes());
-            bytes.extend_from_slice(&0u64.to_le_bytes());
-        }
-    });
-    DRAIN_FDS.with(|cell| {
-        for &fd in cell.borrow().iter() {
-            bytes.extend_from_slice(&0u32.to_le_bytes());
-            bytes.extend_from_slice(&(fd as u32).to_le_bytes());
-            bytes.extend_from_slice(&0u64.to_le_bytes());
-        }
-    });
-    WATCHED.with(|cell| {
-        for &proc_ptr in cell.borrow().iter() {
-            // SAFETY: registered by `__bun_wasi_process_watch`; stays live until exit.
-            let pid = unsafe { (*proc_ptr).pid };
-            bytes.extend_from_slice(&2u32.to_le_bytes());
-            bytes.extend_from_slice(&(pid as u32).to_le_bytes());
-            bytes.extend_from_slice(&0u64.to_le_bytes());
-        }
-    });
-    bytes
-}
-
-fn unwatch_pipe(reader: *mut PosixBufferedReader) {
-    WATCHED_PIPES.with(|cell| {
-        cell.borrow_mut().retain(|(r, _)| *r != reader);
-    });
-}
-
-fn poll_watched_pipes() -> bool {
-    let snapshot: Vec<(*mut PosixBufferedReader, Fd)> =
-        WATCHED_PIPES.with(|cell| cell.borrow().clone());
-    if snapshot.is_empty() {
+    if !blocking || !has_pending() {
         return false;
     }
-    let mut progressed = false;
-    for (reader, _fd) in snapshot {
-        let still_watched =
-            WATCHED_PIPES.with(|cell| cell.borrow().iter().any(|(r, _)| *r == reader));
-        if !still_watched {
-            continue;
-        }
-        // SAFETY: `reader` is still registered in `WATCHED_PIPES`, so it has not
-        // been closed, unwatched, or dropped yet.
-        if unsafe { (*reader).is_done() } {
-            unwatch_pipe(reader);
-            continue;
-        }
-        PIPE_READ_PROGRESSED.with(|flag| flag.set(false));
-        // SAFETY: `reader` is live; `read` may invoke callbacks that unwatch it.
-        unsafe { PosixBufferedReader::read(reader) };
-        if PIPE_READ_PROGRESSED.with(Cell::get) {
-            progressed = true;
-        }
+    // A failure only ends the wait early.
+    process::poll(&watched(), -1).ok();
+    turn()
+}
+
+fn turn() -> bool {
+    let has_read = read_pipes();
+    collect_children() || has_read
+}
+
+fn watched() -> Vec<Watch> {
+    let pipes = PIPES.with_borrow(|list| -> Vec<_> {
+        list.iter()
+            .map(|(_, fd)| Watch::Read(fd.native()))
+            .collect()
+    });
+    CHILDREN.with_borrow(|list| {
+        // SAFETY: a child in the list stays alive until its exit is reported.
+        let children = list
+            .iter()
+            .map(|&child| Watch::Exit(unsafe { (*child).pid }));
+        pipes.into_iter().chain(children).collect()
+    })
+}
+
+// ── pipes ─────────────────────────────────────────────────────────────────
+
+fn unwatch_pipe(reader: *mut PosixBufferedReader) {
+    PIPES.with_borrow_mut(|list| list.retain(|(each, _)| *each != reader));
+}
+
+fn read_pipes() -> bool {
+    HAS_READ.set(false);
+    let readers: Vec<_> =
+        PIPES.with_borrow(|list| list.iter().map(|&(reader, _)| reader).collect());
+    for reader in readers {
+        read_pipe(reader);
     }
-    progressed
+    HAS_READ.get()
+}
+
+fn read_pipe(reader: *mut PosixBufferedReader) {
+    // The callback of a reader before this one may have taken it out.
+    if !PIPES.with_borrow(|list| list.iter().any(|&(each, _)| each == reader)) {
+        return;
+    }
+    // SAFETY: a reader in the list is alive, and leaves it before it is dropped.
+    if unsafe { (*reader).is_done() } {
+        unwatch_pipe(reader);
+        return;
+    }
+    // SAFETY: as above; a callback of the read may take it out of the list.
+    unsafe { PosixBufferedReader::read(reader) };
 }
 
 #[unsafe(no_mangle)]
@@ -113,30 +97,20 @@ pub fn __bun_wasi_pipe_read(fd: Fd, buf: &mut [u8]) -> bun_sys::Result<usize> {
     if buf.is_empty() {
         return Ok(0);
     }
-    let want = buf.len().min(MAX_PIPE_READ_BYTES);
-    match host::proc_read(fd.native(), want) {
-        Ok(bytes) => {
-            let len = bytes.len().min(buf.len());
-            buf[..len].copy_from_slice(&bytes[..len]);
-            PIPE_READ_PROGRESSED.with(|flag| flag.set(true));
-            Ok(len)
-        }
-        Err(EAGAIN_NEG) => Err(bun_sys::Error::retry().with_fd(fd)),
-        Err(code) => {
-            PIPE_READ_PROGRESSED.with(|flag| flag.set(true));
-            Err(wasi_neg_errno_to_sys(code).with_fd(fd))
-        }
-    }
+    let bytes = match process::read(fd.native(), buf.len().min(MAX_PIPE_READ_BYTES)) {
+        Err(libc::EAGAIN) => return Err(bun_sys::Error::retry().with_fd(fd)),
+        other => other,
+    };
+    HAS_READ.set(true);
+    let bytes = bytes.map_err(|errno| failure(errno).with_fd(fd))?;
+    buf[..bytes.len()].copy_from_slice(&bytes);
+    Ok(bytes.len())
 }
 
 #[unsafe(no_mangle)]
 pub fn __bun_wasi_pipe_watch(reader: *mut PosixBufferedReader, fd: Fd) {
-    WATCHED_PIPES.with(|cell| {
-        let mut list = cell.borrow_mut();
-        if let Some(entry) = list.iter_mut().find(|(r, _)| *r == reader) {
-            entry.1 = fd;
-            return;
-        }
+    PIPES.with_borrow_mut(|list| {
+        list.retain(|(each, _)| *each != reader);
         list.push((reader, fd));
     });
 }
@@ -148,134 +122,60 @@ pub fn __bun_wasi_pipe_unwatch(reader: *mut PosixBufferedReader) {
 
 #[unsafe(no_mangle)]
 pub fn __bun_wasi_pipe_close(fd: Fd) {
-    host::proc_close(fd.native());
+    close(fd);
 }
 
-fn drain_discarded() -> bool {
-    let mut progressed = false;
-    DRAIN_FDS.with(|cell| {
-        let mut list = cell.borrow_mut();
-        let mut i = 0;
-        while i < list.len() {
-            let fd = list[i];
-            match host::proc_read(fd, 16 * 1024) {
-                Ok(bytes) if bytes.is_empty() => {
-                    host::proc_close(fd);
-                    list.swap_remove(i);
-                    progressed = true;
-                }
-                Ok(_) => {
-                    progressed = true;
-                }
-                Err(EAGAIN_NEG) => i += 1,
-                Err(_) => {
-                    host::proc_close(fd);
-                    list.swap_remove(i);
-                    progressed = true;
-                }
-            }
-        }
-    });
-    progressed
+fn close(fd: Fd) {
+    process::close(fd.native()).ok();
 }
 
-fn poll_watched() -> bool {
-    let mut exited: Vec<(*mut Process, Status)> = Vec::new();
-    WATCHED.with(|cell| {
-        let mut list = cell.borrow_mut();
-        let mut i = 0;
-        while i < list.len() {
-            let proc_ptr = list[i];
-            // SAFETY: registered by `__bun_wasi_process_watch`; stays live until exit.
-            let (pid, already_exited) = unsafe { ((*proc_ptr).pid, (*proc_ptr).has_exited()) };
-            if already_exited {
-                list.swap_remove(i);
-                continue;
-            }
-            match host::proc_wait(pid) {
-                Ok((kind, code)) => {
-                    list.swap_remove(i);
-                    exited.push((proc_ptr, status_from_wait(kind, code)));
-                }
-                Err(EAGAIN_NEG) => i += 1,
-                Err(_) => {
-                    list.swap_remove(i);
-                    exited.push((proc_ptr, Status::Err(sys_err(SystemErrno::ECHILD))));
-                }
-            }
-        }
-    });
-    let did_progress = !exited.is_empty();
-    let rusage = rusage_zeroed();
-    for (proc_ptr, status) in exited {
-        // SAFETY: `proc_ptr` is live; exit handler consumes the completion.
-        unsafe { (*proc_ptr).on_exit(status, &rusage) };
-    }
-    did_progress
+// ── children ──────────────────────────────────────────────────────────────
+
+fn failure(errno: Errno) -> bun_sys::Error {
+    bun_sys::Error::new(from_errno(errno), bun_sys::Tag::posix_spawn)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe fn __bun_wasi_spawn_process(
-    options: &PosixSpawnOptions,
-    argv: Argv,
-    envp: Envp,
-) -> Result<bun_sys::Result<PosixSpawnResult>, bun_spawn::Error> {
-    let argv_vec = unsafe { read_cstr_array(argv) };
-    let Some(executable) = argv_vec.first().cloned() else {
-        return Ok(Err(sys_err(SystemErrno::EINVAL)));
-    };
-    let mut env_map = unsafe { read_env_map(envp) };
-    ensure_bin_on_path(&mut env_map);
-    let cwd = resolve_cwd(&options.cwd);
+fn status(exit: Result<Exit, Errno>) -> Status {
+    match exit {
+        Ok(Exit::Code(code)) => Status::Exited(Exited {
+            code: code as u8,
+            signal: 0,
+        }),
+        Ok(Exit::Signal(signal)) => Status::Signaled(signal as u8),
+        Err(errno) => Status::Err(failure(errno)),
+    }
+}
 
-    let mut fds = Vec::new();
-    let mut to_close_after_spawn = Vec::new();
-    let stdin_fd = setup_stdio(&options.stdin, 0, true, &mut fds, &mut to_close_after_spawn)?;
-    let stdout_fd = setup_stdio(
-        &options.stdout,
-        1,
-        false,
-        &mut fds,
-        &mut to_close_after_spawn,
-    )?;
-    let stderr_fd = setup_stdio(
-        &options.stderr,
-        2,
-        false,
-        &mut fds,
-        &mut to_close_after_spawn,
-    )?;
-
-    let request = json!({
-        "executable": executable,
-        "argv": argv_vec,
-        "cwd": cwd,
-        "env": env_map,
-        "job": -1,
-        "fds": fds,
+fn collect_children() -> bool {
+    let mut ended = Vec::new();
+    CHILDREN.with_borrow_mut(|list| {
+        list.retain(|&child| {
+            // SAFETY: a child in the list stays alive until its exit is reported.
+            let (pid, is_known) = unsafe { ((*child).pid, (*child).has_exited()) };
+            if is_known {
+                return false;
+            }
+            let Some(exit) = process::collect(pid).transpose() else {
+                return true;
+            };
+            ended.push((child, status(exit)));
+            false
+        });
     });
-    let pid = host::proc_spawn(request.to_string().as_bytes());
-    for fd in to_close_after_spawn {
-        host::proc_close(fd);
+    let has_ended = !ended.is_empty();
+    for (child, status) in ended {
+        // SAFETY: as above, and the callback may drop the child or watch another one.
+        unsafe { (*child).on_exit(status, &rusage_zeroed()) };
     }
-    if pid < 0 {
-        close_opt_fd(stdin_fd);
-        close_opt_fd(stdout_fd);
-        close_opt_fd(stderr_fd);
-        return Ok(Err(wasi_neg_errno_to_sys(pid)));
-    }
-    Ok(Ok(PosixSpawnResult::from_wasi(
-        pid, stdin_fd, stdout_fd, stderr_fd,
-    )))
+    has_ended
 }
 
 #[unsafe(no_mangle)]
 pub fn __bun_wasi_process_watch(process: &mut Process) -> bun_sys::Result<()> {
-    let ptr = core::ptr::from_mut(process);
-    WATCHED.with(|cell| {
-        let mut list = cell.borrow_mut();
-        if !list.contains(&ptr) {
-            list.push(ptr);
+    let child = core::ptr::from_mut(process);
+    CHILDREN.with_borrow_mut(|list| {
+        if !list.contains(&child) {
+            list.push(child);
         }
     });
     Ok(())
@@ -286,33 +186,110 @@ pub fn __bun_wasi_process_wait(process: &mut Process, sync_: bool) {
     if process.has_exited() {
         return;
     }
-    loop {
-        match host::proc_wait(process.pid) {
-            Ok((kind, code)) => {
-                let rusage = rusage_zeroed();
-                process.on_exit(status_from_wait(kind, code), &rusage);
-                return;
-            }
-            Err(EAGAIN_NEG) if sync_ => {
-                let _ = host::proc_poll(&[], 25);
-            }
-            Err(EAGAIN_NEG) => return,
-            Err(_) => {
-                let rusage = rusage_zeroed();
-                process.on_exit(Status::Err(sys_err(SystemErrno::ECHILD)), &rusage);
-                return;
-            }
-        }
+    let exit = if sync_ {
+        Some(process::wait(process.pid))
+    } else {
+        process::collect(process.pid).transpose()
+    };
+    if let Some(exit) = exit {
+        process.on_exit(status(exit), &rusage_zeroed());
     }
 }
 
 #[unsafe(no_mangle)]
 pub fn __bun_wasi_process_kill(process: &mut Process, signal: u8) -> Maybe<()> {
-    let rc = host::proc_kill(process.pid, i32::from(signal));
-    if rc < 0 {
-        return Err(wasi_neg_errno_to_sys(rc));
+    process::kill(process.pid, i32::from(signal)).map_err(failure)
+}
+
+/// The three streams of a child.
+#[derive(Default)]
+struct Streams {
+    childs: Vec<Source>,
+    /// This process's ends of its pipes, by stream.
+    kept: [Option<Fd>; 3],
+    /// The child's ends, which only the child keeps.
+    handed: Vec<Fd>,
+}
+
+impl Streams {
+    fn new(options: &PosixSpawnOptions) -> Result<Streams, Errno> {
+        let mut streams = Streams::default();
+        for wanted in [&options.stdin, &options.stdout, &options.stderr] {
+            let source = streams.connect(streams.childs.len(), wanted)?;
+            streams.childs.push(source);
+        }
+        Ok(streams)
     }
-    Ok(())
+
+    fn connect(&mut self, stream: usize, wanted: &PosixStdio) -> Result<Source, Errno> {
+        match wanted {
+            PosixStdio::Inherit => Ok(Source::Descriptor(stream as i32)),
+            PosixStdio::Ignore => Ok(Source::Nothing),
+            PosixStdio::Pipe(fd) => Ok(Source::Descriptor(fd.native())),
+            PosixStdio::Buffer => self.pipe(stream),
+            _ => Err(libc::ENOTSUP),
+        }
+    }
+
+    fn pipe(&mut self, stream: usize) -> Result<Source, Errno> {
+        let is_input = stream == 0;
+        let keep = if is_input { Keep::Write } else { Keep::Read };
+        let (read, write) = process::pipe(keep)?;
+        let (kept, handed) = if is_input {
+            (write, read)
+        } else {
+            (read, write)
+        };
+        self.kept[stream] = Some(Fd::from_native(kept));
+        self.handed.push(Fd::from_native(handed));
+        Ok(Source::Descriptor(handed))
+    }
+
+    /// Leaves only what the caller of the spawn gets.
+    fn into_kept(mut self) -> [Option<Fd>; 3] {
+        core::mem::take(&mut self.kept)
+    }
+}
+
+impl Drop for Streams {
+    fn drop(&mut self) {
+        let kept = self.kept.iter().flatten();
+        for &fd in kept.chain(&self.handed) {
+            close(fd);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe fn __bun_wasi_spawn_process(
+    options: &PosixSpawnOptions,
+    argv: Argv,
+    envp: Envp,
+) -> Result<bun_sys::Result<PosixSpawnResult>, bun_spawn::Error> {
+    // SAFETY: the caller's lists of strings.
+    let (argv, env) = unsafe { (strings(argv), environment(envp)) };
+    Ok(start(options, &argv, &env).map_err(failure))
+}
+
+fn start(
+    options: &PosixSpawnOptions,
+    argv: &[String],
+    env: &[String],
+) -> Result<PosixSpawnResult, Errno> {
+    let streams = Streams::new(options)?;
+    let search = std::env::var("PATH").ok();
+    let cwd = String::from_utf8_lossy(&options.cwd);
+    let pid = process::spawn(&Program {
+        file: argv.first().ok_or(libc::EINVAL)?,
+        search: search.as_deref(),
+        argv,
+        env,
+        cwd: if cwd.is_empty() { "." } else { &cwd },
+        descriptors: &streams.childs,
+        detached: false,
+    })?;
+    let [stdin, stdout, stderr] = streams.into_kept();
+    Ok(PosixSpawnResult::from_wasi(pid, stdin, stdout, stderr))
 }
 
 #[unsafe(no_mangle)]
@@ -321,79 +298,21 @@ pub unsafe fn __bun_wasi_spawn_sync(
     argv: *const *const c_char,
     envp: *const *const c_char,
 ) -> Result<Maybe<SyncResult>, bun_spawn::Error> {
-    let spawn_opts = PosixSpawnOptions {
-        stdin: sync_stdio_to_posix(options.stdin),
-        stdout: sync_stdio_to_posix(options.stdout),
-        stderr: sync_stdio_to_posix(options.stderr),
+    let options = PosixSpawnOptions {
+        stdin: stream(options.stdin),
+        stdout: stream(options.stdout),
+        stderr: stream(options.stderr),
         cwd: options.cwd.clone(),
         ..Default::default()
     };
-    let spawned = match unsafe { __bun_wasi_spawn_process(&spawn_opts, argv, envp)? } {
-        Ok(s) => s,
-        Err(err) => return Ok(Err(err)),
-    };
-    let mut stdout_buf = Vec::new();
-    let mut stderr_buf = Vec::new();
-    let mut stdout_open = spawned.stdout.map(|fd| fd.native());
-    let mut stderr_open = spawned.stderr.map(|fd| fd.native());
-    let mut status: Option<Status> = None;
-
-    while status.is_none() || stdout_open.is_some() || stderr_open.is_some() {
-        let mut progressed = false;
-        progressed |= drain_pipe(&mut stdout_open, &mut stdout_buf);
-        progressed |= drain_pipe(&mut stderr_open, &mut stderr_buf);
-        if status.is_none() {
-            match host::proc_wait(spawned.pid) {
-                Ok((kind, code)) => {
-                    status = Some(status_from_wait(kind, code));
-                    progressed = true;
-                }
-                Err(EAGAIN_NEG) => {}
-                Err(_) => {
-                    status = Some(Status::Err(sys_err(SystemErrno::ECHILD)));
-                    progressed = true;
-                }
-            }
-        }
-        if !progressed {
-            let _ = host::proc_poll(&[], 25);
-        }
-    }
-
-    Ok(Ok(SyncResult {
-        status: status.unwrap_or(Status::Running),
-        stdout: stdout_buf,
-        stderr: stderr_buf,
-    }))
+    // SAFETY: the caller's lists of strings.
+    let (argv, env) = unsafe { (strings(argv), environment(envp)) };
+    Ok(start(&options, &argv, &env)
+        .and_then(finish)
+        .map_err(failure))
 }
 
-fn drain_pipe(open: &mut Option<i32>, out: &mut Vec<u8>) -> bool {
-    let Some(fd) = *open else {
-        return false;
-    };
-    let mut progressed = false;
-    loop {
-        match host::proc_read(fd, 16 * 1024) {
-            Ok(bytes) if bytes.is_empty() => {
-                host::proc_close(fd);
-                *open = None;
-                return true;
-            }
-            Ok(bytes) => {
-                out.extend_from_slice(&bytes);
-                progressed = true;
-            }
-            Err(EAGAIN_NEG) => return progressed,
-            Err(_) => {
-                host::proc_close(fd);
-                *open = None;
-                return true;
-            }
-        }
-    }
-}
-
-fn sync_stdio_to_posix(stdio: SyncStdio) -> PosixStdio {
+fn stream(stdio: SyncStdio) -> PosixStdio {
     match stdio {
         SyncStdio::Inherit => PosixStdio::Inherit,
         SyncStdio::Ignore => PosixStdio::Ignore,
@@ -402,164 +321,61 @@ fn sync_stdio_to_posix(stdio: SyncStdio) -> PosixStdio {
     }
 }
 
-fn setup_stdio(
-    stdio: &PosixStdio,
-    child_fd: i32,
-    is_stdin: bool,
-    fds: &mut Vec<serde_json::Value>,
-    to_close: &mut Vec<i32>,
-) -> Result<Option<Fd>, bun_spawn::Error> {
-    match stdio {
-        PosixStdio::Inherit => {
-            fds.push(json!({ "child": child_fd, "parent": child_fd }));
-            Ok(None)
-        }
-        PosixStdio::Ignore => {
-            let (read_fd, write_fd) =
-                host::proc_pipe().map_err(|_| bun_spawn::Error::Sys(SystemErrno::EMFILE))?;
-            if is_stdin {
-                // Ignored stdin: pass read end to child and close writer immediately so child reads EOF.
-                host::proc_close(write_fd as i32);
-                fds.push(json!({ "child": child_fd, "parent": read_fd as i32 }));
-                to_close.push(read_fd as i32);
-            } else {
-                // Ignored output: pass write end to child and drain read end until EOF.
-                fds.push(json!({ "child": child_fd, "parent": write_fd as i32 }));
-                to_close.push(write_fd as i32);
-                DRAIN_FDS.with(|cell| cell.borrow_mut().push(read_fd as i32));
-            }
-            Ok(None)
-        }
-        PosixStdio::Pipe(fd) => {
-            fds.push(json!({ "child": child_fd, "parent": fd.native() }));
-            Ok(None)
-        }
-        PosixStdio::Buffer => {
-            let (read_fd, write_fd) =
-                host::proc_pipe().map_err(|_| bun_spawn::Error::Sys(SystemErrno::EMFILE))?;
-            let (parent_end, child_end) = if is_stdin {
-                (write_fd as i32, read_fd as i32)
-            } else {
-                (read_fd as i32, write_fd as i32)
-            };
-            fds.push(json!({ "child": child_fd, "parent": child_end }));
-            to_close.push(child_end);
-            Ok(Some(Fd::from_native(parent_end)))
-        }
-        _ => Ok(None),
+/// Reads the output of a child to its end and waits for the child.
+fn finish(child: PosixSpawnResult) -> Result<SyncResult, Errno> {
+    if let Some(stdin) = child.stdin {
+        close(stdin);
+    }
+    let pipes: Vec<_> = [child.stdout, child.stderr].into_iter().flatten().collect();
+    let numbers: Vec<_> = pipes.iter().map(|fd| fd.native()).collect();
+    let contents = process::read_to_end(&numbers, Bounds::NONE);
+    pipes.into_iter().for_each(close);
+    let exit = process::wait(child.pid);
+    let mut contents = contents.map_err(unreadable)?.into_iter();
+    let mut take = |pipe: Option<Fd>| pipe.and_then(|_| contents.next()).unwrap_or_default();
+    Ok(SyncResult {
+        status: status(exit),
+        stdout: take(child.stdout),
+        stderr: take(child.stderr),
+    })
+}
+
+fn unreadable(reason: Unfinished) -> Errno {
+    match reason {
+        Unfinished::Failed(errno) => errno,
+        Unfinished::TooLate | Unfinished::TooLong => libc::EIO,
     }
 }
 
-fn ensure_bin_on_path(env: &mut BTreeMap<String, String>) {
-    let entry = env.entry("PATH".to_owned()).or_default();
-    if entry.split(':').any(|part| part == "/bin") {
-        return;
+/// # Safety
+/// `list` is null or a list of C strings that ends with a null.
+unsafe fn strings(list: *const *const c_char) -> Vec<String> {
+    if list.is_null() {
+        return Vec::new();
     }
-    if entry.is_empty() {
-        *entry = "/bin".to_owned();
-        return;
-    }
-    entry.push_str(":/bin");
+    (0..)
+        // SAFETY: the caller's, up to the null that ends the list.
+        .map(|at| unsafe { *list.add(at) })
+        .take_while(|text| !text.is_null())
+        // SAFETY: the caller's.
+        .map(|text| {
+            unsafe { CStr::from_ptr(text) }
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
 }
 
-fn close_opt_fd(fd: Option<Fd>) {
-    if let Some(fd) = fd {
-        host::proc_close(fd.native());
+/// This process's own environment for a null.
+///
+/// # Safety
+/// As for [`strings`].
+unsafe fn environment(list: Envp) -> Vec<String> {
+    if list.is_null() {
+        return std::env::vars()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
     }
-}
-
-fn sys_err(errno: SystemErrno) -> bun_sys::Error {
-    bun_sys::Error::new(errno, bun_sys::Tag::posix_spawn)
-}
-
-fn status_from_wait(kind: u32, code: i32) -> Status {
-    match kind {
-        0 => Status::Exited(Exited {
-            code: code.clamp(0, 255) as u8,
-            signal: 0,
-        }),
-        1 => Status::Signaled(code.clamp(0, 255) as u8),
-        _ => Status::Err(sys_err(SystemErrno::ENOENT)),
-    }
-}
-
-fn wasi_neg_errno_to_sys(code: i32) -> bun_sys::Error {
-    let errno = match -code {
-        44 => SystemErrno::ENOENT,
-        2 => SystemErrno::EACCES,
-        6 => SystemErrno::EAGAIN,
-        28 => SystemErrno::EINVAL,
-        _ => SystemErrno::ENOSYS,
-    };
-    sys_err(errno)
-}
-
-fn resolve_cwd(raw: &[u8]) -> String {
-    let base = if !raw.is_empty()
-        && let Ok(s) = core::str::from_utf8(raw)
-    {
-        s.to_owned()
-    } else {
-        std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "/".to_owned())
-    };
-    normalize_posix_path(&base)
-}
-
-fn normalize_posix_path(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    let mut prev_slash = false;
-    for ch in path.chars() {
-        if ch == '/' {
-            if !prev_slash {
-                out.push('/');
-            }
-            prev_slash = true;
-            continue;
-        }
-        prev_slash = false;
-        out.push(ch);
-    }
-    if out.len() > 1 && out.ends_with('/') {
-        out.pop();
-    }
-    if out.is_empty() { "/".to_owned() } else { out }
-}
-
-unsafe fn read_cstr_array(ptr: *const *const c_char) -> Vec<String> {
-    let mut out = Vec::new();
-    if ptr.is_null() {
-        return out;
-    }
-    let mut i = 0usize;
-    loop {
-        // SAFETY: caller provides a null-terminated array of NUL-terminated C strings.
-        let elem = unsafe { *ptr.add(i) };
-        if elem.is_null() {
-            break;
-        }
-        let s = unsafe { CStr::from_ptr(elem) }
-            .to_string_lossy()
-            .into_owned();
-        out.push(s);
-        i += 1;
-    }
-    out
-}
-
-unsafe fn read_env_map(envp: *const *const c_char) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    if envp.is_null() {
-        for (k, v) in std::env::vars() {
-            map.insert(k, v);
-        }
-        return map;
-    }
-    for entry in unsafe { read_cstr_array(envp) } {
-        if let Some((k, v)) = entry.split_once('=') {
-            map.insert(k.to_owned(), v.to_owned());
-        }
-    }
-    map
+    // SAFETY: the caller's.
+    unsafe { strings(list) }
 }

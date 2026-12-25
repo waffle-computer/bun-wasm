@@ -6,5 +6,6 @@
     "scripts/jsc-resizable-native.ts",
     "tests/native/jsc-resizable-backing.cpp",
     "jsc/webkit-wasi.patch"
-  ]
+  ],
+  "waiting": "It needs the build for JavaScriptCore, whose host doesn't run on this kernel."
 }

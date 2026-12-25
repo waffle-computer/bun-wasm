@@ -163,6 +163,7 @@ pub type NativeResult = Result<Val, NativeError>;
 
 /// Positional arguments of a data native, with conversions that report
 /// Bun-style type errors.
+#[derive(Clone, Copy)]
 pub struct Args<'a>(pub &'a [Val]);
 
 impl<'a> Args<'a> {

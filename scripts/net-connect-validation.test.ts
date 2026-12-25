@@ -13,14 +13,13 @@ type Callback = (...args: unknown[]) => void;
 type Socket = Pick<NodeNet.Socket, "connect" | "on" | "destroyed" | "closed" | "connecting">;
 type BunOptions = { hostname?: unknown; port: number; socket: { connectError(socket: unknown, error: unknown): void; close?(): void } };
 
-function fixture(connect = true) {
+function fixture() {
   const ticks: (() => void)[] = [];
   const immediates: (() => void)[] = [];
   const calls: { hostname: string; port: number }[] = [];
   const held = () => { throw new Error("Unexpected transport, real timer or listener operation"); };
   const nextTick = (callback: Callback, ...args: unknown[]) => { ticks.push(() => callback(...args)); };
   const native = {
-    hostCaps: { connect },
     hostConnect(hostname: string, port: number) { calls.push({ hostname, port }); return -1; },
   };
   const context = { Buffer, AbortController, AbortSignal, TextEncoder, Error, TypeError, Uint8Array, clearTimeout() {}, setTimeout: held };
@@ -80,8 +79,8 @@ function expectResolverError(error: unknown, hostname: string) {
   expect(error).toMatchObject({ name: "Error", code: "ENOTFOUND", syscall: "getaddrinfo", hostname, message: `getaddrinfo ENOTFOUND ${hostname}` });
 }
 
-function nodeFailure(host: unknown, expectedCode: string, connect = true) {
-  const state = fixture(connect);
+function nodeFailure(host: unknown, expectedCode: string) {
+  const state = fixture();
   const socket = new state.net.Socket();
   const events: string[] = [];
   let failure: unknown;
@@ -130,12 +129,8 @@ test("node:net rejects malformed and bracketed names on nextTick before the host
   }
 });
 
-test("node:net host type errors stay synchronous, even without a networking host", () => {
-  for (const connect of [true, false]) checkHostTypes(connect);
-});
-
-function checkHostTypes(connect: boolean) {
-  const state = fixture(connect);
+test("node:net host type errors stay synchronous", () => {
+  const state = fixture();
   for (const host of [123, true, {}, [], 1n, Symbol("host")]) {
     const socket = new state.net.Socket();
     expect(() => Reflect.apply(socket.connect, socket, [{ host, port: 80 }])).toThrow(expect.objectContaining({ code: "ERR_INVALID_ARG_TYPE" }));
@@ -144,7 +139,7 @@ function checkHostTypes(connect: boolean) {
   expect(state.calls).toEqual([]);
   expect(state.ticks).toEqual([]);
   expect(state.immediates).toEqual([]);
-}
+});
 
 test("node:net keeps falsy defaults and valid hostname, IPv4 and IPv6 spellings", () => {
   for (const host of [undefined, null, false, 0, "", "localhost", "fixture.invalid.", "127.1", "0x7f000001", "127.0.0.1", "::1", "2001:db8::1"]) {

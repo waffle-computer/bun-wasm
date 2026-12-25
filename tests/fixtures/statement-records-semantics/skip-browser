@@ -1,0 +1,1 @@
+docs/engine-browser.md: the stack of a page's Worker ends before the page's own parser has gone through a chain of 2000 else-ifs.

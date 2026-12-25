@@ -21,7 +21,7 @@ import { verifyGuestBuildReceipt, type GuestBuildReceipt } from "./guest-build-r
 const root = resolve(import.meta.dir, "..");
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
-export interface SiteArtifactIdentity {
+interface SiteArtifactIdentity {
   sha256: string;
   bytes: number;
   gzipSha256: string;
@@ -42,7 +42,7 @@ function checkout(): { head: string; tree: string } {
 }
 
 /** sha256 of every file under `dir`, by `/`-separated relative path, sorted. */
-export function siteInventory(dir: string): Record<string, string> {
+function siteInventory(dir: string): Record<string, string> {
   const files: Record<string, string> = {};
   const walk = (at: string) => {
     for (const entry of readdirSync(at).toSorted()) {

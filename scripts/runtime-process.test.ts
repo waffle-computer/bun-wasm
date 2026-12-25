@@ -50,7 +50,7 @@ test("process setup schedules no lifecycle work and loads only its own modules",
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun", "fixture.ts"], execArgv: () => [], processIdentity: () => [49, 7], execPath: () => "/bin/bun",
-      hostSignal(number: number, mode: number) { assert.deepEqual([number, mode], [13, 1]); return 0; },
+      signalDisposition(number: number, mode: number) { assert.deepEqual([number, mode], [13, 1]); return 0; },
     },
     nextTick() { throw new Error("setup must not schedule lifecycle work"); },
     require(name: string) {
@@ -161,7 +161,7 @@ for (const [usage, rss] of [[{ rss: null, wasmCapacity: 131072 }, 131072], [{ rs
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [49, 7], execPath: () => "/bin/bun",
-      hostSignal() { return 0; }, memoryUsage: () => usage,
+      signalDisposition() { return 0; }, memoryUsage: () => usage,
     },
     require(name: string) {
       if (name === "events") return function EventEmitter() {};

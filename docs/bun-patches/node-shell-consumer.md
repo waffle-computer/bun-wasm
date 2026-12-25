@@ -42,9 +42,6 @@ Node's native filesystem has no Waffle inode metadata. These imports share the
 process cancellation guard and never read memory for an unsupported query.
 The private package handoff remains cancellation-first NOTSUP.
 
-The native launcher's calling-process identity import is classified separately
-in [Native shell process identity](native-shell-process-identity.md).
-
 `scripts/test.sh` builds the existing pinned pair for Browser runs and passes it
 explicitly, including under `--no-build`. The package behavior fixture retains
 its assertions and its single native owner selecting all three maintained

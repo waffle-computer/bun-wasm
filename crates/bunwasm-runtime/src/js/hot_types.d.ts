@@ -17,6 +17,7 @@ declare namespace BunWasm {
     ns(request: number): object;
     readonly meta: object;
     import(specifier: unknown, options?: unknown): Promise<object>;
+    u(value: unknown, isAsync: 0 | 1): unknown;
     ga(): unknown;
     gt(): string;
   };

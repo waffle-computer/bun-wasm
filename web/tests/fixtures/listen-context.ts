@@ -38,7 +38,7 @@ const REQUEST = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
 const MODULES = [
   "net_port.ts", "net_address.ts", "net_hostname.ts", "net_path.ts", "net_listener.ts", "http_common.ts", "http_agent.ts",
   "serve_status_text.ts", "http_server_response.ts", "node_net_server.ts", "node_net_socket_state.ts", "node_net_socket_options.ts",
-  "node_net_onread.ts", "node_net.js", "tls_transport.ts", "io_pump.ts", "net.js",
+  "node_net_onread.ts", "node_net.js", "tls_transport.ts", "poll.ts", "io_pump.ts", "net.js",
 ];
 
 // One scenario text for every mode: `listen(port)` starts the server, `settled` resolves once
@@ -170,7 +170,7 @@ async function referenceDial(kind: Kind): Promise<Observation[]> {
 function hostContext(native: boolean, kind: Kind): Context {
   const context = createContext({
     TextEncoder, TextDecoder, URL, Blob, MessageChannel, setTimeout, clearTimeout, queueMicrotask,
-    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, SLOT_NAMES: [], memoryViews: () => ({}),
+    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
     EventEmitter, Readable, Writable, Duplex, getDefaultHighWaterMark, Buffer,
     provider: native ? createNodeAsyncContext() : undefined, kind, REQUEST,
   });
@@ -180,14 +180,14 @@ function hostContext(native: boolean, kind: Kind): Context {
     host.uncaught = error => { throw error; };
     const accepted = [8], input = [new TextEncoder().encode(REQUEST)];
     const native = Object.assign(host.valueNatives(), {
-      hostCaps: { connect: true }, flushOutput() {}, latin1Decode: bytes => Buffer.from(bytes).toString("latin1"),
-      hostListen: () => 7, hostConnect: () => 9, hostConnectPath: () => 9, hostLocalPort: () => 1234,
-      // Readiness lands on the host's next scheduler turn, after the scenario's synchronous code.
-      hostLocalAddr: () => kind === "error" ? -1 : '{"address":"127.0.0.1","port":1234,"family":"IPv4"}',
+      flushOutput() {}, latin1Decode: bytes => Buffer.from(bytes).toString("latin1"),
+      hostWants: () => new Uint8Array(8), hostListen: () => kind === "error" ? -1 : 7, hostConnect: () => 9, hostConnectPath: () => 9, hostLocalPort: () => 1234,
+      hostLocalAddr: () => '{"address":"127.0.0.1","port":1234,"family":"IPv4"}',
       hostPeerAddr: () => '{"address":"127.0.0.1","port":1235,"family":"IPv4"}',
-      // A listener whose bind failed has nothing to accept.
-      hostAccept: () => kind === "error" ? -1 : accepted.shift() ?? -2, hostRead: () => input.shift() ?? -2,
+      hostAccept: () => accepted.shift() ?? -2, hostRead: () => input.shift() ?? -2,
       hostWrite: (_handle, bytes) => bytes.length, hostClose: () => 0,
+      // Something is ready as long as nobody has taken it.
+      procPoll: () => accepted.length + input.length,
       hostError: () => '{"name":"Error","message":"address in use","code":"EADDRINUSE"}',
     });
     host.native = native;
@@ -199,7 +199,7 @@ function hostContext(native: boolean, kind: Kind): Context {
       primordials: { Boolean },
       native, builtinFactories: {}, web: {}, require: name => modules[name] ?? {},
       builtin: name => builtins[name] ? builtins[name]() : { Readable, Writable, Duplex, getDefaultHighWaterMark },
-      nextTick: (fn, ...args) => ticks.push([fn, args, native.getAsyncContext()]),
+      nextTick: (fn, ...args) => { ticks.push([fn, args, native.getAsyncContext()]); native.scheduleTick(); },
       runTicks: () => { while (ticks.length) { const [fn, args, frame] = ticks.shift(); internal.runInContext(frame, fn, undefined, args); } },
       // A destroyed socket's close callback; the fixture runs it with the ticks.
       realTimers: { setImmediate: (fn, ...args) => internal.nextTick(fn, ...args) },

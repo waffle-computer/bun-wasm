@@ -22,7 +22,7 @@ function fixture(name: typeof methods[number]) {
   const Host = runInContext(source + "\nEngineHost;", context);
   const host = new Host({ instance: { exports: {} } }, () => {});
   host.internal = {};
-  host.native = { hostCaps: {} };
+  host.native = {};
   host.installGlobals();
   host.promiseThen = observePromise;
   return {
@@ -76,7 +76,7 @@ const context = createContext({ installNativeWasmLifetime, createIoPumpGate, obs
 const Host = runInContext(source + '\\nEngineHost;', context);
 const host = new Host({ instance: { exports: {} } }, () => {});
 host.internal = {};
-host.native = { hostCaps: {} };
+host.native = {};
 host.schedule = () => {};
 host.installGlobals();
 host.wrapPromiseJobs();

@@ -2,5 +2,6 @@
   "owner": "runtime",
   "batch": "02-producer",
   "isolation": "process",
-  "path": "scripts/spidermonkey-panic-process.test.ts"
+  "path": "scripts/spidermonkey-panic-process.test.ts",
+  "waiting": "It needs the build for SpiderMonkey, whose host doesn't run on this kernel."
 }

@@ -29,10 +29,10 @@ mkdir -p "$root/dist"
 # -g keeps the name section (function names for profilers and symbolizers). It goes to the
 # unshipped dist/bun-browser.named.wasm; the shipped dist/bun-browser.wasm is the same module
 # without the name section (about 2.2 MB raw, 320 KB gzipped, 275 KB Brotli).
-wasm-opt -O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
-  --enable-mutable-globals "$raw" -o "$root/dist/bun-browser.named.wasm"
+wasm-opt "${guest_optimize[@]}" "$raw" -o "$root/dist/bun-browser.named.wasm"
 bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-browser.named.wasm" "$root/dist/bun-browser.wasm"
 bun "$root/scripts/wasm-name-sections.ts" check "$root/dist/bun-browser.wasm"
+bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-browser.wasm"
 bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-browser.wasm" "$guest_inputs"
 printf 'dist/bun-browser.wasm: %s bytes, named copy %s bytes (cargo output: %s bytes)\n' \
   "$(stat -c %s "$root/dist/bun-browser.wasm")" "$(stat -c %s "$root/dist/bun-browser.named.wasm")" "$(stat -c %s "$raw")"

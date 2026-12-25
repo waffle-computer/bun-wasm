@@ -6,7 +6,6 @@ import { receive, retain, validAssociation } from "./storage-fs-observation";
 import { storageObservationPlugin, storageObservationSource } from "./storage-fs-build";
 import { browserBuildConfig } from "./browser-build";
 import { discoverChecks } from "./test-checks";
-import { needsRust } from "./ci-changes";
 import { observeFilesystemEndpoint } from "./storage-fs-endpoint";
 import { createFilesystemConnection } from "../web/node_modules/waffle/fs/protocol";
 import { retainMetadata } from "./storage-fs-metadata";
@@ -59,7 +58,6 @@ test("default build has no observation plugin and helper-only edits select the s
   const storage = discoverChecks().find(check => check.path === "scripts/sandbox-storage-browser.test.ts");
   for (const path of ["scripts/storage-fs-build.ts", "scripts/storage-fs-endpoint.ts", "scripts/storage-fs-observation.ts", "scripts/storage-fs-metadata.ts"]) {
     expect(storage?.inputs).toContain(path);
-    expect(needsRust([path])).toBe(true);
   }
 });
 

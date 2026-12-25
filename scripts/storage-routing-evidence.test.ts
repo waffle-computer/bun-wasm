@@ -4,7 +4,6 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { StorageRoutingEvidence, type RoutingRow } from "./storage-routing-evidence";
 import { discoverChecks } from "./test-checks";
-import { needsRust } from "./ci-changes";
 import { verifyRoutingInstallation, routingObservationSource } from "./storage-routing-build";
 import release from "./waffle-release-inputs.json";
 
@@ -106,7 +105,7 @@ test("restart scopes exclude old traffic while delayed metadata remains availabl
   f.page("page-receive"); expect(f.first()).toContain("registered-server dispatch not observed");
 });
 
-test("selected installed package and each unique consumer anchor fail closed, and helper edits select ordinary storage", () => {
+test("selected installed package and each unique consumer anchor fail closed, and the storage check names its helpers", () => {
   verifyRoutingInstallation(resolve(import.meta.dir, "../sandbox/node_modules/waffle"));
   for (const file of ["sandbox/src/sandbox.ts", "web/src/preview.ts"]) {
     const path = resolve(import.meta.dir, "..", file);
@@ -116,7 +115,6 @@ test("selected installed package and each unique consumer anchor fail closed, an
   const storage = discoverChecks().find(check => check.path === "scripts/sandbox-storage-browser.test.ts");
   for (const file of ["storage-routing-build.ts", "storage-routing-build-source.ts", "storage-routing-collector.ts", "storage-routing-evidence.ts"]) {
     expect(storage?.inputs).toContain(`scripts/${file}`);
-    expect(needsRust([`scripts/${file}`])).toBe(true);
   }
 });
 

@@ -1,0 +1,1 @@
+docs/engine-browser.md: a page reports one rejection at a time, and the microtasks of a listener run before the next report.

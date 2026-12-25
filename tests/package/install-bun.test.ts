@@ -1,0 +1,119 @@
+import { expect, test } from "bun:test";
+import { BunNameTakenError, installBun, programsOf as publishedIn, type BunProgram, type BunRuntime } from "../../src/install-bun.js";
+
+const SOCKET = "/run/bun/fetch.sock";
+const BUN = "/usr/bin/bun";
+const PACKAGE_MANAGER = "/usr/lib/bun/bun-pm";
+const TOOLS = "/usr/lib/bun/bun-tools";
+const adapter = "https://app.test/bun-adapter.js";
+
+function program(text: string): BunProgram {
+  const file = { bytes: text.length, sha256: "0".repeat(64) };
+  return {
+    source: async () => new TextEncoder().encode(text),
+    prepared: { revision: 1, source: file, output: file, profile: "ordinary", fork: null, functions: [] },
+  };
+}
+
+/** A runtime that remembers what it was given. Names in `links` are there already. */
+function runtimeWith(links: Record<string, string> = {}) {
+  const adapters = new Map<string, unknown>();
+  const programs = new Map<string, Parameters<BunRuntime["registerProgram"]>[1]>();
+  const names = new Map(Object.entries(links));
+  const sockets = new Set<string>();
+  const register = <T>(all: Map<string, T>, name: string, value: T) => {
+    if (all.has(name)) throw new Error(`${name} is taken`);
+    all.set(name, value);
+    return () => void all.delete(name);
+  };
+  const runtime: BunRuntime = {
+    filesystem: {
+      mkdirp: async () => {},
+      remove: async path => void sockets.delete(path),
+      directoryHandle: async () => ({ handle: 1, release() {} }),
+      root: async folder => ({
+        async symlink(target, name) {
+          if (names.has(`${folder}/${name}`)) throw new Error("EEXIST");
+          names.set(`${folder}/${name}`, target);
+        },
+        async readlink(name) {
+          const target = names.get(`${folder}/${name}`);
+          if (target === undefined) throw new Error("ENOENT");
+          return new TextEncoder().encode(target);
+        },
+        unlink: async name => names.delete(`${folder}/${name}`),
+        async close() {},
+      }),
+    },
+    network: async () => ({
+      async listenLocal({ name }) {
+        sockets.add(`/run/bun/${name}`);
+        const { port1 } = new MessageChannel();
+        return { port: port1, close: async () => void sockets.delete(`/run/bun/${name}`) };
+      },
+    }),
+    registerAdapter: (name, module) => register(adapters, name, module),
+    registerProgram: (path, definition) => register(programs, path, definition),
+  };
+  return { runtime, adapters, programs, names, sockets };
+}
+
+const programsOf = () => ({ bun: program("bun"), packageManager: program("pm"), tools: program("tools") });
+
+test("registers Bun behind its adapter, with its other names and the programs beside it", async () => {
+  const { runtime, adapters, programs, names, sockets } = runtimeWith();
+  await installBun(runtime, { adapter, programs: programsOf() });
+  expect(Array.from(adapters)).toEqual([["bun", adapter]]);
+  expect(Array.from(programs.keys())).toEqual([BUN, PACKAGE_MANAGER, TOOLS]);
+  expect(Array.from(programs.values(), ({ adapter: name }) => name)).toEqual(["bun", undefined, undefined]);
+  expect(programs.get(BUN)?.prepared?.revision).toBe(1);
+  expect(await programs.get(PACKAGE_MANAGER)?.source()).toEqual(new TextEncoder().encode("pm"));
+  expect(Object.fromEntries(names)).toEqual({ "/usr/bin/bunx": "bun", "/usr/bin/node": "bun", "/usr/bin/nodejs": "bun" });
+  expect(Array.from(sockets)).toEqual([SOCKET]);
+});
+
+test("takes everything away again, and can be installed anew", async () => {
+  const { runtime, adapters, programs, names, sockets } = runtimeWith();
+  for (let round = 0; round < 2; round++) {
+    const installation = await installBun(runtime, { adapter, programs: programsOf() });
+    await installation.remove();
+    await installation.remove();
+    expect([adapters.size, programs.size, names.size, sockets.size]).toEqual([0, 0, 0, 0]);
+  }
+});
+
+test("keeps the links of an earlier visit", async () => {
+  const { runtime, names } = runtimeWith({ "/usr/bin/node": "bun" });
+  await installBun(runtime, { adapter, programs: programsOf() });
+  expect(names.get("/usr/bin/node")).toBe("bun");
+});
+
+test("refuses a name that is another program, and leaves nothing of its own behind", async () => {
+  const { runtime, adapters, programs, names, sockets } = runtimeWith({ "/usr/bin/node": "node-26" });
+  const error = await installBun(runtime, { adapter, programs: programsOf() }).catch((reason: unknown) => reason);
+  expect(error).toBeInstanceOf(BunNameTakenError);
+  expect(error).toMatchObject({ code: "BUN_NAME_TAKEN", path: "/usr/bin/node" });
+  expect([adapters.size, programs.size, sockets.size]).toEqual([0, 0, 0]);
+  expect(Object.fromEntries(names)).toEqual({ "/usr/bin/node": "node-26" });
+});
+
+test("a second installation is refused and doesn't end the first", async () => {
+  const { runtime, programs, sockets } = runtimeWith();
+  await installBun(runtime, { adapter, programs: programsOf() });
+  await expect(installBun(runtime, { adapter, programs: programsOf() })).rejects.toThrow("bun is taken");
+  expect(programs.size).toBe(3);
+  expect(sockets.size).toBe(1);
+});
+
+test("the published files are the programs, with what the release says about them", async () => {
+  const file = (name: string) => ({ url: `https://files.test/${name}.gz`, sha256: "0".repeat(64), bytes: 8, prepared: program(name).prepared });
+  const programs = publishedIn({ kind: "single", core: file("bun.wasm"), pm: file("bun-pm.wasm") });
+  const system = runtimeWith();
+  await installBun(system.runtime, { adapter, programs });
+  expect(Array.from(system.programs, ([path, { prepared }]) => [path, prepared?.revision])).toEqual([[BUN, 1], [PACKAGE_MANAGER, 1]]);
+});
+
+test("a version without published programs asks for them", () => {
+  expect(() => publishedIn(null)).toThrow("Give them in `programs`");
+  expect(() => publishedIn({ kind: "single", core: { url: "https://files.test/bun.wasm.gz", sha256: "0".repeat(64), bytes: 8 } })).toThrow("Give them in `programs`");
+});

@@ -84,7 +84,7 @@ pub fn embed(manifest: &Path, out: &Path) {
         (
             "bun_wrap",
             "generate-bun-wrap.ts",
-            manifest.join("../../vendor/bun/src/runtime.js"),
+            manifest.join("../../vendor/bun/src/runtime.bun.js"),
         ),
         (
             "direct_stream",
@@ -97,6 +97,9 @@ pub fn embed(manifest: &Path, out: &Path) {
             manifest.join("../../web/src/dev-html-client.ts"),
         ),
     ];
+    // `runtime.bun.js` adds to this one.
+    let base = manifest.join("../../vendor/bun/src/runtime.js");
+    println!("cargo:rerun-if-changed={}", base.display());
     for (name, generator, input) in generated {
         let source = generate(
             name,

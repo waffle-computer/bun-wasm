@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createContext, runInContext } from "node:vm";
 import { createScriptEvaluation } from "../../src/script-evaluation.ts";
+import { createNewsListener } from "../../src/news-listener.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../../src/buffer-transfer.ts";
 import { builtinsSource, engineHostSource, runInContextSource } from "./engine-host-context.ts";
 
@@ -12,7 +13,7 @@ import { builtinsSource, engineHostSource, runInContextSource } from "./engine-h
 // microtask checkpoint; then a host entry starts request B, which sets only S1. B must read
 // no S2, as under Node. Modes: `reference` runs the program under Node's AsyncLocalStorage;
 // `hooks` runs it on engine-host.js's hooks, entering through the host's own scheduler, I/O
-// pump, process-wake wait and idle exit; `hooks-without-root` is the same with the host's
+// pump, wait for the kernel's news and idle exit; `hooks-without-root` is the same with the host's
 // root entry disabled, the control that shows what the check catches.
 
 type Observation = [site: string, s1: unknown, s2: unknown];
@@ -115,20 +116,21 @@ async function reference(): Promise<Observation[]> {
 type Loop = { io: (() => void) | null; ioWaiting: boolean; signal: (() => void) | null; beforeExit: (() => void) | null };
 
 function hookHost(withoutRoot: boolean) {
+  const news = new Int32Array(new SharedArrayBuffer(4));
   const loop: Loop = { io: null, ioWaiting: false, signal: null, beforeExit: null };
   let exitCode: unknown;
   let onExit: (() => void) | null = null;
   const context = createContext({
     TextEncoder, TextDecoder, URL, Blob, MessageChannel, setTimeout, clearTimeout, queueMicrotask,
-    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, SLOT_NAMES: [],
-    memoryViews: () => ({}), loop, withoutRoot,
+    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers,
+    memoryViews: () => ({}), createNewsListener, news, loop, withoutRoot,
     exited: (code: unknown) => { exitCode = code; onExit?.(); },
   });
   // The real constructor: its MessageChannel is the scheduler's zero-delay task.
   runInContext(`${engineHostSource()}
     if (withoutRoot) EngineHost.prototype.enterRoot = function () {};
-    const host = new EngineHost({ instance: { exports: {} } }, exited);
-    const native = Object.assign(host.valueNatives(), { hostCaps: {}, flushOutput() {}, tlsDispose() {}, closeAllDirs() {} });
+    const host = new EngineHost({ instance: { exports: {} }, news }, exited);
+    const native = Object.assign(host.valueNatives(), { flushOutput() {}, tlsDispose() {}, closeAllDirs() {} });
     host.native = native;
     const run = (name) => { const fn = loop[name]; loop[name] = null; if (fn) fn(); };
     const internal = {
@@ -148,11 +150,11 @@ function hookHost(withoutRoot: boolean) {
   const program: Program = runInContext(`(${PROGRAM})(internal.builtinFactories["node:async_hooks"]().AsyncLocalStorage)`, context);
   const host = runInContext("host", context);
   const exit = new Promise<unknown>(resolve => { onExit = () => resolve(exitCode); });
-  return { loop, program, host, exit };
+  return { loop, news, program, host, exit };
 }
 
 async function hooks(withoutRoot: boolean): Promise<{ observations: Observation[]; leftovers: unknown[] }> {
-  const { loop, program, host, exit } = hookHost(withoutRoot);
+  const { loop, news, program, host, exit } = hookHost(withoutRoot);
   // The frame the overlap leaves current once its microtasks have drained, before each entry.
   const leftovers: unknown[] = [];
   const overlap = async (entry: Entry) => {
@@ -177,20 +179,16 @@ async function hooks(withoutRoot: boolean): Promise<{ observations: Observation[
   host.schedule(5);
   await timer;
 
-  // The process wake word: pumping with I/O pending arms Atomics.waitAsync; a change wakes the loop.
-  const word = new Int32Array(new SharedArrayBuffer(4));
-  host.o.processWake = word;
+  // The kernel's news: an idle turn waits for its word to move, and that wakes the loop.
   loop.ioWaiting = true;
   host.schedule(0);
   await turn();
-  assert.equal(host.wakeArmed, true);
   await overlap("wake");
   const wake = arm("wake", fn => { loop.io = fn; });
   loop.ioWaiting = false;
-  Atomics.store(word, 0, 1);
-  Atomics.notify(word, 0);
+  Atomics.store(news, 0, 1);
+  assert.equal(Atomics.notify(news, 0), 1);
   await wake;
-  host.o.processWake = undefined;
 
   // Idle: nothing pending, so the loop runs beforeExit listeners and then exits.
   await overlap("beforeExit");

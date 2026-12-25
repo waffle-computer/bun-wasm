@@ -18,7 +18,7 @@ use bun_resolver::options::{
 };
 use bun_resolver::package_json::ConditionsMap;
 
-use crate::host;
+use crate::realpath::realpath;
 
 /// Remembered require() targets; the cache starts over when it reaches this many.
 const REQUIRED_LIMIT: usize = 4096;
@@ -620,7 +620,7 @@ impl Resolver {
     ) -> Result<Resolved, String> {
         let resolved = self.resolve_in_raw(spec, from, from_dir, kind)?;
         Ok(match resolved {
-            Resolved::File(path) => Resolved::File(host::realpath(&path).unwrap_or(path)),
+            Resolved::File(path) => Resolved::File(realpath(&path).unwrap_or(path)),
             Resolved::Builtin(name) => Resolved::Builtin(name),
         })
     }
@@ -654,7 +654,7 @@ impl Resolver {
 
         // If `from_dir` passes through a symlink, retry from its canonical directory so
         // sibling isolated-store dependencies resolve from the real package root.
-        if let Ok(real_dir) = host::realpath(from_dir)
+        if let Ok(real_dir) = realpath(from_dir)
             && real_dir != from_dir
             && let Some(resolved) =
                 self.resolve_upstream(&real_dir, &target_spec, import_kind, kind)

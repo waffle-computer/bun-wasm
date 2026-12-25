@@ -48,7 +48,6 @@ function productionFilesystem(root: string, options?: { failFsync?: Error; failW
   const runtime: unknown = factory({
     primordials: { Boolean },
     native: {
-      hostCaps: { proc_spawn: false },
       open(path: string, flags: string | number, mode?: number) {
         const fd = hostFs.openSync(path, flags, mode);
         descriptors.add(fd);

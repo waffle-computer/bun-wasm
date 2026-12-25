@@ -137,7 +137,6 @@
       "c34377015c4275c1"
     ],
     "crates/bunwasm-runtime/src/js/spawn.ts": [
-      "06d8651c351de6b2",
       "9a30bbf4354b14b2",
       "b17f28c3c003014a"
     ],
@@ -237,38 +236,9 @@
     "scripts/ci-cache-policy.test.ts": [
       "33c78fb265d4bd01"
     ],
-    "scripts/ci-jsc-artifact.ts": [
-      "1e3a60bc67360600",
-      "81902ff170308fef"
-    ],
-    "scripts/ci-jsc-cache.test.ts": [
-      "3f75952698878af7"
-    ],
-    "scripts/ci-jsc-prebuild.test.ts": [
-      "eb8218b343e33b36"
-    ],
-    "scripts/ci-ordinary-jsc-program.test.ts": [
-      "53b3997e0d600f95"
-    ],
-    "scripts/ci-ordinary-web-workflow.test.ts": [
-      "8896dcd45bc577e4",
-      "97bbd6c41232ce4a",
-      "cffcdbdfb2cde41e"
-    ],
-    "scripts/ci-production-separation.test.ts": [
-      "443059de23638eef",
-      "52afb8cb9cea1959",
-      "70d5c6767831cbd1"
-    ],
-    "scripts/ci-quality.test.ts": [
-      "34a5a4b116cbcc88"
-    ],
     "scripts/ci-release-coverage.test.ts": [
       "0dedbf83c63abc22",
       "8bb81b36a18de1c5"
-    ],
-    "scripts/ci-shared-jsc-cache.test.ts": [
-      "d222a326a7525055"
     ],
     "scripts/dns-lookup.test.ts": [
       "00e2c9f4488795fc"
@@ -300,9 +270,6 @@
     ],
     "scripts/fs-options.test.ts": [
       "a2e92c76774b7a67"
-    ],
-    "scripts/fs-promises-watch.test.ts": [
-      "471335f5ca127ff7"
     ],
     "scripts/generate-crypto-vectors.mjs": [
       "f94341d0108d5b1d"
@@ -385,9 +352,6 @@
     "scripts/mode-memory-allowlist.test.ts": [
       "a7e4429d28d780b5"
     ],
-    "scripts/net-listener.test.ts": [
-      "17b8fafdb8e7a28b"
-    ],
     "scripts/next-acceptance-http.test.ts": [
       "6b95ab3efc028d34",
       "6c869873ed3c280d"
@@ -436,9 +400,6 @@
       "6d541c283e70075c",
       "e9db286aaf3936c8",
       "ec863940b11fb14f"
-    ],
-    "scripts/spawn-runtime-proc-fixture.ts": [
-      "44e8671f16caf546"
     ],
     "scripts/spawn-runtime-proc.test.ts": [
       "fbc6f19014da7c23"
@@ -546,9 +507,6 @@
     "tests/package/quickjs-plan-fixture.ts": [
       "e6aee9d654dde59b"
     ],
-    "tests/test-directory-descriptors.ts": [
-      "c7a2adeed0368be7"
-    ],
     "tests/wasm-tables/client.ts": [
       "7e3a73bde10bec06",
       "8784aeef9dc618fc"
@@ -632,9 +590,6 @@
     "web/tests/bun-runtime-proc-fixtures.test.ts": [
       "2e568f8373d7c661",
       "327e4826da190ff5"
-    ],
-    "web/tests/dns-lookup-lifecycle.test.ts": [
-      "322410140559b497"
     ],
     "web/tests/engine-interruption-probe.ts": [
       "f87c79fcb17b0382"

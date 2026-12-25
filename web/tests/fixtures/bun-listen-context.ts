@@ -23,7 +23,7 @@ import { KINDS, SCENARIO, type Kind, type Sites } from "./bun-listen-scenario.ts
 const MODULES = [
   "net_port.ts", "net_address.ts", "net_hostname.ts", "net_path.ts", "net_listener.ts", "http_common.ts", "http_agent.ts",
   "http_server_response.ts", "node_net_server.ts", "node_net_socket_state.ts", "node_net_socket_options.ts",
-  "node_net_onread.ts", "node_net.js", "tls_transport.ts", "io_pump.ts", "net.js", "bun_tcp.ts",
+  "node_net_onread.ts", "node_net.js", "tls_transport.ts", "poll.ts", "io_pump.ts", "net.js", "bun_tcp.ts",
 ];
 const runtime = new URL("../../../crates/bunwasm-runtime/src/js/", import.meta.url);
 
@@ -39,7 +39,7 @@ function timersSource(): string {
 function hostContext(native: boolean): Context {
   const context = createContext({
     TextEncoder, TextDecoder, URL, Blob, MessageChannel, setTimeout, clearTimeout, queueMicrotask,
-    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, SLOT_NAMES: [], memoryViews: () => ({}),
+    createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
     EventEmitter, Readable, Writable, Duplex, getDefaultHighWaterMark, Buffer, WeakRef,
     provider: native ? createNodeAsyncContext() : undefined,
   });
@@ -52,9 +52,9 @@ function hostContext(native: boolean): Context {
     const bytes = text => new TextEncoder().encode(text);
     const sockets = { accepted: [8], inputs: new Map([[8, [bytes("x"), 0]], [9, [bytes("hi"), 0]]]) };
     const native = Object.assign(host.valueNatives(), {
-      hostCaps: { connect: true }, now: () => Date.now(), flushOutput() {},
+      now: () => Date.now(), flushOutput() {},
       latin1Decode: chunk => Buffer.from(chunk).toString("latin1"),
-      hostListen: () => 7, hostConnect: () => 9, hostLocalPort: () => 1234,
+      hostWants: () => new Uint8Array(0), hostListen: () => 7, hostConnect: () => 9, hostLocalPort: () => 1234,
       hostLocalAddr: () => '{"address":"127.0.0.1","port":1234,"family":"IPv4"}',
       hostPeerAddr: () => '{"address":"127.0.0.1","port":1235,"family":"IPv4"}',
       hostAccept: () => sockets.accepted.shift() ?? -2,

@@ -1,0 +1,3 @@
+listens "\u0000bun-wasm-test.sock"
+heard hello
+later ECONNREFUSED

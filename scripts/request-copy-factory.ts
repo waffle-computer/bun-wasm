@@ -18,12 +18,12 @@ export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
   Object.assign(context, streams);
   const modules = new Map<string, unknown>([
     ["text_decoder", TextDecoder],
-    ["streams", streams], ["body_streams", factory("body_streams")({ primordials: { Boolean }, native: { engine } })],
+    ["streams", streams], ["body_streams", factory("body_streams")({ primordials: { Boolean }, native: { engine, PlatformRequest: kind === "native" ? Request : undefined } })],
     ["url_search_params", factory("url_search_params")()], ["web_brand", () => {}],
     ["url_errors", factory("url_errors")()], ["url_pairs", factory("url_pairs")()],
     ["websocket", { clientClass: () => class {} }],
     ["compression_streams", { decode: (value: unknown) => value }],
-    ["http_common", factory("http_common")()],
+    ["http_common", factory("http_common")()], ["poll", factory("poll")()],
   ]);
   const sent: { meta: string; body: Uint8Array }[] = [];
   const closed: number[] = [];
@@ -32,8 +32,10 @@ export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
     web: { Request, Response, Headers },
     ioPending: () => 0,
     pumpIo: () => {},
+    concatBytes: (chunks: Uint8Array[]) => Buffer.concat(chunks),
+    realTimers: { setImmediate },
     native: {
-      engine, hostCaps: { fetch: true }, platformInfo: { version: "fixture", arch: "fixture" },
+      engine, platformInfo: { version: "fixture", arch: "fixture" },
       timeOrigin: () => 0,
       utf8Encode: (text: string) => new TextEncoder().encode(text),
       mimeTypeInterned,
@@ -44,6 +46,14 @@ export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
         return [url.href, url.protocol, url.username, url.password, url.hostname, url.port, url.pathname, url.search, url.hash, url.origin];
       },
       hostFetch(meta: string, body: Uint8Array) { sent.push({ meta, body }); return sent.length; },
+      hostFetchStream(meta: string) { sent.push({ meta, body: new Uint8Array(0) }); return sent.length; },
+      hostWrite(handle: number, bytes: Uint8Array) {
+        const request = sent[handle - 1]!;
+        request.body = Buffer.concat([request.body, bytes]);
+        return bytes.length;
+      },
+      hostShutdown: () => 0,
+      hostWants: () => new Uint8Array(0),
       hostFetchHead: () => JSON.stringify({ status: 204, headers: [] }),
       hostClose(handle: number) { closed.push(handle); return 0; },
     },

@@ -20,7 +20,9 @@
 //! one binding when linking. The first `next()` registers the getters of those locals,
 //! the second binds the dependencies' binding views (named imports) and namespace
 //! objects (`import * as`), and the rest is evaluation; every later `yield` is a
-//! top-level `await`. The generator gets the runtime's top-level frame name
+//! top-level `await`. A generator cannot hold `await using`: a module that declares one
+//! outside of blocks hands every resource it declares there to `<api>.u(value, isAsync)`,
+//! and the loader disposes them when the body ends. The generator gets the runtime's top-level frame name
 //! (`__bunwasm_cjs__`) from its property key, so the name binds nothing in the body.
 //! Every identifier the record adds (`api`, namespace bindings, the global `arguments`
 //! placeholder, the printer's `for await` temporaries) is allocated by [`Names`] so it
@@ -369,6 +371,7 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
     for stmt in statements {
         record_import_bindings(&mut module, *stmt);
     }
+    hand_over_resources(ast, arena, &module.names.api);
     rename_global_arguments(ast, arena, &module.names.arguments);
     for part in 0..ast.parts.len() {
         let stmts = ast.parts[part].stmts.slice_mut();
@@ -377,6 +380,67 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
         }
     }
     module
+}
+
+/// The method of the loader's API that keeps a resource until the module's body has ended.
+const KEEP_RESOURCE: &[u8] = b"u";
+
+/// `await using x = value` outside of blocks becomes `const x = <api>.u(value, 1)`. The
+/// module's `using` declarations follow it then (`<api>.u(value, 0)`), because all of them
+/// are disposed in one order.
+fn hand_over_resources(ast: &mut js_ast::Ast<'_>, arena: &Arena, api: &str) {
+    let has_async = local_declarations(ast).any(|st| st.kind == js_ast::LocalKind::KAwaitUsing);
+    if !has_async {
+        return;
+    }
+    let api = new_symbol(ast, arena, api);
+    for mut st in local_declarations(ast).filter(|st| st.kind.is_using()) {
+        let is_async = st.kind == js_ast::LocalKind::KAwaitUsing;
+        st.kind = js_ast::LocalKind::KConst;
+        for decl in st.decls.iter_mut() {
+            decl.value = decl.value.map(|value| kept(arena, api, value, is_async));
+        }
+    }
+}
+
+fn local_declarations<'ast>(
+    ast: &'ast js_ast::Ast<'_>,
+) -> impl Iterator<Item = js_ast::StoreRef<S::Local>> + 'ast {
+    let statements = ast.parts.iter().flat_map(|part| part.stmts.slice());
+    statements.filter_map(|stmt| match stmt.data {
+        StmtData::SLocal(st) => Some(st),
+        _ => None,
+    })
+}
+
+fn new_symbol(ast: &mut js_ast::Ast<'_>, arena: &Arena, name: &str) -> Ref {
+    let name: &[u8] = arena.alloc_slice_copy(name.as_bytes());
+    let index = u32::try_from(ast.symbols.len()).expect("a module has fewer symbols");
+    ast.symbols.push(js_ast::Symbol {
+        original_name: js_ast::StoreStr::new(name),
+        ..Default::default()
+    });
+    Ref::new(index, ast.module_ref.source_index(), js_ast::RefTag::Symbol)
+}
+
+fn kept(arena: &Arena, api: Ref, value: js_ast::Expr, is_async: bool) -> js_ast::Expr {
+    let loc = value.loc;
+    let keep = js_ast::E::Dot {
+        target: js_ast::Expr::init_identifier(api, loc),
+        name: js_ast::StoreStr::new(KEEP_RESOURCE),
+        name_loc: loc,
+        ..Default::default()
+    };
+    let is_async = js_ast::E::Number::new(f64::from(u8::from(is_async)));
+    let mut args = bun_alloc::AstAlloc::vec();
+    args.push(value);
+    args.push(js_ast::Expr::allocate(arena, is_async, loc));
+    let call = js_ast::E::Call {
+        target: js_ast::Expr::allocate(arena, keep, loc),
+        args,
+        ..Default::default()
+    };
+    js_ast::Expr::allocate(arena, call, loc)
 }
 
 /// A module's `arguments` is the global binding, but a record body runs in a generator,
@@ -858,6 +922,43 @@ mod tests {
             record.contains("return (0, __bunwasm_ns0_0.a)();"),
             "{record}"
         );
+    }
+
+    #[test]
+    fn a_module_hands_its_resources_to_the_loader() {
+        let record = register_one(
+            "using early = a();\nawait using x = b(), y = c();\nexport const v = x;\nexport default class {}\nasync function f() { await using z = d(); }\n",
+            "/m.mjs",
+        );
+        for expected in [
+            "const early = __bunwasm_m.u(a(), 0);",
+            "const x = __bunwasm_m.u(b(), 1), y = __bunwasm_m.u(c(), 1);",
+            "const v = x;",
+            "await using z = d();",
+            "a:true",
+        ] {
+            assert!(record.contains(expected), "{expected}: {record}");
+        }
+        assert_eq!(record.matches("using").count(), 1, "{record}");
+    }
+
+    #[test]
+    fn a_block_disposes_its_async_resources_itself() {
+        let record = register_one(
+            "{ await using x = a(); x.use(); }\nfor (await using y of b()) y.use();\nif (c) { using z = d(); }\n",
+            "/m.mjs",
+        );
+        assert!(!record.contains("await"), "{record}");
+        assert!(record.contains("using z = d();"), "{record}");
+        assert!(record.contains(r#"r:["bun:wrap"]"#), "{record}");
+        assert_eq!(record.matches("finally").count(), 2, "{record}");
+        assert_eq!(record.matches("(yield ").count(), 2, "{record}");
+    }
+
+    #[test]
+    fn a_module_without_async_resources_keeps_its_using() {
+        let record = register_one("using x = a();\nawait x.ready;\n", "/m.mjs");
+        assert!(record.contains("using x = a();"), "{record}");
     }
 
     #[test]

@@ -37,7 +37,7 @@ assert.equal(inspected.exitCode, 0, inspected.stderr.toString());
 assert.equal(inspected.stdout.toString().trim(), "inspect second|first|tail outer inner true");
 mkdirSync("node_modules/.bin", { recursive: true });
 try {
-  writeFileSync("node_modules/.bin/tool", '#!/bin/node\nconsole.log("installed", process.argv.slice(2).join("|"));');
+  writeFileSync("node_modules/.bin/tool", '#!/usr/bin/node\nconsole.log("installed", process.argv.slice(2).join("|"));', { mode: 0o755 });
   writeFileSync("tool", 'console.log("local");');
   const binary = run("bin-script", ["tail"]);
   assert.equal(binary.exitCode, 0, binary.stderr.toString());

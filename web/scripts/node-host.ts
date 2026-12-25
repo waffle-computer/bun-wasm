@@ -1,10 +1,6 @@
 // Headless Node fixture host. Guests always execute in workers; the main thread owns the
 // responsive Waffle process supervisor, descriptor transfers, and shared-pipe relays.
 import { writeSync } from "node:fs";
-import * as http from "node:http";
-import * as https from "node:https";
-import * as net from "node:net";
-import * as zlib from "node:zlib";
 import { posix, resolve } from "node:path";
 import { WASI } from "node:wasi";
 import { isMainThread, parentPort, workerData, type ResourceLimits, type Worker } from "node:worker_threads";
@@ -201,7 +197,6 @@ async function run(data: GuestData) {
     if (typeof ready !== "function" || ready() !== 1) finish(code);
     // Force undici's lazy initialization before guest polyfills replace its input globals.
     await globalThis.fetch("data:,").catch(() => {});
-    const nodeFetch = globalThis.fetch.bind(globalThis);
     const prefix = "bunwasm:/m/", sources = new Map<string, string>();
     const { registerHooks } = await import("node:module");
     registerHooks({
@@ -209,16 +204,13 @@ async function run(data: GuestData) {
       load: (url, context, next) => url.startsWith(prefix) ? { format: "module", source: sources.get(url)!, shortCircuit: true } : next(url, context),
     });
     const modules = { url: (key: string) => prefix + encodeURIComponent(key), put: (url: string, source: string) => void sources.set(url, source) };
-    const { createNodeNet } = await import("./node-net.mjs");
     const { startEngineHost } = await import("../src/engine-host.js");
     const exposedGc = (globalThis as { __bunwasm_v8_gc?: unknown }).__bunwasm_v8_gc;
     const nodeGc = typeof exposedGc === "function" ? (exposedGc as () => void).bind(globalThis) : undefined;
-    await startEngineHost({ instance, moduleUrls: "data", modules: config.modules === "store" ? modules : undefined, fetch: nodeFetch,
+    await startEngineHost({ instance, moduleUrls: "data", modules: config.modules === "store" ? modules : undefined,
       gc: nodeGc,
       yieldAfterGc: true,
       asyncContext: config.context === "native" ? createNodeAsyncContext() : undefined,
-      net: processHost.engineNet(config.withNet ? createNodeNet({ net, http, https, zlib }) : undefined),
-      processWake: processHost.client.wake,
       onExit: finish,
     });
   } catch (error) {

@@ -7,6 +7,7 @@
     "tests/*.js",
     "tests/*.mjs",
     "tests/async-context-rejection/**/*",
+    "tests/browser/**/*.ts",
     "tests/bench/**/*",
     "tests/builtins/**/*",
     "tests/embed/**/*",
@@ -37,12 +38,12 @@
     "sandbox/tests/**/*.mjs",
     "spidermonkey/*.ts",
     "tests/wasm-tables/client.ts",
-    "tests/linker/quickjs/smoke.ts",
-    "tests/test-directory-descriptors.ts"
+    "tests/linker/quickjs/smoke.ts"
   ],
   "exclude": [
     "**/node_modules/**",
     "**/dist/**",
+    "tests/browser/cases/**",
     "tests/linker/quickjs/ordinary-main.ts",
     "web/tests/fixtures/**/*",
     ".internal/reproducers/**/*"

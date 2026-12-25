@@ -29,7 +29,7 @@ function workerModule(self: boolean, control: unknown = { input: 12, output: 15 
   };
   const implementation = factory(Object.assign(target.internal, {
     realTimers: { setImmediate() {} },
-    native: {},
+    native: { procAdopt: () => 0 },
     require: (name: string) => {
       if (!(name in modules)) throw new Error(`Unexpected module ${name}`);
       return modules[name];

@@ -5,6 +5,7 @@ import { captureProgramInputs, type ProgramInputSnapshot } from "../guest-core-r
 import { prepareGuestBuildInputs, verifyGuestBuildReceipt, verifyGuestCompanions } from "../guest-build-receipt.ts";
 import { sourceOptions, type GuestBuild } from "../guest-source-manifest.ts";
 import { prepareGuest } from "../guest-artifact.ts";
+import { preparedPath, readPrepared } from "../prepared-receipt.ts";
 import { verifyPublicationInputs } from "../guest-acceptance.ts";
 import {
   handoffMemberPaths, producerArtifactPaths, producerScopes, producerSelection, publicationAssets, publicationGuestPaths, requireCompletePublicationFiles,
@@ -39,7 +40,7 @@ export interface PublicationContext {
 const PHASES = ["before", "after", "preseal"] as const;
 export type Phase = typeof PHASES[number];
 const NATIVE_COPIES = [".bunwasm-artifacts", "build/jsc/.bunwasm-inputs", "build/jsc/CMakeCache.txt", "build/jsc/cmakeconfig.h", "build/jsc/compile_commands.json",
-  "inputs/wasi-jsc.cmake", "inputs/shim/wasi-compat.h", "inputs/shim/wasi-compat.c", "inputs/shim/madvise.c"];
+  "inputs/wasi-jsc.cmake"];
 const NATIVE_GROUPS = ["jsc-prebuild", "sdk", "sysroot", "jsc-helper-sdk-headers", "jsc-helper-sysroot-headers"];
 /** Recipe logs that must exist with exit 0 before a delivery is complete. */
 const REQUIRED_GATES = ["native-before.log", "browser-producer.log", "source-cache-browser-producer.log", "tools-producer.log", "pm-producer.log", "tls-page-producer.log", "split-producer.log", "jsc-embedding.log",
@@ -181,9 +182,16 @@ function browserConsumer(context: PublicationContext) {
   return { installed, metadata, files: files(installed) };
 }
 
+/** A program and what the build wrote about it. */
+const withReceipts = (path: string): string[] => [path, `${path}.build.json`, preparedPath(path)];
+function restageGuest(from: string, to: string): void {
+  const targets = withReceipts(to);
+  for (const [index, file] of withReceipts(from).entries()) restage(file, targets[index]!);
+}
+
 export function stageGuest(context: PublicationContext, build: "browser" | "tools" | "pm"): void {
   const path = publicationGuestPaths[build];
-  for (const suffix of ["", ".build.json"]) copyNew(join(context.sourceRoot, "dist", basename(path) + suffix), publication(context, path + suffix));
+  for (const file of withReceipts(path)) copyNew(join(context.sourceRoot, "dist", basename(file)), publication(context, file));
 }
 /** Restage the product `dist` a smoke variant consumes. Runs once per variant over the same originals. */
 export function smokeInputs(context: Pick<PublicationContext, "sourceRoot" | "artifact">, variant: "default" | "source-cache" | "matrix"): void {
@@ -192,12 +200,12 @@ export function smokeInputs(context: Pick<PublicationContext, "sourceRoot" | "ar
   const split = join(context.artifact, "split/dist");
   for (const file of readdirSync(split)) if (lstatSync(join(split, file)).isFile()) restage(join(split, file), join(output, file));
   const browser = join(context.artifact, "publication", variant === "source-cache" ? publicationGuestPaths["source-cache-browser"] : publicationGuestPaths.browser);
-  for (const suffix of ["", ".build.json"]) restage(browser + suffix, join(output, `bun-browser.wasm${suffix}`));
-  for (const suffix of ["", ".build.json"]) restage(join(context.artifact, "publication", publicationGuestPaths.tools + suffix), join(output, `bun-tools.wasm${suffix}`));
-  for (const suffix of ["", ".build.json"]) restage(join(context.artifact, "publication", publicationGuestPaths.pm + suffix), join(output, `bun-pm.wasm${suffix}`));
+  restageGuest(browser, join(output, "bun-browser.wasm"));
+  restageGuest(join(context.artifact, "publication", publicationGuestPaths.tools), join(output, "bun-tools.wasm"));
+  restageGuest(join(context.artifact, "publication", publicationGuestPaths.pm), join(output, "bun-pm.wasm"));
   if (variant !== "matrix") return;
   const matrix = join(context.artifact, "publication-matrix");
-  for (const name of ["bun.wasm", "bun.wasm.build.json", "quickjs.wasm", "bun-jsc.wasm", "bun-jsc.wasm.build.json", "jsc-engine.wasm", "bun-browser.wasm", "bun-browser.wasm.build.json", "bun-pm.wasm", "bun-pm.wasm.build.json"]) {
+  for (const name of ["bun.wasm", "bun.wasm.build.json", "quickjs.wasm", "bun-jsc.wasm", "bun-jsc.wasm.build.json", "jsc-engine.wasm"].concat(withReceipts("bun-browser.wasm"), withReceipts("bun-pm.wasm"))) {
     copyNew(join(output, name), join(matrix, name));
   }
 }
@@ -207,6 +215,7 @@ export async function matrixInputs(context: PublicationContext): Promise<void> {
     kind: "single",
     core: readFileSync(join(matrix, "bun-browser.wasm")),
     pm: readFileSync(join(matrix, "bun-pm.wasm")),
+    receipts: { core: await readPrepared(join(matrix, "bun-browser.wasm")), pm: await readPrepared(join(matrix, "bun-pm.wasm")) },
   }, "https://bun-artifacts.shaulavo.dev");
   await verifyPublicationInputs(matrix, guest.descriptor);
 }

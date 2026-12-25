@@ -36,6 +36,8 @@ function sandbox() {
   mkdirSync(join(root, "scripts"));
   copyFileSync(join(source, "scripts/test.sh"), join(root, "scripts/test.sh"));
   copyFileSync(join(source, "env.sh"), join(root, "env.sh"));
+  mkdirSync(join(root, "tests"));
+  copyFileSync(join(source, "tests/normalize.sed"), join(root, "tests/normalize.sed"));
   copyFileSync(join(source, "scripts/waffle-release-inputs.json"), join(root, "scripts/waffle-release-inputs.json"));
   mkdirSync(join(root, "tmp"));
   const launcher = join(root, "inputs with spaces", "launcher");

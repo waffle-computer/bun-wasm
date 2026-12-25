@@ -16,7 +16,6 @@ type Callback = (file: string, options: Options, callback: (error: Error | null,
 type Api = { statSync: Operation; lstatSync: Operation; stat: Callback; lstat: Callback };
 function fixture(trace: string[], trackCode = false): Api {
   const native = {
-    hostCaps: { proc_spawn: false },
     stat(file: string, _link: boolean, _bigint: boolean) {
       trace.push("native");
       if (file.endsWith("/present")) return { mode: 0o100644, size: 4, atimeMs: 0, mtimeMs: 0, ctimeMs: 0, birthtimeMs: 0 };

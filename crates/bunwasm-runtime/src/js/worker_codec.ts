@@ -380,7 +380,12 @@
   }
 
   function canonicalBase64(value: unknown): value is string {
-    return typeof value === "string" && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/.test(value);
+    if (typeof value !== "string" || value.length % 4 !== 0) return false;
+    // One expression for the whole text overflows the stack of V8's matcher at a few megabytes.
+    const end = Math.max(0, value.length - 4);
+    const stranger = value.search(/[^A-Za-z0-9+/]/);
+    return (stranger < 0 || stranger >= end)
+      && /^(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/.test(value.slice(end));
   }
   function binaryLength(value: string) {
     return value.length / 4 * 3 - (value.endsWith("==") ? 2 : Number(value.endsWith("=")));

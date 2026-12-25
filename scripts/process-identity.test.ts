@@ -9,18 +9,17 @@ const scratch = mkdtempSync(join(tmpdir(), "bun-wasm-process-identity-"));
 beforeAll(() => prepareSourceRuntime(scratch), SOURCE_BUILD_HANG_CAP_MS);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-test("actual process factory reads its bound nonconstant identity once and preserves public property behavior", () => {
-  let calls = 0;
+test("process.pid is a plain property, and process.ppid asks for the parent of now", () => {
   const pair: [number, number] = [73, 19];
-  const { context } = sourceRuntime(scratch, { processIdentity() { calls++; return pair; } });
-  pair[0] = 91;
+  const { context } = sourceRuntime(scratch, { processIdentity: () => pair });
   expect(runInContext("[process.pid, process.ppid]", context)).toEqual([73, 19]);
-  expect(calls).toBe(1);
+  pair[1] = 1;
+  expect(runInContext("[process.pid, process.ppid]", context)).toEqual([73, 1]);
+  expect(runInContext('typeof Object.getOwnPropertyDescriptor(process, "ppid").get', context)).toBe("function");
   expect(runInContext('Object.getOwnPropertyDescriptor(process, "pid")', context))
     .toEqual({ value: 73, writable: true, enumerable: true, configurable: true });
   runInContext("process.pid = 83", context);
   expect(runInContext("process.pid", context)).toBe(83);
-  expect(calls).toBe(1);
 });
 
 test("an identity bridge error aborts process construction without a constant fallback", () => {
@@ -28,18 +27,15 @@ test("an identity bridge error aborts process construction without a constant fa
     .toThrow("invalid admitted pair");
 });
 
-test("public self-signal uses only its current execution binding even when another member has the same process PID", () => {
+test("a signal goes to the process it names, the caller's own included", () => {
   const signals: [number, number][] = [];
-  const other: [number, number][] = [];
-  const identity = (): [number, number] => [73, 19];
-  const member = sourceRuntime(scratch, { processIdentity: identity, hostSignal(signal, mode) { signals.push([signal, mode]); return 0; } });
-  sourceRuntime(scratch, { processIdentity: identity, hostSignal(signal, mode) { other.push([signal, mode]); return 0; } });
-  signals.length = 0;
-  other.length = 0;
-  expect(runInContext("process.kill(process.pid, 0)", member.context)).toBe(true);
-  expect(signals).toEqual([]);
-  expect(runInContext("process.kill(process.pid, 15)", member.context)).toBe(true);
-  expect(signals).toEqual([[15, 3]]);
-  expect(other).toEqual([]);
-  expect(() => runInContext("process.kill(91, 0)", member.context)).toThrow();
+  const { context } = sourceRuntime(scratch, {
+    processIdentity: () => [73, 19],
+    procKill(pid, signal) { signals.push([pid, signal]); return pid === 91 ? -71 : 0; },
+  });
+  expect(runInContext("process.kill(process.pid, 0)", context)).toBe(true);
+  expect(runInContext("process.kill(process.pid, 15)", context)).toBe(true);
+  expect(runInContext("process.kill(process.ppid, 'SIGUSR1')", context)).toBe(true);
+  expect(() => runInContext("process.kill(91, 0)", context)).toThrow("kill ESRCH");
+  expect(signals).toEqual([[73, 0], [73, 15], [19, 10], [91, 0]]);
 });

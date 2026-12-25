@@ -58,6 +58,10 @@ console.log("setgroups hole", outcome(() => process.setgroups(new Array(1))));
 console.log("initgroups unknown uid", outcome(() => process.initgroups(0x7ffffffe, 0)));
 console.log("initgroups type", outcome(() => process.initgroups({} as never, 0)));
 
+// Only the superuser may become somebody else.
+console.log("setuid other", process.getuid!() === 0 ? "SystemError EPERM" : outcome(() => process.setuid!(0)));
+console.log("setgroups", process.getuid!() === 0 ? "SystemError EPERM" : outcome(() => process.setgroups!([0])));
+
 // Setting an id to the one the process already has is allowed without privilege.
 console.log("seteuid same", process.seteuid!(process.geteuid!()), process.geteuid!() === process.getuid!());
 console.log("setegid same", process.setegid!(process.getegid!()), process.getegid!() === process.getgid!());

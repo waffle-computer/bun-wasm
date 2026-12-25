@@ -80,7 +80,7 @@ test("an actual Bun.build rejection retains the native build cause through fatal
   const factory: (internal: object) => { build(config: object): Promise<unknown> } = runInContext(read("bun.js"), f.context);
   const bun = factory({
     primordials: { Boolean },
-    native: { platformInfo: { version: "test", revision: "test" }, hostCaps: {}, isatty: () => false,
+    native: { platformInfo: { version: "test", revision: "test" }, isatty: () => false,
       build() { throw new Error("/home/user/entry.ts:7:3: original-build-cause"); } },
     web: { Blob, Response, TextDecoder },
     require: (name: string) => name === "path" ? posix : { bun: () => ({}) },

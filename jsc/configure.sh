@@ -6,8 +6,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 max_memory=$(bun "$REPO/scripts/src/program-profile.ts" max-memory)
 mkdir -p "$JSC_OBJ"
 bash "$REPO/scripts/check-wasi-cmake-cache.sh" "$JSC_OBJ" "$JSC_TOOLCHAIN_FILE"
-build_shim
-flags="-fPIC $JSC_PROFILE_FLAGS -include $JSC_CONFIG_SHIM_DIR/wasi-compat.h -msimd128 -DSIMDE_FLOAT16_API=1 \
+copy_jsc_config_inputs
+flags="-fPIC $JSC_PROFILE_FLAGS -msimd128 -DSIMDE_FLOAT16_API=1 \
 -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -D_WASI_EMULATED_GETPID"
 # The jsc shell's link, at bun-wasm's guest memory maximum (its file is part of jsc_inputs_hash).
 ldflags="-lwasi-emulated-mman -lwasi-emulated-signal -lwasi-emulated-process-clocks -lwasi-emulated-getpid \
@@ -42,7 +42,6 @@ $CAGE cmake -G Ninja "$WEBKIT_DIR" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_C_FLAGS="$flags" \
   -DCMAKE_CXX_FLAGS="$flags -fno-exceptions" \
-  -DCMAKE_CXX_STANDARD_LIBRARIES="$SHIM_DIR/libwasi-compat.a" \
   -DCMAKE_EXE_LINKER_FLAGS="$ldflags" \
   "$@" > "$JSC_BUILD_DIR/configure.log"
 echo "configure: $JSC_OBJ"

@@ -211,20 +211,7 @@ if [[ ${#names[@]} == 0 ]]; then
   done
 fi
 
-# Coloured output (fixtures whose `env` sets FORCE_COLOR) gets the same treatment: a coloured
-# duration becomes `[TIME]`, ✓ and ✗ lines lose it (native Bun times only tests above 10µs),
-# and native Bun's dim working-directory prefix
-# on stack frames (`--update` runs in a scratch directory, the guest at `/`) becomes `/`.
-normalize() {
-  sed -E -e 's/\[[0-9]+(\.[0-9]+)?m?s\]/[TIME]/g' \
-    -e 's/\x1b\[0m\x1b\[2m\[(\x1b\[1m|\x1b\[0m\x1b\[33m)?[0-9]+(\.[0-9]+)?ms\x1b\[0m\x1b\[2m\]\x1b\[0m/[TIME]/g' \
-    -e 's/^(\((pass|fail|skip|todo)\) .*) \[TIME\]$/\1/' -e 's/^(\x1b\[0m\x1b\[3[12]m(✓|✗)\x1b\[0m.*) \[TIME\]$/\1/' \
-    -e 's/^bun test v[^ ]+ \([0-9a-f]+\)/bun test vVERSION/' \
-    -e 's/^(\x1b\[0m\x1b\[1mbun test \x1b\[0m\x1b\[2m)v[^ ]+ \([0-9a-f]+\)/\1vVERSION/' \
-    -e 's/^(\x1b\[2m)?Bun v[0-9.]+ \([^)]*\)(\x1b\[0m)?$/\1Bun vVERSION (PLATFORM)\2/' \
-    -e 's#\x1b\[2m/\x1b\[0m\x1b\[36m#/#g' \
-    -e 's/^Bundled ([0-9]+) modules? in [0-9]+ms/Bundled \1 modules in Nms/'
-}
+normalize() { sed -E -f "$root/tests/normalize.sed"; }
 
 # Append the files listed in the fixture's `show` file to an output file.
 show_files() {
@@ -421,7 +408,7 @@ for name in "${names[@]}"; do
     gc_flags=()
     [[ ! -f "$src/expose-gc" ]] || gc_flags=(--expose-gc)
     (cd "$work" && exec timeout --kill-after=5s 60 node "${gc_flags[@]}" --no-warnings "$root/web/scripts/node-host.mjs" --wasm "$wasm" --shell "$shell_wasm" --env-utility "$env_wasm" --context "$context" --modules "$modules" "${net_flag[@]}" --dir "$work::/" \
-      --env PWD=/ --env HOME=/ --env BUNWASM_TEST=1 --env BUNWASM_TEST_HOST=node --env "TEST_SERVER=${TEST_SERVER:-}" "${fixture_env_flags[@]}" -- \
+      --env PWD=/ --env HOME=/ --env BUNWASM_TEST=1 --env BUNWASM_TEST_HOST=browser --env "TEST_SERVER=${TEST_SERVER:-}" "${fixture_env_flags[@]}" -- \
       "${cmd[@]}" "${args[@]}" <"$stdin_file" >"$scratch/out" 2>"$scratch/err") &
   else
     (cd "$work" && exec env "${child_env[@]}" timeout --kill-after=5s 60 "$launcher" --wasm "$wasm" --engine "$engine=$wasm" --shell "$shell_wasm" --env-utility "$env_wasm" --env "PATH=/opt/bun/$engine/bin:/bin:/usr/bin" --dir "$work::/" --env PWD=/ --env HOME=/ \

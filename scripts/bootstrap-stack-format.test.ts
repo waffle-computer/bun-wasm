@@ -83,7 +83,7 @@ function bootstrap(engine = "hermes", generated = false, mapped: [number, number
       if (name === "stack_capability") return () => structured;
       if (name === "node_url") return () => ({ fileURLToPath });
       if (name === "process") return () => ({ env: {} });
-      if (name === "web" || name === "crypto") return () => () => {};
+      if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
       return () => ({});
     },
   });

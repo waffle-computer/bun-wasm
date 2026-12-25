@@ -1,10 +1,11 @@
 (function () {
-  type Waiter = { step(): boolean; fail(error: unknown): void };
+  type Waiter = { step(): boolean; fail(error: unknown): void; subscriptions(): Uint8Array };
   type Options = {
     handle: number;
     signal?: AbortSignal;
     onEnd?: () => void;
     read(handle: number): number | Uint8Array<ArrayBuffer>;
+    wants(handle: number, writes: boolean): Uint8Array;
     error(handle: number, fallback: string): Error;
     addWaiter(waiter: Waiter): unknown;
     again: number;
@@ -41,7 +42,9 @@
         if (done) { controller.close(); return; }
         return new Promise<void>((resolve, reject) => {
           const failRead = (error: unknown) => fail(error, reject);
-          options.addWaiter({ step: () => step(controller, resolve, failRead), fail: failRead });
+          options.addWaiter({
+            step: () => step(controller, resolve, failRead), fail: failRead, subscriptions: () => options.wants(options.handle, false),
+          });
         });
       },
       cancel: finish,

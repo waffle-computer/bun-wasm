@@ -1,8 +1,6 @@
 # Worker threads
 
-`node:worker_threads` runs separate guests on QuickJS, JSC, and the browser engine.
-The native launcher creates a separate Wasmtime instance. The Node host creates a
-Node worker running another guest. The browser host starts a Web Worker.
+`node:worker_threads` runs each worker as a child process of the program, with a Bun of its own.
 The main guest exports `isMainThread = true`, `threadId = 0`, `parentPort = null`
 and `workerData = null`. Workers have their own globals, positive thread IDs,
 `isMainThread = false`, cloned `workerData`, and a connected `parentPort`.
@@ -24,9 +22,8 @@ and `unref()` control whether the child keeps its parent alive. A worker's
 `process.exit()` ends that guest without ending its parent. Output goes to the
 parent by default. With `stdout: true` or `stderr: true`, the corresponding Node
 readable stream lets the caller consume it. `stdin: true` exposes a writable stream.
-A typed signal termination emits its selected exit status, not a synthesized ordinary
-uncaught-worker error. The host's final kind, not the numeric status alone, makes
-that distinction; a genuine ordinary crash with the same status still reports an error.
+A worker that a signal ended emits `exit` with that status, and no `error` as for an uncaught
+exception.
 
 `MessageChannel`, `MessagePort`, and `BroadcastChannel` work within and between
 guests. The global constructors match the module exports. Ports clone cycles,
@@ -94,24 +91,17 @@ messages reject marked objects in transfer lists.
 
 ## Host limits
 
-The existing host budget permits four active child guests, including nested
-workers and subprocesses. Worker guests share the host filesystem. Browser guests use the shared filesystem service.
+How many workers can run is what the page has memory for, as for other programs. All of them share the
+files.
 
-The original host adapters reserve child-pipe selectors 4/5 for worker control:
-4 carries parent-to-worker input and 5 carries worker-to-parent output. A worker
-queries its own endpoints with child handle 0. Selector 3 remains final-signal
-metadata for a child handle; it is never a worker pipe. Native completion closes
-the worker's input reader and output writer before publishing its result, so
-late parent writes fail with EPIPE while buffered worker output drains to EOF.
-These channels are separate from stdio selectors 0–2 and their inheritance modes.
-See [the host ABI](host-abi.md#process-imports).
+Messages go through two pipes, which the worker gets beside its standard streams. When it ends, the
+parent still reads what is left in them, and writing to it fails with EPIPE. In the worker,
+`process.pid` and `process.ppid` are those that the program it belongs to had when the worker started. A program that the
+worker starts has the worker's own process as its parent, and finds that number in `process.ppid`.
 
-Native `resourceLimits` maps the combined old and young heap limit to the guest's
-WebAssembly memory budget. Node hosts also pass limits to the physical V8 worker.
-Their physical stack retains the minimum required to run the wasm engine.
-`stackSizeMb` bounds the guest's configured recursion budget. Browser hosts cannot
-enforce V8 heap-generation or code-range limits. `resourceLimits` reports the
-requested values; it does not claim engine-specific limits were enforced.
+`resourceLimits` reports the requested values. Only `stackSizeMb` has an effect: it bounds the
+worker's recursion budget. The kernel has no limit for the memory of one program, and a page cannot
+enforce V8's limits for heap generations and code.
 
 A SharedArrayBuffer, `WebAssembly.Memory` or `WebAssembly.Module` crosses guests as a
 shared reference, never a byte copy: the Browser engine through its shared-objects

@@ -51,7 +51,7 @@ const UNWRITTEN: i64 = i64::MIN;
 /// bytes went out asks the word native `procWriteResult(fd, token high, token low)`, which
 /// returns that result only for that same attempt: a call that never reached the core, or
 /// another channel's write, reads [`UNWRITTEN`].
-fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
+pub(crate) fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
     t.add("procWriteOnce", move |a| {
         let (fd, bytes, token) = (a.i32(0)?, a.bytes(1)?, a.num(2)? as u64);
         let result = write(fd, bytes);
@@ -231,8 +231,8 @@ type StatMetadata = fs::Metadata;
 #[cfg(target_os = "wasi")]
 type StatMetadata = libc::stat;
 
-#[cfg(target_os = "wasi")]
-mod wasi_metadata;
+/// The bits of a mode that `chmod` can set.
+const PERMISSIONS: u32 = 0o7777;
 
 fn metadata_record(
     integers: [(&str, u64); 8],
@@ -276,7 +276,7 @@ fn metadata_record(
 }
 
 #[cfg(unix)]
-fn stat_record(_state: &State, meta: &StatMetadata, bigint: bool) -> Val {
+fn stat_record(meta: &StatMetadata, bigint: bool) -> Val {
     use std::os::unix::fs::MetadataExt;
     metadata_record(
         [
@@ -307,21 +307,14 @@ fn stat_record(_state: &State, meta: &StatMetadata, bigint: bool) -> Val {
 }
 
 #[cfg(target_os = "wasi")]
-fn stat_record(state: &State, stat: &StatMetadata, bigint: bool) -> Val {
+fn stat_record(stat: &StatMetadata, bigint: bool) -> Val {
     let timestamp =
         |time: &libc::timespec| i128::from(time.tv_sec) * 1_000_000_000 + i128::from(time.tv_nsec);
-    let mode = state
-        .modes
-        .borrow()
-        .get(&(stat.st_dev, stat.st_ino))
-        .copied()
-        .map(|perms| (stat.st_mode & 0o170000) | (perms & 0o7777))
-        .unwrap_or_else(|| wasi_metadata::mode(stat.st_mode));
     metadata_record(
         [
             ("dev", stat.st_dev),
             ("ino", stat.st_ino),
-            ("mode", u64::from(mode)),
+            ("mode", u64::from(stat.st_mode)),
             ("nlink", stat.st_nlink),
             ("uid", u64::from(stat.st_uid)),
             ("gid", u64::from(stat.st_gid)),
@@ -340,102 +333,6 @@ fn stat_record(state: &State, stat: &StatMetadata, bigint: bool) -> Val {
         ],
         bigint,
     )
-}
-
-#[cfg(any(target_os = "wasi", test))]
-fn mask_creation_mode(mode: u32, umask: u32) -> u32 {
-    (mode & 0o7000) | ((mode & 0o777) & !umask)
-}
-
-// Linux/Bun mkdir(2) honors the sticky bit (0o1000) and ignores setuid/setgid (0o6000).
-#[cfg(any(target_os = "wasi", test))]
-fn mask_dir_creation_mode(mode: u32, umask: u32) -> u32 {
-    (mode & 0o1000) | ((mode & 0o777) & !umask)
-}
-
-#[cfg(any(target_os = "wasi", test))]
-fn should_clear_inode(is_dir: bool, nlink: u64, removed_links: u64) -> bool {
-    is_dir || removed_links >= nlink
-}
-
-#[cfg(target_os = "wasi")]
-fn record_inode_mode(state: &State, stat: &StatMetadata, perms: u32) {
-    state
-        .modes
-        .borrow_mut()
-        .insert((stat.st_dev, stat.st_ino), perms & 0o7777);
-}
-
-#[cfg(target_os = "wasi")]
-fn record_path_mode(state: &State, path: &str, perms: u32, lstat: bool) {
-    if let Ok(stat) = path_metadata(path, lstat) {
-        record_inode_mode(state, &stat, perms);
-    }
-}
-
-#[cfg(target_os = "wasi")]
-fn pending_mode_clear(path: &str) -> Vec<(u64, u64)> {
-    let Ok(stat) = path_metadata(path, true) else {
-        return Vec::new();
-    };
-    let is_dir = (stat.st_mode & 0o170000) == 0o040000;
-    if should_clear_inode(is_dir, stat.st_nlink, 1) {
-        vec![(stat.st_dev, stat.st_ino)]
-    } else {
-        Vec::new()
-    }
-}
-
-#[cfg(target_os = "wasi")]
-fn pending_tree_mode_clears(root: &str) -> Vec<(u64, u64)> {
-    let mut counts: std::collections::HashMap<(u64, u64), (bool, u64, u64)> =
-        std::collections::HashMap::new();
-    let mut stack = vec![std::path::PathBuf::from(root)];
-    while let Some(current) = stack.pop() {
-        let Some(text) = current.to_str() else {
-            continue;
-        };
-        let Ok(stat) = path_metadata(text, true) else {
-            continue;
-        };
-        let is_dir = (stat.st_mode & 0o170000) == 0o040000;
-        let entry = counts
-            .entry((stat.st_dev, stat.st_ino))
-            .or_insert((is_dir, stat.st_nlink, 0));
-        entry.2 += 1;
-        if is_dir && let Ok(entries) = fs::read_dir(&current) {
-            for child in entries.flatten() {
-                stack.push(child.path());
-            }
-        }
-    }
-    counts
-        .into_iter()
-        .filter_map(|(key, (is_dir, nlink, removed))| {
-            should_clear_inode(is_dir, nlink, removed).then_some(key)
-        })
-        .collect()
-}
-
-#[cfg(target_os = "wasi")]
-fn finish_mode_clears(state: &State, keys: Vec<(u64, u64)>) {
-    if keys.is_empty() {
-        return;
-    }
-    let mut modes = state.modes.borrow_mut();
-    for key in keys {
-        modes.remove(&key);
-    }
-}
-
-#[cfg(target_os = "wasi")]
-fn effective_permissions(state: &State, stat: &StatMetadata) -> u32 {
-    state
-        .modes
-        .borrow()
-        .get(&(stat.st_dev, stat.st_ino))
-        .copied()
-        .unwrap_or_else(|| wasi_metadata::mode(stat.st_mode) & 0o7777)
 }
 
 #[cfg(unix)]
@@ -487,94 +384,58 @@ fn same_file(_from: &str, _to: &str) -> bool {
     false
 }
 
+/// `flags` are Node's `COPYFILE_EXCL` (1) and `COPYFILE_FICLONE` (2), which only asks for a
+/// faster way.
 fn copy_file(from: &str, to: &str, flags: i32) -> io::Result<()> {
     if flags & !3 != 0 {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    if flags & 1 == 0 {
-        if same_file(from, to) {
-            return Ok(());
-        }
-        fs::copy(from, to)?;
+    let must_be_new = flags & 1 != 0;
+    if !must_be_new && same_file(from, to) {
         return Ok(());
     }
     let mut source = File::open(from)?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    let permissions = {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let permissions = source.metadata()?.permissions();
-        options.mode(permissions.mode());
-        permissions
-    };
-    let mut destination = options.open(to)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::from_raw_os_error(libc::ENOTSUP));
+    }
+    let mut destination = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .create_new(must_be_new)
+        .open(to)?;
+    // Before the bytes, so that nobody can read a private file's copy meanwhile.
+    if destination.metadata()?.is_file() {
+        destination.set_permissions(metadata.permissions())?;
+    }
     io::copy(&mut source, &mut destination)?;
-    #[cfg(unix)]
-    destination.set_permissions(permissions)?;
     Ok(())
 }
 
-#[derive(Clone, Copy, Default)]
-enum SyncMode {
-    #[default]
-    None,
-    Data,
-    All,
-}
-
-fn sync_mode(flags: i32) -> SyncMode {
-    if flags & 1052672 == 1052672 {
-        return SyncMode::All;
-    }
-    if flags & 4096 != 0 {
-        return SyncMode::Data;
-    }
-    SyncMode::None
-}
-
-#[cfg(any(target_os = "wasi", unix))]
-fn sync_fd(fd: i32, mode: SyncMode) -> io::Result<()> {
-    let status = match mode {
-        SyncMode::None => return Ok(()),
-        #[cfg(any(target_os = "wasi", target_os = "linux"))]
-        SyncMode::Data => unsafe { libc::fdatasync(fd) },
-        #[cfg(all(unix, not(target_os = "linux")))]
-        SyncMode::Data => unsafe { libc::fsync(fd) },
-        SyncMode::All => unsafe { libc::fsync(fd) },
-    };
-    if status < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(not(any(target_os = "wasi", unix)))]
-fn sync_fd(_fd: i32, _mode: SyncMode) -> io::Result<()> {
-    Ok(())
-}
-
-fn sync_explicit_fd(state: &State, fd: i32, mode: SyncMode) -> io::Result<()> {
+/// `fsync` or `fdatasync`, by `save`, of a descriptor of the program. What was printed to a
+/// standard stream comes first when that stream is a file; any other stream can't be saved.
+fn sync_descriptor(
+    state: &State,
+    fd: i32,
+    save: unsafe extern "C" fn(libc::c_int) -> libc::c_int,
+) -> io::Result<()> {
     if state.fds.borrow().is_stdio_attached(fd) {
         let stat = descriptor_metadata(fd)?;
         #[cfg(target_os = "wasi")]
-        let non_file = matches!(stat.st_mode & 0o170000, 0o010000 | 0o020000 | 0o140000);
+        let is_file = stat.st_mode & libc::S_IFMT == libc::S_IFREG;
         #[cfg(unix)]
-        let non_file = !stat.is_file();
-        if non_file {
+        let is_file = stat.is_file();
+        if !is_file {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
-        return flush_descriptor_output(state);
+        flush_descriptor_output(state)?;
     }
-    // On WASI, wasi-libc omits RIGHT_FD_DATASYNC on read-only opens, which Waffle
-    // enforces with EBADF while host Bun allows fdatasync on read-only fds. Using fsync
-    // provides a stronger barrier and succeeds on both read-only and writable descriptors.
-    #[cfg(target_os = "wasi")]
-    let mode = match mode {
-        SyncMode::Data => SyncMode::All,
-        other => other,
-    };
-    sync_fd(fd, mode)
+    // SAFETY: takes a number.
+    if unsafe { save(fd) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Own files opened by this runtime, indexed by their real process descriptor.
@@ -582,7 +443,6 @@ fn sync_explicit_fd(state: &State, fd: i32, mode: SyncMode) -> io::Result<()> {
 #[derive(Default)]
 pub struct FdTable {
     files: HashMap<i32, File>,
-    sync_modes: HashMap<i32, SyncMode>,
     detached_stdio: [bool; 3],
 }
 
@@ -603,20 +463,6 @@ impl FdTable {
     }
 }
 
-fn synchronize_descriptor(state: &State, fd: i32, written: usize) -> io::Result<()> {
-    if written == 0 {
-        return Ok(());
-    }
-    let mode = state
-        .fds
-        .borrow()
-        .sync_modes
-        .get(&fd)
-        .copied()
-        .unwrap_or_default();
-    sync_fd(fd, mode)
-}
-
 fn descriptor_metadata(fd: i32) -> io::Result<StatMetadata> {
     let mut stat = MaybeUninit::<libc::stat>::uninit();
     // Validate the descriptor before borrowing it. Guest native calls are synchronous;
@@ -632,28 +478,43 @@ fn descriptor_metadata(fd: i32) -> io::Result<StatMetadata> {
     }
     #[cfg(target_os = "wasi")]
     {
-        let mut stat = unsafe { stat.assume_init() };
-        // Preview1 UNKNOWN is not a pipe tag. Preserve fstat's capability check and
-        // consult the process resource only to restore FIFO's missing POSIX bits.
-        stat.st_mode = descriptor_mode(stat.st_mode, crate::host::proc_fd_kind(fd))?;
-        Ok(stat)
+        // SAFETY: the call above filled it.
+        Ok(unsafe { stat.assume_init() })
     }
 }
 
-#[cfg(any(target_os = "wasi", test))]
-fn descriptor_mode(mode: libc::mode_t, kind: i32) -> io::Result<libc::mode_t> {
-    if kind < 0 {
-        return Err(io::Error::from_raw_os_error(-kind));
+fn file_system(path: &str) -> io::Result<libc::statfs> {
+    let path = std::ffi::CString::new(path).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mut found = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: a string that ends, and room for the record.
+    if unsafe { libc::statfs(path.as_ptr(), found.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
     }
-    Ok(if kind == 1 {
-        (mode & !0o170000) | 0o010000
-    } else {
-        mode
-    })
+    // SAFETY: the call above filled it.
+    Ok(unsafe { found.assume_init() })
 }
 
-fn descriptor_stat(state: &State, fd: i32, bigint: bool) -> io::Result<Val> {
-    Ok(stat_record(state, &descriptor_metadata(fd)?, bigint))
+// The fields have other widths on each platform.
+#[allow(clippy::unnecessary_cast)]
+fn file_system_record(room: &libc::statfs, bigint: bool) -> Val {
+    let mut record = Record::new();
+    for (name, value) in [
+        ("type", room.f_type as u64),
+        ("bsize", room.f_bsize as u64),
+        ("frsize", room.f_frsize as u64),
+        ("blocks", room.f_blocks as u64),
+        ("bfree", room.f_bfree as u64),
+        ("bavail", room.f_bavail as u64),
+        ("files", room.f_files as u64),
+        ("ffree", room.f_ffree as u64),
+    ] {
+        record.push(name, metadata_integer(value, bigint));
+    }
+    record.into()
+}
+
+fn descriptor_stat(fd: i32, bigint: bool) -> io::Result<Val> {
+    Ok(stat_record(&descriptor_metadata(fd)?, bigint))
 }
 
 // Public Node constants use Linux bit values, independent of the libc target.
@@ -683,12 +544,6 @@ fn open_file(path: &str, flags: i32, mode: u32) -> io::Result<File> {
             host_flags |= host;
         }
     }
-    #[cfg(target_os = "wasi")]
-    {
-        // Preview1 hosts can reject sync open flags. Owned descriptors retain the
-        // mode and their write paths issue the corresponding explicit barrier.
-        host_flags &= !(libc::O_SYNC | libc::O_DSYNC);
-    }
     host_flags |= libc::O_CLOEXEC;
     let path = fs_path::required(path)?;
     let path = std::ffi::CString::new(path).map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -700,29 +555,10 @@ fn open_file(path: &str, flags: i32, mode: u32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn write_file(
-    state: &State,
-    path: &str,
-    bytes: &[u8],
-    flags: i32,
-    mode: u32,
-    umask: u32,
-) -> NativeResult {
-    #[cfg(target_os = "wasi")]
-    let existed = flags & 64 != 0 && fs::symlink_metadata(path).is_ok();
+fn write_file(path: &str, bytes: &[u8], flags: i32, mode: u32) -> NativeResult {
     let mut file = open_file(path, flags, mode).map_err(|e| io_error(e, "open", Some(path)))?;
-    #[cfg(target_os = "wasi")]
-    if flags & 64 != 0
-        && !existed
-        && let Ok(stat) = descriptor_metadata(file.as_raw_fd())
-    {
-        record_inode_mode(state, &stat, mask_creation_mode(mode, umask));
-    }
-    #[cfg(not(target_os = "wasi"))]
-    let _ = (state, umask);
     file.write_all(bytes)
         .map_err(|e| io_error(e, "write", Some(path)))?;
-    sync_fd(file.as_raw_fd(), sync_mode(flags)).map_err(|e| io_error(e, "write", Some(path)))?;
     Ok(Val::Num(bytes.len() as f64))
 }
 
@@ -776,12 +612,7 @@ pub fn table(state: &Rc<State>) -> Table {
     crate::html_rewriter::install(&mut t);
     crate::x509::install(&mut t);
     install_process(&mut t, state);
-    t.add("packageScriptsHandoff", |a| {
-        Ok(Val::Num(
-            crate::host::package_scripts_handoff(a.str(0)?) as f64
-        ))
-    });
-    install_fs(&mut t, state);
+    install_fs(&mut t);
     install_fds(&mut t, state);
     crate::directory::install(&mut t, state);
     install_modules(&mut t, state);
@@ -818,7 +649,9 @@ pub fn table(state: &Rc<State>) -> Table {
     install_url(&mut t);
     #[cfg(feature = "engine-split")]
     crate::intl::install(&mut t);
-    install_host(&mut t, state);
+    crate::network_natives::install(&mut t);
+    crate::process_natives::install(&mut t, state);
+    crate::watch_natives::install(&mut t);
     crate::sqlite::install(&mut t);
     #[cfg(feature = "engine-split")]
     crate::wasm::install(&mut t);
@@ -894,11 +727,11 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     t.add("experimentalStreamIter", move |_| {
         Ok(Val::Bool(st.experimental_stream_iter))
     });
-    // Host-owned metadata, independent of the caller-controlled preview1 argv[0] and PATH.
+    // What the kernel says, whatever `argv[0]` and PATH are.
     t.add("execPath", |_| {
-        Ok(std::env::var("BUNWASM_EXEC_PATH")
-            .unwrap_or_else(|_| "/bin/bun".into())
-            .into())
+        bunwasm_process::executable()
+            .map(Val::from)
+            .map_err(|error| NativeError::error(error.to_string()))
     });
     let st = state.clone();
     t.add("mainPath", move |_| Ok(st.main.borrow().clone().into()));
@@ -952,7 +785,8 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
         st.flush();
         let ms = a.opt_num(0).unwrap_or(0.0);
         if ms > 0.0 {
-            st.sleep(Duration::from_secs_f64(ms / 1000.0));
+            // Signals wait for the event loop, and one without a handler still ends the process.
+            std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
         ok()
     });
@@ -989,31 +823,22 @@ mod mkdir_tests;
 mod rm_tests;
 
 fn create_dir_with_mode(path: &Path, mode: u32) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let cpath = std::ffi::CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| io::ErrorKind::InvalidInput)?;
-        if unsafe { libc::mkdir(cpath.as_ptr(), mode as libc::mode_t) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: a string that ends.
+    if unsafe { libc::mkdir(path.as_ptr(), mode as libc::mode_t) } < 0 {
+        return Err(io::Error::last_os_error());
     }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-        fs::create_dir(path)
-    }
+    Ok(())
 }
 
-fn mkdir_recursive(path: &str, mode: u32) -> io::Result<(Option<String>, Vec<String>)> {
+/// Create `path` with the parents it lacks; answers the first directory created.
+fn mkdir_recursive(path: &str, mode: u32) -> io::Result<Option<String>> {
     let mut pending = vec![Path::new(path)];
     let mut first = None;
-    let mut created = Vec::new();
     while let Some(current) = pending.pop() {
         let Err(error) = create_dir_with_mode(current, mode) else {
             first = first.or(Some(current));
-            created.push(current.to_string_lossy().into_owned());
             continue;
         };
         if error.kind() == io::ErrorKind::AlreadyExists
@@ -1028,10 +853,7 @@ fn mkdir_recursive(path: &str, mode: u32) -> io::Result<(Option<String>, Vec<Str
         pending.push(current);
         pending.push(parent);
     }
-    Ok((
-        first.map(|path| path.to_string_lossy().into_owned()),
-        created,
-    ))
+    Ok(first.map(|path| path.to_string_lossy().into_owned()))
 }
 
 fn split_trailing_slash(path: &str) -> (&str, bool) {
@@ -1044,13 +866,7 @@ fn split_trailing_slash(path: &str) -> (&str, bool) {
     (target, has_trailing_slash)
 }
 
-fn remove_path(
-    state: &State,
-    path: &str,
-    recursive: bool,
-    force: bool,
-    syscall: &str,
-) -> NativeResult {
+fn remove_path(path: &str, recursive: bool, force: bool, syscall: &str) -> NativeResult {
     let (target, has_trailing_slash) = split_trailing_slash(path);
     let meta = match fs::symlink_metadata(target) {
         Ok(m) => m,
@@ -1073,26 +889,16 @@ fn remove_path(
     if meta.is_dir() && !recursive {
         return Err(rm_eisdir_error(path));
     }
-    #[cfg(target_os = "wasi")]
-    let pending = if meta.is_dir() {
-        pending_tree_mode_clears(target)
-    } else {
-        pending_mode_clear(target)
-    };
     let result = if meta.is_dir() {
         fs::remove_dir_all(target)
     } else {
         fs::remove_file(target)
     };
     result.map_err(|e| io_error(e, syscall, Some(path)))?;
-    #[cfg(target_os = "wasi")]
-    finish_mode_clears(state, pending);
-    #[cfg(not(target_os = "wasi"))]
-    let _ = state;
     ok()
 }
 
-fn remove_dir_non_recursive(state: &State, path: &str) -> NativeResult {
+fn remove_dir_non_recursive(path: &str) -> NativeResult {
     let (target, has_trailing_slash) = split_trailing_slash(path);
     if has_trailing_slash {
         let meta = fs::symlink_metadata(target).map_err(|e| io_error(e, "rmdir", Some(path)))?;
@@ -1104,17 +910,11 @@ fn remove_dir_non_recursive(state: &State, path: &str) -> NativeResult {
             ));
         }
     }
-    #[cfg(target_os = "wasi")]
-    let pending = pending_mode_clear(target);
     fs::remove_dir(target).map_err(|e| io_error(e, "rmdir", Some(path)))?;
-    #[cfg(target_os = "wasi")]
-    finish_mode_clears(state, pending);
-    #[cfg(not(target_os = "wasi"))]
-    let _ = state;
     ok()
 }
 
-fn install_fs(t: &mut Table, state: &Rc<State>) {
+fn install_fs(t: &mut Table) {
     t.add("readFile", |a| {
         let path = required_path(a.str(0)?, "open")?;
         let flags = a.opt_num(1).map(|n| n as i32).unwrap_or(0);
@@ -1144,102 +944,57 @@ fn install_fs(t: &mut Table, state: &Rc<State>) {
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
             .into())
     });
-    let st = state.clone();
-    t.add("writeFile", move |a| {
-        write_file(
-            &st,
-            a.str(0)?,
-            a.bytes(1)?,
-            if a.bool(2) { 1089 } else { 577 },
-            0o666,
-            0o022,
-        )
+    t.add("writeFile", |a| {
+        let flags = if a.bool(2) { 1089 } else { 577 };
+        write_file(a.str(0)?, a.bytes(1)?, flags, 0o666)
     });
-    let st = state.clone();
-    t.add("writeFileFlags", move |a| {
-        write_file(
-            &st,
-            a.str(0)?,
-            a.bytes(1)?,
-            a.i32(2)?,
-            a.opt_num(3).unwrap_or(438.0) as u32,
-            a.opt_num(4).unwrap_or(18.0) as u32,
-        )
+    t.add("writeFileFlags", |a| {
+        let mode = a.opt_num(3).unwrap_or(f64::from(0o666)) as u32;
+        write_file(a.str(0)?, a.bytes(1)?, a.i32(2)?, mode)
     });
     t.add("exists", |a| {
         let path = a.str(0)?;
         Ok((!path.is_empty() && fs::symlink_metadata(path).is_ok()).into())
     });
-    let st = state.clone();
-    t.add("stat", move |a| {
+    t.add("stat", |a| {
         let lstat = a.bool(1);
         let path = required_path(a.str(0)?, if lstat { "lstat" } else { "stat" })?;
         let stat = path_metadata(path, lstat)
             .map_err(|e| io_error(e, if lstat { "lstat" } else { "stat" }, Some(path)))?;
-        Ok(stat_record(&st, &stat, a.bool(2)))
+        Ok(stat_record(&stat, a.bool(2)))
     });
-    let st = state.clone();
-    t.add("mkdir", move |a| {
+    t.add("statfs", |a| {
+        let path = required_path(a.str(0)?, "statfs")?;
+        let room = file_system(path).map_err(|e| io_error(e, "statfs", Some(path)))?;
+        Ok(file_system_record(&room, a.bool(1)))
+    });
+    t.add("mkdir", |a| {
         let path = required_path(a.str(0)?, "mkdir")?;
-        let mode = a.opt_num(2).unwrap_or(0o777 as f64) as u32;
-        let umask = a.opt_num(3).unwrap_or(0o022 as f64) as u32;
+        let mode = a.opt_num(2).unwrap_or(f64::from(0o777)) as u32;
+        let refused = |e| io_error(e, "mkdir", Some(path));
         if !a.bool(1) {
-            create_dir_with_mode(Path::new(path), mode)
-                .map_err(|e| io_error(e, "mkdir", Some(path)))?;
-            #[cfg(target_os = "wasi")]
-            record_path_mode(&st, path, mask_dir_creation_mode(mode, umask), true);
-            #[cfg(not(target_os = "wasi"))]
-            let _ = (&st, umask);
+            create_dir_with_mode(Path::new(path), mode).map_err(refused)?;
             return Ok(Val::Null);
         }
-        let (first, created) =
-            mkdir_recursive(path, mode).map_err(|e| io_error(e, "mkdir", Some(path)))?;
-        #[cfg(target_os = "wasi")]
-        {
-            let effective = mask_dir_creation_mode(mode, umask);
-            for dir in &created {
-                record_path_mode(&st, dir, effective, true);
-            }
-        }
-        #[cfg(not(target_os = "wasi"))]
-        let _ = (&st, created, umask);
+        let first = mkdir_recursive(path, mode).map_err(refused)?;
         Ok(first.map_or(Val::Null, Val::Str))
     });
-    let st = state.clone();
-    t.add("chmod", move |a| {
+    t.add("chmod", |a| {
         let path = required_path(a.str(0)?, "chmod")?;
-        let mode = a.num(1)? as u32;
-        #[cfg(unix)]
-        {
-            let _ = &st;
-            let cpath = std::ffi::CString::new(path)
-                .map_err(|_| io_error(io::ErrorKind::InvalidInput.into(), "chmod", Some(path)))?;
-            if unsafe { libc::chmod(cpath.as_ptr(), (mode & 0o7777) as libc::mode_t) } < 0 {
-                return Err(io_error(io::Error::last_os_error(), "chmod", Some(path)));
-            }
-        }
-        #[cfg(target_os = "wasi")]
-        {
-            let stat = path_metadata(path, false).map_err(|e| io_error(e, "chmod", Some(path)))?;
-            record_inode_mode(&st, &stat, mode);
+        let mode = a.num(1)? as u32 & PERMISSIONS;
+        let name = std::ffi::CString::new(path)
+            .map_err(|_| io_error(io::ErrorKind::InvalidInput.into(), "chmod", Some(path)))?;
+        // SAFETY: a string that ends.
+        if unsafe { libc::chmod(name.as_ptr(), mode as libc::mode_t) } < 0 {
+            return Err(io_error(io::Error::last_os_error(), "chmod", Some(path)));
         }
         ok()
     });
-    let st = state.clone();
-    t.add("fchmod", move |a| {
-        let fd = a.i32(0)?;
-        let mode = a.num(1)? as u32;
-        #[cfg(unix)]
-        {
-            let _ = &st;
-            if unsafe { libc::fchmod(fd, (mode & 0o7777) as libc::mode_t) } < 0 {
-                return Err(io_error(io::Error::last_os_error(), "fchmod", None));
-            }
-        }
-        #[cfg(target_os = "wasi")]
-        {
-            let stat = descriptor_metadata(fd).map_err(|e| io_error(e, "fchmod", None))?;
-            record_inode_mode(&st, &stat, mode);
+    t.add("fchmod", |a| {
+        let mode = a.num(1)? as u32 & PERMISSIONS;
+        // SAFETY: takes numbers.
+        if unsafe { libc::fchmod(a.i32(0)?, mode as libc::mode_t) } < 0 {
+            return Err(io_error(io::Error::last_os_error(), "fchmod", None));
         }
         ok()
     });
@@ -1261,81 +1016,45 @@ fn install_fs(t: &mut Table, state: &Rc<State>) {
         }
         Ok(Val::Array(list))
     });
-    let st = state.clone();
-    t.add("rm", move |a| {
+    t.add("rm", |a| {
         let path = a.str(0)?;
         if path.is_empty() && a.bool(2) {
             return ok();
         }
         let path = required_path(path, "rm")?;
-        remove_path(&st, path, a.bool(1), a.bool(2), "rm")
+        remove_path(path, a.bool(1), a.bool(2), "rm")
     });
-    let st = state.clone();
-    t.add("rmdir", move |a| {
+    t.add("rmdir", |a| {
         let path = required_path(a.str(0)?, "rmdir")?;
         if a.bool(1) {
-            return remove_path(&st, path, true, false, "rm");
+            return remove_path(path, true, false, "rm");
         }
-        remove_dir_non_recursive(&st, path)
+        remove_dir_non_recursive(path)
     });
-    let st = state.clone();
-    t.add("unlink", move |a| {
+    t.add("unlink", |a| {
         let path = required_path(a.str(0)?, "unlink")?;
-        #[cfg(target_os = "wasi")]
-        let pending = pending_mode_clear(path);
         fs::remove_file(path).map_err(|e| io_error(e, "unlink", Some(path)))?;
-        #[cfg(target_os = "wasi")]
-        finish_mode_clears(&st, pending);
-        #[cfg(not(target_os = "wasi"))]
-        let _ = &st;
         ok()
     });
-    let st = state.clone();
-    t.add("rename", move |a| {
+    t.add("rename", |a| {
         let (from, to) = (a.str(0)?, a.str(1)?);
         required_path(from, "rename")?;
         required_path(to, "rename")?;
-        #[cfg(target_os = "wasi")]
-        let src_key = path_metadata(from, true)
-            .ok()
-            .map(|stat| (stat.st_dev, stat.st_ino));
-        #[cfg(target_os = "wasi")]
-        let pending = pending_mode_clear(to);
         fs::rename(from, to).map_err(|e| io_error(e, "rename", Some(from)))?;
-        #[cfg(target_os = "wasi")]
-        finish_mode_clears(
-            &st,
-            pending
-                .into_iter()
-                .filter(|key| Some(*key) != src_key)
-                .collect(),
-        );
-        #[cfg(not(target_os = "wasi"))]
-        let _ = &st;
         ok()
     });
-    let st = state.clone();
-    t.add("copyFile", move |a| {
+    t.add("copyFile", |a| {
         let (from, to) = (a.str(0)?, a.str(1)?);
         required_path(from, "copyfile")?;
         required_path(to, "copyfile")?;
-        #[cfg(target_os = "wasi")]
-        let src_mode = path_metadata(from, false)
-            .ok()
-            .map(|stat| effective_permissions(&st, &stat));
         copy_file(from, to, a.opt_num(2).unwrap_or(0.0) as i32)
             .map_err(|e| io_error_with_dest(e, "copyfile", from, to))?;
-        #[cfg(target_os = "wasi")]
-        if let Some(perms) = src_mode {
-            record_path_mode(&st, to, perms, false);
-        }
-        #[cfg(not(target_os = "wasi"))]
-        let _ = &st;
         ok()
     });
     t.add("realpath", |a| {
         let path = required_path(a.str(0)?, "realpath")?;
-        let real = crate::host::realpath(path).map_err(|e| io_error(e, "realpath", Some(path)))?;
+        let real =
+            crate::realpath::realpath(path).map_err(|e| io_error(e, "realpath", Some(path)))?;
         Ok(real.into())
     });
     // A link target is bytes, as the kernel stores it. The JS layer decodes it only when the
@@ -1486,7 +1205,6 @@ fn writev(state: &State, args: Args<'_>) -> NativeResult {
             break;
         }
     }
-    synchronize_descriptor(state, descriptor, written).map_err(|e| io_error(e, "writev", None))?;
     Ok(Val::Num(written as f64))
 }
 
@@ -1589,7 +1307,6 @@ fn write_descriptor(state: &State, args: Args<'_>) -> NativeResult {
         write_chunk(fd, bytes, offset)
     })
     .map_err(|e| io_error(e, "write", None))?;
-    synchronize_descriptor(state, fd, written).map_err(|e| io_error(e, "write", None))?;
     Ok(Val::Num(written as f64))
 }
 
@@ -1602,7 +1319,6 @@ fn close_descriptor(state: &State, args: Args<'_>) -> NativeResult {
     }
     let mut fds = state.fds.borrow_mut();
     fds.detach_stdio(fd);
-    fds.sync_modes.remove(&fd);
     if fds.files.remove(&fd).is_some() {
         return ok();
     }
@@ -1636,23 +1352,10 @@ fn install_fds(t: &mut Table, state: &Rc<State>) {
     t.add("open", move |a| {
         let path = a.str(0)?;
         let flags = a.i32(1)?;
-        let mode = a.opt_num(2).unwrap_or(438.0) as u32;
-        #[cfg(target_os = "wasi")]
-        let umask = a.opt_num(3).unwrap_or(18.0) as u32;
-        #[cfg(target_os = "wasi")]
-        let existed = flags & 64 != 0 && fs::symlink_metadata(path).is_ok();
+        let mode = a.opt_num(2).unwrap_or(f64::from(0o666)) as u32;
         let file = open_file(path, flags, mode).map_err(|e| io_error(e, "open", Some(path)))?;
         let fd = file.as_raw_fd();
-        #[cfg(target_os = "wasi")]
-        if flags & 64 != 0
-            && !existed
-            && let Ok(stat) = descriptor_metadata(fd)
-        {
-            record_inode_mode(&st, &stat, mask_creation_mode(mode, umask));
-        }
-        let mut fds = st.fds.borrow_mut();
-        fds.files.insert(fd, file);
-        fds.sync_modes.insert(fd, sync_mode(flags));
+        st.fds.borrow_mut().files.insert(fd, file);
         Ok(fd.into())
     });
     let st = state.clone();
@@ -1669,9 +1372,8 @@ fn install_fds(t: &mut Table, state: &Rc<State>) {
     t.add("write", move |a| write_descriptor(&st, a));
     let st = state.clone();
     t.add("writev", move |a| writev(&st, a));
-    let st = state.clone();
-    t.add("fstat", move |a| {
-        descriptor_stat(&st, a.i32(0)?, a.bool(1)).map_err(|e| io_error(e, "fstat", None))
+    t.add("fstat", |a| {
+        descriptor_stat(a.i32(0)?, a.bool(1)).map_err(|e| io_error(e, "fstat", None))
     });
     t.add("ftruncate", |a| {
         let result =
@@ -1684,13 +1386,13 @@ fn install_fds(t: &mut Table, state: &Rc<State>) {
     let st = state.clone();
     t.add("fsync", move |a| {
         let fd = a.i32(0)?;
-        sync_explicit_fd(&st, fd, SyncMode::All).map_err(|e| io_error(e, "fsync", None))?;
+        sync_descriptor(&st, fd, libc::fsync).map_err(|e| io_error(e, "fsync", None))?;
         ok()
     });
     let st = state.clone();
     t.add("fdatasync", move |a| {
         let fd = a.i32(0)?;
-        sync_explicit_fd(&st, fd, SyncMode::Data)
+        sync_descriptor(&st, fd, libc::fdatasync)
             .map_err(|e| io_error(e, "fdatasync", None).prop("fd", fd))?;
         ok()
     });
@@ -2399,203 +2101,6 @@ fn install_url(t: &mut Table) {
     });
 }
 
-/// The `bun_wasm` host ABI (docs/host-abi.md) for the JS networking layer
-/// (src/js/net.js). Functions return the ABI's raw codes (negative = error);
-/// byte results come back as Uint8Array / strings.
-fn install_host(t: &mut Table, state: &Rc<State>) {
-    use crate::host;
-    // Slot capabilities, plus the process ABI and signals: runtime_proc is a wasm import namespace, not slots.
-    let caps = host::SLOT_NAMES
-        .iter()
-        .enumerate()
-        .map(|(i, name)| ((*name).to_owned(), Val::Bool(host::provided(i))))
-        .chain(["proc_spawn", "signal"].map(|name| (name.to_owned(), Val::Bool(host::PROCESS_ABI))))
-        .collect();
-    t.constants.push(("hostCaps", Val::Object(caps)));
-    // String on success, the negative code otherwise.
-    fn text_or_code(result: Result<Vec<u8>, i32>) -> NativeResult {
-        Ok(match result {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned().into(),
-            Err(code) => code.into(),
-        })
-    }
-    // runtime_proc process ABI (docs/host-abi.md, "Process imports"). Results are `>= 0` or a
-    // negative WASI errno; byte results come back as Uint8Array.
-    t.add("procAccess", |a| {
-        Ok(host::proc_access(a.str(0)?, a.str(1)?).into())
-    });
-    t.add("procSpawn", |a| Ok(host::proc_spawn(a.bytes(0)?).into()));
-    t.add("procSpawnError", |a| {
-        text_or_code(host::proc_spawn_error(a.i32(0)?))
-    });
-    t.add("procJobOf", |a| Ok(host::proc_job_of(a.i32(0)?).into()));
-    t.add("processIdentity", |_| {
-        let pair = host::proc_identity().map_err(NativeError::error)?;
-        Ok(Val::Array(pair.into_iter().map(Val::from).collect()))
-    });
-    t.add("procPipe", |_| {
-        Ok(match host::proc_pipe() {
-            Ok((read, write)) => Val::Array(vec![Val::Num(read as f64), Val::Num(write as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procClose", |a| Ok(host::proc_close(a.i32(0)?).into()));
-    // runtime_fs watches: ids and records for fs_watch.ts, failures as negative WASI errnos.
-    t.add("fsWatchResolve", |a| {
-        Ok(match host::fs_watch_resolve(a.str(0)?) {
-            Ok((fd, identity)) => Val::Array(vec![
-                Val::Num(fd as f64),
-                Val::Str(identity.unwrap_or_default()),
-            ]),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchOpenFd", |a| {
-        Ok(match host::fs_watch_open_fd(a.i32(0)?, a.bool(1)) {
-            Ok(id) => (id as f64).into(),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchDropFd", |a| {
-        host::fs_watch_drop_fd(a.i32(0)?);
-        Ok(Val::Undefined)
-    });
-    t.add("fsWatchOpen", |a| {
-        Ok(match host::fs_watch_open(a.str(0)?, a.bool(1)) {
-            Ok(id) => (id as f64).into(),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    t.add("fsWatchReady", |_| Ok(host::fs_watch_ready().into()));
-    t.add("fsWatchRead", |a| {
-        let max_bytes = a
-            .opt_num(1)
-            .map(|n| n.clamp(0.0, 16.0 * 1024.0 * 1024.0) as usize);
-        Ok(match host::fs_watch_read(a.u32(0)?, max_bytes) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(errno) => (-errno).into(),
-        })
-    });
-    // `[id, records | 0 at end | -errno]` for the next ready watch, or a bare -errno (-6 EAGAIN).
-    t.add("fsWatchNext", |_| {
-        let (id, payload) = match host::fs_watch_next() {
-            host::WatchNext::Records(id, bytes) if bytes.is_empty() => (id, 0.into()),
-            host::WatchNext::Records(id, bytes) => (id, Val::Bytes(bytes)),
-            host::WatchNext::WatchError(id, errno) => (id, (-errno).into()),
-            host::WatchNext::Error(errno) => return Ok((-errno).into()),
-        };
-        Ok(Val::Array(vec![Val::Num(id as f64), payload]))
-    });
-    t.add("fsWatchClose", |a| {
-        Ok((-host::fs_watch_close(a.u32(0)?)).into())
-    });
-    t.add("procRead", |a| {
-        let cap = a
-            .opt_num(1)
-            .unwrap_or(65536.0)
-            .clamp(1.0, 16.0 * 1024.0 * 1024.0) as usize;
-        Ok(match host::proc_read(a.i32(0)?, cap) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procWrite", |a| {
-        Ok(host::proc_write(a.i32(0)?, a.bytes(1)?).into())
-    });
-    write_once_natives(t, host::proc_write);
-    t.add("procWait", |a| {
-        Ok(match host::proc_wait(a.i32(0)?) {
-            Ok((kind, code)) => Val::Array(vec![Val::Num(kind as f64), Val::Num(code as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procStartStatus", |a| {
-        Ok(host::proc_start_status(a.i32(0)?).into())
-    });
-    t.add("procWaitJob", |a| {
-        Ok(match host::proc_wait_job(a.i32(0)?, a.i32(1)?) {
-            Ok((kind, code)) => Val::Array(vec![Val::Num(kind as f64), Val::Num(code as f64)]),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("procKill", |a| {
-        Ok(host::proc_kill(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("procKillJob", |a| {
-        Ok(host::proc_kill_job(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("procProbeProcess", |a| {
-        Ok(host::proc_probe_process(a.i32(0)?).into())
-    });
-    t.add("procPoll", |a| {
-        Ok(match host::proc_poll(a.bytes(0)?, a.i32(1)?) {
-            Ok(events) => Val::Bytes(events),
-            Err(code) => code.into(),
-        })
-    });
-    let st = state.clone();
-    t.add("hostSignal", move |a| {
-        Ok(st.signal(a.i32(0)?, a.i32(1)?).into())
-    });
-    t.add("hostPoll", |a| Ok(host::poll(a.i32(0)?).into()));
-    t.add("hostFetch", |a| {
-        let body = if a.is_missing(1) {
-            &[][..]
-        } else {
-            a.bytes(1)?
-        };
-        Ok(host::fetch(a.str(0)?.as_bytes(), body).into())
-    });
-    t.add("hostFetchStream", |a| {
-        Ok(host::fetch_stream(a.str(0)?.as_bytes()).into())
-    });
-    t.add("hostFetchHead", |a| {
-        text_or_code(host::fetch_head(a.i32(0)?))
-    });
-    t.add("hostLookupStart", |a| {
-        let family = a.i32(1)?;
-        let hints = a.i32(2)?;
-        Ok(host::lookup_start(a.str(0)?, family, hints).into())
-    });
-    t.add("hostLookupHead", |a| {
-        text_or_code(host::lookup_head(a.i32(0)?))
-    });
-    t.add("hostError", |a| text_or_code(host::error(a.i32(0)?)));
-    t.add("hostShutdown", |a| Ok(host::shutdown(a.i32(0)?).into()));
-    t.add("hostLocalAddr", |a| {
-        text_or_code(host::local_addr(a.i32(0)?))
-    });
-    t.add("hostPeerAddr", |a| text_or_code(host::peer_addr(a.i32(0)?)));
-    t.add("hostRead", |a| {
-        let cap = a.opt_num(1).unwrap_or(65536.0).max(1.0) as usize;
-        Ok(match host::read(a.i32(0)?, cap) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(code) => code.into(),
-        })
-    });
-    t.add("hostWrite", |a| {
-        Ok(host::write(a.i32(0)?, a.bytes(1)?).into())
-    });
-    t.add("hostClose", |a| Ok(host::close(a.i32(0)?).into()));
-    t.add("hostListen", |a| {
-        Ok(host::listen(a.str(0)?, a.i32(1)?).into())
-    });
-    t.add("hostListenPath", |a| {
-        Ok(host::listen_path(a.str(0)?, a.i32(1)?).into())
-    });
-    t.add("hostConnectPath", |a| {
-        Ok(host::connect_path(a.str(0)?).into())
-    });
-    t.add("hostLocalPort", |a| Ok(host::local_port(a.i32(0)?).into()));
-    t.add("hostAccept", |a| Ok(host::accept(a.i32(0)?).into()));
-    t.add("hostConnect", |a| {
-        Ok(host::connect(a.str(0)?, a.i32(1)?).into())
-    });
-}
-
 fn platform_info() -> Val {
     Record::new()
         .set("version", crate::BUN_VERSION)
@@ -2620,26 +2125,9 @@ mod builtin_tests {
     }
 
     #[test]
-    fn wasi_mode_masks_and_inode_clear_rules_match_linux_and_bun() {
-        assert_eq!(mask_creation_mode(0o666, 0o022), 0o644);
-        assert_eq!(mask_creation_mode(0o4777, 0o022), 0o4755);
-        assert_eq!(mask_dir_creation_mode(0o1777, 0o022), 0o1755);
-        assert_eq!(mask_dir_creation_mode(0o2777, 0o022), 0o755);
-        assert_eq!(mask_dir_creation_mode(0o4777, 0o022), 0o755);
-        assert_eq!(mask_dir_creation_mode(0o7777, 0o022), 0o1755);
-        assert_eq!(mask_dir_creation_mode(0o700, 0), 0o700);
-        // Hard-linked files stay recorded until every remaining link is removed.
-        assert!(!should_clear_inode(false, 2, 1));
-        assert!(should_clear_inode(false, 2, 2));
-        assert!(should_clear_inode(false, 1, 1));
-        // Directories always have nlink >= 2 and clear when removed.
-        assert!(should_clear_inode(true, 2, 1));
-    }
-
-    #[test]
     fn filesystem_empty_paths_retain_operation_errors() {
         let mut natives = Table::default();
-        install_fs(&mut natives, &test_state());
+        install_fs(&mut natives);
         for (name, syscall, args) in [
             ("readFile", "open", vec!["".into()]),
             ("readFileUtf8", "open", vec!["".into()]),
@@ -2729,14 +2217,6 @@ mod builtin_tests {
     }
 
     #[test]
-    fn filesystem_sync_flags_select_full_or_data_barriers() {
-        assert!(matches!(sync_mode(1052672), SyncMode::All));
-        assert!(matches!(sync_mode(1052674), SyncMode::All));
-        assert!(matches!(sync_mode(4097), SyncMode::Data));
-        assert!(matches!(sync_mode(577), SyncMode::None));
-    }
-
-    #[test]
     fn path_changing_natives_forget_remembered_require_targets() {
         use crate::resolve::{Kind, Resolved};
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -2751,7 +2231,7 @@ mod builtin_tests {
         let path = |relative: &str| root.join(relative).to_str().unwrap().to_owned();
         let state = test_state();
         let mut natives = Table::default();
-        install_fs(&mut natives, &state);
+        install_fs(&mut natives);
         install_fds(&mut natives, &state);
         forget_required_after_path_changes(&mut natives, &state);
         let from = path("index.js");
@@ -2872,9 +2352,7 @@ mod builtin_tests {
             .write_all(b"!")
             .unwrap();
         assert_eq!(fs::read(existing).unwrap(), b"original!");
-        let state = test_state();
-        let Val::Object(fields) =
-            stat_record(&state, &path_metadata(existing, false).unwrap(), true)
+        let Val::Object(fields) = stat_record(&path_metadata(existing, false).unwrap(), true)
         else {
             panic!("stat record");
         };
@@ -2929,7 +2407,7 @@ mod builtin_tests {
         fs::write(&reference, b"x").unwrap();
         let expected = fs::metadata(&reference).unwrap().permissions().mode() & 0o777;
         let mut natives = Table::default();
-        install_fs(&mut natives, &test_state());
+        install_fs(&mut natives);
         let bun_file = fixture.path("bun-file");
         call(
             &natives,
@@ -2980,14 +2458,12 @@ mod builtin_tests {
         let original = fs::metadata(&path).unwrap();
         let snapshot = path_metadata(&path, false).unwrap();
         fs::rename(&replacement, &path).unwrap();
-        let state = test_state();
-        let Val::Object(fields) = stat_record(&state, &snapshot, true) else {
+        let Val::Object(fields) = stat_record(&snapshot, true) else {
             panic!("stat record");
         };
         assert!(fields.contains(&("ino".into(), Val::BigUint(original.ino()))));
         assert!(fields.contains(&("size".into(), Val::BigUint(3))));
-        let Val::Object(current) = stat_record(&state, &path_metadata(&path, false).unwrap(), true)
-        else {
+        let Val::Object(current) = stat_record(&path_metadata(&path, false).unwrap(), true) else {
             panic!("stat record");
         };
         assert!(current.contains(&("size".into(), Val::BigUint(11))));
@@ -3091,7 +2567,6 @@ mod builtin_tests {
         );
         call(&natives, "close", &[Val::Num(own_fd)]).unwrap();
         assert!(!state.fds.borrow().files.contains_key(&(own_fd as i32)));
-        assert!(!state.fds.borrow().sync_modes.contains_key(&(own_fd as i32)));
         let error = call(
             &natives,
             "read",
@@ -3351,21 +2826,6 @@ mod write_once_tests {
         assert_eq!(result(&table, 6, wide), 601);
         assert_eq!(result(&table, 6, 2), UNWRITTEN);
         assert_eq!(result(&table, 6, 0), UNWRITTEN, "zero names no attempt");
-    }
-}
-
-#[cfg(test)]
-mod descriptor_kind_tests {
-    use super::descriptor_mode;
-
-    #[test]
-    fn unknown_is_not_a_pipe_and_kind_does_not_bypass_errors() {
-        assert_eq!(descriptor_mode(0, 0).unwrap(), 0);
-        assert_eq!(descriptor_mode(0o600, 1).unwrap(), 0o010600);
-        assert_eq!(descriptor_mode(0o020600, 2).unwrap(), 0o020600);
-        assert_eq!(descriptor_mode(0o100600, 3).unwrap(), 0o100600);
-        assert_eq!(descriptor_mode(0o040700, 4).unwrap(), 0o040700);
-        assert_eq!(descriptor_mode(0, -8).unwrap_err().raw_os_error(), Some(8));
     }
 }
 

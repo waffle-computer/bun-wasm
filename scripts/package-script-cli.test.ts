@@ -17,6 +17,10 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
     const toolArgs = readFileSync(new URL("../crates/bunwasm-cli/src/tool_args.rs", import.meta.url), "utf8");
     const definitions = `
       mod bunwasm_runtime { pub const BUN_VERSION: &str = "test"; pub const BUN_REVISION: &str = "test"; }
+      mod bunwasm_process {
+        pub fn executable() -> Result<String, i32> { Ok("/bin/bun".into()) }
+        pub fn exec(_path: &str, _argv: &[String]) -> i32 { 2 }
+      }
       #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
       enum Entry { File(String), Eval(String), Test(Vec<String>) }
       mod tool_args { ${toolArgs} }
@@ -35,7 +39,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
         assert!(matches!(parse(args(&["run", "app.js"]), "bun"), Command::Run(Entry::File(file), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "app.js"));
         assert!(matches!(parse(args(&["run", "test"]), "bun"), Command::Run(Entry::File(file), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "test"));
         assert!(matches!(parse(args(&["build", "app.js", "--outdir", "out"]), "bun"), Command::Build(values) if values == args(&["app.js", "--outdir", "out"])));
-        assert!(matches!(parse(args(&["install", "--frozen-lockfile"]), "bun"), Command::Install));
+        assert!(matches!(parse(args(&["install", "--frozen-lockfile"]), "bun"), Command::HandOver(Companion::PackageManager)));
         assert!(matches!(parse(args(&["--no-install", "--smol", "run", "-e", "42"]), "bun"), Command::Run(Entry::Eval(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "42"));
         assert!(matches!(parse(args(&["run", "-e", "bruh", "-b", "entry.ts", "foo", "-a"]), "bun"),
           Command::Run(Entry::File(file), values, _, exec_argv, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "entry.ts" && values == args(&["foo", "-a"]) && exec_argv == args(&["-e", "bruh", "-b"])));

@@ -1,14 +1,20 @@
 // process.setuid, seteuid, setgid, setegid, setgroups and initgroups, after Bun's functions of
-// the same names (src/jsc/bindings/BunProcess.cpp). The guest is one process with no kernel
-// credentials, so it keeps the ids itself: it runs as root, which may set any of them, and a
-// name resolves through the guest's own /etc/passwd and /etc/group.
+// the same names (src/jsc/bindings/BunProcess.cpp). A program has one user and one group for its
+// whole life, so a call that would change them is refused after its arguments are checked. Names
+// come from /etc/passwd and /etc/group.
 (function (internal: BunWasm.Internal) {
   "use strict";
   type Coded = Error & { code: string };
   const fail = <T extends Error>(error: T, code: string): T & Coded => Object.assign(error, { code });
   const received = (value: unknown): string => (typeof value === "bigint" ? `type bigint (${value}n)` : internal.describe(value));
 
-  const state = { uid: 0, euid: 0, gid: 0, egid: 0, groups: [] as number[] };
+  const [uid, gid] = internal.native.userIdentity();
+
+  /** What Bun throws when the system refuses the call. */
+  function refuse(syscall: string): never {
+    const error = Object.assign(new Error(`${syscall}() failed: EPERM: Operation not permitted`), { syscall, errno: 1, code: "EPERM" });
+    throw Object.defineProperty(error, "name", { value: "SystemError", writable: true, configurable: true, enumerable: false });
+  }
 
   // The rows of a colon-separated database: [name, password, id, ...].
   function rows(file: string, fallback: string[][]): string[][] {
@@ -21,8 +27,8 @@
       return fallback;
     }
   }
-  const passwd = () => rows("/etc/passwd", [["root", "x", "0", "0"]]);
-  const groupFile = () => rows("/etc/group", [["root", "x", "0"]]);
+  const passwd = () => rows("/etc/passwd", [["root", "x", "0", "0"], ["user", "x", String(uid), String(gid)]]);
+  const groupFile = () => rows("/etc/group", [["root", "x", "0"], ["user", "x", String(gid)]]);
 
   const idTypeError = (name: string, value: unknown) =>
     fail(new TypeError(`The "${name}" argument must be of type number or string. Received ${received(value)}`), "ERR_INVALID_ARG_TYPE");
@@ -57,16 +63,16 @@
   const userId = (value: unknown) => checkedId(value, v => lookup(passwd(), "User", v, 2));
   const groupId = (value: unknown) => checkedId(value, v => lookup(groupFile(), "Group", v, 2));
 
-  function setter(assign: (id: number) => void, resolve: (value: unknown) => number) {
+  function setter(syscall: string, own: number, resolve: (value: unknown) => number) {
     return (value: unknown): number => {
-      assign(resolve(value));
+      if (resolve(value) !== own) refuse(syscall);
       return 0;
     };
   }
 
   // Bun reads each index up to the length it captured first, so a hole or a getter is seen as
-  // the value it gives, and the list changes only when every item is valid.
-  function setgroups(groups: unknown): number {
+  // the value it gives. Its error for a refusal names setgid.
+  function setgroups(groups: unknown): never {
     if (!Array.isArray(groups)) {
       throw fail(new TypeError(`The "groups" argument must be an instance of Array. Received ${received(groups)}`), "ERR_INVALID_ARG_TYPE");
     }
@@ -75,54 +81,42 @@
       throw fail(new RangeError(`The value of "groups.length" is out of range. It must be >= 0 && <= 64. Received ${count}`), "ERR_OUT_OF_RANGE");
     }
     const table = groupFile();
-    const ids: number[] = [];
     for (let index = 0; index < count; index++) {
       const item: unknown = groups[index];
       const name = `groups[${index}]`;
-      if (typeof item === "number") ids.push(validateUint32(item, name));
-      else if (typeof item === "string") ids.push(lookup(table, "Group", item, 2));
+      if (typeof item === "number") validateUint32(item, name);
+      else if (typeof item === "string") lookup(table, "Group", item, 2);
       else throw idTypeError(name, item);
     }
-    state.groups = ids;
-    return 0;
+    return refuse("setgid");
   }
 
   // Node's initgroups takes a name or an id for the user and the extra group. Bun validates both
-  // as ids, resolves the group first, and resolves only a numeric user through passwd: a name is
-  // handed to initgroups(3) as it is. The result is the extra group followed by the groups of
-  // /etc/group that list the user.
-  function initgroups(user: unknown, extraGroup: unknown): void {
+  // as ids, resolves the group first, and resolves only a numeric user through passwd.
+  function initgroups(user: unknown, extraGroup: unknown): never {
     const typeError = (name: string, value: unknown) =>
       fail(new TypeError(`The "${name}" argument must be one of type number or string. Received ${received(value)}`), "ERR_INVALID_ARG_TYPE");
     if (typeof user !== "number" && typeof user !== "string") throw typeError("user", user);
     if (typeof user === "number") validateUint32(user, "user");
     if (typeof extraGroup !== "number" && typeof extraGroup !== "string") throw typeError("extraGroup", extraGroup);
     if (typeof extraGroup === "number") validateUint32(extraGroup, "extraGroup");
-    const table = groupFile();
-    const gid = lookup(table, "Group", extraGroup, 2);
-    let name: string;
-    if (typeof user === "number") {
-      const entry = passwd().find(row => Number(row[2]) === user);
-      if (entry === undefined) throw fail(new Error(`User identifier does not exist: ${user}`), "ERR_UNKNOWN_CREDENTIAL");
-      name = entry[0];
-    } else {
-      name = user;
+    lookup(groupFile(), "Group", extraGroup, 2);
+    if (typeof user === "number" && !passwd().some(row => Number(row[2]) === user)) {
+      throw fail(new Error(`User identifier does not exist: ${user}`), "ERR_UNKNOWN_CREDENTIAL");
     }
-    const member = table.filter(row => (row[3] ?? "").split(",").includes(name)).map(row => Number(row[2]));
-    state.groups = [gid].concat(member.filter(id => id !== gid));
+    return refuse("initgroups");
   }
 
   return {
-    getuid: () => state.uid,
-    geteuid: () => state.euid,
-    getgid: () => state.gid,
-    getegid: () => state.egid,
-    getgroups: () => state.groups.slice(),
-    // setuid and setgid change the real, effective and saved ids, as they do for root.
-    setuid: setter(id => { state.uid = id; state.euid = id; }, userId),
-    seteuid: setter(id => { state.euid = id; }, userId),
-    setgid: setter(id => { state.gid = id; state.egid = id; }, groupId),
-    setegid: setter(id => { state.egid = id; }, groupId),
+    getuid: () => uid,
+    geteuid: () => uid,
+    getgid: () => gid,
+    getegid: () => gid,
+    getgroups: () => [gid],
+    setuid: setter("setuid", uid, userId),
+    seteuid: setter("seteuid", uid, userId),
+    setgid: setter("setgid", gid, groupId),
+    setegid: setter("setegid", gid, groupId),
     setgroups,
     initgroups,
   };

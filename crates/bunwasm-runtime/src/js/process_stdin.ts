@@ -1,4 +1,4 @@
-// Node stream behavior over Waffle's nonblocking descriptor reader and readiness waiters.
+// Node stream behavior over a nonblocking descriptor reader and readiness waiters.
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
@@ -9,14 +9,14 @@
     52: ["ENOSYS", -38], 58: ["ENOTSUP", -95], 61: ["EOVERFLOW", -75],
     63: ["EPERM", -1], 64: ["EPIPE", -32], 76: ["ENOTCAPABLE", undefined],
   };
-  function readError(result: number) {
+  function readError(result: number, syscall = "read") {
     const [code, errno] = readErrors[-result] || [`E${-result}`, undefined];
-    return Object.assign(new Error(`read ${code}`), { code, errno, syscall: "read" });
+    return Object.assign(new Error(`${syscall} ${code}`), { code, errno, syscall });
   }
   return function makeReader(): BunWasm.ProcessReader {
     const { Readable } = internal.builtin("node:stream");
     const frames = internal.require("resource_frame");
-    const subscription = new Uint8Array(16); // READABLE = 0, fd = 0, userdata = 0.
+    const subscription = internal.require("poll").readable(0);
     let waiter: BunWasm.IoWaiter | undefined;
     // The pending read's frame: data and end from a read run in the frame that started it, as
     // under Bun. A read requested while one is pending joins it. The stream reads ahead while
@@ -61,7 +61,6 @@
       const pending = frame;
       frame = undefined;
       try {
-        // Closing only our descriptor releases the pipe reader; Waffle owns the endpoint.
         const result = native.procClose(0);
         callback(error ?? (result < 0 ? readError(result) : undefined));
       } finally {
@@ -72,11 +71,12 @@
       fd: 0,
       isTTY: native.isatty(0),
       isRaw: false,
-      // Without a terminal session (piped input, or a host that has none) this changes nothing.
+      // Input that is no terminal has no such mode, and this changes nothing.
       setRawMode(raw: boolean) {
-        const failure = native.terminalSetRawMode?.(Boolean(raw));
-        if (failure) throw Object.assign(new Error(`setRawMode ${failure}`), { code: "EIO", syscall: "setRawMode" });
-        if (native.terminalSetRawMode) stream.isRaw = Boolean(raw);
+        if (!stream.isTTY) return stream;
+        const result = native.terminalSetRawMode(0, Boolean(raw));
+        if (result < 0) throw readError(result, "setRawMode");
+        stream.isRaw = Boolean(raw);
         return stream;
       },
       ref() { referenced = true; updateReference(); return stream; },

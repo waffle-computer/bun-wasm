@@ -1,5 +1,5 @@
-// Bun-owned node:dns facade over the runtime-owned host lookup capability.
-// The host owns address policy; this module owns Node/Bun overloads and errors.
+// node:dns and Bun.dns over the C library's resolver (hostLookup), which knows /etc/hosts. This
+// module has Node's and Bun's overloads and errors.
 (function (internal: BunWasm.Internal) {
   "use strict";
 
@@ -11,7 +11,6 @@
   type ResultOrder = "ipv4first" | "ipv6first" | "verbatim";
   type LookupCallback = (error: unknown, address?: string | null | LookupResult[], family?: AddressFamily | undefined) => void;
 
-  const NO_NETWORK = "WASI has no network access";
   const DNS_ALL = 16;
   const DNS_ADDRCONFIG = 32;
   const DNS_V4MAPPED = 8;
@@ -25,7 +24,7 @@
   }
 
   function unsupportedError(what: string): Error {
-    return nodeError(new Error(`${what} is not supported in bun-wasm: ${NO_NETWORK}`), "ERR_NOT_SUPPORTED_IN_WASM");
+    return nodeError(new Error(`${what} is not supported in bun-wasm`), "ERR_NOT_SUPPORTED_IN_WASM");
   }
 
   function unsupportedModule(name: string, keys: readonly string[]): Record<string, unknown> {
@@ -112,11 +111,19 @@
   }
 
   function bunLookup(hostname: string, options: { family?: Family; flags?: number } = {}): Promise<LookupResult[]> {
-    const lookup = internal.native.hostLookup;
-    if (typeof lookup !== "function") return Promise.reject(unsupportedError("Bun.dns.lookup"));
     const family = options.family ?? 0;
     const hints = options.flags ?? 0;
-    return Promise.resolve().then(() => lookup(hostname, family, hints));
+    const look = (): LookupResult[] => {
+      const found = internal.native.hostLookup(hostname, family, hints);
+      if (typeof found === "number") throw internal.require("net").hostError(0, "getaddrinfo failed");
+      return JSON.parse(found) as LookupResult[];
+    };
+    // Bun looks names up beside the loop: the program stays alive for it, and hears of it in a later turn.
+    return new Promise((resolve, reject) => {
+      internal.realTimers.setImmediate(() => {
+        try { resolve(look()); } catch (error) { reject(error); }
+      });
+    });
   }
 
   function rawLookup(hostname: string, options: LookupOptions): Promise<LookupResult[]> {

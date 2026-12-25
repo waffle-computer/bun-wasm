@@ -16,11 +16,7 @@ impl Fixture {
         ));
         fs::create_dir(&root).unwrap();
         let mut table = Table::default();
-        let state = Rc::new(State::new(
-            Vec::new(),
-            Box::new(crate::transpiler::PassthroughTranspiler),
-        ));
-        install_fs(&mut table, &state);
+        install_fs(&mut table);
         Self { root, table }
     }
 
