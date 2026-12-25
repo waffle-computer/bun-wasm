@@ -85,7 +85,7 @@ function productionRuntime(filename: string, compiledWrapper?: string, realHost 
       if (name === "bun") return () => ({});
       if (name === "path") return () => path;
       if (name === "node_fs") return () => ({ fs });
-      if (name === "web" || name === "crypto") return () => () => {};
+      if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
       if (name === "source_prepare") {
         const preparedFactory = process.env.BUNWASM_SOURCE_PREPARE_FACTORY;
         if (!preparedFactory) throw new Error("Missing production-erased source_prepare factory");

@@ -668,9 +668,8 @@ for (const { outcome, exitCode, signalCode } of maxBufferOutcomes) {
         expect(fake.open()).toBe(1);
         expect(closes).toEqual([]);
         expect(fake.calls.filter((call) => call.startsWith("kill:"))).toEqual(["kill:9"]);
-        // The failed read stays subscribed, along with the unpublished child outcome.
-        expect(decode(waitSubscriptions)).toContainEqual([0, stdoutFd]);
-        expect(decode(waitSubscriptions)).toContainEqual([2, record.pid]);
+        // Nobody reads the pipe any more, so its waiting output may not end the wait for the child.
+        expect(decode(waitSubscriptions)).toEqual([[2, record.pid]]);
         if (turn === 3) fake.publish(record);
       },
     });

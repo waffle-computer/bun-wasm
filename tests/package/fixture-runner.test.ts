@@ -13,6 +13,8 @@ test("native expectation updates resolve Bun before resetting HOME and preserve 
     mkdirSync(scripts);
     mkdirSync(bin);
     copyFileSync(runner, join(scripts, "test.sh"));
+    mkdirSync(join(scratch, "tests"));
+    copyFileSync(resolve(import.meta.dir, "../normalize.sed"), join(scratch, "tests/normalize.sed"));
     writeFileSync(join(scripts, "check-runtime.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(join(scratch, "env.sh"), 'export CARGO_TARGET_DIR="$TMPDIR/target"\n');
     writeFileSync(join(bin, "bun"), `#!/bin/sh\n[ "$HOME" != / ] || exit 77\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });

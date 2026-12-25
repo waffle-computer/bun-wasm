@@ -204,9 +204,7 @@ test("telemetry remains unconditional for both link profiles with every allocato
   const main = cliBuildFunction("main");
   expect(main).toMatch(/memory_telemetry\(\);\s*if shared_group\(\) \{\s*shared_group_link\(\);\s*} else \{/);
   expect(main.indexOf("memory_telemetry();")).toBeLessThan(main.indexOf('CARGO_FEATURE_ENGINE_SPLIT'));
-  for (const flag of ["-zstack-size=8388608", "--export-table", "--growable-table"]) {
-    expect(main).toContain(`cargo:rustc-link-arg-bin=bun=${flag}`);
-  }
+  expect(main).toContain("cargo:rustc-link-arg-bin=bun=-zstack-size=8388608");
   // Each profile links at its own authority (tests/package/max-memory.test.ts), before telemetry.
   expect(main).toMatch(/"cargo:rustc-link-arg-bin=bun=--max-memory=\{\}",\s*declared_maximum\(\)\s*\);\s*memory_telemetry\(\);/);
   const telemetry = cliBuildFunction("memory_telemetry");

@@ -13,7 +13,7 @@ const source = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.fa
 function workerModule(env: Record<string, string> = {}, execArgv: string[] = [], execPath = "bun") {
   const target = eventTargetSource({ structuredClone });
   const preloads: string[] = [];
-  const launches: { argv: string[]; env: Record<string, string>; worker: object }[] = [];
+  const launches: { argv: string[]; env: Record<string, string> }[] = [];
   const stop = new Error("captured spawn");
   const process = { env: { ...env }, execArgv, execPath, cwd: () => "/" };
   const warningFlags: unknown[][] = [];
@@ -22,7 +22,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
     process, path, events: target.events, structured_clone: { structuredClone }, net: {},
     process_warning: { configure(target: unknown, argv: string[]) { expect(target).toBe(process); warningFlags.push(argv.slice()); } },
     worker_codec: { create: () => ({ wait: () => null, prepare: () => ({ graph: {}, commit() {}, abort() {} }), decode: () => [null, [], port] }) },
-    spawn: { spawnWorker(argv: string[], options: { env: Record<string, string> }, worker: object) { expect(Object.hasOwn(options, "_worker")).toBe(false); launches.push({ argv, env: options.env, worker }); throw stop; } },
+    spawn: { spawnWorker(argv: string[], options: { env: Record<string, string> }) { launches.push({ argv, env: options.env }); throw stop; } },
     worker_channel: { open: () => ({ send() {} }) },
   };
   const internal = Object.assign(target.internal, {
@@ -40,9 +40,9 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
   return { process, preloads, launches, implementation, internal, context, launch, warningFlags };
 }
 
-test("Worker launch metadata travels through the private third argument", () => {
+test("a worker is told the limits it was started with", () => {
   const launch = workerModule().launch({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
-  expect(launch.worker).toMatchObject({ memoryLimitMb: 32, resourceLimits: { maxOldGenerationSizeMb: 32 } });
+  expect(JSON.parse(launch.env.BUNWASM_WORKER_INIT!)).toMatchObject({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
 });
 
 const operandCases = [

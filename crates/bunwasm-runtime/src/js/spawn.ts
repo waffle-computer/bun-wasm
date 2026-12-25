@@ -205,7 +205,10 @@
     const cwd = resolve(native.cwd(), options.cwd ?? native.cwd());
     const directories = command.includes("/") ? [""] : String(options.PATH ?? proc.env.PATH ?? DEFAULT_PATH).split(":");
     // The name is not made shorter before the look: `..` after a missing directory leads nowhere.
-    const below = (directory: string) => directory.startsWith("/") ? directory : `${cwd}/${directory}`;
+    const below = (directory: string) => {
+      if (!directory) return cwd;
+      return directory.startsWith("/") ? directory : `${cwd}/${directory}`;
+    };
     const found = directories.map((directory) => command.startsWith("/") ? command : `${below(directory)}/${command}`).find((path) => native.procCanRun(path));
     return found === undefined ? null : resolve(found);
   }

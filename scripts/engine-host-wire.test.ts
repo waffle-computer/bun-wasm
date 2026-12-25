@@ -159,10 +159,10 @@ test("public decoder model retains replacement versus fatal UTF-8 errors", () =>
 });
 
 const blobSource = sourceSection(web, "  function concatBytes(chunks)", "  const streamWeb =");
-const bodySource = sourceSection(web, "  function normalizeHeaderName(name)", "  // No sockets under WASI.");
+const bodySource = sourceSection(web, "  function normalizeHeaderName(name)", "  // Arguments are read and checked as Bun does");
 const bun = readFileSync(new URL("../crates/bunwasm-runtime/src/js/bun.js", import.meta.url), "utf8");
 const fileSource = sourceSection(bun, "  function toPath(target)", "  async function dataBytes(data)");
-const streamSource = sourceSection(bun, "  async function readableStreamToBytes(stream)", "  const noProcesses =");
+const streamSource = sourceSection(bun, "  async function readableStreamToBytes(stream)", "  const notYet =");
 const streamMethods = sourceSection(bun, "    readableStreamToBytes,", "    readableStreamToBlob:");
 // The consumers and codecs are production source. Only native file reads and the
 // Rust decoders are modeled; streams here are in-memory, not network or guest IO.

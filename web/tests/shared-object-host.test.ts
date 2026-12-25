@@ -267,7 +267,7 @@ test("explicit revocation releases a native executor route before hard worker st
 test("failed engine construction closes its supplied backing service", async () => {
   const runtime = fixtureRuntime(); install(runtime);
   const receiver = connect(await launch(runtime, processContext().context));
-  await expect(engine.startEngineHost({ instance: { exports: {} }, sharedObjects: receiver })).rejects.toThrow("toResizableBuffer");
+  await expect(engine.startEngineHost({ instance: { exports: {} }, sharedObjects: receiver })).rejects.toThrow("memory.buffer");
   expect(receiver.inspect()).toEqual({ buffers: 0, pending: 0, staged: 0, closed: true });
 });
 

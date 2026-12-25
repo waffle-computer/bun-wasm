@@ -26,6 +26,7 @@ const internal = {
     },
   },
   builtinFactories: {},
+  realTimers: { setImmediate },
   describe(value: unknown) {
     if (value === undefined) return "undefined";
     if (value === null) return "null";

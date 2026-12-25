@@ -231,7 +231,7 @@ test("child listener-held liveness follows actual message/disconnect listener co
 test("a message that comes before the child listens waits for its listener", async () => {
   const { EventEmitter } = await import("node:events");
   const fake = service();
-  const { ipc, waiters, pump } = load(fake);
+  const { ipc, waiters, pump, pumpTurn } = load(fake);
   const input = fake.native.procPipe(true) as [number, number];
   const output = fake.native.procPipe(false) as [number, number];
   const target = new EventEmitter();
@@ -241,7 +241,8 @@ test("a message that comes before the child listens waits for its listener", asy
   expect(waiters[0]!.subscriptions!().length).toBe(0);
   const heard: unknown[] = [];
   target.once("message", message => heard.push(message));
-  await pump();
+  pumpTurn();
+  await Promise.resolve();
   expect(heard).toEqual(["early"]);
   channel.close();
   fake.native.procClose(input[1]);

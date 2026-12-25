@@ -3,6 +3,7 @@
  * their own Worker: `bun.wasm` prepares them in `_start`, and this goes on when that has returned.
  */
 import { startEngineHost } from "./engine-host.js";
+import { createNativeSharedBuffer } from "./shared-objects/native.ts";
 
 /** What Waffle gives an adapter for its calls to the kernel. */
 interface Lane {
@@ -44,7 +45,7 @@ function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait): (co
 }
 
 export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapter {
-  const onExit = exitWith(lane, new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT)), Atomics.wait);
+  const onExit = exitWith(lane, new Int32Array(createNativeSharedBuffer(Int32Array.BYTES_PER_ELEMENT)), Atomics.wait);
   return {
     imports: {},
     async after(instance) {

@@ -48,7 +48,7 @@ export function startupRuntime(options: { service?: SharedObjectService; graph: 
   const modules: Record<string, unknown> = {
     process, structured_clone: { structuredClone }, net: {},
     text_decoder: TextDecoder, streams: {}, stream_context: {}, body_streams: {}, readable_stream_methods: {}, stream_inspect: {},
-    crypto: () => {}, console: {}, bun: {},
+    crypto: () => {}, global_events: () => {}, console: {}, bun: {},
     worker_channel: { open: () => channel }, process_warning: { configure() {} },
   };
   const empty = new Set(["stack_trace", "exit_provenance", "loop_scheduler", "builtins", "bun_builtin_globals", "function", "fake_timers"]);
