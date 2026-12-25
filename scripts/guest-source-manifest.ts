@@ -5,13 +5,12 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { waffleNativeDirectory } from "./waffle-release-inputs";
 
 export const guestBuilds = {
-  browser: { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-transpiler", "bun-build"], optimizer: "required" },
-  "source-cache-browser": { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-build"], optimizer: "unused" },
-  quickjs: { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"], optimizer: "required" },
-  "quickjs-minimal": { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split"], optimizer: "required" },
-  jsc: { artifact: "bun-jsc.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"], optimizer: "required" },
-  tools: { artifact: "bun-tools.wasm", package: "bunwasm-tools", features: ["default"], optimizer: "required" },
-  pm: { artifact: "bun-pm.wasm", package: "bunwasm-pm", features: ["default"], optimizer: "required" },
+  browser: { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-transpiler", "bun-build"] },
+  quickjs: { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"] },
+  "quickjs-minimal": { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split"] },
+  jsc: { artifact: "bun-jsc.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"] },
+  tools: { artifact: "bun-tools.wasm", package: "bunwasm-tools", features: ["default"] },
+  pm: { artifact: "bun-pm.wasm", package: "bunwasm-pm", features: ["default"] },
 } as const;
 export type GuestBuild = keyof typeof guestBuilds;
 export const hash = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -344,9 +343,7 @@ export function sourceOptions(repository: string, sysroot: string, build: GuestB
   const cache = rustCacheTool(repository);
   if (cache) tools.sccache = cache;
   for (const name of ["clang", "clang++", "llvm-ar", "wasm-ld"]) tools[name] = join(sdk, "bin", name);
-  const optimizer = guestBuilds[build].optimizer;
   for (const name of ["cmake", "ninja", "wasm-opt"]) {
-    if (name === "wasm-opt" && optimizer === "unused") continue;
     const path = Bun.which(name);
     if (!path) throw new Error(`Missing guest tool: ${name}`);
     tools[name] = path;

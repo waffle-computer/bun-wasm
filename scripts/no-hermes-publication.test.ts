@@ -12,7 +12,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 test("the builds are those of the browser's own engine, QuickJS, JavaScriptCore and the tools", () => {
   expect(pairedEngines).toEqual(["quickjs", "jsc"]);
   expect(isPairedEngine("spidermonkey")).toBe(true);
-  expect(Object.keys(guestBuilds)).toEqual(["browser", "source-cache-browser", "quickjs", "quickjs-minimal", "jsc", "tools", "pm"]);
+  expect(Object.keys(guestBuilds)).toEqual(["browser", "quickjs", "quickjs-minimal", "jsc", "tools", "pm"]);
   for (const kind of ["hermes", "unknown"]) expect(isPairedEngine(kind)).toBe(false);
 });
 

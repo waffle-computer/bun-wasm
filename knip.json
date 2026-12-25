@@ -26,7 +26,6 @@
         "scripts/generate-*.{ts,mjs}",
         "scripts/guest-core-receipt.ts",
         "scripts/guest-engine-receipt.ts",
-        "scripts/measure-require-depth.ts",
         "scripts/shared-sysroot-proof.ts",
         "scripts/test-*.mjs",
         "scripts/transpile-runtime.ts",

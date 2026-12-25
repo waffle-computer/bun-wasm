@@ -37,7 +37,7 @@ test("exports Bun, its package manager and its tools with unmodified bytes and r
   });
 });
 
-for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer",
+for (const defect of ["another recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer",
   "missing preparation", "preparation of other bytes"] as const) {
   test(`rejects ${defect} before creating delivery output`, async () => {
     await fixture(async (directory, source) => {
@@ -49,7 +49,7 @@ for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "mi
 }
 
 async function damage(directory: string, defect: string) {
-  if (defect === "source-cache recipe") return void await Bun.write(join(directory, "bun-browser.wasm.build.json"), JSON.stringify(fixtureReceipt(wasm, "source-cache-browser")));
+  if (defect === "another recipe") return void await Bun.write(join(directory, "bun-browser.wasm.build.json"), JSON.stringify(fixtureReceipt(wasm, "tools")));
   if (defect === "missing tools receipt") return rm(join(directory, "bun-tools.wasm.build.json"));
   if (defect === "missing preparation") return rm(join(directory, "bun-pm.prepared.json"));
   if (defect === "preparation of other bytes") return void await Bun.write(join(directory, "bun-pm.prepared.json"), JSON.stringify(preparedFixture(new Uint8Array([1]))));
