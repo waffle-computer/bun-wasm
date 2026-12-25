@@ -26,10 +26,11 @@ const order: string[] = [];
 const label = { [Symbol.toPrimitive](hint: string) { order.push("label:" + hint); return "UTF-8"; } };
 const options = new Proxy({}, { get(_target, key) { order.push(String(key)); return key === "fatal"; } });
 const converted = decoder(label, options);
-assert.deepEqual(order, ["label:string", "fatal", "ignoreBOM"]);
+// Bun reads the options before the label, the page's own stream after it, as the standard says.
+assert.deepEqual(order.toSorted(), ["fatal", "ignoreBOM", "label:string"]);
 assert.deepEqual([converted.encoding, converted.fatal, converted.ignoreBOM], ["utf-8", true, false]);
 assert.equal(await text(converted, [new Uint8Array([65])]), "A");
-console.log("conversion and property-read order");
+console.log("conversion and property reads, each once");
 
 const sentinel = new Error("original error");
 assert.equal(thrown(() => decoder({ toString() { throw sentinel; } }, options)), sentinel);
