@@ -1,6 +1,6 @@
 # web: Bun in your browser
 
-A static playground with a terminal, editor, and `bun.wasm` running in a worker.
+The playground: a page with a terminal, an editor and Bun.
 
 ```sh
 cd web
@@ -9,10 +9,10 @@ bun run build
 bun run preview
 ```
 
-Use a different guest build:
+Use other builds of Bun's programs:
 
 ```sh
-BUN_WASM=/path/to/x.wasm bun run build
+BUN_WASM_GUESTS=/path/to/folder bun run build
 ```
 
 [Playground guide](../docs/playground.md) · [Browser engine](../docs/engine-browser.md)

@@ -1,38 +1,52 @@
-# sandbox: Bun's dev server in your browser
+# The sandbox
 
-The sandbox edits a project in an in-memory filesystem and runs its package scripts
-in a worker. The picker includes every shared framework template, whether it works
-yet or not. Each template keeps its own edits across engine switches and reloads.
-
-The React, Vue, Svelte and vanilla starters use Vite. Other templates use their
-framework's development server. See [sandbox deployment](sandbox-deployment.md)
-for the command that publishes current main to the owner's sandbox.
-
-## Build and run
+A page that starts a web project from a template and shows it beside its files. It runs `bun install` and
+`bun run dev` in the browser. The project's own framework compiles it there, watches the files and updates the page.
 
 ```sh
 cd sandbox
 bun install
-bun run build
-bun run preview
-bun tests/hmr-check.ts http://127.0.0.1:4173/
+bun run build        # needs the same programs as the playground
+bun run preview      # http://127.0.0.1:4173
 ```
 
-The build needs `../dist/bun.wasm`, `../dist/bun-browser.wasm`, and
-`../dist/bun-jsc.wasm`. The preview server sends the cross-origin isolation headers
-needed by the worker's shared-memory networking.
+The build and its settings are those of the [playground](playground.md#build-and-open). `site/build.ts` puts the sandbox
+at the root of the public site and the playground under `/playground/` ([deployment](sandbox-deployment.md)).
 
-`build.ts` packages the page, workers, engines and source payloads for every picker
-entry. Dependencies install in the browser and the framework compiles the project
-there. The site build does not ship a prebuilt React bundle.
+## How it behaves
 
-## Startup and edits
+**Projects.** Each template has a folder in one volume, `/home/user/<template>`. `?template=next` opens one. Another
+template stops the dev server and starts that of the other project, without a new page. All edits stay.
 
-The sandbox loads the selected source payload into its project filesystem, runs
-`bun install`, and then runs `bun run dev`. Dependency installation and server
-output appear in the terminal. A failed framework remains available in the picker.
+**Editing.** A file is saved 350 ms after the last key. The framework sees the change as it would on a computer.
 
-The editor saves changes to the project filesystem. The framework's watcher and
-HMR client handle rebuilding, refreshing the preview and showing compilation
-errors. The preview transport carries HTTP and WebSocket traffic between the
-framework server and its iframe through the browser runtime.
+**The dev server** runs on a terminal that takes keys, so Vite's shortcuts and Ctrl-C work. The preview shows port 5173,
+or the first port if the project doesn't open that one.
+
+**Reset template** deletes the project and writes the template again.
+
+**Full storage.** When an install or a write fails and the browser has less than 256 MiB left, the page deletes the
+packages and build outputs of the project that was opened longest ago, and tries again. It never deletes sources.
+
+**A second tab** waits until the first one closes.
+
+## Tests
+
+```sh
+bun tests/browser/sandbox/run.ts            # all cases, Chromium
+bun tests/browser/sandbox/run.ts next       # those with "next" in their name
+```
+
+One case for each template installs it from the npm registry, uses its page, edits a file and waits for the change.
+
+## Where things are
+
+| File | Has |
+| --- | --- |
+| `sandbox/src/sandbox.ts` | What the page does |
+| `sandbox/src/projects.ts` | The projects' folders, reset, and making room |
+| `sandbox/src/dev-server.ts` | `bun install`, then `bun run dev` |
+| `sandbox/src/preview.ts` | Which port the frame shows, and whether it loaded |
+| `sandbox/template*` | The templates |
+
+The rest it shares with the playground.

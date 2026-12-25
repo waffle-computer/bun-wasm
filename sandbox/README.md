@@ -1,6 +1,6 @@
-# sandbox: Bun's dev server in your browser
+# sandbox
 
-The sandbox edits an in-memory React or vanilla TypeScript app and runs Bun's dev server in a worker.
+A page that runs a web project in the browser: install, dev server, preview and editor.
 
 ```sh
 cd sandbox
@@ -9,10 +9,4 @@ bun run build
 bun run preview
 ```
 
-Check hot reload against the preview:
-
-```sh
-node tests/hmr-check.mjs http://127.0.0.1:4173/
-```
-
-[Sandbox guide](../docs/sandbox.md)
+[Guide](../docs/sandbox.md)
