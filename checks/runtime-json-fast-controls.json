@@ -1,6 +1,0 @@
-{
-  "owner": "runtime",
-  "isolation": "process",
-  "path": "scripts/jsc-json-fast-controls.test.ts",
-  "waiting": "It needs the build for JavaScriptCore, whose host doesn't run on this kernel."
-}

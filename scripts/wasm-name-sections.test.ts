@@ -74,7 +74,6 @@ test("every producer keeps a named copy and receipts the stripped module", () =>
   }
   // The JSC interpreter frame check finds the interpreter by name, so it reads the named copy.
   expect(source("./build-engine-jsc.sh")).toContain('jsc-cloop-frame.ts" check "$named"');
-  expect(source("./stage-program-profiles.ts")).toContain("assertShippedGuestHasNoNames(");
 });
 
 test("the build recipe ships the stripped guest and the shipping paths check it", () => {
@@ -88,19 +87,15 @@ test("the build recipe ships the stripped guest and the shipping paths check it"
   expect(strip).toBeGreaterThan(named);
   expect(check).toBeGreaterThan(strip);
   expect(receipt).toBeGreaterThan(check);
-  for (const path of ["./stage-guest-wasm.ts", "./guest-acceptance.ts", "./ci-browser-program.ts", "./site-guest-preflight.ts"]) {
-    expect(source(path)).toContain("assertShippedGuestHasNoNames(");
-  }
-  for (const path of ["../web/build.ts", "../sandbox/build.ts"]) expect(source(path)).toContain("stageGuestWasm(");
+  for (const path of ["./build-app.ts", "./ci-browser-program.ts"]) expect(source(path)).toContain("assertShippedGuestHasNoNames(");
+  for (const path of ["../web/build.ts", "../sandbox/build.ts"]) expect(source(path)).toContain("buildApp(");
 });
 
 test("the public site never sees the profiling override", () => {
   const site = readFileSync(new URL("../site/build.ts", import.meta.url), "utf8");
-  const verified = site.indexOf("await verifySiteGuests(");
   const dropped = site.indexOf('process.env.BUN_WASM_KEEP_NAMES = "0"');
   const built = site.indexOf("await build(");
-  expect(verified).toBeGreaterThan(0);
-  expect(dropped).toBeGreaterThan(verified);
+  expect(dropped).toBeGreaterThan(0);
   expect(built).toBeGreaterThan(dropped);
 });
 
@@ -109,13 +104,4 @@ test("a named copy matches only the exact stripped module it came from", () => {
   expect(() => assertNamedCopyMatches(named, named, "side.wasm")).toThrow("side.wasm carries a Wasm name section");
   const other = Uint8Array.from(header.concat(code, custom("producers", [1])));
   expect(() => assertNamedCopyMatches(named, other, "side.wasm")).toThrow("side.wasm is not its named copy without names");
-});
-
-test("CI export and publication check every shipped module, sides included", () => {
-  const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  expect(source("./ci-browser-program.ts")).toContain("assertShippedGuestHasNoNames(name, bytes)");
-  expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(name, side)");
-  // Publication input verification (also C1 matrix admission) checks each guest and its sides.
-  expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(name, candidate)");
-  expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(companion.name,");
 });

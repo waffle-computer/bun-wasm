@@ -9,7 +9,7 @@ import { captureProgramInputs, parseProgramReceipt, record } from "../../scripts
 import { depInfoRules, uncoveredInputs, verifyEngineInputCoverage } from "../../scripts/guest-engine-receipt.ts";
 import { fixtureGit, receiptCli, withCliReceiptFixture, withReceiptFixture } from "./guest-receipt-fixture.ts";
 import { quickjsPair } from "./quickjs-plan-fixture.ts";
-import { appendCustomSection, ENGINE_SECTION, programKind } from "../../src/engine-kind.ts";
+import { appendCustomSection, ENGINE_SECTION, programKind } from "../../scripts/engine-kind.ts";
 import waffleRelease from "../../scripts/waffle-release-inputs.json";
 import { expandedCiWorkflow } from "../../scripts/fixtures/ci-jsc-workflow";
 

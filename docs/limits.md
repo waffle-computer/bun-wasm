@@ -13,7 +13,6 @@ bun-wasm is pre-1.0 and experimental. The package is private and not on npm. Tre
 | Typed arrays live at once on JSC | About 485 MiB before `RangeError: Out of memory`, measured at the earlier 512 MiB maximum | [JavaScriptCore for wasm32-wasip1](jsc-build.md) |
 | Small live objects on JSC | About 3 million (QuickJS: about 4 million) | same |
 | Heap exhaustion on JSC | The process aborts instead of throwing | same |
-| JS heap of a headless Node child | 128 MiB | [Playground](playground.md#bun-subprocess-workers) |
 
 A package install that needs more than the maximum fails with `memory allocation of N bytes failed`. Prisma 6.17.1 failed this way at the earlier 512 MiB maximum in the app matrix snapshot.
 
@@ -23,7 +22,6 @@ Deep recursion must reach the engine's own stack guard, which throws a catchable
 
 | Host | Stack |
 | --- | --- |
-| Native launcher | 16 MiB wasm call stack (`BUN_WASM_HOST_STACK_KIB` changes it) |
 | Safari and WebKit on Apple platforms | 512 KiB for a worker thread, the smallest host |
 | V8 in Chromium and Node | The engine's stack limit |
 
@@ -41,14 +39,14 @@ The host never starts a native executable. `Bun.spawn` and `node:child_process` 
 
 | Limit | Behavior | Source |
 | --- | --- | --- |
-| Cross-origin isolation | The browser page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them a page has no shared memory, and Waffle does not start. | [Playground](playground.md#networking) |
+| Cross-origin isolation | The browser page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them a page has no shared memory, and Waffle does not start. | [Playground](playground.md#build-and-open) |
 | `fetch` | Runs as the page's `fetch`, so CORS applies. | same |
 | Servers | A guest server is reachable through the service worker's `/__preview/<port>/` route, or from inside the same worker. | same |
 | Raw outbound TCP in a browser | Fails with `ENOTSUP`. Browsers have no raw TCP API. | [TCP on the host ABI](tcp.md) |
 | Loopback pipes in a browser | Queue up to 1 MiB per direction. | same |
-| Unix sockets | Waffle-backed Unix stream sockets work in the browser through `node:net` and `node:http`. The native Wasmtime launcher leaves those slots unimplemented. | [Unix socket adapter](bun-patches/unix-socket-adapter.md) |
+| Unix sockets | Waffle-backed Unix stream sockets work in the browser through `node:net` and `node:http`. | [Unix socket adapter](bun-patches/unix-socket-adapter.md) |
 | TLS sockets | Client TLS works over a bun-wasm TCP socket when the host provides TCP. TLS servers, TLS over Unix sockets, arbitrary `Duplex` wrapping and `tls.rootCertificates` are not supported, and an HTTPS upgrade without a caller-supplied TLS connection fails with `ERR_TLS_NOT_SUPPORTED`. | [Node TLS client adapter](bun-patches/node-tls-client.md), [HTTP compatibility](http-compatibility.md) |
-| WebSocket | Payloads up to 16 MiB by default. No `permessage-deflate`. | `crates/bunwasm-runtime/src/js/websocket.js` |
+| WebSocket | Payloads up to 16 MiB by default. No `permessage-deflate`. | [TCP](tcp.md) |
 
 ## Filesystem
 
@@ -69,7 +67,7 @@ No engine is a security boundary. Do not run untrusted code on the assumption th
 
 ## Browsers
 
-The browser gates, including CI, run in Chromium, Firefox and WebKit through Playwright. WebKit through Playwright is not Safari. Real Safari and the iOS simulator have separate manual scripts (`bun run test:browser:safari` in `web/`) that are not part of CI.
+The browser gates, including CI, run in Chromium, Firefox and WebKit through Playwright. WebKit through Playwright is not Safari. Safari on an iPhone simulator has a small check of its own that isn't part of CI ([Sandbox deployment](sandbox-deployment.md)).
 
 | Requirement | Reason |
 | --- | --- |

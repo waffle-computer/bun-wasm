@@ -1,6 +1,6 @@
 # Guest build receipts
 
-The four guest build entry points check their source before compilation and write
+The build scripts check their source before compilation and write
 `dist/<guest>.wasm.build.json` beside the final optimized artifact. The sidecar binds
 an allowlisted source-input manifest to the guest's uncompressed SHA-256 and byte
 count. It is not a full dependency closure, signature, or proof of build execution.
@@ -12,9 +12,8 @@ count. It is not a full dependency closure, signature, or proof of build executi
 
 - `sourceManifestSha256` hashes `JSON.stringify(sourceManifest)` in UTF-8.
 - `sourceManifest.schema` is `1`.
-- `sourceManifest.build` selects `browser`, `quickjs`, `quickjs-minimal`, `jsc`, or
-  `tools`, with `source-cache-browser` for C1's distinct source-cache variant. These map to the existing entry points and feature choices in
-  `scripts/guest-source-manifest.ts`. The target is `wasm32-wasip1`, release mode.
+- `sourceManifest.build` is `browser`, `pm`, `tools`, `quickjs`, `quickjs-minimal` or `jsc`.
+  `scripts/guest-source-manifest.ts` has the features of each. The target is `wasm32-wasip1`, release mode.
 - `sourceManifest.source.head` and `.tree` identify the committed repository.
 - `sourceManifest.groups` contains named file inventories. Each entry records the
   relative path, SHA-256, and byte count of the bytes read from disk.
@@ -65,31 +64,11 @@ The temporary file is removed on success, failure, or interruption. The artifact
 name must match the selected build. Hashes cover final uncompressed Wasm, not Cargo
 intermediates or gzip transfer bytes.
 
-No receipt is inferred or upgraded for an existing artifact. Historical hash-only
-receipts are rejected by the current publication gate. Rebuild through the normal
-entry point after selecting the intended committed source.
+No receipt is inferred or upgraded for an existing artifact. Build it again from the
+intended commit.
 
-Publication preserves this sidecar in its private artifact snapshot and acceptance
-log. Engine labels must match artifact names. Browser acceptance, immutable storage
-checks, public readback, and descriptor generation remain separate gates. A later
-source merge or descriptor commit does not change previously published guest bytes.
-The old public `e63f4b4f...` guest has not been rebuilt or republished by this change.
-
-## Site publication builds
-
-`bun site/build.ts` requires all five normal guests (Browser, QuickJS, JSC, tools and
-package manager) and their adjacent `.build.json`
-receipts before building shell or app assets. It verifies the guest bytes and paired
-engine bytes, then compares the embedded runtime modules and their local generators
-with the receipt's repository inventory. Added, removed, or changed inputs require a
-fresh guest build. Type declarations and unrelated commit changes do not.
-
-The check honors `BUN_BROWSER_WASM`, `BUN_WASM`, `JSC_WASM`, `BUN_TOOLS_WASM`, and
-`BUN_PM_WASM` with
-the same app-relative paths as the sandbox and playground builds. The distinct
-source-cache browser recipe is not a normal site guest. Run
-`bun scripts/site-guest-preflight.ts` to check inputs without building the site.
-Direct `sandbox/build.ts` and `web/build.ts` development builds remain unrestricted.
+A publication takes the receipts from the CI run together with the files, and refuses a file that
+does not match its own ([Publish Bun's programs](program-publishing.md)).
 
 ## Selected source and executables
 
@@ -131,9 +110,3 @@ own source and selected tools and writes the original receipt beside the final o
 companions, a common composing source and that each program was prepared. Then it exports the
 raw bytes and unchanged receipts as `browser-program`. The jobs that run the programs in
 Chromium, Firefox and WebKit check it again and use these files.
-
-C1 retains its real distinct `source-cache-browser` recipe with
-`engine-host,bun-build` and optimizer unused. Both recipes produce the filename
-`bun-browser.wasm`; their receipts retain their different build labels. A
-source-cache receipt cannot satisfy the standard site publication preflight.
-No historical receipt or artifact is relabelled.

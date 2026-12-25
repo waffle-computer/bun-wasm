@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/net-abstract-socket",
-  "engines": ["browser"]
-}

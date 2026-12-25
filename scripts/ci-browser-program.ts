@@ -11,6 +11,8 @@ import { assertShippedGuestHasNoNames } from "./wasm-name-sections.ts";
 type Source = ProgramInputSnapshot["source"];
 const BUILDS = ["browser", "tools", "pm"] as const;
 
+export type BrowserProgram = Awaited<ReturnType<typeof verifyBrowserProgram>>;
+
 export async function verifyBrowserProgram(directory: string, source: Source) {
   const files: { name: string; bytes: Uint8Array }[] = [];
   const programs = [];
@@ -41,15 +43,19 @@ export async function exportBrowserProgram(directory: string, output: string, so
   await writeProgramDelivery(output, verified.files, verified.delivery);
 }
 
+/** What `exportBrowserProgram` wrote, after a way that could have changed it. */
+export async function verifyDelivery(directory: string, source: Source): Promise<BrowserProgram> {
+  const program = await verifyBrowserProgram(directory, source);
+  assert.deepEqual(await Bun.file(join(directory, "delivery.json")).json(), program.delivery, "Browser delivery metadata mismatch");
+  assert.equal(await Bun.file(join(directory, "source.txt")).text(), `${source.head}\n${source.tree}\n`, "Browser source label mismatch");
+  return program;
+}
+
 if (import.meta.main) {
   const [command, directory, ...extra] = process.argv.slice(2);
   assert(directory && extra.length === 0 && (command === "export" || command === "verify"), "Usage: ci-browser-program.ts export OUTPUT | verify INPUT");
   const root = resolve(import.meta.dir, "..");
   const source = { head: git(root, "rev-parse", "HEAD"), tree: git(root, "rev-parse", "HEAD^{tree}") };
   if (command === "export") await exportBrowserProgram(join(root, "dist"), resolve(directory), source);
-  else {
-    const result = await verifyBrowserProgram(resolve(directory), source);
-    assert.deepEqual(await Bun.file(join(directory, "delivery.json")).json(), result.delivery, "Browser delivery metadata mismatch");
-    assert.equal(await Bun.file(join(directory, "source.txt")).text(), `${source.head}\n${source.tree}\n`, "Browser source label mismatch");
-  }
+  else await verifyDelivery(resolve(directory), source);
 }

@@ -1,17 +1,16 @@
-import { programKindForBuild, type SupportedPairedEngine } from "../src/engine-kind.ts";
+import { programKindForBuild, type SupportedPairedEngine } from "./engine-kind.ts";
 import { realpathSync } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { waffleNativeDirectory } from "./waffle-release-inputs";
 
 export const guestBuilds = {
-  browser: { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-transpiler", "bun-build"], optimizer: "required" },
-  "source-cache-browser": { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-build"], optimizer: "unused" },
-  quickjs: { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"], optimizer: "required" },
-  "quickjs-minimal": { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split"], optimizer: "required" },
-  jsc: { artifact: "bun-jsc.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"], optimizer: "required" },
-  tools: { artifact: "bun-tools.wasm", package: "bunwasm-tools", features: ["default"], optimizer: "required" },
-  pm: { artifact: "bun-pm.wasm", package: "bunwasm-pm", features: ["default"], optimizer: "required" },
+  browser: { artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-transpiler", "bun-build"] },
+  quickjs: { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"] },
+  "quickjs-minimal": { artifact: "bun.wasm", package: "bunwasm-cli", features: ["engine-split"] },
+  jsc: { artifact: "bun-jsc.wasm", package: "bunwasm-cli", features: ["engine-split", "bun-transpiler", "bun-build"] },
+  tools: { artifact: "bun-tools.wasm", package: "bunwasm-tools", features: ["default"] },
+  pm: { artifact: "bun-pm.wasm", package: "bunwasm-pm", features: ["default"] },
 } as const;
 export type GuestBuild = keyof typeof guestBuilds;
 export const hash = (bytes: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -145,7 +144,7 @@ export async function captureSourceManifest(options: SourceOptions, scope: "gues
   const { repository, build, sysroot, sdk, waffle, boringssl, rustTargetLib } = options;
   const source = { head: git(repository, "rev-parse", "HEAD"), tree: git(repository, "rev-parse", "HEAD^{tree}") };
   const repositoryPaths = scope === "guest"
-    ? ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "env.sh", "package.json", "bun.lock", "crates", "third_party", "scripts", "patches", "jsc", "src/engine-kind.ts", "src/quickjs-program.ts", "web/src/native-direct-stream.ts", "web/src/dev-html-client.ts"]
+    ? ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "env.sh", "package.json", "bun.lock", "crates", "third_party", "scripts", "patches", "jsc", "web/src/native-direct-stream.ts", "web/src/dev-html-client.ts"]
     : scopedRepositoryPaths(scope, sharedGroup);
   const groups = [await committedGroup("repository", repository, repositoryPaths, "reject", path => scope === "core" && /^(crates\/bunwasm-(engine-quickjs|engine-jsc|jsc|engine-hermes|hermes)\/|third_party\/rquickjs)/.test(path))];
   const bun = join(repository, "vendor/bun");
@@ -206,7 +205,7 @@ const GROUP_ADDRESS_SPACE_INPUTS = ["crates/bunwasm-cli/group-address-space.txt"
  * `guest-engine-receipt.ts coverage` checks that list against the release build's dep-info.
  */
 export function scopedRepositoryPaths(scope: ProgramInputScope, sharedGroup: boolean): string[] {
-  const common = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "env.sh", "scripts/guest-source-manifest.ts", "scripts/rustc-cache.sh", "scripts/guest-build-receipt.ts", "scripts/guest-core-receipt.ts", "scripts/guest-engine-receipt.ts", "scripts/src/program-profile.ts", "src/engine-kind.ts",
+  const common = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "env.sh", "scripts/guest-source-manifest.ts", "scripts/rustc-cache.sh", "scripts/guest-build-receipt.ts", "scripts/guest-core-receipt.ts", "scripts/guest-engine-receipt.ts", "scripts/src/program-profile.ts", "scripts/engine-kind.ts",
     // Every core and side producer ships its module without the name section.
     "scripts/wasm-name-sections.ts",
     // The guest memory maximum: a split core links at it and JSC's helpers size their heap from it.
@@ -344,9 +343,7 @@ export function sourceOptions(repository: string, sysroot: string, build: GuestB
   const cache = rustCacheTool(repository);
   if (cache) tools.sccache = cache;
   for (const name of ["clang", "clang++", "llvm-ar", "wasm-ld"]) tools[name] = join(sdk, "bin", name);
-  const optimizer = guestBuilds[build].optimizer;
   for (const name of ["cmake", "ninja", "wasm-opt"]) {
-    if (name === "wasm-opt" && optimizer === "unused") continue;
     const path = Bun.which(name);
     if (!path) throw new Error(`Missing guest tool: ${name}`);
     tools[name] = path;

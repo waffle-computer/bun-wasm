@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureReceipt, wasm } from "../tests/package/guest-receipt-fixture.ts";
-import { appendCustomSection } from "../src/engine-kind.ts";
+import { appendCustomSection } from "./engine-kind.ts";
 import { exportBrowserProgram, verifyBrowserProgram } from "./ci-browser-program.ts";
 import { needsPrograms } from "./ci-changes.ts";
 import { record } from "./guest-core-receipt.ts";
@@ -37,7 +37,7 @@ test("exports Bun, its package manager and its tools with unmodified bytes and r
   });
 });
 
-for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer",
+for (const defect of ["another recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer",
   "missing preparation", "preparation of other bytes"] as const) {
   test(`rejects ${defect} before creating delivery output`, async () => {
     await fixture(async (directory, source) => {
@@ -49,7 +49,7 @@ for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "mi
 }
 
 async function damage(directory: string, defect: string) {
-  if (defect === "source-cache recipe") return void await Bun.write(join(directory, "bun-browser.wasm.build.json"), JSON.stringify(fixtureReceipt(wasm, "source-cache-browser")));
+  if (defect === "another recipe") return void await Bun.write(join(directory, "bun-browser.wasm.build.json"), JSON.stringify(fixtureReceipt(wasm, "tools")));
   if (defect === "missing tools receipt") return rm(join(directory, "bun-tools.wasm.build.json"));
   if (defect === "missing preparation") return rm(join(directory, "bun-pm.prepared.json"));
   if (defect === "preparation of other bytes") return void await Bun.write(join(directory, "bun-pm.prepared.json"), JSON.stringify(preparedFixture(new Uint8Array([1]))));
@@ -88,7 +88,7 @@ test("one job builds Bun's programs, and the pages of every browser run those by
   const uploaded = steps.findIndex(step => record(step.with) && step.with.name === "browser-program");
   for (const part of ["browser", "pm", "tools"]) expect(steps[build]?.run).toContain(`bash scripts/build-bun-${part}.sh`);
   expect(steps[exported]?.run).toBe('source env.sh\nbun scripts/ci-browser-program.ts export "$RUNNER_TEMP/browser-program"\n');
-  expect(steps[uploaded]).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": 1 } });
+  expect(steps[uploaded]).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": "${{ github.event_name == 'push' && 30 || 1 }}" } });
   expect([build, exported, uploaded]).toEqual([build, exported, uploaded].toSorted((a, b) => a - b));
 
   expect(pages.needs).toEqual(["selection", "guests"]);

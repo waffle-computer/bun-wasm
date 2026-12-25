@@ -1,5 +1,7 @@
 # Stack overflow in wasm
 
+> No page or program of ours runs an engine inside Wasm at the moment ([Compatibility](compatibility.md#engines)). This page is about the build, which stays for the day when the kernel can load a program made of two modules. Measurements on "the native launcher" are from a host that is gone.
+
 Deep recursion must reach the engine's own stack guard, which throws a catchable
 `RangeError`, before the wasm host runs out of call stack. A host stack overflow is a
 wasm trap: it ends the program, and no JavaScript `catch` runs.
@@ -1152,11 +1154,8 @@ guard. Host frames in the runtime's glue are small.
 
 ## Measurements
 
-`scripts/measure-stack.py` finds, for each recursion path in `tests/stack-depth.js`,
-the deepest nesting that completes and what one level more does: `caught` means a
-catchable error, `trap` means the host stack ran out. `web/tests/browser-stack.mjs`
-runs the same probe in browser workers with `--measure`, and with `--cold` in a fresh
-browser context per attempt.
+For each recursion path in `tests/stack-depth.js` this is the deepest nesting that completes and what one level more does: `caught` means a
+catchable error, `trap` means the host stack ran out.
 
 Measured on 2026-10-16. A number is the deepest nesting that completed; one level
 more threw `RangeError` unless marked "trap". "ok" means the console control (every
@@ -1225,152 +1224,3 @@ With the 152 KiB default, every path is still caught when wasmtime's stack is cu
 to 320 KiB; at 256 KiB plain calls trap. The fixture suites pass with the
 conservative browser budgets: `BUN_WASM_STACK_KIB=32` for QuickJS and `192` for JSC. Desktop Firefox
 also passes the JSC fixtures at 208 KiB and the 260 KiB margin.
-
-## Reproduce
-
-Build the three artifacts and the launcher, then run these through the machine's
-heavy-job wrapper:
-
-```sh
-source env.sh
-python3 scripts/measure-stack.py --engine quickjs
-python3 scripts/measure-stack.py --engine jsc
-python3 scripts/measure-stack.py --engine quickjs --host launcher --launcher "$CARGO_TARGET_DIR/release/bun-wasm"
-python3 scripts/measure-stack.py --engine quickjs --host node
-python3 scripts/measure-stack.py --engine browser --host node plain getter proxy json promise console
-python3 scripts/measure-stack.py --engine quickjs --stack-kib 320   # margin: all paths must still be caught
-python3 scripts/measure-stack.py --engine quickjs --budget-kib 32     # the budget the browser passes off V8
-scripts/test.sh --no-build stack-overflow stack-overflow-console
-scripts/test.sh --no-build --engine jsc stack-overflow stack-overflow-console
-scripts/test.sh --no-build --engine browser stack-overflow stack-overflow-console
-(cd web && bun run build && node tests/browser-stack.mjs --measure)
-ENGINES=jsc node web/tests/browser-stack.mjs --measure --cold firefox
-bun web/tests/browser-solid-stack.ts                            # actual Firefox/JSC Solid SSR compiler
-BUDGET_KIB=192 bun web/tests/browser-solid-stack.ts             # reproduces the old compiler failure
-(cd web && ulimit -s 512 && ENGINES=quickjs,jsc node tests/browser-stack.mjs --measure --cold webkit)   # Darwin-sized worker stacks
-```
-
-`--wasm <path>` measures another build, such as the parent commit's. `--stack-kib`
-sets the host stack independently of the linked shadow stack. Each path's row lists every
-attempt it made, with the depth, outcome, exit status, whether it timed out, and the end
-of its stderr. Any attempt that traps, times out or prints an invalid transcript fails the
-run, whatever the search ends on.
-
-The getter paths and the interpreter frame have their own commands. `ajv` needs an
-installed Ajv 8 and is not part of a default sweep:
-
-```sh
-python3 scripts/measure-stack.py --engine jsc --budget-kib 192 getter computedgetter ajvnames proxy tostring
-python3 scripts/measure-stack.py --engine jsc --budget-kib 192 \
-  --ajv-codegen <project>/node_modules/ajv/dist/compile/codegen ajv
-# The named JSC side; scripts/build-bun-jsc.sh writes it to $JSC_BUILD_DIR/engine by default.
-bun scripts/jsc-cloop-frame.ts check "${JSC_ENGINE_BUILD_DIR:-${JSC_BUILD_DIR:-/work/tmp/bun-wasm-jsc}/engine}/engine.named.wasm"
-scripts/test.sh --no-build --engine jsc getter-dispatch
-```
-
-The parser reserve has its own commands. `--parser-reserve` and `JSC_PARSER_RESERVE` pass a
-value unchanged, and `STACK_KIB` sets the budget of a browser sweep. Every probe run prints the
-settings its guest was given, and the sweep reports them:
-
-```sh
-bun scripts/jsc-parser-reserve.ts controls dist/bun-jsc.wasm                 # the blocking gate's tuples, on the Node host
-bun scripts/jsc-parser-reserve.ts capacities dist/bun-jsc.wasm --launcher "$CARGO_TARGET_DIR/release/bun-wasm" 192 192:1024
-bun scripts/jsc-parser-reserve.ts threshold dist/bun-jsc.wasm --launcher "$CARGO_TARGET_DIR/release/bun-wasm" \
-  --budget-kib 208 --root <project> --file <path in project>=<sha256> --file <path>=<sha256>
-python3 scripts/measure-stack.py --engine jsc --budget-kib 208 --parser-reserve 960
-(cd web && ENGINES=jsc JSC_PARSER_RESERVE=960 node tests/browser-stack.mjs --measure --cold firefox)
-(cd web && ENGINES=jsc STACK_KIB=260 JSC_PARSER_RESERVE=960 node tests/browser-stack.mjs --measure --cold firefox)
-(cd web && bun tests/browser-jsc-parser-reserve.ts chromium firefox)          # defaults, executor contract, instances
-scripts/test.sh --no-build --engine jsc parser-chain-stack
-```
-
-Genuine desktop Safari has its own adapter, because Playwright WebKit is not Safari. Bundle it on
-the PC, stage the bundle with `web/serve.ts`, `tests/stack-depth.js`, the two overflow fixtures
-and a built site on the Mac, and run it there through the installed queue. `STACK_SLICE` runs
-consecutive parts of the paths, so one sweep can be several short turns:
-
-```sh
-bun build web/tests/browser-stack-safari.ts --target=bun --outfile=<stage>/stack.js
-bun build web/serve.ts --target=bun --outdir=<stage>/web --entry-naming=serve.ts
-# On the Mac, in the staged directory, as the command of `mac-queue.ts run`:
-ROOT=$PWD/site ENGINES=jsc bun stack.js --measure                                   # the host policy, warm
-ROOT=$PWD/site ENGINES=jsc STACK_KIB=240 JSC_PARSER_RESERVE=832 STACK_SLICE=10/12 bun stack.js --measure --cold
-```
-
-Playwright also accepts `STACK_SLICE=PART/COUNT` or `FIRST-LAST/COUNT` with `--measure`.
-Parts keep the original path order and each cold attempt still opens a fresh context.
-Part 1 runs both overflow fixtures after its measurements. Other parts omit those fixtures.
-An unset `STACK_SLICE` preserves the full sweep and its output. An explicit `1/1` measures
-the full sweep with completion metadata. Selected runs print the selected modes, part count,
-settings and a final `stackPartComplete` record only after all their assertions pass.
-A successful part is partial evidence. It does not qualify the full sweep.
-
-Only cold measurements may use separate partial invocations. Warm qualification keeps one
-continuous context for all paths and fixtures. Use the original unsliced warm command, `1/1`,
-or a single full range such as `1-4/4`. Partial warm selections and warm composites from separate
-contexts are rejected because their compilation and state histories differ.
-
-Use the existing runner admission for each independent part. Save one invocation per file,
-using one browser, engine and settings tuple per collection. For example, run `1/4`, `2/4`,
-`3/4` and `4/4` separately, then check their combined coverage:
-
-```sh
-ENGINES=jsc STACK_KIB=240 JSC_PARSER_RESERVE=832 STACK_SLICE=2/4 node web/tests/browser-stack.mjs --measure --cold chromium > part-2.jsonl
-bun scripts/stack-parts.ts chromium/jsc part-1.jsonl part-2.jsonl part-3.jsonl part-4.jsonl
-```
-
-The completion check requires every part and original mode exactly once, both successful
-overflow fixtures, matching settings and cold mode, and a completion record in each file.
-Missing reports, duplicate parts or modes, failed rows and incomplete runs fail the check.
-Run it separately for each required browser, engine, budget and parser reserve tuple.
-The checker verifies coverage and recorded assertions; artifact identity and the qualification
-matrix remain the caller's responsibility. It starts no work and changes no deadlines.
-
-The `require` path writes its chain of modules into a private scratch directory and
-removes it. `--leaf-root` and `--leaf` end the chain in a real installed package, and
-the result is how many levels fit above it. A package that cannot load alone is
-reported as `refused_at_zero`, not as a capacity of zero:
-
-```sh
-python3 scripts/measure-stack.py --engine quickjs --budget-kib 32 require plain
-python3 scripts/measure-stack.py --engine quickjs --budget-kib 32 \
-  --leaf-root <project with node_modules> --leaf node_modules/prompts/index.js require
-python3 scripts/measure-stack.py --engine jsc --budget-kib 192 require getter
-scripts/test.sh --no-build require-chain-stack
-```
-
-`scripts/measure-require-depth.ts` is a Node preload for the other half of the
-question: with `REQUIRE_DEPTH_TARGETS` it prints the CommonJS chain above a named
-module the first time it loads, then exits before the application starts.
-
-## Blocking browser check
-
-`checks/browser-guest-quickjs-stack.json` registers the Firefox and Chromium
-capacity and cold-recursion checks. The Chromium Processes leg runs both hosts
-once against the existing Rust producer's verified site, then runs Firefox at
-190 KiB to check the default budget's safety margin. No guest is rebuilt by the
-consumer. The WebKit Processes leg exercises the selected 36 KiB policy and
-45 KiB margin with explicit desktop page observations and a Safari user agent.
-It checks the actual worker environment, retains the original 32 KiB native-call
-calibration, and runs all 25 cold probes plus the four original fixtures.
-Linux WebKit's injected observations test policy transport, not genuine Safari
-qualification. Probe inputs, accepted errors, fixture output and deadlines remain
-unchanged. `checks/web-quickjs-stack-policy.json` tests this browser command with
-an injected provider without running a guest. Changes to the executor policy,
-probe, or fixture select the existing guest producer.
-
-`checks/browser-guest-jsc-parser-reserve.json` registers the parser reserve check on the same
-site, in Chromium and Firefox: the host's defaults, the rows of the executor contract, a
-differential between two values at one budget, three instances alive at once with different
-values, and the served side's hash against the bytes the browser fetched. It needs the JSC pair,
-so the same inputs select the JSC producer, and CI tells the check whether that producer was
-selected: a selected producer's missing pair fails. The WebKit leg runs the same check on
-Playwright WebKit. It selects the macOS Safari row and keeps the default, because no reduced
-Safari value is selected automatically. This tests policy transport, not genuine Safari.
-
-The shared-group consumer (`checks/browser-guest-shared-wasm-memory.json`) runs the
-parent-and-Worker ownership case in each memory group, beside its existing isolation checks.
-The JSC embedding gate (`scripts/jsc-embedding.ts`) runs the tuples on its matched pair: the
-default at 192, 208 and 800 KiB, every rejected form, 512, 1024 and 2048, rounding, and each
-shipped value at its host's budget. It also runs `parser-chain-stack`, requiring JSC to refuse
-the deeper chain. The original 800 KiB control on a 1 MiB Node Worker stack is unchanged.

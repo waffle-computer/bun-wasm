@@ -14,6 +14,8 @@ const EVENTS = ["pull_request", "push", "workflow_dispatch"];
 const ALWAYS = ["selection", "quality", "web-unit", "web-browser"] as const;
 /** These run when Bun's programs may behave differently. */
 const PROGRAMS = ["native-quality", "guests", "runtime", "fixtures"] as const;
+/** What GitHub calls those of them that have one job each. */
+export const PROGRAM_JOBS = ["Native quality checkpoint", "Bun's programs", "Runtime"] as const;
 const FIXTURES = "Programs in a page (";
 export const expectedFixtureJobs = ["chromium", "firefox", "webkit"].map(browser => `${FIXTURES}${browser})`);
 

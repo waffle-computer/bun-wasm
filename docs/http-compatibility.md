@@ -67,40 +67,6 @@ hooks. `net-http-close-order` additionally compares an HTTP request stream and
 its destroyed TCP socket against Node. Completing TCP destruction in a later
 check phase preserves request-close before socket-close.
 
-## Reproduce
+## Fixtures
 
-Build each artifact and launcher from this checkout, using private Cargo target
-directories. Heavy commands run through the host slot wrapper described in
-AGENTS.md.
-
-```sh
-source env.sh
-scripts/test.sh
-scripts/test.sh --engine jsc
-scripts/test.sh --engine browser
-scripts/test-web.sh
-```
-
-`tests/fixtures/net-http-header-state` additionally checks reserved names, missing
-lookups, the eager Host header and numeric key ordering.
-
-The focused fixtures also support `--no-build` and `--engine`.
-The exact upstream file selection is recorded in each result's `selection` field.
-Repeat it with `scripts/bun-suite.sh --network loopback --jobs 2 --timeout 10` and
-an engine-specific output path. [The upstream suite guide](bun-test-suite/results.md#reproduce)
-describes dependencies and source snapshots.
-
-```sh
-scripts/app-matrix.sh --apps=express,koa,hono,fastify \
-  --engines=quickjs,jsc,browser --hosts=native --output=reports/http-matrix
-```
-
-Build `site/`, serve its `dist/` with an explicit free port through `web/serve.ts`,
-and run `node sandbox/tests/hmr-check.ts <local-url>` for the HMR gate.
-
-## Current results
-
-- Against the starting scoreboard, 180 upstream files are assigned to the HTTP, server, fetch and WebSocket category. These are first-error groups, not 180 confirmed protocol bugs. Generate the table and file membership with `node scripts/http-suite-report.ts <scoreboard.tsv> <suite.json>`.
-- Final response-streaming and empty-EOF adapters, same 180 files on each engine: fully passing files 5 → 6; QuickJS observed passes 1,425 → 1,494 with 24 file timeouts, JSC 1,111 → 1,173 with 24, browser 1,330 → 1,408 with 25.
-- The offline app matrix passes all 24 install/start stages for Express 5.1.0, Koa 3.0.1, Hono 4.10.2 and Fastify 5.6.1. HMR passes all six Chromium/WebKit and engine combinations.
-- TLS, QUIC, Unix sockets and subprocess-dependent fixtures stay separate from the portable HTTP adapters.
+The fixtures `net-http-*` and `http-*` cover this page. `net-http-header-state` also checks reserved names, missing lookups, the eager Host header and the order of numeric keys. Run them with `bun tests/browser/run.ts --programs dist/programs NAME…` ([Development](development.md#run-the-tests)).

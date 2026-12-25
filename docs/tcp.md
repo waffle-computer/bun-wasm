@@ -14,11 +14,7 @@ calling `end`. Server close callbacks wait for accepted connections to close.
 HTTP upgrade listeners receive a Socket and the bytes already read after the
 header. The HTTP client also supports upgrade responses. The published `ws`
 8.18.3 client and server run over these sockets without package changes.
-`scripts/test-net-ws.sh` copies the pinned package into a disposable directory
-and checks a message exchange, close handshake, premature EOF and oversized
-upgrade responses on all three engines.
-Install its dependencies with `bun install --cwd docs/bun-test-suite/dependencies
---ignore-scripts --linker hoisted --frozen-lockfile` first.
+The fixture `net-ws-builtin` exchanges messages and closes with it.
 
 The address helpers work without a networking host. They include Bun's IP
 predicates, BlockList address/range/subnet rules, SocketAddress, normalized
@@ -39,33 +35,6 @@ spellings such as 127.1. Supply a literal IP, or a custom lookup that returns a 
 rules to that address. The address-family defaults are there for the Node API, without Node's timed Happy
 Eyeballs algorithm. `setNoDelay`, `setKeepAlive` and corking return the socket and change nothing.
 
-## Reproduce the comparison
-
-Run heavy commands through the machine's admission wrapper. Build the launcher
-and all three wasm artifacts first, using private target directories. Run
-`scripts/test.sh --no-build --engine ENGINE`, `scripts/test-web.sh`, and
-`scripts/test-net-ws.sh`. Browser networking checks also execute the TCP,
-Bun callback, and HTTP upgrade fixtures in Chromium and WebKit.
-
-The focused upstream selection is `js/node/net js/bun/net`, plus these explicit
-Node assertion scripts under `js/node/test/parallel/`:
-
-- `test-net-isip.js`
-- `test-net-isipv4.js`
-- `test-net-isipv6.js`
-- `test-net-blocklist.js`
-- `test-net-autoselectfamily-attempt-timeout-default-value.js`
-
-Pass these paths to `scripts/bun-suite.sh --network loopback --jobs 1 --engine
-ENGINE --dependencies docs/bun-test-suite/dependencies/node_modules --output
-RESULT.json`. Explicitly selected assertion scripts run with `bun run`; their
-successful exit establishes a passing file, with no invented test count.
-Discovered Bun test files retain the existing test-report criteria.
-
-Gaps remained in read callbacks, constructors, options and the address contract when this was measured. The adapter supports
-working TCP and WebSocket exchanges; it does not claim complete Node net
-conformance.
-
 ## Regression fixtures
 
 `tests/fixtures/net-review` covers pipe backpressure and forwarding-listener
@@ -78,6 +47,3 @@ Bytes after the header terminator remain the upgrade head and do not consume
 that limit. EOF before a complete response fails once with ECONNRESET; header
 overflow fails once with HPE_HEADER_OVERFLOW. Handshake listeners are removed
 before the socket is handed to the upgrade listener.
-
-Run `scripts/test.sh --no-build --engine ENGINE net-review` and
-`scripts/test-net-ws.sh` against rebuilt artifacts. 

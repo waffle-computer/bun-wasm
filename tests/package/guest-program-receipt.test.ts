@@ -5,7 +5,7 @@ import { captureProgramInputs, parseProgramInputs, prepareProgramOutputs, verify
 import { artifactIdentity } from "../../scripts/guest-build-receipt";
 import { fixtureGit, withReceiptFixture } from "./guest-receipt-fixture";
 import { quickjsPair } from "./quickjs-plan-fixture";
-import { appendCustomSection, ENGINE_SECTION } from "../../src/engine-kind.ts";
+import { appendCustomSection, ENGINE_SECTION } from "../../scripts/engine-kind.ts";
 import { captureSourceManifest, hash } from "../../scripts/guest-source-manifest.ts";
 
 for (const kind of ["quickjs", "jsc"] as const) test(`${kind} reusable side retains origin across a core-only change`, async () => {

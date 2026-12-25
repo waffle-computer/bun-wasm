@@ -10,11 +10,8 @@
     "dist/**",
     "**/dist/**",
     "**/generated/**",
-    "src/guest-asset.generated.ts",
     "tests/fixtures/**",
     "tests/hermes/fixtures/next-jest-worker/**",
-    "tests/build/**",
-    "tests/jsc/**",
     "tests/transpiler-hooks/expected.mjs",
     "crates/bunwasm-runtime/src/js/temporal.js",
     "crates/bunwasm-runtime/src/js/intl.js",
@@ -174,8 +171,7 @@
     },
     {
       "files": [
-        "web/src/playground/**/*",
-        "web/src/runner.ts"
+        "web/src/playground/**/*"
       ],
       "rules": {
         "no-restricted-globals": [

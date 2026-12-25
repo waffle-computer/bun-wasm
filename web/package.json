@@ -9,18 +9,7 @@
     "dev": "bun build.ts && bun serve.ts",
     "check": "tsc -p .",
     "test": "bun test ./tests/*.test.js ./tests/*.test.ts",
-    "test:browser": "bun tests/browser-smoke.mjs",
-    "test:browser:site-shell": "bun tests/browser-site-shell.ts",
-    "test:browser:startup-mode": "bun tests/browser-startup-mode.ts",
-    "test:browser:child-ipc": "bun tests/browser-child-process-ipc.ts",
-    "test:browser:bun-runtime-proc": "bun tests/bun-runtime-proc-browser.ts",
-    "test:browser:safari:build": "bun tests/browser-safari.ts --build",
-    "test:browser:safari": "bun tests/browser-safari.ts --run",
-    "test:browser:safari:shell": "bun tests/safari-shell.ts",
-    "test:browser:engine-interruption": "bun tests/browser-engine-interruption.ts chromium firefox webkit",
-    "test:next:native": "bun tests/next-framework-native.ts",
-    "test:next:browser": "bun tests/next-framework-browser.ts",
-    "test:next:registry": "bun tests/next-framework-registry.ts"
+    "test:next:native": "bun tests/next-framework-native.ts"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",

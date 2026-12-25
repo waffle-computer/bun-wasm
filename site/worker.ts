@@ -45,8 +45,8 @@ async function assetResponse(request: Request, env: SiteEnv): Promise<Response> 
 
 /**
  * The logical URL's metadata: the raw file's when it ships, else its first twin's. Programs ship raw
- * beside `.br` and `.gz` twins; Bun guests ship only the twins (jsc-engine.wasm is 34 MB raw, over
- * the 25 MiB asset limit). Undefined when no representation exists.
+ * beside `.br` and `.gz` twins; Bun ships only the twins, because some hosts take no file as large as
+ * the plain one. Undefined when no representation exists.
  */
 async function logicalMetadata(env: SiteEnv, url: URL, headers: Headers): Promise<Response | undefined> {
   const metadataHeaders = new Headers(headers);

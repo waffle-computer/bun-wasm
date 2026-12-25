@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/if-completion",
-  "engines": ["quickjs", "jsc", "browser", "spidermonkey"]
-}

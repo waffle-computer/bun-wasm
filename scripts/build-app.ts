@@ -12,7 +12,8 @@ import type { PreparedReceipt } from "../src/program-files";
 import { previewOriginStartup, writePreviewOriginAssets } from "../web/preview-origin-build";
 import type { PublishedProgram, PublishedPrograms } from "../web/src/programs";
 import { appOutput } from "./app-output";
-import { installedRuntime, oneRuntime, writeRuntimeFiles } from "./runtime-files";
+import { pageBuild } from "./page-build";
+import { installedRuntime, writeRuntimeFiles } from "./runtime-files";
 import { brotliQuality, sha256, writeGuestTwins } from "./stage-guest-wasm";
 import { settleAll } from "./stage-wasm-sidecars";
 import { assertShippedGuestHasNoNames, keepNamesRequested } from "./wasm-name-sections";
@@ -29,15 +30,9 @@ const guests = resolve(process.env.BUN_WASM_GUESTS ?? join(ROOT, "dist"));
 const programs = resolve(process.env.WAFFLE_PROGRAMS ?? join(ROOT, "dist/programs"));
 const KIB = 1024;
 
-/** The page's script and style. Their names change with what is in them, so a browser may keep them. */
+/** The page's script and style. */
 async function buildPage(folder: string, out: string, runtime: string): Promise<{ readonly script: string; readonly style: string }> {
-  const built = await Bun.build({
-    entrypoints: [join(folder, "src/main.ts")],
-    outdir: out, target: "browser", format: "esm", splitting: true, minify: true, sourcemap: "linked",
-    naming: { entry: "entry-[name]-[hash].[ext]", chunk: "chunks/[name]-[hash].[ext]", asset: "[name]-[hash].[ext]" },
-    jsx: { runtime: "automatic", importSource: "@remix-run/component" },
-    plugins: [oneRuntime({ runtime })],
-  });
+  const built = await Bun.build({ ...pageBuild(join(folder, "src/main.ts"), runtime), outdir: out, sourcemap: "linked" });
   if (!built.success) throw new AggregateError(built.logs, "The page did not build");
   const own = built.outputs.filter(({ path }) => basename(path).startsWith("entry-main-")).map(({ path }) => relative(out, path));
   const script = own.find(name => name.endsWith(".js")), style = own.find(name => name.endsWith(".css"));

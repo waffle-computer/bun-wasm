@@ -151,7 +151,7 @@ ancestry. The hook preserves the complete raw actor list and observed failures.
 Without a caller root and complete authoritative runtime inventory, aggregate
 capacity, allocator/heap counters and headroom remain null. Failed children and
 unrelated commands stay visible as separate raw facts. See the
-[attribution contract](../guides/memory-attribution.md) for root validation.
+attribution contract for root validation.
 
 
 ## Linked-group lifecycle reference
@@ -233,4 +233,4 @@ broker directory, root and parent edges corroborate the launcher records.
 Guest `process.pid` and `process.ppid` are not identity oracles. This qualifies
 the existing libc recorder and host lifecycle path, not bootstrap failure or
 browser growth refusal.
-See [memory attribution](../guides/memory-attribution.md) for the boundaries.
+See memory attribution for the boundaries.

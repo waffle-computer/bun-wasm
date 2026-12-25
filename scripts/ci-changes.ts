@@ -6,7 +6,6 @@ const NO_COMMIT = "0".repeat(40);
 /** Everything that isn't named here counts, so that a new folder is tested until somebody says otherwise. */
 const OTHER_FOLDERS = [
   "docs/", ".internal/", "examples/", "site/", "web/tests/", "web/scripts/",
-  "scripts/app-matrix/", "scripts/goals-matrix/", "scripts/iphone-smoke/", "scripts/iphone-smoke-watch/", "scripts/performance/",
   "tests/package/",
 ];
 const OTHER_CHECKS = /^checks\/(?:quality|web|web-browser|package-extra|cmake)-[a-z0-9-]+\.json$/;

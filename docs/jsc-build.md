@@ -1,9 +1,10 @@
 # JavaScriptCore for wasm32-wasip1 (experimental)
 
+> No page or program of ours runs an engine inside Wasm at the moment ([Compatibility](compatibility.md#engines)). This page is about the build, which stays for the day when the kernel can load a program made of two modules. Measurements on "the native launcher" are from a host that is gone.
+
 Bun's own engine, JavaScriptCore from Bun's WebKit fork at the commit pinned in `jsc/common.sh`,
 compiled to `wasm32-wasip1`, and `bun-jsc.wasm`, a
-second `bun` that runs on it. The default engine is still QuickJS (`crates/bunwasm-runtime`);
-this is the experiment that shows how far Bun's real engine gets.
+second `bun` that runs on it. The linter in `bun-tools.wasm` uses its regular expressions.
 
 That commit is the one Bun pinned before 1.4.5. Bun 1.4.5 pins a later one
 (`vendor/bun/scripts/build/deps/webkit.ts`); moving `jsc/webkit-wasi.patch` to it is
@@ -12,10 +13,6 @@ That commit is the one Bun pinned before 1.4.5. Bun 1.4.5 pins a later one
 ```sh
 scripts/build-jsc.sh        # WebKit checkout, ICU, JSC static libs, jsc.wasm (the jsc shell)
 scripts/build-bun-jsc.sh    # dist/bun-jsc.wasm (bunwasm-cli --features engine-jsc)
-scripts/test.sh --engine jsc   # the fixture suite on JSC (scripts/test-jsc.sh is a shortcut)
-scripts/bench-jsc.sh        # tests/bench/micro.js on dist/bun.wasm and dist/bun-jsc.wasm
-
-wasmtime run --dir .::/ dist/bun-jsc.wasm run /app.ts
 ```
 
 Everything the build produces goes to `${JSC_BUILD_DIR:-/work/tmp/bun-wasm-jsc}`, never the repo.
@@ -166,8 +163,7 @@ changes both identities and must rebuild or validate a fresh prebuild.
 | | dist/bun.wasm (QuickJS) | dist/bun-jsc.wasm (JSC) |
 |---|---|---|
 | size | 8.9 MB | 42.7 MB (12.1 MB gzip) |
-| fixtures (`scripts/test.sh [--engine jsc]`) | 61/61 | 61/61 |
-| `tests/bench/micro.js` loop | 207 ms | 268 ms |
+| a tight loop | 207 ms | 268 ms |
 | regexp | 122 ms | 75 ms |
 | json | 190 ms | 52 ms |
 | alloc (GC churn) | 489 ms | 590 ms |

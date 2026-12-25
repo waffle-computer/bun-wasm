@@ -4,14 +4,14 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { fixture } from "./net-http-fixture";
-import { exchanges, normalizeWire, observe, request, type Trace } from "../tests/fixtures/http-response-lifecycle/scenarios.ts";
+import { exchanges, normalizeWire, observe, request, type Trace } from "./fixtures/http-response-lifecycle/scenarios.ts";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
 
 // Real Node is the reference; the runtime side runs the actual net.js server over the modeled host ABI.
 function nodeReference(): Record<string, unknown> {
-  const script = fileURLToPath(new URL("../tests/fixtures/http-response-lifecycle/node-reference.ts", import.meta.url));
+  const script = fileURLToPath(new URL("./fixtures/http-response-lifecycle/node-reference.ts", import.meta.url));
   const result = spawnSync("node", ["--no-warnings", script], { encoding: "utf8", timeout: 30_000 });
   if (result.status !== 0) throw new Error(`Node reference failed: ${result.stderr}`);
   return JSON.parse(result.stdout);

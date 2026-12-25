@@ -80,11 +80,8 @@ test("stale runtime-input inventory entries fail", () => {
   ]);
 });
 
-test("the esbuild Playwright controller is legacy while its guest inputs stay runtime inputs", () => {
-  const legacy = parseLegacyInventory(readFileSync(resolve(root, "scripts/typescript-source-legacy.txt"), "utf8"));
+test("the programs of the esbuild package check are runtime inputs", () => {
   const runtimeInputs = parseRuntimeInputInventory(readFileSync(resolve(root, "scripts/typescript-source-runtime-inputs.txt"), "utf8"));
-  expect(legacy).toContain("tests/esbuild/browser.mjs");
-  expect(runtimeInputs).not.toContain("tests/esbuild/browser.mjs");
   for (const path of ["tests/esbuild/check.cjs", "tests/esbuild/sync.cjs", "tests/esbuild/watch.cjs"]) expect(runtimeInputs).toContain(path);
 });
 

@@ -25,7 +25,7 @@ const inputs = [
   "crates/bunwasm-runtime/src/data/codec.rs", "crates/bunwasm-runtime/src/ops/abi.rs",
   "crates/bunwasm-runtime/src/ops/client.rs", "crates/bunwasm-runtime/src/engine.rs",
   "crates/bunwasm-runtime/src/split_api.rs", "crates/other/Cargo.toml", "Cargo.toml", "Cargo.lock",
-  "rust-toolchain.toml", ".cargo/config.toml", "src/engine-kind.ts", "env.sh",
+  "rust-toolchain.toml", ".cargo/config.toml", "scripts/engine-kind.ts", "env.sh",
   "scripts/build-engine-spidermonkey.sh", "scripts/build-bun-spidermonkey.sh", "scripts/src/engine-init.c",
   "scripts/side-import-delta.ts", "scripts/spidermonkey-side-core-receipt.ts", "scripts/spidermonkey-side-inputs.ts",
   "crates/bunwasm-engine-quickjs/build/transfer_fault.rs",

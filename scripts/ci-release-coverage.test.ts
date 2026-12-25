@@ -116,7 +116,7 @@ test("CI bootstraps tools, ICU and every install through the authenticated adapt
   expect(workflow.includes("bun install ")).toBe(false);
   const helper = await Bun.file(new URL("./test-web-host.sh", import.meta.url)).text();
   expect(helper).not.toMatch(/\bbun install\b/);
-  expect(helper.match(/scripts\/ci-install\.ts/g)).toHaveLength(3);
+  expect(helper.match(/scripts\/ci-install\.ts/g)).toHaveLength(1);
   const updater = await Bun.file(new URL("../.github/workflows/owned-dependency-update.yml", import.meta.url)).text();
   expect(updater).toContain("GITHUB_TOKEN: ${{ github.token }}");
   expect(updater.includes("setup-node@")).toBe(false);

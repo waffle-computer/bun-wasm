@@ -1,7 +1,6 @@
 import { tmpdir } from "node:os";
 import assert from "node:assert/strict";
 import { setDefaultTimeout, test } from "bun:test";
-import { discoverChecks } from "./test-checks.ts";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -132,11 +131,6 @@ test("the complete pinned closure includes parser and interpreter recipes", () =
   for (const name of ["imported/regexp-parser.cc", "imported/regexp-interpreter.cc"]) {
     assert.throws(() => checkUnicodeCommands(entries.filter(entry => !entry.file.endsWith(name)), root), /missing compiled/);
   }
-});
-
-test("native profile source controls have one blocking discovery owner", () => {
-  assert.deepEqual(discoverChecks().filter(check => check.path === "scripts/spidermonkey-native-profile.test.ts").map(check => check.owner), ["quality"]);
-  assert(!discoverChecks().some(check => check.path === "spidermonkey/native-profile.test.ts"));
 });
 
 

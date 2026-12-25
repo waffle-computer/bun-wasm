@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { importedMemory, isSupportedPairedEngine, pairedEngines, programProfile, type SupportedPairedEngine } from "../../src/engine-kind.ts";
+import { importedMemory, isSupportedPairedEngine, pairedEngines, programProfile, type SupportedPairedEngine } from "../engine-kind.ts";
 import { sharedGroupMaxPages, type ProgramProfile } from "./program-profile.ts";
 
 function readU32(bytes: Uint8Array, cursor: { offset: number }): number {

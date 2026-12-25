@@ -83,7 +83,7 @@ stay alive during synchronous waits. Negative/zero timeout and cancellation reta
 the provider's semantics. Ordinary split/native QuickJS uses its ordinary code.
 JSC uses this contract through [its record](jsc-shared-group.md). Other embedded
 engines, stock Vite and large-memory admission are not delivered here. The Browser
-host has [its own record](shared-nested-browser.md) and refuses the transport below.
+host has its own record and refuses the transport below.
 
 ## Same-region workers (original adapter)
 

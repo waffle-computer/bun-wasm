@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { groupAddressSpaceBytes, maxMemoryBytes, parseGroupAddressSpace, parseMaxMemory, sharedGroupCoreLink, sharedGroupMaxPages, sharedGroupMemberPages,
   sharedGroupSideLink } from "../../scripts/src/program-profile.ts";
-import { BUN_MEMORY_GROUP_POLICY, memoryMaximumBytes } from "../../src/engine-kind.ts";
+import { BUN_MEMORY_GROUP_POLICY, memoryMaximumBytes } from "../../scripts/engine-kind.ts";
 
 // docs/memory-ceiling.md: two quantities, each with one authority. crates/bunwasm-cli/max-memory.txt
 // is the wasm32 memory maximum of a Bun guest; crates/bunwasm-cli/group-address-space.txt is the
@@ -42,7 +42,6 @@ test("the group address space has the same bounded reader and never falls below 
 });
 
 test("browser backing keeps its default with unchanged member allowance and stack", () => {
-  // src/engine-kind.ts ships in the package and cannot read the repository at run time.
   const policy: { readonly maximumPages: number; readonly memberPages: number } = BUN_MEMORY_GROUP_POLICY;
   expect(policy.maximumPages).toBe(32768);
   expect(policy.maximumPages).toBeLessThanOrEqual(sharedGroupMaxPages());
@@ -93,17 +92,15 @@ test("every shared side producer links at the group address space its receipt re
 });
 
 test("only shared-group consumers follow the group address space", () => {
-  expect(read("crates/bunwasm-host/src/linked_group.rs")).toContain("crate::group_address_space::GROUP_ADDRESS_SPACE_BYTES / PAGE as u64");
-  expect(read("crates/bunwasm-host/src/linked_group.rs")).toContain("member_pages: Some(MEMBER_PAGES)");
   expect(read("scripts/guest-source-manifest.ts")).toContain(".concat(sharedGroup ? GROUP_ADDRESS_SPACE_INPUTS : [])");
   // Split links, engine heap sizing and the JSC prebuild's input hash never read it, so
   // changing it cannot rebuild an engine archive.
   for (const path of ["crates/bunwasm-build/build.rs", "crates/bunwasm-tools/build.rs", "crates/bunwasm-pm/build.rs", "crates/bunwasm-jsc/build.rs", "crates/bunwasm-spidermonkey/build.rs",
-    "crates/bunwasm-spidermonkey/src/lib.rs", "crates/bunwasm-host/src/process/stdio.rs", "jsc/common.sh", "jsc/configure.sh", "spidermonkey/build-probe-core.ts"]) {
+    "crates/bunwasm-spidermonkey/src/lib.rs", "jsc/common.sh", "jsc/configure.sh", "spidermonkey/build-probe-core.ts"]) {
     expect(read(path)).not.toMatch(/group.address.space/i);
   }
   const readers = tracked("group-address-space\\.txt").filter(path => !path.startsWith(".internal/") && !path.startsWith("tests/"));
-  expect(readers).toEqual(["crates/bunwasm-cli/build.rs", "crates/bunwasm-cli/group_address_space.rs", "crates/bunwasm-host/src/linked_group.rs",
+  expect(readers).toEqual(["crates/bunwasm-cli/build.rs", "crates/bunwasm-cli/group_address_space.rs",
     "scripts/guest-source-manifest.ts", "scripts/src/program-profile.ts"]);
 });
 
@@ -111,9 +108,6 @@ test("every consumer reads the authority", () => {
   for (const path of ["crates/bunwasm-cli/build.rs", "crates/bunwasm-build/build.rs", "crates/bunwasm-tools/build.rs", "crates/bunwasm-pm/build.rs", "crates/bunwasm-jsc/build.rs"]) {
     expect(read(path)).toContain("max_memory::MAX_MEMORY_BYTES");
   }
-  expect(read("crates/bunwasm-host/src/linked_group.rs")).toContain("crate::max_memory::MAX_MEMORY_BYTES / PAGE as u64");
-  expect(read("crates/bunwasm-host/src/process/stdio.rs")).toContain("crate::max_memory::MAX_MEMORY_BYTES as usize");
-  expect(read("crates/bunwasm-host/src/process/mod.rs")).toContain("unwrap_or(stdio::DEFAULT_MEMORY_LIMIT)");
   expect(read("crates/bunwasm-jsc/cpp/helpers.cpp")).toContain("forceRAMSize() = BUN_WASM_MAX_MEMORY;");
   expect(read("jsc/configure.sh")).toContain('max_memory=$(bun "$REPO/scripts/src/program-profile.ts" max-memory)');
   expect(read("jsc/configure.sh")).toContain("-Wl,--max-memory=$max_memory");
@@ -124,25 +118,19 @@ test("every consumer reads the authority", () => {
 });
 
 test("no consumer keeps its own capacity number", () => {
-  // Separate programs with their own smaller memory, not Bun guests: the bash-web shell, the
-  // shared sysroot's synthetic C proof member, the allocator telemetry test's C object and the
-  // frozen 16 MiB interrupt workload, whose comment records its exact compile flags.
-  expect(tracked("--max-memory=[0-9]")).toEqual(["scripts/build-bash-web-shell.sh", "scripts/test-shared-sysroot.sh", "tests/memory-telemetry.test.ts",
-    "web/tests/fixtures/interrupt/interrupt-browser-workload.ts"]);
+  // A separate program with a smaller memory of its own, not a Bun guest: the shared sysroot's synthetic C proof member.
+  expect(tracked("--max-memory=[0-9]")).toEqual(["scripts/test-shared-sysroot.sh"]);
   expect(tracked("forceRAMSize\\(\\) = [0-9]")).toEqual([]);
   const capacity = /536870912|512 << 20|MAX_PAGES: u64 = [0-9]|SHARED_GROUP_MAX_PAGES/;
   const nativeOracles = ["scripts/fixtures/quickjs-frame-stack.c", "scripts/fixtures/quickjs-parser-stack.c"];
-  // Recorded Chrome tracing buffer statistics are evidence, not Bun guest memory ceilings.
-  const traceStatistics = ["tests/performance/fixtures/lifecycle-chrome-retention.json"];
   // These standalone engine oracles set native pthread stacks, not guest memory ceilings.
   expect(tracked(capacity.source)
-    .filter(path => !path.startsWith("third_party/") && !path.startsWith(".internal/"))).toEqual(nativeOracles.concat(traceStatistics));
+    .filter(path => !path.startsWith("third_party/") && !path.startsWith(".internal/"))).toEqual(nativeOracles);
   for (const path of nativeOracles) {
     expect(read(path).split("\n").filter(line => capacity.test(line)))
       .toEqual(["#define THREAD_STACK ((size_t)512 << 20)"]);
   }
-  // The packaged default and explicit host-policy tests, never a second producer authority.
-  expect(tracked("maximumPages: (16384|20480|32768)")).toEqual(["scripts/stage-program-profiles.test.ts", "src/engine-kind.ts", "web/tests/group-address-space.test.ts", "web/tests/playground-memory-groups.test.ts"]);
+  expect(tracked("maximumPages: (16384|20480|32768)")).toEqual(["scripts/engine-kind.ts"]);
 });
 
 test("shell consumers read the maximum through the validating reader", () => {
@@ -154,7 +142,6 @@ test("shell consumers read the maximum through the validating reader", () => {
   expect(group.stdout.toString()).toBe("2147483648\n");
 });
 
-// jsc/configure.sh's refusal is in scripts/engine-producer.test.ts, beside its other recipe checks.
 test("the QuickJS linker test refuses an out-of-range maximum before anything else", () => {
   const root = mkdtempSync(join(tmpdir(), "bun-wasm-max-memory-"));
   try {
@@ -208,16 +195,4 @@ test("memory telemetry's limit is the core's declared maximum", () => {
   expect(memoryMaximumBytes(imported)).toBe(groupAddressSpaceBytes());
   expect(memoryMaximumBytes(module(section(5, [1, 0, 1])))).toBeUndefined();
   expect(memoryMaximumBytes(module())).toBeUndefined();
-});
-
-test("root admission reads every actual memory including non-env imports", async () => {
-  const { memoryDeclarations } = await import("../../src/program-memory.ts");
-  const { pages } = await import("waffle");
-  const defined = module(section(5, [1, 1, 1, 3]));
-  const shared = module(section(2, [1].concat(name("host"), name("private-name"), [2, 3, 1, 5])));
-  for (const source of [defined, shared]) expect(WebAssembly.validate(source)).toBe(true);
-  expect(memoryDeclarations(defined)).toEqual([{ kind: "private", origin: "defined", maximumPages: pages(3) }]);
-  expect(memoryDeclarations(shared)).toEqual([{ kind: "shared", origin: "imported", initialPages: pages(1), maximumPages: pages(5) }]);
-  expect(memoryDeclarations(module(section(5, [1, 0, 1])))).toEqual([{ kind: "private", origin: "defined", maximumPages: pages(65_536) }]);
-  expect(memoryDeclarations(module())).toEqual([]);
 });

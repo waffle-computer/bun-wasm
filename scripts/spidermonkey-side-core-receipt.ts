@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { importedMemory, tagProgramCore } from "../src/engine-kind.ts";
+import { importedMemory, tagProgramCore } from "./engine-kind.ts";
 import { verifyEngineInputs } from "../spidermonkey/prepare-engine-inputs.ts";
 import { sideSourceSha256 } from "./spidermonkey-side-inputs.ts";
 import { importDelta } from "./side-import-delta.ts";
@@ -49,7 +49,7 @@ export interface ExperimentalReceipt {
   readonly side: { readonly sha256: string; readonly bytes: number };
 }
 
-export function parseInputs(value: unknown): SideCoreInputs {
+function parseInputs(value: unknown): SideCoreInputs {
   assert(record(value) && value.schema === 1 && value.scope === "spidermonkey-side-core" && value.profile === "split", "Invalid SpiderMonkey side/core inputs");
   assert(digest(value.sideSourceSha256), "Invalid SpiderMonkey sideSourceSha256");
   assert(record(value.source) && /^[0-9a-f]{40}$/.test(String(value.source.head)) && /^[0-9a-f]{40}$/.test(String(value.source.tree)), "Invalid SpiderMonkey source identity");
@@ -237,12 +237,8 @@ export function writePairReceipt(corePath: string, sidePath: string, inputs: Sid
 }
 
 export function verifyPairReceipt(corePath: string, sidePath: string, receiptPath: string, inputs: SideCoreInputs): ExperimentalReceipt {
-  return verifyPairBytes(readFileSync(corePath), readFileSync(sidePath), JSON.parse(readFileSync(receiptPath, "utf8")), inputs);
-}
-
-/** The same check over bytes already in memory, such as a served site's decompressed copies. */
-export function verifyPairBytes(core: Uint8Array, side: Uint8Array, receiptValue: unknown, inputs: SideCoreInputs): ExperimentalReceipt {
-  const receipt = parseReceipt(receiptValue);
+  const [core, side] = [readFileSync(corePath), readFileSync(sidePath)];
+  const receipt = parseReceipt(JSON.parse(readFileSync(receiptPath, "utf8")));
   assert.equal(receipt.sideSourceSha256, inputs.sideSourceSha256, "SpiderMonkey side source identity mismatch");
   assert.deepEqual(receipt.source, inputs.source);
   assert.deepEqual(receipt.native, inputs.native);

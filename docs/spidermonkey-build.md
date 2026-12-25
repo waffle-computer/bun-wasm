@@ -1,5 +1,7 @@
 # Build the experimental SpiderMonkey library
 
+> No page or program of ours runs an engine inside Wasm at the moment ([Compatibility](compatibility.md#engines)). This page is about the build, which stays for the day when the kernel can load a program made of two modules. Measurements on "the native launcher" are from a host that is gone.
+
 This builds a pinned Mozilla SpiderMonkey static library for `wasm32-wasip1`.
 It does not add SpiderMonkey to Bun or prove that either interpreter tier runs
 correctly. See the [build provenance record](bun-patches/spidermonkey-wasi.md).

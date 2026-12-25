@@ -28,15 +28,6 @@ test('the native semantic control covers the same real module bytes without clai
   expect(result.stdout.toString()).toBe('shared-wasm-memory: pass\n');
 });
 
-test('shared fixtures cannot silently become an ordinary split passing skip', () => {
-  const status: unknown = JSON.parse(source('tests/fixtures/shared-wasm-memory/fixture.json'));
-  expect(status).toMatchObject({ status: 'shared-profile-blocking' });
-  const runner = source('scripts/shared-nested-native.ts');
-  expect(source('scripts/native-profile-fixtures.ts')).toContain('-shared-group-native');
-  expect(source('scripts/native-profile-fixtures.ts')).toContain('shared native output differs from ${files.expected}');
-  expect(runner).not.toMatch(/\bskip\(/);
-});
-
 test('group bridge declarations stay in the two engines that register its cfg', () => {
   expect(source('crates/bunwasm-engine-quickjs/src/side_modules.rs')).not.toContain('#[cfg(bun_wasm_shared_group)]');
   expect(source('crates/bunwasm-engine-quickjs/src/lib.rs')).toContain('#[cfg(bun_wasm_shared_group)]\nmod nested_bridge;');

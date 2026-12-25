@@ -1,6 +1,6 @@
 import type { Runtime } from "waffle";
 import { measureStartup } from "../../web/src/startup";
-import { assetBuild } from "../../web/src/startup-cache";
+import { assetBuild } from "../../web/src/asset-build";
 
 type Filesystem = Runtime["filesystem"];
 export type TemplateSources = Record<string, string>;
@@ -20,7 +20,7 @@ export function templateFiles(text: string): TemplateSources | null {
   } catch { return null; }
 }
 
-export function templateUrl(templateFile: string): string {
+function templateUrl(templateFile: string): string {
   const build = assetBuild(templateFile);
   return build ? `./${templateFile}?v=${encodeURIComponent(build)}` : `./${templateFile}`;
 }

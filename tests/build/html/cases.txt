@@ -1,3 +1,0 @@
-src/index.html --outdir out
-src/index.html --outdir out --minify
-src/style.css --outdir out

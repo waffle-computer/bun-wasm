@@ -1,4 +1,4 @@
-import { isSupportedPairedEngine, programKindForBuild, programProfile } from "../../src/engine-kind";
+import { isSupportedPairedEngine, programKindForBuild, programProfile } from "../../scripts/engine-kind";
 import { quickjsPair } from "./quickjs-plan-fixture.ts";
 import { expect, test } from "bun:test";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -65,7 +65,7 @@ test("guest receipt binds committed repository, selected engine, consumed inputs
     expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, bunHead: "stale" })).toThrow("bunHead");
     expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, program: { ...receipt.program, core: { ...receipt.program.core, artifactSha256: "0".repeat(64) } } })).toThrow("does not match");
     expect(() => verifyGuestBuildReceipt(new Uint8Array([1]), receipt)).toThrow("does not match");
-    expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, sourceManifest: { ...receipt.sourceManifest, build: "source-cache-browser" } })).toThrow("digest mismatch");
+    expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, sourceManifest: { ...receipt.sourceManifest, build: "pm" } })).toThrow("digest mismatch");
     const { sourceManifest: _, ...oldReceipt } = receipt;
     expect(() => verifyGuestBuildReceipt(wasm, oldReceipt)).toThrow("source manifest");
   });

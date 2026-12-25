@@ -70,7 +70,7 @@ function localSource(from: string, specifier: string): string | undefined {
 }
 
 export function ciTemporarySources(directory = root): string[] {
-  const selected = discoverChecks(directory).filter(check => check.owner !== "native").map(check => check.path)
+  const selected = discoverChecks(directory).map(check => check.path)
     .concat(automaticChecks(directory).map(check => check.path));
   return withLocalImports(directory, selected);
 }

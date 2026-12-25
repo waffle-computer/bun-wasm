@@ -1,4 +1,4 @@
-import { appendCustomSection, tagProgramCore, type PairedEngine } from "../../src/engine-kind";
+import { appendCustomSection, tagProgramCore, type PairedEngine } from "../../scripts/engine-kind";
 const unsigned = (value: number): number[] => {
   const bytes: number[] = [];
   do { const next = value >>> 7; bytes.push((value & 127) | (next ? 128 : 0)); value = next; } while (value);

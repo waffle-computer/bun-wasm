@@ -114,9 +114,9 @@ await installBun(runtime, {
 
 - **`bun`** runs scripts, servers and tests.
 - **`packageManager`** is what `bun install`, `bun add` and the other package commands start.
-- **`tools`** is what `bun lint`, `bun fmt` and `bun check` start (`scripts/build-bun-tools.sh`). Without it, as with the published files, they say that it is missing.
+- **`tools`** is what `bun lint`, `bun fmt` and `bun check` start (`scripts/build-bun-tools.sh`). Without it they say that it is missing.
 
-`source` can also be `{ url, sha256, bytes }`, with the size and hash of the uncompressed file. Then it is checked. [Guest artifact publishing](../guest-publishing.md) describes how our own files are published.
+`source` can also be `{ url, sha256, bytes }`, with the size and hash of the uncompressed file. Then it is checked. [Publish Bun's programs](../program-publishing.md) describes how our own files get to their address.
 
 ## Engines
 

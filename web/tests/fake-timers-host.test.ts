@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../src/buffer-transfer.ts";
-import { SLOT_NAMES } from "../src/net/trampoline.ts";
 import { createScriptEvaluation } from "../src/script-evaluation.ts";
 
 const source = readFileSync(new URL("../src/engine-host.js", import.meta.url), "utf8")
@@ -20,7 +19,7 @@ test.each([
     Date: class extends Date { static override now() { return nativeNow; } },
     setTimeout(callback: () => void, delay: number) { return scheduled.push({ callback, delay }); },
     clearTimeout(handle: number) { cancelled.push(handle); },
-    queueMicrotask, isWasmMemoryBuffer, transferArrayBuffers, createScriptEvaluation, SLOT_NAMES });
+    queueMicrotask, isWasmMemoryBuffer, transferArrayBuffers, createScriptEvaluation });
   const EngineHost = runInContext(source + "\nEngineHost;", context);
   const host = Object.assign(Object.create(EngineHost.prototype), {
     o: {},
@@ -56,7 +55,7 @@ test.each([
 });
 
 test("the browser fake checkpoint drains runtime nextTicks synchronously", () => {
-  const context = createContext({ TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask, isWasmMemoryBuffer, transferArrayBuffers, createScriptEvaluation, SLOT_NAMES });
+  const context = createContext({ TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask, isWasmMemoryBuffer, transferArrayBuffers, createScriptEvaluation });
   const EngineHost = runInContext(source + "\nEngineHost;", context);
   let drained = false;
   const host = Object.assign(Object.create(EngineHost.prototype), {

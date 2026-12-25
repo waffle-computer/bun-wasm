@@ -441,20 +441,6 @@ test("minifying rejects a module that does not start with its factory", () => {
   expect(compact("(42)\n").exitCode).not.toBe(0);
 });
 
-test("builtin helper prepares runnable globals from the TypeScript factory", async () => {
-  const directory = join(source, "builtins");
-  const result = Bun.spawnSync(["bash", join(root, "scripts/test-bun-builtins.sh"), "--prepare-only", directory], {
-    stdout: "pipe", stderr: "pipe",
-  });
-  expect(result.exitCode).toBe(0);
-  const { runInNewContext } = await import("node:vm");
-  const globals = runInNewContext(readFileSync(join(directory, "globals.js"), "utf8"), { Buffer })();
-  expect(Object.isFrozen(globals)).toBe(true);
-  expect(globals.Buffer).toBe(Buffer);
-  expect(globals.Array.isArray([])).toBe(true);
-  expect(JSON.parse(readFileSync(join(directory, "catalog.json"), "utf8"))).toBeDefined();
-});
-
 test("converted byte sink keeps its factory and copied-buffer behavior", async () => {
   const { runInNewContext } = await import("node:vm");
   const generated = emit(join(root, "crates/bunwasm-runtime/src/js/array_buffer_sink.ts"));

@@ -1,13 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { automaticChecks, checkCommand, checkId, discoverChecks, parseCheckId, selectChecks, runCheck, checkBatches, namedCheckBatches, selectCheckBatch, checkArguments, parseCheck, nativeEngineGroups, nativeProducerEngines, shardTestFiles, testJobs, waitingChecks } from "./test-checks";
-import { migrationBase } from "./migrations/split-bun-patches";
-import { oldSelections, proveCheckMigration } from "./migrations/discover-checks";
-import { installFixtureTargets } from "./install-fixture-command";
+import { automaticChecks, checkArguments, checkBatches, checkCommand, discoverChecks, namedCheckBatches, parseCheck, runCheck, selectCheckBatch, selectChecks, shardTestFiles, testJobs, waitingChecks } from "./test-checks";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -16,12 +13,11 @@ const root = resolve(import.meta.dir, "..");
 
 test("named batches retain their allowed owners and reject malformed names", () => {
   const path = "scripts/example.test.ts";
-  for (const owner of ["web", "browser-guest", "web-browser", "native-probe", "runtime"]) {
+  for (const owner of ["web", "web-browser", "native-probe", "runtime"]) {
     expect(parseCheck({ owner, path, batch: "10-interface", ...(owner === "native-probe" ? { inputs: [path] } : {}) }, `${owner}-example.json`).batch).toBe("10-interface");
   }
-  for (const owner of ["quality", "package-extra", "cmake", "native"]) {
-    const input = owner === "native" ? "tests/fixtures/example" : path;
-    expect(() => parseCheck({ owner, path: input, batch: "10-interface" }, `${owner}-example.json`)).toThrow("Invalid check batch");
+  for (const owner of ["quality", "package-extra", "cmake"]) {
+    expect(() => parseCheck({ owner, path, batch: "10-interface" }, `${owner}-example.json`)).toThrow("Invalid check batch");
   }
   for (const batch of [null, 1, [], {}, "", "interface", "10-", "10-Interface"]) {
     expect(() => parseCheck({ owner: "web-browser", path, batch }, "web-browser-example.json")).toThrow("Invalid check batch");
@@ -45,113 +41,6 @@ function manifest(directory: string, fields: unknown, filename = "runtime-exampl
   writeFileSync(join(directory, "checks", filename), JSON.stringify(fields));
 }
 
-test("immutable old selections match the discovered sets, with seven overlapping probes assigned only to Web", () => {
-  const proof = proveCheckMigration();
-  expect(proof.deduplicated).toHaveLength(7);
-  const original = oldSelections();
-  const historical = new Set(Object.values(original).flat());
-  expect(selectChecks("local-runtime").filter(path => historical.has(path))).toEqual(original.runtime.toSorted());
-  // One execution, one owner: compared by check id, since two commands of one fixture share a path.
-  const ids = proof.explicit.map(checkId).concat(proof.automatic.map(check => check.path));
-  expect(new Set(ids).size).toBe(ids.length);
-});
-
-test("CI's native command runs the busy-loop stdout handshake fixture", () => {
-  const command = checkCommand("native");
-  expect(command.slice(0, 3)).toEqual(["bash", join(root, "scripts/test.sh"), "--no-build"]);
-  expect(command).toContain("stdout-busy-loop");
-});
-
-test("WASI memory views declare blocking commands for all three supported engines", () => {
-  const path = "tests/fixtures/wasi-memory-views";
-  const check = discoverChecks().find(check => check.path === path);
-  expect(check && "engines" in check ? check.engines : undefined).toEqual(["quickjs", "jsc", "browser"]);
-});
-
-test("native commands select the declared engine explicitly", () => {
-  const path = "tests/fixtures/wasi-memory-views";
-  for (const engine of ["quickjs", "jsc", "browser"]) {
-    expect(Reflect.apply(checkCommand, undefined, ["native", [path], "split", engine])).toEqual([
-      "bash", join(root, "scripts/test.sh"), "--no-build", "--engine", engine, "wasi-memory-views",
-    ]);
-  }
-});
-
-test("CallSite predicates run through every ordinary engine's blocking fixture gate", () => {
-  const path = "tests/fixtures/stack-callsite-predicates";
-  const groups = nativeEngineGroups([path], { count: 1, env: { SPIDERMONKEY_WASM: "/fixture/bun-spidermonkey.wasm" } });
-  expect(groups.map(group => group.engine)).toEqual(["quickjs", "jsc", "browser", "spidermonkey"]);
-  for (const group of groups) {
-    expect(group.commands).toHaveLength(1);
-    expect(group.commands[0]).toContain("stack-callsite-predicates");
-  }
-});
-
-test.each([[], ["jsc", "jsc"], ["unknown"], [17], "browser", null].map(engines => ({ engines })))("native engines reject invalid selection $engines", ({ engines }) => {
-  expect(() => parseCheck({ owner: "native", path: "tests/fixtures/example", engines }, "native-example.json")).toThrow();
-});
-
-test("native execution discovers each WASI engine command once without changing other fixture ownership", () => {
-  const path = "tests/fixtures/wasi-memory-views";
-  const groups = nativeEngineGroups([path], { count: 2 });
-  expect(groups.map(group => group.engine)).toEqual(["quickjs", "jsc", "browser"]);
-  for (const group of groups) expect(group.commands).toEqual([
-    ["bash", join(root, "scripts/test.sh"), "--no-build", "--engine", group.engine, "wasi-memory-views"],
-  ]);
-  const legacy = parseCheck({ owner: "native", path: "tests/fixtures/legacy-case" }, "native-legacy-case.json");
-  const multi = parseCheck({ owner: "native", path, engines: ["quickjs", "jsc", "browser"] }, "native-wasi-memory-views.json");
-  const mixed = nativeEngineGroups([path, legacy.path], { count: 2, checks: [multi, legacy] });
-  expect(mixed[0]?.commands).toHaveLength(2);
-  for (const group of mixed) expect(group.commands.flat().filter(argument => argument === "legacy-case")).toHaveLength(group.engine === "quickjs" ? 1 : 0);
-});
-
-test("native commands honor the CI producer subset without probing artifact presence", () => {
-  const path = "tests/fixtures/wasi-memory-views";
-  const producers = nativeProducerEngines({ BUN_WASM_CHECK_ENGINES: "quickjs,browser" });
-  const groups = nativeEngineGroups([path], { count: 2, producers });
-  expect(groups.map(group => group.engine)).toEqual(["quickjs", "browser"]);
-  for (const group of groups) expect(group.commands).toEqual([
-    ["bash", join(root, "scripts/test.sh"), "--no-build", "--engine", group.engine, "wasi-memory-views"],
-  ]);
-  const selected = nativeProducerEngines({ BUN_WASM_CHECK_ENGINES: "quickjs,jsc,browser" });
-  expect(nativeEngineGroups([path], { count: 2, producers: selected }).map(group => group.engine)).toEqual(["quickjs", "jsc", "browser"]);
-});
-
-test("local native checks default to all declared producers", () => {
-  expect(nativeProducerEngines({})).toEqual(["quickjs", "jsc", "browser", "spidermonkey"]);
-});
-
-test("native fixture engines and installer engines retain separate domains", () => {
-  const env = { INSTALL_ENGINES: "quickjs,jsc,browser", BUN_WASM_CHECK_ENGINES: "quickjs,jsc,browser,spidermonkey" };
-  expect(nativeProducerEngines(env)).toEqual(["quickjs", "jsc", "browser", "spidermonkey"]);
-  expect(installFixtureTargets(env).map(target => target.engine)).toEqual(["quickjs", "jsc", "browser"]);
-});
-
-test("capacity, process and large IO name the same fixtures for every ordinary engine", () => {
-  const paths = ["process-wasm-capacity", "process", "io-large-pieces"].map(name => `tests/fixtures/${name}`);
-  const env = { SPIDERMONKEY_WASM: "/ordinary pair/core.wasm" };
-  const groups = nativeEngineGroups(paths, { count: 1, env });
-  expect(groups.map(group => group.engine)).toEqual(["quickjs", "jsc", "browser", "spidermonkey"]);
-  // The engines inside Wasm can say how much memory they use.
-  const inPage = ["io-large-pieces", "process"];
-  for (const { engine, commands } of groups) {
-    const names = engine === "browser" ? inPage : inPage.concat("process-wasm-capacity");
-    expect(commands[0]?.slice(-names.length)).toEqual(names);
-  }
-  expect(checkCommand("native", [paths[0]!], "split", "spidermonkey", env)).toEqual([
-    "bash", join(root, "scripts/test.sh"), "--no-build", "--engine", "spidermonkey", "--wasm", "/ordinary pair/core.wasm", "--tier", "interp", "process-wasm-capacity",
-  ]);
-  expect(() => checkCommand("native", paths, "split", "spidermonkey", {})).toThrow("absolute SPIDERMONKEY_WASM");
-  expect(() => checkCommand("native", paths, "split", "spidermonkey", { SPIDERMONKEY_WASM: "relative.wasm" })).toThrow("absolute");
-});
-
-test("a run of the native owner can name one of its two phases", () => {
-  expect(checkArguments(["native", "--only", "runtime"])).toMatchObject({ owner: "native", only: "runtime" });
-  expect(checkArguments(["native", "--only", "fixtures"])).toMatchObject({ owner: "native", only: "fixtures" });
-  expect(() => checkArguments(["native", "--only", "invalid"])).toThrow("Invalid native phase");
-  expect(() => checkArguments(["quality", "--only", "runtime"])).toThrow("native");
-});
-
 test("a waiting check says why, runs with no owner, and is counted", () => {
   const path = "scripts/example.test.ts";
   const reason = "It needs a driver in a page.";
@@ -160,10 +49,10 @@ test("a waiting check says why, runs with no owner, and is counted", () => {
     parseCheck({ owner: "runtime", path: "scripts/other.test.ts", localRuntime: true }, "runtime-other.json")];
   expect(selectChecks("runtime", checks)).toEqual(["scripts/other.test.ts"]);
   expect(selectChecks("local-runtime", checks)).toEqual(["scripts/other.test.ts"]);
-  expect(waitingChecks("runtime", checks)).toEqual([{ id: path, reason }]);
+  expect(waitingChecks("runtime", checks)).toEqual([{ path, reason }]);
   const printed = spawnSync("bun", ["./test-checks.ts", "waiting"], { cwd: import.meta.dir, encoding: "utf8" });
   expect(printed.status, printed.stderr).toBe(0);
-  for (const owner of ["runtime", "native", "browser-guest"]) {
+  for (const owner of ["runtime", "native-probe"]) {
     const waiting = waitingChecks(owner);
     expect(waiting.length).toBeGreaterThan(0);
     expect(printed.stdout).toContain(`${waiting.length} checks of ${owner} wait and don't run:`);
@@ -173,12 +62,10 @@ test("a waiting check says why, runs with no owner, and is counted", () => {
 test("CI runs every owner whose checks don't all wait", () => {
   const workflow = expandedCiWorkflow();
   const web = readFileSync(join(root, "scripts/test-web-host.sh"), "utf8");
-  for (const owner of ["runtime", "package-extra", "cmake"]) expect(workflow.match(new RegExp(`bun scripts/test-checks\\.ts ${owner}\\n`, "g"))).toHaveLength(1);
+  for (const owner of ["runtime", "package-extra", "cmake", "web-browser"]) expect(workflow.match(new RegExp(`bun scripts/test-checks\\.ts ${owner}\\n`, "g"))).toHaveLength(1);
   expect(workflow).toContain("bun run quality --javascript");
   expect(workflow).toContain("bun scripts/test-checks.ts native-probe");
-  expect(web.match(/bun \.\.\/scripts\/test-checks.ts web\n/g)).toHaveLength(1);
-  expect(web).toContain("browser_test bun ../scripts/test-checks.ts web-browser");
-  for (const owner of ["native", "browser-guest"]) expect(workflow).not.toMatch(new RegExp(`test-checks\\.ts ${owner}(?!-)`));
+  expect(web.match(/bun scripts\/test-checks\.ts web\n/g)).toHaveLength(1);
 });
 
 test("testJobs validates bounds and shardTestFiles distributes every path once and spreads heavy files for relative and absolute paths", () => {
@@ -194,7 +81,7 @@ test("testJobs validates bounds and shardTestFiles distributes every path once a
     expect(shards.flat().toSorted()).toEqual(expected.toSorted());
     expect(new Set(shards.flat()).size).toBe(expected.length);
   }
-  const heavyPrefix = ["scripts/ci-changes.test.ts", "scripts/goals-matrix/playground.test.ts", "scripts/quality-probes.test.ts", "scripts/goals-matrix/iphone-load.test.ts"];
+  const heavyPrefix = ["scripts/ci-changes.test.ts", "scripts/quality-probes.test.ts", "scripts/spidermonkey-filenames.test.ts", "scripts/update-waffle-records.test.ts"];
   for (const [index, file] of heavyPrefix.entries()) {
     expect(relativeShards[index]?.[0]).toBe(file);
     expect(absoluteShards[index]?.[0]).toBe(join(root, file));
@@ -223,79 +110,6 @@ test("runtime declarations retain process isolation and source selection inputs 
   expect(parseCheck({ owner: "runtime", path: raw.path, isolation: "process" }, "runtime-example.json")).toEqual({
     owner: "runtime", path: raw.path, isolation: "process", inputs: [], batch: "default", localRuntime: false,
   });
-});
-
-test("native runner executes engine groups once and propagates the first failure", () => {
-  const directory = fixture();
-  copyFileSync(join(root, "scripts/test-checks.ts"), join(directory, "scripts/test-checks.ts"));
-  copyFileSync(join(root, "scripts/install-fixture-command.ts"), join(directory, "scripts/install-fixture-command.ts"));
-  writeFileSync(join(directory, "scripts/preflight.ts"), `import { installFixtureTargets } from "./install-fixture-command.ts";
-if (installFixtureTargets().map(target => target.engine).join(",") !== "quickjs,jsc,browser") throw new Error("Invalid installer preflight engines");
-`);
-  writeFileSync(join(directory, "scripts/check-runtime.sh"), 'exec "$BUN_TEST_EXECUTABLE" "$PREFLIGHT_FILE"\n');
-  writeFileSync(join(directory, "scripts/test.sh"), `engine=quickjs
-case " $* " in
-  *" --engine jsc "*) engine=jsc ;;
-  *" --engine spidermonkey "*) engine=spidermonkey ;;
-esac
-printf '%s\\n' "$engine $*" >> "$RECORD"
-[ "$engine" != "\${FAIL_ENGINE:-}" ]
-`);
-  for (const name of ["plain", "matrix"]) mkdirSync(join(directory, "tests/fixtures", name), { recursive: true });
-  manifest(directory, { owner: "native", path: "tests/fixtures/plain" }, "native-plain.json");
-  manifest(directory, { owner: "native", path: "tests/fixtures/matrix", engines: ["quickjs", "jsc", "spidermonkey"] }, "native-matrix.json");
-  const record = join(directory, "record");
-  const env: NodeJS.ProcessEnv = { ...process.env, RECORD: record, BUN_WASM_CHECK_JOBS: "1", INSTALL_ENGINES: "quickjs,jsc,browser", BUN_WASM_CHECK_ENGINES: "quickjs,jsc,spidermonkey", SPIDERMONKEY_WASM: "/ordinary/core.wasm", BUN_TEST_EXECUTABLE: process.execPath, PREFLIGHT_FILE: join(directory, "scripts/preflight.ts") };
-  const run = () => spawnSync(process.execPath, [join(directory, "scripts/test-checks.ts"), "native"], { env, encoding: "utf8" });
-  expect(run().status).toBe(0);
-  expect(readFileSync(record, "utf8").trim().split("\n")).toEqual([
-    "quickjs --no-build --engine quickjs matrix plain",
-    "jsc --no-build --engine jsc matrix",
-    "spidermonkey --no-build --engine spidermonkey --wasm /ordinary/core.wasm --tier interp matrix",
-  ]);
-  writeFileSync(record, "");
-  env.FAIL_ENGINE = "jsc";
-  expect(run().status).toBe(1);
-  expect(readFileSync(record, "utf8")).not.toContain("spidermonkey");
-  delete env.FAIL_ENGINE;
-  writeFileSync(record, "");
-  env.BUN_WASM_CHECK_JOBS = "2";
-  expect(run().status).toBe(0);
-  const parallelLines = readFileSync(record, "utf8").trim().split("\n");
-  expect(parallelLines.some(line => line.startsWith("quickjs ") && line.includes("plain"))).toBe(true);
-  expect(parallelLines.some(line => line.startsWith("quickjs ") && line.includes("matrix"))).toBe(true);
-  expect(parallelLines.some(line => line.startsWith("jsc ") && line.includes("matrix"))).toBe(true);
-  expect(parallelLines.some(line => line.startsWith("spidermonkey ") && line.includes("matrix"))).toBe(true);
-});
-
-test.each(["", "jsc,jsc", "unknown", "quickjs, jsc", ",browser"])("native producer selection rejects %s", value => {
-  expect(() => nativeProducerEngines({ BUN_WASM_CHECK_ENGINES: value })).toThrow("Invalid native engines");
-});
-
-test("engine selection belongs only to split native fixtures", () => {
-  expect(() => parseCheck({ owner: "web", path: "scripts/example.test.ts", engines: ["browser"] }, "web-example.json")).toThrow();
-  expect(() => parseCheck({ owner: "native", path: "tests/fixtures/example", profile: "shared-group", engines: ["jsc"] }, "native-example.json")).toThrow();
-});
-
-test("named shared commands keep their identity and reject split engine selection", () => {
-  const value = { owner: "native", path: "tests/fixtures/example", profile: "shared-group", entry: "lifetime" };
-  const check = parseCheck(value, "native-example.json");
-  expect(checkId(check)).toBe("tests/fixtures/example#lifetime");
-  expect(nativeEngineGroups([checkId(check)], { count: 1, checks: [check] })).toEqual([]);
-  expect(() => parseCheck({ ...value, engines: ["jsc"] }, "native-example.json")).toThrow("Only split native checks select engines");
-  expect(() => parseCheck({ ...value, profile: "split", engines: ["jsc"] }, "native-example.json")).toThrow("Only native shared-group checks name an entry");
-});
-
-test("import-specifier collection runs through the shared QuickJS and JSC native gates", () => {
-  const path = "tests/fixtures/esm-import-specifier-collection";
-  expect(discoverChecks().find(check => check.path === path)).toEqual({
-    owner: "native", path, profile: "shared-group", localRuntime: false, batch: "default",
-  });
-  expect(selectChecks("native", undefined, "shared-group")).toContain(path);
-  expect(selectChecks("native")).not.toContain(path);
-  expect(checkCommand("native", [path], "shared-group")).toEqual([
-    "bun", join(root, "scripts/native-profile-fixtures.ts"), path,
-  ]);
 });
 
 test("discovery is sorted and adding a feature needs no shared command edit", () => {
@@ -346,54 +160,8 @@ test("missing, duplicate and linked inputs fail closed", () => {
   expect(() => discoverChecks(directory)).toThrow("Unsafe linked check");
 });
 
-test("a fixture's second command needs its own files, one owner and one declaration", () => {
-  const directory = fixture();
-  const path = "tests/fixtures/shared";
-  const files = (names: readonly string[]) => { for (const name of names) writeFileSync(join(directory, path, name), "run\n"); };
-  mkdirSync(join(directory, path), { recursive: true });
-  files(["cmd", "expected.txt", "cmd.lifetime", "expected.lifetime.txt"]);
-  manifest(directory, { owner: "native", path, profile: "shared-group" }, "native-shared.json");
-  manifest(directory, { owner: "native", path, profile: "shared-group", entry: "lifetime" }, "native-shared-lifetime.json");
-  expect(discoverChecks(directory).filter(check => check.path === path).map(checkId)).toEqual([path, `${path}#lifetime`]);
-  // The same entry twice, or two default commands, is one execution with two owners.
-  manifest(directory, { owner: "native", path, profile: "shared-group", entry: "lifetime" }, "native-shared-again.json");
-  expect(() => discoverChecks(directory)).toThrow(`Duplicate check owner: ${path}#lifetime`);
-  manifest(directory, { owner: "native", path, profile: "shared-group" }, "native-shared-again.json");
-  expect(() => discoverChecks(directory)).toThrow(`Duplicate check owner: ${path}`);
-  // A split owner cannot share the fixture with the shared-group commands.
-  manifest(directory, { owner: "native", path }, "native-shared-again.json");
-  expect(() => discoverChecks(directory)).toThrow(`Conflicting check owners: ${path}`);
-  rmSync(join(directory, "checks/native-shared-again.json"));
-  // An entry's command and expected output are regular files in the fixture.
-  for (const name of ["cmd.lifetime", "expected.lifetime.txt"]) {
-    rmSync(join(directory, path, name));
-    expect(() => discoverChecks(directory), name).toThrow(`needs ${name}`);
-    symlinkSync(join(directory, path, "cmd"), join(directory, path, name));
-    expect(() => discoverChecks(directory), name).toThrow(`needs ${name}`);
-    rmSync(join(directory, path, name));
-    mkdirSync(join(directory, path, name));
-    expect(() => discoverChecks(directory), name).toThrow(`needs ${name}`);
-    rmSync(join(directory, path, name), { recursive: true });
-    files([name]);
-  }
-  expect(discoverChecks(directory).map(checkId)).toContain(`${path}#lifetime`);
-  expect(parseCheckId(`${path}#lifetime`)).toEqual({ path, entry: "lifetime" });
-});
-
-test("Browser guest secondary inputs preserve the blocking owner and profile selection", () => {
-  const path = "scripts/example.test.ts";
-  const inputs = ["web/src/example.ts"];
-  const split = parseCheck({ owner: "browser-guest", path, inputs }, "browser-guest-example.json");
-  const shared = parseCheck({ owner: "browser-guest", path, inputs, profile: "shared-group" }, "browser-guest-example.json");
-  expect(split).toMatchObject({ owner: "browser-guest", path, inputs });
-  expect(selectChecks("browser-guest", [split])).toEqual([path]);
-  expect(selectChecks("browser-guest", [shared], "shared-group")).toEqual([path]);
-  expect(checkCommand("browser-guest", [path])).toEqual(["bun", "test", join(root, path)]);
-  expect(() => parseCheck({ owner: "web", path, inputs }, "web-example.json")).toThrow();
-});
-
 test.each([[], ["../outside.ts"], ["/outside.ts"], ["web/src/*.ts"], ["web/src/../outside.ts"], ["web/src/"], ["web/src/file.ts", "web/src/file.ts"], [17], "web/src/file.ts", null].map(inputs => ({ inputs })))("producer consumers reject unsafe secondary inputs $inputs", ({ inputs }) => {
-  for (const owner of ["browser-guest", "runtime"]) expect(() => parseCheck({ owner, path: "scripts/example.test.ts", inputs }, `${owner}-example.json`)).toThrow();
+  for (const owner of ["native-probe", "runtime"]) expect(() => parseCheck({ owner, path: "scripts/example.test.ts", inputs }, `${owner}-example.json`)).toThrow();
 });
 
 test("runtime helpers preserve one blocking owner and local preflight selection", () => {
@@ -406,15 +174,12 @@ test("runtime helpers preserve one blocking owner and local preflight selection"
   expect(() => selectChecks("web", [check])).toThrow("Missing checks for web");
 });
 
-test("runner uses argv, no-build fixtures and failure propagation, not a shell command string", () => {
-  expect(checkCommand("runtime", ["scripts/example.test.ts"])).toEqual(["bun", "test", join(root, "scripts/example.test.ts")]);
-  expect(checkCommand("native", ["tests/fixtures/node-misc"])).toEqual(["bash", join(root, "scripts/test.sh"), "--no-build", "node-misc"]);
+test("runner uses argv and failure propagation, not a shell command string", () => {
+  expect(checkCommand(["scripts/example.test.ts"])).toEqual(["bun", "test", join(root, "scripts/example.test.ts")]);
   const result = spawnSync("bun", ["./test-checks.ts", "invalid-owner"], { cwd: import.meta.dir, encoding: "utf8" });
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("Unknown check owner");
-  const source = readFileSync(join(root, "scripts/test-checks.ts"), "utf8");
   expect(runCheck(["bun", "-e", "process.exit(23)"])).toBe(23);
-  expect(source).toContain('BUN_WASM_CI_CHECKS: "1"');
 });
 
 function testFiles(folder: string): string[] {
@@ -424,10 +189,24 @@ function testFiles(folder: string): string[] {
   });
 }
 
-test("new script tests need an owner; existing non-CI probes remain outside the blocking selection", () => {
-  const before = new Set(execFileSync("git", ["ls-tree", "-r", "--name-only", migrationBase], { cwd: root, encoding: "utf8" }).split("\n"));
-  const owned = new Set(discoverChecks().map(check => check.path).concat(automaticChecks().map(check => check.path)));
-  for (const path of testFiles("scripts")) expect(before.has(path) || owned.has(path)).toBe(true);
+test("every script test has one owner", () => {
+  const owned = discoverChecks().map(check => check.path).concat(automaticChecks().map(check => check.path));
+  expect(new Set(owned).size).toBe(owned.length);
+  expect(testFiles("scripts").filter(path => !owned.includes(path))).toEqual([]);
+});
+
+test("a run can name one batch of an owner", () => {
+  const batches = namedCheckBatches("web");
+  expect(batches.flatMap(batch => batch.paths).toSorted()).toEqual(selectChecks("web"));
+  expect(checkBatches("web")).toEqual(batches.map(batch => batch.paths));
+  expect(checkBatches("local-runtime")).toEqual([selectChecks("local-runtime")]);
+  const [first] = batches;
+  expect(selectCheckBatch("web", first!.name)).toEqual(first!.paths);
+  expect(() => selectCheckBatch("web", "missing")).toThrow("Unknown check batch");
+  expect(checkArguments(["web", "--batch", "10-web", "--list"])).toEqual({ owner: "web", batch: "10-web", list: true, batches: false });
+  for (const args of [["--batch"], ["--batch", "--list"], ["--batch", "10-web", "--batches"], ["--batches", "--list"], ["--profile", "split"]]) {
+    expect(() => checkArguments(["web"].concat(args))).toThrow();
+  }
 });
 
 test("dormant Hermes proof controls stay outside explicit and automatic CI discovery", () => {
@@ -443,23 +222,9 @@ test("dormant Hermes proof controls stay outside explicit and automatic CI disco
 });
 
 test("selected tests cannot import hidden test barrels that give a fixture a second owner", () => {
-  const paths = discoverChecks().filter(check => check.owner !== "native").map(check => check.path).concat(automaticChecks().map(check => check.path));
+  const paths = discoverChecks().map(check => check.path).concat(automaticChecks().map(check => check.path));
   for (const path of paths) expect(readFileSync(join(root, path), "utf8")).not.toMatch(/^import\s+(?:.*from\s+)?["'][^"']+\.test\.[cm]?[jt]s["']/m);
 }, 30_000);
-
-test("the local runtime check runs its owner's checks", () => {
-  const runtime = readFileSync(join(root, "scripts/check-runtime.sh"), "utf8");
-  expect(runtime).toContain('bun "$root/scripts/test-checks.ts" runtime');
-  expect(runtime).toContain('bun "$root/scripts/test-checks.ts" local-runtime');
-  expect(runtime.indexOf('BUN_WASM_CI_CHECKS')).toBeLessThan(runtime.indexOf('"$root/web/node_modules/.bin/tsc" -p'));
-});
-
-test("Web subprocess boundaries and fail-fast order are preserved by manifest batches", () => {
-  const proof = proveCheckMigration();
-  expect(checkBatches("web").map(paths => paths.filter(path => oldSelections().web.includes(path))).filter(paths => paths.length)).toEqual(proof.webBatches);
-  expect(checkBatches("local-runtime")).toEqual([selectChecks("local-runtime")]);
-  expect(proof.webBatches.map(paths => paths.length)).toEqual([10, 2, 3]);
-});
 
 test("native-probe inputs are typed and the source utility retains its lightweight owner", () => {
   const checks = discoverChecks();
@@ -471,35 +236,5 @@ test("native-probe inputs are typed and the source utility retains its lightweig
   for (const inputs of invalid) {
     manifest(directory, { owner: "native-probe", path: "scripts/probe.test.ts", inputs }, "native-probe-fixture.json");
     expect(() => discoverChecks(directory)).toThrow("native-probe");
-  }
-});
-
-
-test("Browser guest matrix discovers each profile batch and runs every check exactly once", () => {
-  const batches = namedCheckBatches("browser-guest");
-  expect(batches.map(batch => batch.name)).toEqual(["12-playground-demos", "20-installer-links", "21-subprocess-aliases", "22-preview-websocket-headers", "23-engine-interruption", "24-worker-modules", "25-terminal-stdin", "26-tools-integrity", "default"]);
-  const paths = batches.flatMap(batch => selectCheckBatch("browser-guest", batch.name));
-  expect(paths.toSorted()).toEqual(selectChecks("browser-guest").toSorted());
-  expect(new Set(paths).size).toBe(paths.length);
-  expect(selectCheckBatch("browser-guest", "12-playground-demos")).toEqual(["scripts/playground-demos-browser.test.ts"]);
-  expect(() => selectCheckBatch("browser-guest", "missing")).toThrow("Unknown check batch");
-  const shared = namedCheckBatches("browser-guest", undefined, "shared-group");
-  expect(shared.flatMap(batch => batch.paths)).toEqual(selectChecks("browser-guest", undefined, "shared-group"));
-  const result = spawnSync("bun", ["./test-checks.ts", "browser-guest", "--batches"], { cwd: import.meta.dir, encoding: "utf8" });
-  expect(result.status, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toEqual(batches.map(batch => batch.name));
-  expect(checkArguments(["browser-guest", "--batch", "12-playground-demos", "--list"])).toMatchObject({ batch: "12-playground-demos", list: true });
-  for (const args of [["--batch"], ["--batch", "--list"], ["--batch", "default", "--batches"], ["--batches", "--list"]]) {
-    expect(() => checkArguments(["browser-guest"].concat(args))).toThrow();
-  }
-});
-
-test("the web-browser owner keeps the process checks", () => {
-  const workflow = expandedCiWorkflow();
-  const webBrowser = workflow.split("\n  web-browser:\n")[1]!.split(/\n  [\w-]+:\n/, 1)[0]!;
-  expect(webBrowser).toContain("bun ../scripts/ci-web-browser-run.ts");
-  const webRunner = readFileSync(join(root, "scripts/ci-web-browser-run.ts"), "utf8");
-  for (const script of ["tests/browser-process.ts", "tests/browser-interrupt.ts", "tests/browser-runtime-proc.ts"]) {
-    expect(webRunner).toContain(script);
   }
 });

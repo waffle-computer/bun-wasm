@@ -3,30 +3,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 import { replaceFiles, settleAll, type Writer } from "./stage-wasm-sidecars";
-import { assertShippedGuestHasNoNames, keepNamesRequested } from "./wasm-name-sections";
 
 const brotli = promisify(brotliCompress);
 const gzipped = promisify(gzip);
-
-/**
- * Stage one guest for a site build: check that it ships no debug names, write `<name>.br` and
- * `<name>.gz` into `out`, then record its hash in `builds`. No raw file ships: static hosts cap file
- * sizes (Cloudflare: 25 MiB; jsc-engine.wasm is 34 MB raw). Negotiating hosts (site/worker.ts,
- * web/serve.ts) answer the logical `<name>` URL with a twin and a native Content-Encoding; plain
- * hosts serve the `.gz` twin, which the page decompresses (web/src/engine-loader.ts).
- */
-export async function stageGuestWasm(source: string, name: string, out: string, builds: Record<string, string>, write: Writer = writeFile): Promise<void> {
-  const bytes = new Uint8Array(await Bun.file(source).arrayBuffer());
-  assertShippedGuestHasNoNames(name, bytes, keepNamesRequested());
-  const digest = sha256(bytes);
-  await writeGuestTwins(join(out, name), bytes, digest, write);
-  builds[name] = digest;
-}
-
-/** Guests stage concurrently, so their digests are recorded in completion order. Sort them for stable output. */
-export function sortedBuilds(builds: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(builds).toSorted(([first], [second]) => first < second ? -1 : first > second ? 1 : 0));
-}
 
 export function sha256(bytes: Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
@@ -35,7 +14,7 @@ export function sha256(bytes: Uint8Array): string {
 /**
  * Write `<path>.gz` and `<path>.br` for the guest whose SHA-256 is `digest`. Both land in temporary
  * files and replace the targets only after both writes succeeded, so a failure never leaves one twin
- * of a guest without the other.
+ * of a guest without the other. A site has no raw file of a guest: static hosts cap the size of a file.
  */
 export async function writeGuestTwins(path: string, bytes: Uint8Array, digest: string, write: Writer = writeFile): Promise<void> {
   const quality = brotliQuality();

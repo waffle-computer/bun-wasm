@@ -241,7 +241,7 @@ function lintEdit(file: string, edit: (original: string) => string, diagnostic?:
   }
 }
 
-const engineFile = "src/engine-kind.ts";
+const engineFile = "scripts/engine-kind.ts";
 function editEngine(edit: (original: string) => string, diagnostic?: string): void {
   lintEdit(engineFile, original => {
     expect(original).toContain(grandfatheredBody);
@@ -371,7 +371,7 @@ test("Knip rejects a new unreferenced source file", () => {
   withProbe("src/quality-unused-probe.ts", "export const qualityUnusedProbe = 31;\n", () => rejectsGate("unused", "src/quality-unused-probe.ts"));
 }, 60_000);
 test("fixed clone baseline rejects a new exact source copy", () => {
-  withProbe("src/quality-clone-probe.ts", readFileSync(resolve(root, "src/bun-adapter.ts"), "utf8"), () => rejectsGate("duplicates", "new clone"));
+  withProbe("src/quality-clone-probe.ts", readFileSync(resolve(root, "src/install-bun.ts"), "utf8"), () => rejectsGate("duplicates", "new clone"));
 });
 test("duplicate gate rejects another typed adapter copy", () => {
   withProbe("crates/bunwasm-runtime/src/js/quality_assert_clone_probe.ts", readFileSync(resolve(root, "crates/bunwasm-runtime/src/js/assert.ts"), "utf8"), () => rejectsGate("duplicates", "new clone"));

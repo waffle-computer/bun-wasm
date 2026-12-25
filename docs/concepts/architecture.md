@@ -58,7 +58,7 @@ The runtime talks to JavaScript through the `Engine` trait in `crates/bunwasm-ru
 
 - `quickjs` runs JS on QuickJS-ng inside Wasm, using `bun.wasm` and `quickjs.wasm`.
 - `jsc` runs JS on JavaScriptCore without JIT inside Wasm, using `bun-jsc.wasm` and `jsc-engine.wasm`.
-- `spidermonkey` runs JS on SpiderMonkey inside Wasm, using `bun-spidermonkey.wasm` and `spidermonkey-engine.wasm`. It is experimental and opt-in, so the package registers it only when requested and the playground labels it experimental. See [SpiderMonkey host integration](../spidermonkey-host-plumbing.md).
+- `spidermonkey` runs JS on SpiderMonkey inside Wasm, using `bun-spidermonkey.wasm` and `spidermonkey-engine.wasm`.
 - `browser` leaves the JS engine out of Wasm and runs JS on the worker's own engine with JIT, using `bun-browser.wasm`.
 
 A page runs the `browser` engine. The other three wait until the kernel can load a program made of two modules. All four passed the 2026-11-23 framework matrix; see [Compatibility](../compatibility.md#frameworks-in-the-browser).
@@ -96,7 +96,6 @@ The package borrows the page's Waffle `Runtime` and never creates or disposes it
 - `crates/bunwasm-transpiler`, `bunwasm-build`: Bun's transpiler and bundler behind small APIs.
 - `crates/bunwasm-jsc`, `bunwasm-spidermonkey`: JavaScriptCore and SpiderMonkey builds and C APIs.
 - `crates/bunwasm-process`, `bunwasm-net`: child processes, signals, waiting, sockets and HTTP over the C library.
-- `crates/bunwasm-host`: native launcher on Wasmtime (`bun-wasm`).
 - `crates/bunwasm-pm`: lazy package-manager and workspace-runner guest (`bun-pm.wasm`) compiling upstream `bun_install`, `filter_arg`, `filter_run`, and `multi_run`.
 - `crates/bunwasm-tools`: lint and format guest (`bun-tools.wasm`).
 - `crates/bunwasm-glue`, `bunwasm-posix`: C and POSIX symbols Bun's crates expect on wasm32.

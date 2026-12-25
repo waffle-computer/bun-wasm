@@ -2,11 +2,13 @@
 
 What runs, what fails, and how each number was measured. Every figure on this page comes from a recorded run with its date and revision.
 
-Three test sets measure compatibility:
+The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run.
 
-- The framework matrix runs 13 framework starters in four browsers on four engines, from `bun install` through a production build and preview. On 2026-11-23, all 208 combinations passed, with iPhone Safari running in the iOS 26.5 simulator.
-- The server and tool app matrix runs 17 real projects under the native launcher, headless Node host, and headless Chromium. It was last run on 2026-10-17, and its raw records live in [`docs/app-matrix/`](app-matrix/README.md).
-- Bun's own upstream test suite ran 2,305 upstream test files against QuickJS, JSC and the `browser` engine on 2026-10-17, and its raw records live in [`docs/bun-test-suite/`](bun-test-suite/README.md).
+The three records below are older. They ran before Bun was a program of the kernel, partly on the native launcher and the engines inside Wasm, and their tools are gone:
+
+- The framework matrix ran 13 framework starters in four browsers on four engines, from `bun install` through a production build and preview. On 2026-11-23, all 208 combinations passed, with iPhone Safari running in the iOS 26.5 simulator.
+- The server and tool app matrix ran 17 real projects, last on 2026-10-17. Its records are in [`docs/app-matrix/`](app-matrix/README.md).
+- Bun's own test suite, 2,305 files, ran on QuickJS, JSC and the `browser` engine on 2026-10-17. Its records are in [`docs/bun-test-suite/`](bun-test-suite/README.md).
 
 ## Bun commands
 
@@ -20,15 +22,15 @@ Three test sets measure compatibility:
 | `bun build`, `Bun.build` | Supported through Bun's bundler. |
 | `bun install`, `bun i`, `bun ci`, `bun add`, `bun remove`, `bun update`, `bun x`, `bun pm`, `bun why`, `bun outdated`, `bun link`, `bun unlink`, `bun dedupe`, `bun prune`, `bun patch` | Supported via lazy `bun-pm.wasm` when the host supplies network access (`bun patch --commit` and `bun patch-commit` require a guest `git` executable on `PATH`). See [Installing npm packages](install.md). |
 | `bun lint`, `bun fmt`, `bun check` | Supported. They run single-threaded in `bun-tools.wasm`, a separate guest loaded on first use. `bun check` runs Bun's TypeScript type checker. Without `bun-tools.wasm`, these commands exit 1. |
-| `bun exec <script>`, `Bun.$` | Supported. Both run through `/bin/sh` or `/bin/bash`, supplied by bash-web's `installShellCommands`. |
+| `bun exec <script>`, `Bun.$` | Supported. Both run through `bash` if the system has it, otherwise through `/bin/sh`. |
 | `bun init` | Supported for the blank and minimal templates. With no template picker, it always takes Blank; `--react` is not supported. |
 | `bun create <template>` | Supported for npm `create-<template>` packages such as `bun create vite`. GitHub and local templates are not supported. |
-| `bun repl` | Supported for piped input only. Interactive terminal input from bash-web does not reach Bun yet. |
+| `bun repl` | Supported for piped input only. It does not edit lines in a terminal yet. |
 | `bun upgrade`, `publish`, `info`, `audit`, `completions`, `getcompletes`, `discord`, `deploy`, `cloud`, `config`, `use`, `auth`, `login`, `logout` | Not supported. Each prints `error: bun <command> is not supported in bun-wasm` and exits 1. |
 
 ## Engines
 
-A page runs Bun on the `browser` engine: one Wasm module, with JavaScript on the engine that the browser already has. The runtime reaches it through the `Engine` trait, which has three more implementations inside Wasm: QuickJS, JavaScriptCore and SpiderMonkey. Each of those is a Bun core module and an engine module that link into one memory. They wait until the kernel can load such a program, so no page and no launcher runs them at present.
+A page runs Bun on the `browser` engine: one Wasm module, with JavaScript on the engine that the browser already has. The runtime reaches it through the `Engine` trait, which has three more implementations inside Wasm: QuickJS, JavaScriptCore and SpiderMonkey. Each of those is a Bun core module and an engine module that link into one memory. They wait until the kernel can load such a program, so nothing runs them at present.
 
 The sizes below are uncompressed split-profile totals for core plus engine module, as the playground reported them in Chrome on 2026-11-23.
 
@@ -59,7 +61,7 @@ Hermes remains withdrawn from normal publication. In the retained Hermes revisio
 
 ## Frameworks in the browser
 
-The framework matrix opens the sandbox in a real browser, picks a starter and an engine, and exercises the full edit-and-build loop. A combination passes only when all nine phases pass:
+The framework matrix opened the sandbox in a real browser, picked a starter and an engine, and went through the full edit-and-build loop. A combination passed only when all nine phases passed:
 
 1. Startup: the guest loads and reports the selected engine.
 2. Install: `bun install` exits 0.
@@ -110,13 +112,11 @@ Two limits belong next to those numbers:
 - Next.js on desktop Safari with the `browser` engine has a full native pass, but Safari's per-tab memory limit still causes intermittent failures on the tested 16 GiB Mac. No GC mitigation ships.
 - The iPhone Safari column ran in the iOS 26.5 simulator on a Mac, which uses the Mac's CPU and memory. The page applies iPhone memory caps there, but the simulator does not reproduce a physical phone's memory pressure, and this run did not include a physical iPhone.
 
-[Run the framework matrix](goals-matrix.md) documents the runner commands. They assume the maintainer's build queue and Mac, so expect to adapt paths.
-
 ## Server and tool projects
 
-The app matrix installs each project fresh from an offline copy of the npm registry, then runs its commands on QuickJS and JSC under the native Wasmtime launcher, on the `browser` engine under the headless Node host (`web/scripts/node-host.mjs`), and in headless Chromium for playground stages. A stage passes only when its declared check passes: an exit code and output, an HTTP response body, or rendered DOM text. A passing `bun install` alone does not count as the app working.
+The app matrix installed each project fresh from an offline copy of the npm registry, then ran its commands on QuickJS and JSC under the native launcher, on the `browser` engine in Node, and in headless Chromium for playground stages. A stage passed only when its declared check passed: an exit code and output, an HTTP response body, or rendered DOM text. A passing `bun install` alone did not count as the app working.
 
-Snapshot date: 2026-10-17, checkout `ec213e8ee326336f31feea9ef5763e793b9e2d60`, 180 stage records excluding native Bun controls. Every project gave the same result on all three engines tested. The snapshot recorded 120 passing, 48 failing and 12 blocked stages. This matrix has not been rerun since. Most of its failures were Vite, SvelteKit, Astro and Next.js, which now pass in the 2026-11-23 browser framework matrix above, so read the failures below as historical.
+Snapshot date: 2026-10-17, checkout `ec213e8ee326336f31feea9ef5763e793b9e2d60`, 180 stage records excluding native Bun controls. Every project gave the same result on all three engines tested. The snapshot recorded 120 passing, 48 failing and 12 blocked stages. Most of its failures were Vite, SvelteKit, Astro and Next.js, which now pass in the 2026-11-23 browser framework matrix above, so read the failures below as historical.
 
 Nine projects passed every stage:
 
@@ -147,22 +147,10 @@ Eight projects installed or attempted install and failed at least one stage in t
 
 Prisma's install hit the 512 MiB guest cap in place on 2026-10-17, so its later stages never ran. On QuickJS and JSC, Next.js stopped at a WebAssembly table export rejected by the runtime's `WebAssembly` adapter at that revision. The [run log](app-matrix/compatibility.md) has per-engine detail.
 
-### Reproduce
-
-Build the guests and the native launcher first; see [Development](development.md). The runner isolates networking with Linux `unshare` and `ip`. The first run caches npm metadata and tarballs; later runs replay offline.
-
-```sh
-source env.sh
-scripts/app-matrix.sh --record --cache="$HOME/.cache/bun-wasm-app-matrix" \
-  --apps=hono,express --engines=quickjs,jsc,browser --hosts=native \
-  --output=/tmp/bun-wasm-app-matrix
-```
-
-Each project row comes from `results[]` in [`docs/app-matrix/measurements/2026-10-17/after.json`](app-matrix/measurements/2026-10-17/after.json). Drop `--record` to replay offline. [The run log](app-matrix/compatibility.md) has the commands for the full matrix.
 
 ## Bun upstream test suite
 
-The suite runner executes every test file under Bun's `test/` directory against QuickJS, JSC and the `browser` engine with a 15-second file deadline and a 2,000 ms test deadline. A file counts as fully passing when it exits 0, finishes its report, records at least one passing test, and reports no failures or unhandled errors.
+The runner executed every test file under Bun's `test/` directory against QuickJS, JSC and the `browser` engine with a 15-second file deadline and a 2,000 ms test deadline. A file counted as fully passing when it exited 0, finished its report, recorded at least one passing test, and reported no failures or unhandled errors.
 
 Run date: 2026-10-17, runtime commit `6e93c80c6f9bccc879990bedb999c3efdcd3166f`, upstream suite revision `cd95fa7a13b3f13be73e512b38ec111c1c228084`, 2,305 files.
 
@@ -187,19 +175,8 @@ QuickJS by directory for the larger groups:
 | `cli` | 257 | 5 |
 | `js/sql`, `js/valkey`, `napi`, `v8`, `js/workerd` | 150 | 0 |
 
-The suite counts every missing feature as a failure. Native addon bindings are unavailable in the guest, which covers `napi` and `v8`. [`failures.tsv`](bun-test-suite/failures.tsv) records the first blocker for each failing file. The full 2,305-file suite has not been rerun since 2026-10-17.
+The suite counted every missing feature as a failure. Native addon bindings are unavailable in the guest, which covers `napi` and `v8`. [`failures.tsv`](bun-test-suite/failures.tsv) records the first blocker for each failing file. The full 2,305-file suite has not been rerun since 2026-10-17.
 
-### Reproduce
-
-```sh
-source env.sh
-bun install --cwd docs/bun-test-suite/dependencies --ignore-scripts --linker hoisted --frozen-lockfile
-scripts/bun-suite.sh --network loopback --jobs 6 --timeout 15 \
-  --dependencies "$PWD/docs/bun-test-suite/dependencies/node_modules" \
-  --output /tmp/quickjs.json
-```
-
-Pass `--engine jsc` or `--engine browser` for the other engines, or pass a file path after the options to run one file. [The suite results](bun-test-suite/results.md) hold the full commands, per-directory tables for every engine, and failure classifications. `bun scripts/refresh-compatibility-docs.ts --check` checks that the committed tables match the raw JSON.
 
 ## Node and Web APIs
 

@@ -1,4 +1,4 @@
-// Recursion probe for scripts/measure-stack.py and web/tests/browser-stack.mjs.
+// Recursion probe behind docs/stack-limits.md.
 // `bun run stack-depth.js <mode> <n>` nests one recursive path n levels deep and prints
 // "completed" or "caught <error name>", then "continued"; a wasm trap prints neither.
 // `chainCapacity <n>` also prints "capacities <JSON>": the deepest nesting each parser chain completes.

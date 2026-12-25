@@ -7,7 +7,7 @@ import { captureProgramInputs, engineEnvironment, inputProfile, verifyProgramRec
 import { artifactIdentity } from "../../scripts/guest-build-receipt.ts";
 import { hash } from "../../scripts/guest-source-manifest.ts";
 import { parseProgramProfile, selectedCxxMembers, sharedGroupEnvironment, targetFeatures, verifySharedSysroot, verifySplitSysroot } from "../../scripts/src/program-profile.ts";
-import { importedMemory, sharedGroupPair } from "../../src/engine-kind.ts";
+import { importedMemory, sharedGroupPair } from "../../scripts/engine-kind.ts";
 import { quickjsPair } from "./quickjs-plan-fixture.ts";
 import { fixtureGit, withReceiptFixture } from "./guest-receipt-fixture.ts";
 

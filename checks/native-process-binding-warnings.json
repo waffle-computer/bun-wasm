@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/process-binding-warnings",
-  "engines": ["quickjs", "jsc", "browser"]
-}

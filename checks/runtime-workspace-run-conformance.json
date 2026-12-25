@@ -1,6 +1,0 @@
-{
-  "owner": "runtime",
-  "isolation": "process",
-  "path": "scripts/workspace-run-conformance.test.ts",
-  "waiting": "It starts Bun through the native launcher, which doesn't run on this kernel. It needs a driver in a page."
-}

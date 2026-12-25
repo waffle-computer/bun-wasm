@@ -1,6 +1,6 @@
 // AsyncLocalStorage after rejected awaits, in catch and finally blocks, async
 // generators and for await. Node runs this file as the reference;
-// web/guest-tests/browser.test.ts runs it on the browser engine, whose
+// the page runs it on the browser engine, whose
 // printed hooks (vendor patch 0008) carry the frames, and compares the output
 // line for line. The cases are the CTX design probes P1, P2, P4 and P5.
 import { AsyncLocalStorage } from "node:async_hooks";

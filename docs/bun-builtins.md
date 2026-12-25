@@ -88,9 +88,7 @@ The catalog is the complete hook inventory. The following groups block the next 
 
 ## Verification
 
-`scripts/generate-bun-builtins.sh --check` repeats Bun's codegen and checks the committed generated outputs. `scripts/test-bun-builtins.sh` runs the generated FreeList factory and loader behavior on all three actual engines. It checks String and Buffer overrides before and after first import, lazy compilation, lazy initialization, identity, independent runtime caches, failed initialization retry, cycles, private symbols, direct property writes, intrinsic call immunity, and explicit failures for unavailable intrinsics and native hooks. Its injected native table isolates the loader. `scripts/bun-builtins-node.py` separately runs the upstream Node assertion scripts omitted by the bun:test filename census. `--isolated-common` supplies an empty common-module fixture for these five files, whose common imports are unused, to measure their assertions despite unrelated Node test-harness dependencies. It does not count as an unchanged full-harness suite pass. The Rust test `generated_builtins_use_shared_data_natives` calls the actual shared native table, including source lookup and invalid-ID errors. It would fail if these hooks were installed only in an engine-specific bootstrap. The public-module fixtures in the next PR exercise the complete lookup, evaluator, and module cache on each engine.
-
-`scripts/measure-bun-builtins.py --before <old-dist> --after <new-dist> --output <report.json>` records byte sizes, gzip sizes, artifact hashes, and the raw startup samples. Run it through the host's benchmark slot. A passing fixture suite does not establish Bun's entire upstream compatibility.
+`scripts/generate-bun-builtins.sh --check` repeats Bun's codegen and checks the committed generated outputs. `tests/fixtures/` has programs that use the modules.
 
 ## Intrinsic capture
 
@@ -104,14 +102,6 @@ Capturing the original Buffer realizes the existing runtime Buffer module during
 The querystring and punycode batch adds 60,330 wasm bytes (14,750 gzip-9) on QuickJS, 61,083 (14,907) on JSC and 58,718 (12,853) on the browser engine, compared with the build before the loader mechanism. Median empty-startup time moves by less than the run-to-run noise on a shared host (seven runs, first discarded), so no speedup or slowdown is claimed.
 
 The complete runtime fixture suite passes 95/95 on QuickJS, JSC and the browser engine. Upstream Node assertion files for querystring (1/4 → 4/4) and punycode (0/1 → 1/1) pass on all three engines when run with `--isolated-common`. The unchanged common harness stays at 0/5 because `node:net` lacks `getDefaultAutoSelectFamilyAttemptTimeout`. The standard 30-file URL, events, util/parse_args and assert slice is unchanged at 10/30 fully passing files on every engine.
-
-Reproduce for each engine:
-
-```sh
-python3 scripts/bun-builtins-node.py --engine <engine> --isolated-common --output <focused.json>
-python3 scripts/bun-builtins-node.py --engine <engine> --output <full-harness.json>
-scripts/bun-suite.sh --engine <engine> --network loopback --jobs 1 --launcher "$CARGO_TARGET_DIR/release/bun-wasm" --dependencies "$PWD/docs/bun-test-suite/dependencies/node_modules" --output <suite.json> js/node/url js/node/events js/node/util/parse_args js/node/assert
-```
 
 ## Console constructor
 

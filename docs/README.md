@@ -11,7 +11,6 @@ Start with [Getting started](getting-started.md). Everything else is one click f
 - [Embed bun-wasm in a page](guides/embed-in-a-page.md): register Bun on a Waffle `Runtime` that your page owns.
 - [Troubleshooting](troubleshooting.md): symptom, cause and fix for the common failures.
 - [Development](development.md): build the guests, run the tests, change Bun's source.
-- [Compare engine builds](benchmarks/README.md): alternating startup, CPU, bundle-load and memory measurements.
 
 ## Understand
 
@@ -39,7 +38,7 @@ Runtime behavior:
 
 - [Installing npm packages](install.md), [Foreign lockfile migration](lockfile-migration.md)
 - [TCP sockets](tcp.md), [HTTP response and upgrade compatibility](http-compatibility.md), [The ws builtin](ws-builtin.md)
-- [Worker threads](worker-threads.md), [Bun processes on a caller-owned network](runtime-network-consumer.md)
+- [Worker threads](worker-threads.md)
 - [Crypto APIs](crypto.md), [Data parsers and glob](parsers-glob.md), [Bun JavaScript builtins](bun-builtins.md)
 - [Stack overflow in wasm](stack-limits.md), [Wasm memory views](memory-views.md)
 
@@ -49,15 +48,11 @@ Provenance:
 
 ## Contribute
 
-- [Code quality](code-quality.md), [Browser gate coverage](browser-gates.md), [Browser command deadlines](browser-deadlines.md)
+- [Code quality](code-quality.md), [Browser command deadlines](browser-deadlines.md)
 - [JavaScriptCore for wasm32-wasip1](jsc-build.md), [A portable backend for Bun's Rust host functions](bun-jsc-backend.md), [Runtime TypeScript](runtime-typescript.md)
-- [Guest build receipts](guest-build-receipts.md), [Guest artifact publishing](guest-publishing.md)
-- [Installer fixtures](install-fixtures.md), [esbuild package checks](esbuild-checks.md), [Next routes to five frameworks](framework-routes.md)
+- [Guest build receipts](guest-build-receipts.md), [Publish Bun's programs](program-publishing.md)
 
-## Measurement records
+## Results of earlier versions
 
-Tool-owned data, not hand-written pages. Scripts hard-code these paths.
-
-- [`app-matrix/`](app-matrix/README.md): real-app compatibility runs.
+- [`app-matrix/`](app-matrix/README.md): real projects on the native launcher and the engines inside Wasm.
 - [`bun-test-suite/`](bun-test-suite/README.md): Bun's upstream tests against each engine.
-- `bun-jsc-inventory.json`: the API inventory read by `scripts/test-bun-jsc-backend.sh`.

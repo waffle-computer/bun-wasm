@@ -23,14 +23,6 @@ Build it with `scripts/build-bun-browser.sh`, which compiles `bunwasm-cli` with 
 
 The host side is one plain-JS ES module, `web/src/engine-host.js`. `web/src/program-adapter.ts` starts it in the Worker that Waffle runs the program in, once `_start` has returned.
 
-## AsyncLocalStorage and native continuations
-
-The Node host supplies `EngineHostOptions.asyncContext` using Node's native `AsyncLocalStorage`. The runtime stores its frame in that continuation slot. Native promise jobs capture and restore it, including raw awaits in direct eval and `new Function` bodies. The host's synthetic await hooks become no-ops on this path, and its promise wrappers leave context entry and exit to Node.
-
-Browser workers have no equivalent public continuation API. Their source hooks cannot preserve exact request context for dynamically evaluated async code. In particular, Next.js development Webpack chunks can lose the request store during metadata resolution and throw E696. Run the whole process on QuickJS for this workload: select `?engine=quickjs` in the playground, or supply the matching QuickJS guest with `engine: "quickjs"` to `installBunAdapters`. QuickJS runs inside Wasm without JIT, so execution can be slower. Selecting it does not repair the browser-native engine.
-
-The [metadata continuation regression](bun-patches/next-metadata-context.md) preserves the captured functions and distinguishes the two-segment failure from the resolving layout-only control. It does not establish the cause of a particular live HTTP response.
-
 ## How the Engine trait maps onto the host
 
 The QuickJS and JSC engines implement the `Engine` trait (`crates/bunwasm-runtime/src/engine.rs`) inside the wasm. The browser engine cannot do that, because its values live outside the wasm. The split is the one the trait already draws:
@@ -84,26 +76,7 @@ An error result is `{kind, message, name, props}`, which `nativeError()` turns b
    2. It evaluates `bootstrap.js` with indirect eval, which installs the polyfill globals (`process`, `Bun`, timers, web APIs, `require`).
    3. It installs the module hooks, the native-fetch adapter and the rejection watchers, runs the entry, and starts the loop.
 
-Before bootstrap replaces them, `engine-host.js` captures the host's own `setTimeout`, `MessageChannel`, `queueMicrotask`, `Blob`, `URL.createObjectURL`, `TextEncoder`/`TextDecoder`, `AbortController` and, in Node, `process`.
-
-### Early guest instance
-
-A process worker instantiates its guest on the start message, before it loads the bootstrap (`web/src/early-instance.ts`, called from `web/src/worker.ts`). The instance's imports forward to the real ones, which Waffle links later and the executor's `instantiate` hook connects.
-
-The reason is a WebKit behavior:
-
-- WebKit collects garbage synchronously inside `new WebAssembly.Instance` once the page holds eight fast Wasm memories. A Vite project with its bundler's threads passes that.
-- All workers of a page share a few marking helper threads. A worker that sleeps in `Atomics.wait`, or in the Wasm `memory.atomic.wait32` instruction, with a collection cycle open keeps them.
-- If a cycle is already open in the starting worker, its synchronous collection then waits for helpers that never come, and the process never starts. In CI this stalled about one WebKit storage run in seven, always in a late `/bin/node` child of Vite's bundler.
-
-On the start message the worker has allocated almost nothing, so no cycle is open and the collection finishes by itself. The entry starts loading the bootstrap only after it has handled its first message, so the instance always comes first. For a child process the broker posts the start message right after it creates the worker, so the load does not wait. For a root process the runner creates the worker before its start request is ready, so the bootstrap load no longer overlaps the runner's preparation and starts when the request arrives.
-
-The early path is taken only when it cannot change behavior:
-
-- The loader read the module's bytes and found no start function, and says so in the request (`startless`). A start function would run guest code before the process has been checked or linked. A module the caller compiled itself is never marked.
-- The guest is one module that imports only functions, has no link plan, is not a memory group member and is not a Preview 1 program.
-
-Anything else keeps the ordinary late instantiation, and so does an early instantiation that fails, which the late path then reports. A guest call that reaches an import before linking throws. Each import call goes through one forwarding function.
+Before bootstrap replaces them, `engine-host.js` captures the host's own `setTimeout`, `MessageChannel`, `queueMicrotask`, `Blob`, `URL.createObjectURL`, `TextEncoder`/`TextDecoder` and `AbortController`.
 
 ## Event loop: the host owns it
 
@@ -113,42 +86,35 @@ The host engine owns the microtask queue and the worker's task loop, so the runt
 - **Waking the loop:** the polyfill's timer insertion and `setImmediate` call `native.wake(ms)`, so a timer created while the loop is waiting re-arms it. This covers timers from a `then` callback or under top-level await (fixture `tla-timers`).
 - **`track(promise)`** counts host async work: native fetch and dynamic imports. The program isn't idle while that count is non-zero.
 - **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onExit(code)`.
-- **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards. A host whose `onExit` returns gets an `ExitSignal` thrown instead, which unwinds the current JS stack; the guards and the rejection watcher ignore it.
+- **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards.
 - **`process.nextTick`:** the tick queue is drained by a native microtask. Bun runs ticks before promise jobs that were queued earlier, but the host's job queue can't be reordered. Instead, `Promise.prototype.then` is wrapped, and each callback drains pending ticks before it runs. `queueMicrotask` goes through `then`, so the fixtures' orderings match Bun. The same wrapper restores the AsyncLocalStorage context the callback was registered in.
-- **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as on the other engines. They come in from the worker's `error`/`unhandledrejection` events, or Node's `process` events headlessly.
+- **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as on the other engines. They come in from the worker's `error`/`unhandledrejection` events.
 
 ## ES modules: records, with live bindings
 
-A process without a module store loads every ES module as a registration record, which the runtime's loader (`crates/bunwasm-runtime/src/js/esm_loader.ts`, driven by `web/src/module-records.ts`) links and evaluates. Browser workers have no store, so module loading never depends on service-worker control:
+Every ES module loads as a registration record, which the runtime's loader (`crates/bunwasm-runtime/src/js/esm_loader.ts`, driven by `web/src/module-records.ts`) links and evaluates. No service worker is needed:
 
 1. `hostUseModuleRecords()` switches the guest's transpiler to record parsing before the entry runs. `hostModuleRecord(key)` then returns the module's record (`crates/bunwasm-transpiler/src/register.rs`): its requests, its exports with the local binding behind each, and a generator body whose imports read live bindings from the loader. Every identifier the record adds is allocated so it never names or captures one of the module's own. Invalid module source, including a module early error such as `new.target` outside every function, comes back as a `SyntaxError` before any module of the graph runs. CommonJS, JSON, text and builtin keys come back as their format and run through `require`, as below.
-2. Each record is printed as `export default (…)` and imported from a `blob:` (browser) or `data:` (Node) URL. The URL ends in `#<path>`, and the URL → path table maps stack frames back to the file in V8 and WebKit. Fetching never sees the fragment, so no module request reaches the server or a service worker.
+2. Each record is printed as `export default (…)` and imported from a `blob:` URL. The URL ends in `#<path>`, and the URL → path table maps stack frames back to the file in V8 and WebKit. Fetching never sees the fragment, so no module request reaches the server or a service worker.
 3. The loader links the whole graph before evaluation, so cycles, hoisted functions, TDZ errors, top-level await, `import.meta`, exact namespace objects and dynamic `import()` behave as in Bun. It captures the built-ins it uses when the process starts, so user code that changes `Promise`, `Map` or `Array` prototypes does not change module loading. Linking reuses the resolutions the graph's own preparation made: importers in one directory share them, they are dropped as soon as this process changes a path, mock or plugin module, and nothing keeps them after the link.
 4. The record's printed source maps back through the source map, including calls through imported bindings and the global `arguments`.
 
 Records differ from Bun in one place: `Function.prototype.toString` of module code returns the printed record's text, with the file's names and structure but not its formatting, comments or literal spelling.
 
-A host with a module store (the Node host's `--modules store`) loads native host ES modules instead:
-
-1. `ensureModule(key)` asks the wasm for `hostModuleSource(key)`. That is the transpiled code plus cached semantic import spans. Bun's existing print pass records emitted string ranges and dynamic-import keywords for transformed code. Unchanged JavaScript reuses the AST and original dynamic-import locations from the parse already required to classify module syntax, and skips printing. For `.mjs` and `.cjs`, the extension already decides the format, so Bun's scan-only parser supplies imports instead. An absence check for `import` and `from` skips scanning when no import or re-export is possible. Eval sources use Bun's scan-only parser once, with a cheap absence check for both `import` and `from`. Imports inside template substitutions use the same semantic hooks. Property names, strings, comments, regex literals, and template text remain untouched. Each static specifier is resolved in Rust, with Bun's resolver semantics.
-2. `linkEsm` replaces each static specifier span with the URL of the dependency, created recursively. Replacement runs on UTF-8 bytes from the end. Each dynamic `import(` becomes `globalThis.__bunwasm_dynamicImport(<referrer>)(`, which resolves at call time, creates the module URL and is tracked by the loop.
-3. Each module's finished source gets a content URL. A cycle instead reserves a named URL in the store before the source exists, so imports link natively, with live bindings and hoisted functions callable before their module has evaluated (fixture `esm-cycle`). On Node, in-thread module hooks (`module.registerHooks`) serve `bunwasm:/m/<key>` from memory. The URL → path table records both kinds of URL.
-4. A prologue line (`globalThis.__bunwasm_meta(import.meta, "/path")`) gives `import.meta` Bun's `path`, `dir`, `file`, `main`, `resolve` and `require`. It is one line, and the source map's line offset accounts for it (`PositionMap.line_offset`).
-
-CommonJS, JSON, text and builtin (`node:*`, `bun:*`) imports are evaluated through the polyfill `require` machinery, so they share `require.cache`. A wrapper module re-exports the result: `export default` plus one named export per enumerable key at import time, which is Bun's CJS interop. CommonJS itself is compiled by indirect `eval` of the wrapped source, with `//# sourceURL=<path>`. Its `import(…)` calls are routed through the same dynamic-import hook as in ES modules.
+CommonJS, JSON, text and builtin (`node:*`, `bun:*`) imports are evaluated through the polyfill `require` machinery, so they share `require.cache`. A module that imports one gets `default` and one named export per enumerable key at import time, which is Bun's CJS interop. CommonJS itself is compiled by indirect `eval` of the wrapped source, with `//# sourceURL=<path>`. Its `import(…)` calls are routed through the same dynamic-import hook as in ES modules.
 
 **`require()` of an ES module** can't evaluate the host ES module synchronously. Instead, Bun's bundler converts the file (`Transpiler::esm_to_cjs`: format `cjs`, every import external, inline source map), and the result runs as CommonJS. Its imports become `require()` calls read through live getters, and stack positions map back to the file through the conversion's own source map (`PositionMap::converted`), not the one recorded when the format check prepared the file. As in Bun, top-level await in such a module is an error. A file that is both required and imported runs twice: once as the converted CommonJS copy, once as the ES module. Both copies run under the file's name, so once the file is imported its frames map through the ES module's positions, and frames from the converted copy may then show compiled lines.
 
-The entry is an import of the main module, through the records or the store. `bun -e` code goes through the same path, as a virtual `[eval]` module. `bun test` loads each test file as a module under the polyfill test runner.
+The entry is an import of the main module. `bun -e` code goes through the same path, as a virtual `[eval]` module. `bun test` loads each test file as a module under the polyfill test runner.
 
 ## Stack traces and source maps
 
 The engine's stack is mapped back to the original TS/JS positions with the same source maps (`native.mapPosition`), and printed with Bun's format by the shared inspect code.
 
-**V8 (Chromium, Node)** calls `Error.prepareStackTrace` with structured call sites, and `formatCallSite` in `bootstrap.js` formats them:
+**V8 (Chromium)** calls `Error.prepareStackTrace` with structured call sites, and `formatCallSite` in `bootstrap.js` formats them:
 
 - File names come from `getScriptNameOrSourceURL()`, which is the `sourceURL` for eval'd CommonJS. `internal.displayName` maps them through the URL → path table.
-- Frames from the host glue, the worker bundle and `node:internal` show as `bun-wasm:host` and are dropped like other runtime frames.
+- Frames from the host glue and the worker bundle show as `bun-wasm:host` and are dropped like other runtime frames.
 - Strict-mode frames hide their function. A nameless frame is top-level (printed bare) only when its enclosing position is 1:1; otherwise it prints `<anonymous>`, as in Bun.
 - V8 puts `new Error()` at `new`, while Bun (JSC) puts it at the constructor name. The column is moved past `new `.
 
@@ -156,19 +122,17 @@ The engine's stack is mapped back to the original TS/JS positions with the same 
 
 ## Performance
 
-These are Chromium medians of three runs on localhost, from `web/tests/bench-engines.mjs`, in ms. The micro columns are `tests/bench/micro.js`; "cold" is a first `console.log(1)` run and "warm" is a repeat.
+These are Chromium medians of three runs on localhost, before Bun was a program of the kernel, in ms. "cold" is a first `console.log(1)` and "warm" is a repeat. The other columns are small loops of 2026-10.
 
-| engine | wasm .gz | page→ready | cold | warm | loop | regexp | json | alloc | strings | micro total |
+| engine | wasm .gz | page→ready | cold | warm | loop | regexp | json | alloc | strings | total of the loops |
 |---|---|---|---|---|---|---|---|---|---|---|
 | QuickJS | 3.2 MB | 195 | 57 | 24 | 195 | 96 | 163 | 434 | 9 | 922 |
 | JSC (no JIT) | 11.5 MB | 278 | 157 | 35 | 250 | 69 | 49 | 543 | 6 | 936 |
 | browser | 2.9 MB | 199 | 31 | 15 | 3 | 6 | 15 | 66 | 4 | 107 |
 
-In WebKit the browser engine takes 36/18 ms cold/warm and 131 ms for the micro run. QuickJS takes 911 ms for the micro run and JSC 1155 ms.
+### What the records cost
 
-### Registration-loader read costs
-
-The following measurements use Node 26.12.1 and V8, the same guest, and the best of five rounds. Each read/call loop runs 20 million iterations and prints a checksum. These are not browser, WebKit, iOS, or private e1 diagnostic results.
+Measured in V8 with the same guest, best of five rounds. Each loop runs 20 million times. "Native modules" are what an engine loads itself when the host can give each file an address of its own.
 
 | Work | Native modules | Registration records | Ratio |
 |---|---:|---:|---:|
@@ -176,21 +140,8 @@ The following measurements use Node 26.12.1 and V8, the same guest, and the best
 | Namespace property reads | 6.28 ms | 280.41 ms | 45x |
 | Imported calls | 30.69 ms | 32.20 ms | 1.05x |
 | 200-module cyclic graph load | 27.5 ms | 68.7 ms | 2.5x |
-| Hello-world process wall time | 160–171 ms | 178–184 ms | about 15 ms extra |
 
-The named-read difference is 26.13 ms per 20 million reads, about 1.31 ns per read. The namespace-read difference is 274.13 ms, about 13.71 ns per read. Named reads use live-binding accessors; namespace reads use the exact-namespace Proxy. This overhead is accepted for the correctness fix, not a semantic exception.
-
-Browser and WebKit **read costs remain unmeasured**. A separate bounded desktop startup experiment used the existing e1 and d313 builds on Linux, headless Chromium 156.0.8078.4 and Playwright WebKit 27.2. Each fresh context ran two sequential commands. These are experimental context-cold observations, not iOS results, cold OS-cache measurements or timings of the later corrected head.
-
-| Work, requested controlled context | Old e1 | New d313 | Worker control |
-|---|---:|---:|---|
-| Chromium trivial command, first invocation | 99.62 ms | 102.29 ms | API unavailable; native probe from network |
-| Chromium trivial command, second invocation | 48.93 ms | 52.38 ms | API unavailable; native probe from network |
-| WebKit trivial command, first invocation | 101.72 ms | 107.68 ms | Controller present; own probe served by service worker |
-| WebKit trivial command, second invocation | 80.18 ms | 81.02 ms | Null controller; own probe from network |
-| WebKit 200-module graph interval, first invocation | 137.96 ms | 188.10 ms | Controller present; own probe served by service worker |
-
-Trivial command times are public shell submission to completion, not worker birth. The graph interval includes dynamic import and checksum computation. This pass found no clear common-startup regression, but the positively controlled WebKit graph cost about 50 ms more. Source differences prevent attributing the whole difference solely to the loader. All eight new graph invocations produced checksum 19900; old uncontrolled failures are not successful graph timings. No capability-based product change was made from these samples.
+A named read is about 1.31 ns slower and a read through a namespace about 13.71 ns. Named reads use live-binding accessors, and namespace reads the exact-namespace Proxy. In exchange cycles, live bindings and hoisted functions work in every browser without a service worker.
 
 ## The kernel
 
@@ -224,22 +175,15 @@ The host engine exposes neither, so the browser engine reconstructs both:
 
 A fixture that can't pass in any browser has a file `skip-browser` with the reason in one line. What only Firefox or Safari does otherwise is in `tests/browser/differences.ts`, by reason. The run counts and names both. `--with-skipped` runs them too and names those that pass, so that a reason which no longer holds is found.
 
-`scripts/test-host-profile.sh` builds the exact `--no-default-features --features engine-host,bun-build` profile and runs eval plus TypeScript static and dynamic imports. Run it through the build slot wrapper.
-
-`scripts/bench-module-preparation.mjs <wasm> [hostModuleSource|hostCjsSource]` measures the actual module-preparation ABI on 242 KB plain JS, JS with await, and TypeScript inputs. Its TypeScript harness runs the guest in a worker with the headless host's real process imports and descriptor table; the main thread keeps the shared process broker responsive. It reports medians across 15 fresh paths and 31 cached preparations per input. Run it through the light slot wrapper on before/after artifacts. It stops its worker and removes temporary fixtures on success, failure, interruption or its 120-second deadline. `--check` validates the host source wrapper without a Wasm artifact. These are module-preparation timings in Node, not browser startup timings.
-
-The browser side is covered by `scripts/test-web.sh`, which includes `web/tests/browser-engine.mjs` in Chromium and WebKit, and by `web/tests/bench-engines.mjs` for timings.
-
 ## What is inherently different
 
-These follow from running on a standard JS engine without engine hooks. Every fixture passes under `--engine browser`; the remaining differences are:
+These follow from running on a standard JS engine without engine hooks. The differences are:
 
 | what | browser engine |
 |---|---|
 | Promise state | Known only for promises settled where the host sees it (see above). Others print as `<pending>`, and `Bun.peek` returns them unchanged. |
 | AsyncLocalStorage | Carried across `await`, rejected awaits, async generators and `for await` by the transpiler hooks, with the gaps listed above. Runtime-built constructor/eval/vm/module code is prepared as described below; unwrapped native job entry remains separate. |
 | `require()` of an ES module | A converted CommonJS copy, separate from the ES module instance if the file is also imported. |
-| Import cycles | Linked by the module records, with or without a service worker. |
 | `Function.prototype.toString` of module code | The printed record's text: names and structure as written, formatting, comments and literal spelling may differ. |
 | Proxy detection, Map/Set iterator entries in `console.log` | Inspection prints less, e.g. a Proxy prints as its target. |
 | `process.memoryUsage()` | `performance.memory` where available (Chromium), else zeros. `rss` equals `heapUsed`. JavaScript buffers are the page's memory, not the program's linear memory. |

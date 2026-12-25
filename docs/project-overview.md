@@ -58,7 +58,7 @@ Bun is an ordinary program of the [Waffle](https://github.com/waffle-computer/ke
 
 ## Engines
 
-A page runs Bun on the `browser` engine. The three engines inside Wasm wait until the kernel can load a program made of two modules, so no page and no launcher runs them at present. Their sources and builds are kept, and the measurements below are from when they ran.
+A page runs Bun on the `browser` engine. The three engines inside Wasm wait until the kernel can load a program made of two modules, so nothing runs them at present. Their sources and builds are kept, and the measurements below are from when they ran.
 
 | Engine | JavaScript runs on | Uncompressed split-profile total |
 | --- | --- | ---: |

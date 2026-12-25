@@ -1,4 +1,4 @@
-// The bun subcommands a Bun author types first, run offline (docs/bun-api-probe.md).
+// The bun subcommands a Bun author types first, run offline.
 // Each check prints one line.
 async function check(name: string, body: () => unknown): Promise<void> {
   try {
