@@ -99,7 +99,8 @@ x-fetch-redirect: follow
 - Servers can't use the `x-fetch-` names: the service removes them from answers and requests.
 - `user-agent`, `accept-encoding` and the headers of the connection itself are left to the browser.
 - A browser doesn't stream a request's body over HTTP/1.1, so the service sends it when it has all
-  of it.
+  of it. All bodies that wait like that share 256 MiB of the page's memory. A request with more fails
+  with the code `ERR_FETCH_BODY_TOO_LARGE`.
 - A browser doesn't say where a redirect leads. With `manual` such an answer is a failure with the
   code `ERR_REDIRECT_HIDDEN`, and with `error` it is Bun's `UnexpectedRedirect`.
 

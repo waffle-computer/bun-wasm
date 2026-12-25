@@ -4,7 +4,7 @@
  * the target, as to a proxy, one request for each connection. `docs/network.md` has the protocol.
  */
 import { MalformedRequest, readRequest, writeChunks, writeHead } from "./http-exchange.js";
-import type { ExchangeRequest, HeaderList } from "./http-exchange.js";
+import type { ExchangeRequest, HeaderList, TakeRoom } from "./http-exchange.js";
 import { acceptLocal, type LocalConnection } from "./local-connections.js";
 import { packageFetch, type PackageRequestKind, type PackageUrlRewriter } from "./package-fetch.js";
 
@@ -45,6 +45,9 @@ const NOT_FOR_FETCH = new Set([
 const NOT_FOR_PROGRAM = new Set(["connection", "keep-alive", "transfer-encoding"]);
 const STATUSES_WITHOUT_BODY = new Set([204, 205, 304]);
 const BAD_GATEWAY = 502;
+const MIB = 1024 * 1024;
+/** For the bodies of all requests that the browser hasn't sent yet. They are in the page's memory. */
+const MOST_BODY_MIB = 256;
 
 const RedirectMode = { Follow: "follow", Manual: "manual", Error: "error" } as const;
 type RedirectMode = (typeof RedirectMode)[keyof typeof RedirectMode];
@@ -72,6 +75,25 @@ function targetOf(request: ExchangeRequest): string {
 class FetchFailure extends TypeError {
   constructor(message: string, readonly code: string) {
     super(message);
+  }
+}
+
+/** The room for bodies that all requests of a service share. */
+class BodyRoom {
+  private free = MOST_BODY_MIB * MIB;
+
+  /** Gives the room back when `work` has ended, however it ends. */
+  async lend<T>(work: (takeRoom: TakeRoom) => Promise<T>): Promise<T> {
+    let taken = 0;
+    try {
+      return await work(bytes => {
+        if (bytes > this.free) throw new FetchFailure(`The page holds at most ${MOST_BODY_MIB} MiB of request bodies at once`, "ERR_FETCH_BODY_TOO_LARGE");
+        this.free -= bytes;
+        taken += bytes;
+      });
+    } finally {
+      this.free += taken;
+    }
   }
 }
 
@@ -126,7 +148,10 @@ function failureHeader(error: unknown): string {
   return JSON.stringify(failure).replace(/[^\x20-\x7e]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
-function answerHeaders(request: ExchangeRequest, response: Response): HeaderList {
+/** What is left to know of a request that has an answer. Its body can go. */
+type Asked = Pick<ExchangeRequest, "method" | "target">;
+
+function answerHeaders(request: Asked, response: Response): HeaderList {
   const headers: HeaderList = Array.from(response.headers)
     .filter(([name]) => !name.startsWith(OwnHeader.Prefix) && !NOT_FOR_PROGRAM.has(name));
   if (response.url && response.url !== request.target) headers.push([OwnHeader.Url, response.url]);
@@ -134,7 +159,7 @@ function answerHeaders(request: ExchangeRequest, response: Response): HeaderList
   return headers;
 }
 
-async function sendAnswer(connection: LocalConnection, request: ExchangeRequest, response: Response): Promise<void> {
+async function sendAnswer(connection: LocalConnection, request: Asked, response: Response): Promise<void> {
   const { status, statusText } = response;
   const headers = answerHeaders(request, response);
   const hasNoBody = request.method === "HEAD" || STATUSES_WITHOUT_BODY.has(status);
@@ -164,22 +189,28 @@ function untilGone(connection: LocalConnection): AbortSignal {
 }
 
 /** Resolves with what sends the answer, once its head is there. */
-async function prepareAnswer(connection: LocalConnection, options: FetchServiceOptions): Promise<() => Promise<void>> {
-  const request = await readRequest(connection);
+async function prepareAnswer(
+  connection: LocalConnection,
+  options: FetchServiceOptions,
+  takeRoom: TakeRoom,
+): Promise<() => Promise<void>> {
+  const request = await readRequest(connection, takeRoom);
+  const asked: Asked = { method: request.method, target: request.target };
   const response = await runFetch(request, options, untilGone(connection));
-  return () => sendAnswer(connection, request, response);
+  return () => sendAnswer(connection, asked, response);
 }
 
-async function answer(connection: LocalConnection, options: FetchServiceOptions): Promise<void> {
+async function answer(connection: LocalConnection, options: FetchServiceOptions, room: BodyRoom): Promise<void> {
   const failed = (error: unknown) => () => sendFailure(connection, error);
-  const send = await prepareAnswer(connection, options).catch(failed);
+  const send = await room.lend(takeRoom => prepareAnswer(connection, options, takeRoom)).catch(failed);
   await send();
 }
 
 /** Answers the programs that connect to `port`, until the returned function is called. */
 export function serveFetches(port: MessagePort, options: FetchServiceOptions = {}): () => void {
+  const room = new BodyRoom();
   return acceptLocal(port, connection => {
     // A failure stands in the answer. After its head, the program sees that the body stops.
-    void answer(connection, options).catch(() => {}).finally(() => connection.close());
+    void answer(connection, options, room).catch(() => {}).finally(() => connection.close());
   });
 }

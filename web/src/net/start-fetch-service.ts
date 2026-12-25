@@ -47,8 +47,9 @@ export async function startFetchService(
     const listener = await network.listenLocal({ directory: directory.handle, name, credentials });
     const stop = serveFetches(listener.port, options);
     return async () => {
-      stop();
+      // This ends the connections, and the service ends their requests when it hears of that.
       await listener.close();
+      stop();
     };
   } finally {
     directory.release();

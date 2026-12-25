@@ -19,6 +19,9 @@ export interface ExchangeHead {
   readonly headers: Iterable<readonly [name: string, value: string]>;
 }
 
+/** Throws when there is no room for so many bytes more of a body. */
+export type TakeRoom = (bytes: number) => void;
+
 /** The program sent something that is no request. */
 export class MalformedRequest extends Error {
   constructor(what: string) {
@@ -100,15 +103,15 @@ class Input {
   }
 
   async exactly(count: number): Promise<Uint8Array<ArrayBuffer>> {
-    const pieces = [];
-    for (let missing = count; missing > 0;) {
+    const whole = new Uint8Array(count);
+    for (let at = 0; at < count;) {
       if (this.held.byteLength === 0) this.held = await this.more();
-      const piece = this.held.subarray(0, missing);
+      const piece = this.held.subarray(0, count - at);
+      whole.set(piece, at);
       this.held = this.held.subarray(piece.byteLength);
-      missing -= piece.byteLength;
-      pieces.push(piece);
+      at += piece.byteLength;
     }
-    return join(pieces);
+    return whole;
   }
 }
 
@@ -118,13 +121,14 @@ function parseHeader(line: string): [string, string] {
   return [name.toLowerCase(), value];
 }
 
-async function readChunked(input: Input): Promise<Uint8Array<ArrayBuffer>> {
+async function readChunked(input: Input, takeRoom: TakeRoom): Promise<Uint8Array<ArrayBuffer>> {
   const chunks = [];
   for (;;) {
     const digits = CHUNK_SIZE.exec(await input.until(LINE_END, MOST_LINE_BYTES))?.[1];
     if (digits === undefined) throw new MalformedRequest("the size of a chunk");
     const size = Number.parseInt(digits, 16);
     if (size === 0) break;
+    takeRoom(size);
     chunks.push(await input.exactly(size));
     if (latin1(await input.exactly(LINE_END_BYTES)) !== LINE_END) throw new MalformedRequest("the end of a chunk");
   }
@@ -134,7 +138,11 @@ async function readChunked(input: Input): Promise<Uint8Array<ArrayBuffer>> {
   return join(chunks);
 }
 
-async function readBody(input: Input, headers: HeaderList): Promise<Uint8Array<ArrayBuffer> | undefined> {
+async function readBody(
+  input: Input,
+  headers: HeaderList,
+  takeRoom: TakeRoom,
+): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const values = (wanted: string) => headers.filter(([name]) => name === wanted).map(([, value]) => value);
   const [coding, ...codings] = values("transfer-encoding");
   const [length, ...lengths] = values("content-length");
@@ -142,23 +150,24 @@ async function readBody(input: Input, headers: HeaderList): Promise<Uint8Array<A
     if (length !== undefined || codings.length > 0 || coding.toLowerCase() !== "chunked") {
       throw new MalformedRequest("how its body is sent");
     }
-    return readChunked(input);
+    return readChunked(input, takeRoom);
   }
   if (length === undefined) return undefined;
   if (!CONTENT_LENGTH.test(length) || lengths.some(other => other !== length)) {
     throw new MalformedRequest("the length of its body");
   }
+  takeRoom(Number(length));
   return input.exactly(Number(length));
 }
 
-/** Reads a request with all of its body. */
-export async function readRequest(connection: LocalConnection): Promise<ExchangeRequest> {
+/** Reads a request with all of its body. `takeRoom` hears of each part of it before anything is held. */
+export async function readRequest(connection: LocalConnection, takeRoom: TakeRoom): Promise<ExchangeRequest> {
   const input = new Input(connection);
   const [first = "", ...lines] = (await input.until(HEAD_END, MOST_HEAD_BYTES)).split(LINE_END);
   const [, method, target] = REQUEST_LINE.exec(first) ?? [];
   if (method === undefined || target === undefined) throw new MalformedRequest("its first line");
   const headers = lines.map(parseHeader);
-  return { method, target, headers, body: await readBody(input, headers) };
+  return { method, target, headers, body: await readBody(input, headers, takeRoom) };
 }
 
 /** Text that can stand in a head without ending its line. */
