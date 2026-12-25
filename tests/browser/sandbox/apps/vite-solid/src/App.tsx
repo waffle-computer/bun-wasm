@@ -1,0 +1,6 @@
+import { createSignal } from "solid-js";
+
+export default function App() {
+  const [count, setCount] = createSignal(0);
+  return <main><h1>Hello from Solid</h1><button onClick={() => setCount(count() + 1)}>count is {count()}</button></main>;
+}

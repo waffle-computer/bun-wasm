@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "bun-wasm-next-acceptance",
+      "name": "next-acceptance",
       "dependencies": {
         "@next/swc-wasm-nodejs": "16.4.3",
         "next": "16.4.3",

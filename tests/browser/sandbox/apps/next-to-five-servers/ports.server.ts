@@ -1,6 +1,6 @@
 import type { Framework } from "./names";
 
-export const entryPort = 43100;
+export const entryPort = Number(process.env.PORT ?? 43100);
 export const ports = {
   express: 43101, koa: 43102, fastify: 43103, hono: 43104, elysia: 43105,
 } satisfies Record<Framework, number>;

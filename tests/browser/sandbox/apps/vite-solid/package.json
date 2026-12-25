@@ -1,0 +1,12 @@
+{
+  "name": "vite-solid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "vite build",
+    "start": "vite preview --host 127.0.0.1 --port 5173 --strictPort"
+  },
+  "dependencies": { "solid-js": "1.9.9" },
+  "devDependencies": { "vite": "7.1.12", "vite-plugin-solid": "2.11.8" }
+}

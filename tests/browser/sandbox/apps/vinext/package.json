@@ -1,11 +1,11 @@
 {
-  "name": "bun-wasm-vinext-probe",
+  "name": "vinext-app",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
+    "dev": "vite dev --host 127.0.0.1 --port 5173 --strictPort",
     "build": "vite build",
-    "start": "vinext start"
+    "start": "vinext start --hostname 127.0.0.1 --port 5173"
   },
   "dependencies": {
     "vinext": "1.4.0",

@@ -8,8 +8,7 @@
     "preview": "bun serve.ts",
     "dev": "bun build.ts && bun serve.ts",
     "check": "tsc -p .",
-    "test": "bun test ./tests/*.test.js ./tests/*.test.ts",
-    "test:next:native": "bun tests/next-framework-native.ts"
+    "test": "bun test ./tests/*.test.js ./tests/*.test.ts"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "^6.2.5",

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "bun-wasm-vinext-probe",
+      "name": "vinext-app",
       "dependencies": {
         "@vitejs/plugin-react": "6.1.0",
         "react": "19.3.1",

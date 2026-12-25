@@ -5,7 +5,7 @@ const FULL_COMMIT = /^[0-9a-f]{40}$/;
 const NO_COMMIT = "0".repeat(40);
 /** Everything that isn't named here counts, so that a new folder is tested until somebody says otherwise. */
 const OTHER_FOLDERS = [
-  "docs/", ".internal/", "examples/", "site/", "sandbox/", "web/tests/", "web/scripts/", "web/src/playground/",
+  "docs/", ".internal/", "site/", "sandbox/", "web/tests/", "web/scripts/", "web/src/playground/",
   "scripts/app-matrix/", "scripts/goals-matrix/", "scripts/iphone-smoke/", "scripts/iphone-smoke-watch/", "scripts/performance/",
   "tests/package/",
 ];

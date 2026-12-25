@@ -1,0 +1,6 @@
+import { useState } from "preact/hooks";
+
+export default function App() {
+  const [count, setCount] = useState(0);
+  return <main><h1>Hello from Preact</h1><button onClick={() => setCount(count + 1)}>count is {count}</button></main>;
+}

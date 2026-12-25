@@ -15,7 +15,7 @@
     "sandbox/template-vanilla/**/*",
     "sandbox/template-vite-svelte/**/*",
     "sandbox/template-vite-vue/**/*",
-    "examples/vinext-probe/**/*",
+    "tests/browser/sandbox/apps/vinext/**/*",
     "tests/wasm-tables/contract.ts",
     "tests/wasm-tables/corrections.ts",
     "tests/wasm-tables/lifetime.ts"

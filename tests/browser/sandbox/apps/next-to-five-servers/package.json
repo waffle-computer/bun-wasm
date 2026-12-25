@@ -1,12 +1,11 @@
 {
-  "name": "bun-wasm-framework-routes",
-  "version": "0.0.1",
+  "name": "next-to-five-servers",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
   "scripts": {
     "dev": "bun run server.ts dev",
-    "build": "bun --bun node_modules/next/dist/bin/next build",
+    "build": "next build",
     "start": "bun run server.ts prod",
     "check": "tsc --noEmit",
     "test": "bun test lifecycle.test.ts"

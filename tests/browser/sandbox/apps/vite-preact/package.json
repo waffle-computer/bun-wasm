@@ -1,0 +1,12 @@
+{
+  "name": "vite-preact",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "vite build",
+    "start": "vite preview --host 127.0.0.1 --port 5173 --strictPort"
+  },
+  "dependencies": { "preact": "10.27.2" },
+  "devDependencies": { "vite": "7.1.12", "@preact/preset-vite": "2.10.2", "@babel/core": "7.28.4" }
+}
