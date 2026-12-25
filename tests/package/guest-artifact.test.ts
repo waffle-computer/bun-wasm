@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
 import {
   parseGuestDescriptor, parseGuestFileDescriptor, describeGuest, GUEST_CACHE_CONTROL, GUEST_ORIGIN,
-  prepareArtifact, preparedPath, prepareGuest, readArtifactFile, readPmArtifactFile, validateArtifactName, verifyGuest, writeGuestDescriptor,
+  prepareArtifact, prepareGuest, readArtifactFile, readPmArtifactFile, validateArtifactName, verifyGuest, writeGuestDescriptor,
 } from "../../scripts/guest-artifact.ts";
+import { preparedPath } from "../../scripts/prepared-receipt.ts";
 import { createR2Publisher, publishArtifact, publishGuest, verifyPublicGuest } from "../../scripts/publish-guest.ts";
 import type { GuestFile } from "../../scripts/guest-artifact.ts";
 import type { GuestPublisher } from "../../scripts/publish-guest.ts";

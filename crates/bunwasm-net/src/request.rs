@@ -796,6 +796,7 @@ fn can_unpack(coding: &str) -> bool {
     matches!(coding, "gzip" | "x-gzip" | "deflate" | "br" | "zstd")
 }
 
+/// A user, a query, or an option of a registry that stands in the path, as in `//host/:_authToken=secret`.
 fn may_hold_credentials(url: &Url) -> bool {
     const OPTIONS: [&str; 5] = [
         ":_authtoken=",
@@ -804,11 +805,11 @@ fn may_hold_credentials(url: &Url) -> bool {
         ":_username=",
         ":_password=",
     ];
+    if url.query().is_some() || url.password().is_some() || !url.username().is_empty() {
+        return true;
+    }
     let text = url.as_str().to_ascii_lowercase();
-    !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || OPTIONS.iter().any(|option| text.contains(option))
+    OPTIONS.iter().any(|option| text.contains(option))
 }
 
 fn host_and_port(url: &Url) -> String {
