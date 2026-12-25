@@ -490,7 +490,9 @@ fn fetch_errors() {
     let handle = net.fetch(br#"{"url":"http://127.0.0.1:9/"}"#, whole(b""));
     assert!(handle > 0);
     let error = answer(&mut net, handle).unwrap_err();
-    assert_eq!(error["code"], "ConnectionRefused");
+    assert_eq!(error["code"], "ECONNREFUSED");
+    let message = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+    assert_eq!(error["message"], message);
 
     assert_eq!(net.fetch(br#"{"url":"ftp://x/"}"#, whole(b"")), ERROR);
     assert_eq!(json(net.error(0))["code"], "ERR_INVALID_ARG_VALUE");
@@ -674,7 +676,7 @@ fn a_server_that_hangs_up_without_an_answer_is_a_failure() {
     let mut net = Net::default();
     let handle = get(&mut net, slow_server(&[b"HTTP/1.1 200"]));
     let error = answer(&mut net, handle).unwrap_err();
-    assert_eq!(error["code"], "ConnectionClosed");
+    assert_eq!(error["code"], "ECONNRESET");
 }
 
 pub struct Folder(std::path::PathBuf);

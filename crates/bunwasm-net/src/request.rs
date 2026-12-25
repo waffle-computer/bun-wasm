@@ -173,9 +173,9 @@ fn explained(text: &str) -> String {
     format!("{text}. For more information, pass `verbose: true` in the second argument to fetch()")
 }
 
-fn closed(code: &str) -> Stop {
-    let message = explained("The socket connection was closed unexpectedly");
-    Stop::Failed(Failure::type_error(message, code))
+fn closed() -> Stop {
+    let message = explained("ECONNRESET: The socket connection was closed unexpectedly");
+    Stop::Failed(Failure::type_error(message, "ECONNRESET"))
 }
 
 impl Request {
@@ -365,8 +365,8 @@ impl Request {
             self.stream = self.dial();
             self.is_dialled = true;
         }
-        match self.stream.open() {
-            Ok(_) => {}
+        match self.stream.open().map(|_| ()) {
+            Ok(()) => {}
             Err(AGAIN) => return Err(Stop::Again),
             Err(_) if self.stream.is_crowded() => {
                 self.is_dialled = false;
@@ -376,10 +376,10 @@ impl Request {
         }
         self.send();
         match self.input.fill(&mut self.stream) {
-            Ok(0) => return Err(closed("ConnectionClosed")),
+            Ok(0) => return Err(closed()),
             Ok(count) => self.before += count,
             Err(AGAIN) => return Err(Stop::Again),
-            Err(_) => return Err(closed("ECONNRESET")),
+            Err(_) => return Err(closed()),
         }
         while let Some(head) = Head::take(&mut self.input).map_err(|why| self.malformed(why))? {
             // Hints that come before the answer.
@@ -399,22 +399,25 @@ impl Request {
 
     /// Bun's words for a connection that did not come about.
     fn unreachable(&self) -> Failure {
-        let refused = || {
-            let message = "Unable to connect. Is the computer able to access the url?";
-            Failure::type_error(message, "ConnectionRefused")
-        };
-        match self.stream.failure() {
-            Some(failure) if failure.syscall.as_deref() == Some("getaddrinfo") => Failure {
-                name: "TypeError".to_owned(),
+        let failure = self.stream.failure();
+        if let Some(failure) = failure
+            && failure.syscall.as_deref() == Some("getaddrinfo")
+        {
+            let name = "TypeError".to_owned();
+            return Failure {
+                name,
                 ..failure.clone()
-            },
-            _ => refused(),
+            };
         }
+        let code = failure.and_then(|failure| failure.code.as_deref());
+        let code = code.unwrap_or("ECONNREFUSED");
+        let message = "Unable to connect. Is the computer able to access the url?";
+        Failure::type_error(format!("{code}: {message}"), code)
     }
 
     fn malformed(&self, why: Malformed) -> Stop {
         let code = match why {
-            Malformed::Protocol => return closed("ConnectionClosed"),
+            Malformed::Protocol => return closed(),
             Malformed::Header => "Malformed_HTTP_Response",
             Malformed::ContentLength => "InvalidContentLength",
         };
@@ -493,7 +496,7 @@ impl Request {
             ));
         }
         if self.redirects == MOST_REDIRECTS {
-            let message = explained("The response redirected too many times");
+            let message = explained("TooManyRedirects: The response redirected too many times");
             return Err(Stop::Failed(Failure::type_error(
                 message,
                 "TooManyRedirects",
@@ -641,7 +644,7 @@ impl Request {
         }
         let read = self.read_on(into);
         if read == Err(Dry::Broken)
-            && let Stop::Failed(failure) = closed("ECONNRESET")
+            && let Stop::Failed(failure) = closed()
         {
             self.fail(failure);
         }

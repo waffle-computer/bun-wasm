@@ -32,7 +32,7 @@ const unused = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Resp
 const nobody = `http://127.0.0.1:${unused.port}/`;
 await unused.stop(true);
 const failed = await many(() => fetch(nobody).then(() => "answered", ({ code }) => code as string));
-console.log("refused:", failed.filter(code => code === "ConnectionRefused").length);
+console.log("refused:", failed.filter(code => code === "ECONNREFUSED").length);
 
 const controller = new AbortController();
 const givenUp = many(() => fetch(`${root}/hold`, { signal: controller.signal }).then(() => "answered", ({ name }) => name as string));
