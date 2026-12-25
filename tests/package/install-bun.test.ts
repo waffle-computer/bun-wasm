@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { BunNameTakenError, installBun, type BunProgram, type BunRuntime } from "../../src/install-bun.js";
+import { BunNameTakenError, installBun, programsOf as publishedIn, type BunProgram, type BunRuntime } from "../../src/install-bun.js";
 
 const SOCKET = "/run/bun/fetch.sock";
 const BUN = "/usr/bin/bun";
@@ -103,4 +103,17 @@ test("a second installation is refused and doesn't end the first", async () => {
   await expect(installBun(runtime, { adapter, programs: programsOf() })).rejects.toThrow("bun is taken");
   expect(programs.size).toBe(3);
   expect(sockets.size).toBe(1);
+});
+
+test("the published files are the programs, with what the release says about them", async () => {
+  const file = (name: string) => ({ url: `https://files.test/${name}.gz`, sha256: "0".repeat(64), bytes: 8, prepared: program(name).prepared });
+  const programs = publishedIn({ kind: "single", core: file("bun.wasm"), pm: file("bun-pm.wasm") });
+  const system = runtimeWith();
+  await installBun(system.runtime, { adapter, programs });
+  expect(Array.from(system.programs, ([path, { prepared }]) => [path, prepared?.revision])).toEqual([[BUN, 1], [PACKAGE_MANAGER, 1]]);
+});
+
+test("a version without published programs asks for them", () => {
+  expect(() => publishedIn(null)).toThrow("Give them in `programs`");
+  expect(() => publishedIn({ kind: "single", core: { url: "https://files.test/bun.wasm.gz", sha256: "0".repeat(64), bytes: 8 } })).toThrow("Give them in `programs`");
 });
