@@ -1,0 +1,242 @@
+== app: src/index.tsx --outdir out
+Bundled 10 modules in Nms
+
+  index.js   3.87 KB  (entry point)
+  index.css  0.52 KB  (asset)
+
+758a877ac2de8113f404fe17c8236460c9ce8542068db938e3907e906068a2d3  out/index.css
+5ae316412781899ba8b1a6ec729ac32a6ccf46090749e55570538f9601ad94f1  out/index.js
+== app: src/index.tsx --outdir out --minify
+Bundled 10 modules in Nms
+
+  index.js   1.73 KB    (entry point)
+  index.css  350 bytes  (asset)
+
+2bd4fcc6f892dbdcde80630b47f64a6ee3a3901d59fcefeacd0b87d31560e3b8  out/index.css
+3a44ce8477301fce2971464b805f4a54153b9c37621063bc08e531acf660094e  out/index.js
+== app: src/index.tsx --outdir out --target bun
+Bundled 10 modules in Nms
+
+  index.js   3.88 KB    (entry point)
+  index.css  420 bytes  (asset)
+
+138c758adff75a22032c90ce1885fabe17ed9e2e27bfe6da59bc9c2e4d23ad22  out/index.css
+4c64dd4a87203c850d00ca4d8d42a9dab4bfba719f194c5d2b7a51605a7ca1d0  out/index.js
+== app: src/index.tsx --outdir out --target node --format cjs
+Bundled 10 modules in Nms
+
+  index.js   5.1 KB     (entry point)
+  index.css  420 bytes  (asset)
+
+138c758adff75a22032c90ce1885fabe17ed9e2e27bfe6da59bc9c2e4d23ad22  out/index.css
+d0e8f8c2fb2299a43082ec11d444dc04e34ea494edadeb4faf31ade3b5be81d9  out/index.js
+== app: src/index.tsx --outdir out --format iife --minify-syntax
+Bundled 10 modules in Nms
+
+  index.js   5.11 KB    (entry point)
+  index.css  432 bytes  (asset)
+
+1918b77e6c493bf1f7fa265f61feca947088130f1289e74263e94ed479789fe0  out/index.css
+f85dbaca7188cf402c8a1f24c10e75c1ed2a8bc4c9f3026d2cf5c4791f36a2a9  out/index.js
+== app: src/index.tsx --outdir out --sourcemap
+Bundled 10 modules in Nms
+
+  index.js      3.95 KB  (entry point)
+  index.css     0.52 KB  (asset)
+  index.js.map  3.34 KB  (source map)
+
+758a877ac2de8113f404fe17c8236460c9ce8542068db938e3907e906068a2d3  out/index.css
+102f46bb0cf9ba81cfdabb5a5ef5c4692454ecd0511641286ae5646b345b7ff1  out/index.js
+3a4d5f3ff6adc932b6f3bef2d047bca3a6257c0e535a9d86d78f437a4e27e1ec  out/index.js.map
+== app: src/index.tsx --outdir out --sourcemap=external --minify
+Bundled 10 modules in Nms
+
+  index.js      1.77 KB    (entry point)
+  index.css     350 bytes  (asset)
+  index.js.map  3.0 KB     (source map)
+
+2bd4fcc6f892dbdcde80630b47f64a6ee3a3901d59fcefeacd0b87d31560e3b8  out/index.css
+3e7950291ba98d28f893969e53fdeb8a517dd3dd4c7967a36a5774edfee66b74  out/index.js
+1848aae1ae4dff46a72581c6267c5fff9cc430765dc6bf498bc3e8985d2d38e8  out/index.js.map
+== app: src/index.tsx --outdir out --external react --packages external
+Bundled 6 modules in Nms
+
+  index.js   1.76 KB  (entry point)
+  index.css  0.52 KB  (asset)
+
+758a877ac2de8113f404fe17c8236460c9ce8542068db938e3907e906068a2d3  out/index.css
+fc1a5b0b17cde6ce1033fcbbcfd8d8c1dcb4c88c389cdda1cce38df1446ba16a  out/index.js
+== app: src/index.tsx --outfile out/bundle.js
+error: Multiple files share the same output path
+  ./bundle.js:
+    from input src/index.tsx
+    from input src/index.tsx
+
+
+note: entry naming is './bundle.js', consider adding '[hash]' to make filenames unique
+== assets: src/index.js --outdir out
+Bundled 6 modules in Nms
+
+  index.js           454 bytes  (entry point)
+  index.css          388 bytes  (asset)
+  dot-janbhfz9.png   69 bytes   (asset)
+  logo-1bqf85rk.svg  113 bytes  (asset)
+
+c06303dd848a80e9e774747ca5f185ba68129bb55e4842c72ed477340fc8100c  out/dot-janbhfz9.png
+dfd71d2d24b5d291baf4c3d232882a16d58e5b9ee4fc0f859af5e87db540f3d3  out/index.css
+d45bf7539550f68dd8a28af6f618f4a6b495325bed379d7546b9505622d5b448  out/index.js
+b7c8f6a281a63c78016706a911bc391a07b46589be5c328798da32ae6a998aab  out/logo-1bqf85rk.svg
+== assets: src/index.js --outdir out --minify --asset-naming assets/[name]-[hash].[ext]
+Bundled 6 modules in Nms
+
+  index.js                  256 bytes  (entry point)
+  index.css                 348 bytes  (asset)
+  assets/dot-janbhfz9.png   69 bytes   (asset)
+  assets/logo-1bqf85rk.svg  113 bytes  (asset)
+
+c06303dd848a80e9e774747ca5f185ba68129bb55e4842c72ed477340fc8100c  out/assets/dot-janbhfz9.png
+b7c8f6a281a63c78016706a911bc391a07b46589be5c328798da32ae6a998aab  out/assets/logo-1bqf85rk.svg
+364d897f654258fc78ed8868ac87f8c4f154152303416a921f3b96eeba1fccd6  out/index.css
+cd8671e527cab22fd7f40f30233863d293b81d3e0e8e5582ba12d0a4acd93e57  out/index.js
+== assets: src/index.js --outdir out --public-path https://cdn.example.com/
+Bundled 6 modules in Nms
+
+  index.js           498 bytes  (entry point)
+  index.css          388 bytes  (asset)
+  dot-janbhfz9.png   69 bytes   (asset)
+  logo-1bqf85rk.svg  113 bytes  (asset)
+
+c06303dd848a80e9e774747ca5f185ba68129bb55e4842c72ed477340fc8100c  out/dot-janbhfz9.png
+dfd71d2d24b5d291baf4c3d232882a16d58e5b9ee4fc0f859af5e87db540f3d3  out/index.css
+7be95a0e090c91d0ffe660ce468dfc7ccafa911c734133ad3836fc0a8c41bd61  out/index.js
+b7c8f6a281a63c78016706a911bc391a07b46589be5c328798da32ae6a998aab  out/logo-1bqf85rk.svg
+== html: src/index.html --outdir out
+Bundled 4 modules in Nms
+
+  index-bkkv9zfr.js   53 bytes   (entry point)
+  index.html          236 bytes  (entry point)
+  index-wdzrf9eg.css  43 bytes   (asset)
+  logo-wqx7y704.svg   42 bytes   (asset)
+
+51260d6b72ef2b41c14c62b69d2c86c653fc93210d47c2fe40d227b0ad56a736  out/index-bkkv9zfr.js
+3a5dc78e93c794521abecd023bfaf01a9a345decbc47743732fbb10cd833bf52  out/index.html
+3d8e60282d9b32b5de9f0713b46fa594e7c7e4d79bb151a05d2a8cfd56153998  out/index-wdzrf9eg.css
+fb91f9a03c202c5f160eef644da6f2f704b19ac5c5f8b4c124e1b0b485ad57a0  out/logo-wqx7y704.svg
+== html: src/index.html --outdir out --minify
+Bundled 4 modules in Nms
+
+  index-6y00q7x8.js   26 bytes   (entry point)
+  index.html          236 bytes  (entry point)
+  index-7ksp8eh2.css  16 bytes   (asset)
+  logo-wqx7y704.svg   42 bytes   (asset)
+
+a10de1610f68e0a78233b1affae499a80d543d1629695631ce5bac20523a6ee9  out/index-6y00q7x8.js
+74d94aede163ac74eb42fe7cac4066626820fa15001ddf02c3b2d25df8e6c771  out/index-7ksp8eh2.css
+563971c591f504627585b2a1ad0291d362192ad9456960c4c93d91d6aaede283  out/index.html
+fb91f9a03c202c5f160eef644da6f2f704b19ac5c5f8b4c124e1b0b485ad57a0  out/logo-wqx7y704.svg
+== html: src/style.css --outdir out
+Bundled 1 module in Nms
+
+  style.css  43 bytes  (asset)
+
+3d8e60282d9b32b5de9f0713b46fa594e7c7e4d79bb151a05d2a8cfd56153998  out/style.css
+== single: src/index.ts
+// src/index.ts
+var message = "hello from bun-wasm";
+var answer = 40 + 2;
+console.log(message, answer, "development");
+export {
+  answer
+};
+== single: src/index.ts --minify
+var s=42;console.log("hello from bun-wasm",42,"development");export{s as answer};
+== single: src/index.ts --no-bundle
+const message = "hello from bun-wasm";
+export const answer = 40 + 2;
+console.log(message, answer, "development");
+== single: src/index.ts --outdir out --define process.env.NODE_ENV="production"
+Bundled 1 module in Nms
+
+  index.js  137 bytes  (entry point)
+
+1389b7e0b20d3e2958212dec3f0d66c9983e8300b29bd50a35c33773c5fc8a2b  out/index.js
+== single: src/index.ts --outdir out --production
+Bundled 1 module in Nms
+
+  index.js  81 bytes  (entry point)
+
+262e20bea01e8bef54835805337770f7d9854293aa8da5ac676f77114568e185  out/index.js
+== split: src/main.ts src/admin.ts --outdir out --splitting
+Bundled 7 modules in Nms
+
+  main.js            0.68 KB    (entry point)
+  main-hedc2a63.js   1.26 KB    (chunk)
+  main-397qdqbv.js   88 bytes   (chunk)
+  admin.js           332 bytes  (entry point)
+  home-d82s8smm.js   203 bytes  (chunk)
+  about-bq511r64.js  188 bytes  (chunk)
+
+b0c22b880d2a907c44f180696a14065ea065b373830bc3150c71b66e5d598090  out/about-bq511r64.js
+e9cce57ae3a80fc570c7840d6567ef657d9ccd7ee9359eb67ef7e65a203f4c17  out/admin.js
+b5d13551882152fd13810bb15ea0ff45b640acac806dc70abe7db9da12246096  out/home-d82s8smm.js
+5121354e53a278bc7f358d2319466c4ad5fcd14a609a56b73572a89e1e2541dd  out/main-397qdqbv.js
+3f86e8db5ed7bb02bbbcc134bf61a8d96daaf218ee0691634a85b9c7d54cc7df  out/main-hedc2a63.js
+44e12d64f3e6ebd130906abac863c9c69331e3d2b463376ca1be836379258df9  out/main.js
+== split: src/main.ts src/admin.ts --outdir out --splitting --minify
+Bundled 7 modules in Nms
+
+  main.js            0.53 KB    (entry point)
+  main-ayfs12k8.js   0.59 KB    (chunk)
+  main-y1yvas7s.js   37 bytes   (chunk)
+  admin.js           252 bytes  (entry point)
+  home-rw19df8k.js   142 bytes  (chunk)
+  about-n7sck6vm.js  88 bytes   (chunk)
+
+2440535c5013e447c1f5c168b306d1e49a7d9101c039f8f559d462c681ca89a6  out/about-n7sck6vm.js
+83249c76e498f4cf0925837f98fb9cbaefeaa6bd2cf93df4edcb4bbf1df6e235  out/admin.js
+9d6dd50ecc17cc25c4d31c06ed615b5d269fecb6276fe1f8639b0bd94832d52d  out/home-rw19df8k.js
+1996b254930f3a3b72092d2b9a6432f709fa3776a16c69cd0b59184989191d6e  out/main-ayfs12k8.js
+d6f85641a7a3b9f976da3cfd4201f2c990e24aa59a0f16fed33ea527f97aedeb  out/main.js
+7623e068a5f1259c3f4a750911b786578d024015d18242cd575966cb525259c5  out/main-y1yvas7s.js
+== split: src/main.ts --outdir out --splitting --target bun --sourcemap=linked
+Bundled 6 modules in Nms
+
+  main.js                455 bytes  (entry point)
+  main-rpeq0mgw.js       276 bytes  (chunk)
+  home-m87wbdmr.js       262 bytes  (chunk)
+  about-dfpfq9s0.js      285 bytes  (chunk)
+  main.js.map            0.81 KB    (source map)
+  main-rpeq0mgw.js.map   0.52 KB    (source map)
+  home-m87wbdmr.js.map   415 bytes  (source map)
+  about-dfpfq9s0.js.map  350 bytes  (source map)
+
+235440b7f8b15ae03eb7bfe24d3bfb736408e5d7809bcbb6f6fb448d7549e6db  out/about-dfpfq9s0.js
+7cdf39852475af3d14af3c8de808fe82234dd6ab48f26df9cd854aeb82a29819  out/about-dfpfq9s0.js.map
+0062e954dfa0823c5bcff66df619911b7bfdee5f20cfe714fd7d66688682ba02  out/home-m87wbdmr.js
+67884c852fd9670203b930d1452b8eb3991af300eac98eccb25b693d4d61c637  out/home-m87wbdmr.js.map
+1a00e796d2f6a8194e2d92b6ba376d78ba9b7e4168d21320eeff5e222c15a74a  out/main.js
+da7a7d8ff72dce35c5f198949bb971c03d344dc82f4cb21e37529fb456de4cd7  out/main.js.map
+325217c4cad52076a0ed52164847da3b64daee7a29e3f4064f9fbaf1db2cdd5b  out/main-rpeq0mgw.js
+9633d4c9139edb8d19ad7a88cbf592e691b35956eff6ae7224a178930ff66eb5  out/main-rpeq0mgw.js.map
+== split: src/main.ts src/admin.ts --outdir out --splitting --entry-naming [dir]/[name]-[hash].[ext] --chunk-naming chunks/[name]-[hash].[ext]
+Bundled 7 modules in Nms
+
+  main-3adt0gtf.js          0.75 KB    (entry point)
+  chunks/main-7shcpk99.js   1.26 KB    (chunk)
+  chunks/main-2qedsmbz.js   88 bytes   (chunk)
+  admin-f4qwv7pe.js         369 bytes  (entry point)
+  chunks/home-qq21hbjc.js   203 bytes  (chunk)
+  chunks/about-zyetvz77.js  188 bytes  (chunk)
+
+cd5ce2f1c03382bb65a97e2ade05f1729332b14c09d9ee8b436251383b6fc5d0  out/admin-f4qwv7pe.js
+b0c22b880d2a907c44f180696a14065ea065b373830bc3150c71b66e5d598090  out/chunks/about-zyetvz77.js
+f36d50f3ab713745acc60086141851431af7056f0ea3d376485d42c47d5cde8d  out/chunks/home-qq21hbjc.js
+5121354e53a278bc7f358d2319466c4ad5fcd14a609a56b73572a89e1e2541dd  out/chunks/main-2qedsmbz.js
+3f86e8db5ed7bb02bbbcc134bf61a8d96daaf218ee0691634a85b9c7d54cc7df  out/chunks/main-7shcpk99.js
+b717704fb8d2b7788a8d624b2a255a684cac68e50a550a40c7187d8c0d8db627  out/main-3adt0gtf.js
+== split: src/main.ts --outdir out
+Bundled 6 modules in Nms
+
+  main.js  1.0 KB  (entry point)
+
+1efc17869ecffd285872088a6862e9a54c8b215b572d59a4500f923b2f04a2d5  out/main.js
