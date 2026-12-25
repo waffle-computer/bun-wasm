@@ -214,10 +214,13 @@ async function breakStoredFiles(): Promise<void> {
       else await overwrite(entry);
     }
   };
+  // The first bytes of a page can say what the file is, and a file that is something else is never deleted.
+  const [page, kept] = [4096, 8];
   const overwrite = async (file: FileSystemFileHandle): Promise<void> => {
-    const { size } = await file.getFile();
+    const bytes = new Uint8Array(await (await file.getFile()).arrayBuffer());
+    for (let at = 0; at < bytes.length; at += page) bytes.fill(0xa5, at + kept, at + page);
     const writer = await file.createWritable();
-    await writer.write(new Uint8Array(size).fill(0xa5));
+    await writer.write(bytes);
     await writer.close();
   };
   await spoil(await navigator.storage.getDirectory());
