@@ -1,7 +1,6 @@
 # Remaining TCP compatibility checks
 
-Status: Approved, queued under track 4 of
-[real Bun on our engines](real-bun-on-our-engines.md).
+Status: Approved.
 
 The TCP transport, HTTP upgrade, published ws exchange, and Node common loading
 checks are implemented. [The measured results](../tcp-results.md) retain
