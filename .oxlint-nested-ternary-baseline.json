@@ -33,9 +33,6 @@
       "c55d3a6dae702495",
       "e902dd8d1941210f"
     ],
-    "crates/bunwasm-runtime/src/js/caller_origin.ts": [
-      "9e1c5446a6c8a2e4"
-    ],
     "crates/bunwasm-runtime/src/js/child_ipc.ts": [
       "85b7d76574e7837c"
     ],
@@ -132,9 +129,6 @@
     "crates/bunwasm-runtime/src/js/process.ts": [
       "3ff5b3cad6679e49",
       "bb8c69fbd7c767af"
-    ],
-    "crates/bunwasm-runtime/src/js/source_prepare.ts": [
-      "c34377015c4275c1"
     ],
     "crates/bunwasm-runtime/src/js/spawn.ts": [
       "9a30bbf4354b14b2",

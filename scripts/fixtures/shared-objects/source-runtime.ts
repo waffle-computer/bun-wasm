@@ -89,14 +89,6 @@ export function sourceV8(sharedObjects: SharedObjects): { serialize(value: unkno
   } };
   return factory("v8")(internal);
 }
-export function sourceChannels(host: object): { open(input: number, output: number): Channel } {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays), require: requireOwn });
-}
-/** The modules that need nothing of a guest. */
-function requireOwn(name: string) {
-  if (name === "poll" || name === "message_lines") return factory(name)();
-  throw new Error(`Unexpected module ${name}`);
-}
 function childOverlay(source: string) {
   const target = "return exports;";
   if (source.split(target).length !== 2) throw new Error("Fixture child hook is no longer unique");

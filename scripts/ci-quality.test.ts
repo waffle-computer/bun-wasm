@@ -79,8 +79,9 @@ test("native checks share one cached target through the quality checkpoint", () 
   expect(rust).toContain("restore-keys: |\n            native-v");
   expect(rust).not.toContain("Swatinem/rust-cache");
   expect(rust).toContain("bun scripts/quality-rust.ts --checks-only");
-  expect(rust.match(/cargo test /g)).toHaveLength(1);
-  expect(rust).toContain("--lib modules::tests::host_");
+  const checks = readFileSync(join(import.meta.dir, "quality-rust.ts"), "utf8");
+  expect(checks).toContain('["cargo", "test", "--locked", "--release", "--workspace"');
+  expect(rust).not.toContain("cargo test ");
 });
 
 test("native job budgets and names match the consolidated blocking graph", () => {
@@ -547,7 +548,7 @@ test("the WASI lint probe cannot dirty release build timestamps", () => {
   const gates = checkpoint.indexOf("bun scripts/quality-rust.ts --checks-only");
   const restore = checkpoint.indexOf("bun scripts/quality-input-times.ts", gates);
   expect(restore).toBeGreaterThan(gates);
-  expect(restore).toBeLessThan(checkpoint.indexOf("cargo test --locked --release", gates));
+  expect(restore).toBeLessThan(checkpoint.indexOf("native-ready=true", gates));
 });
 
 test("every browser runs the programs of one build", () => {
@@ -773,7 +774,7 @@ test("Wasmtime is pinned and cached, then fixture commands are checked before na
   expect(script.indexOf("--version")).toBeLessThan(script.indexOf('>> "$GITHUB_PATH"'));
   expect(workflowField(nativeWorkflowStep("name", "Check transpiler example command prerequisites"), "run")).toBe("bash scripts/test-transpiler-example.sh --check-tools");
   expect(producer.indexOf("name: Check transpiler example command prerequisites")).toBeLessThan(producer.indexOf("name: Build patched WASI sysroot"));
-  expect(readFileSync(join(import.meta.dir, "build.sh"), "utf8")).toContain('"$root/scripts/test-transpiler-example.sh"');
+  expect(selectChecks("native-probe")).toContain("scripts/transpiler-example.test.ts");
 });
 
 test("Wasmtime download failure cannot extract or publish PATH", () => {

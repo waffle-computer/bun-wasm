@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript-api";
+import { createScriptEvaluation } from "../web/src/script-evaluation";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -476,7 +477,7 @@ test("converted Function adapter preserves construction and module origins", asy
   const internal = {
     primordials: { Boolean },
     native: {
-      preparedColumns: new Map(), preparedSourceName: () => undefined,
+      ...createScriptEvaluation(source => runInContext(source, context), () => null),
       prepareFunction: (strings: string[]) => JSON.stringify(strings.map(source => ({
         version: 6, alreadyPrepared: false, edits: source.includes("import") ? [source.indexOf("import"), 6, 16] : [],
         columns: [], fallback: null, spreadEval: 0, unhookedAwaitUsing: 0,

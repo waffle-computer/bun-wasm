@@ -646,6 +646,7 @@ declare namespace BunWasm {
     DecompressionStream: WebCompressionConstructor;
   };
   interface Internal {
+    require(name: "streams"): Omit<StreamGlobals, keyof CompressionAdapters> & CompressionAdapters;
     require(name: "compression_streams"): {
       create(Transform: typeof TransformStream, Readable?: typeof ReadableStream, Writable?: typeof WritableStream): CompressionAdapters;
       decode(body: ReadableStream<Uint8Array>, encoding: string | null | undefined): ReadableStream<Uint8Array>;

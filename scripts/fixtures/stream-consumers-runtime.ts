@@ -1,3 +1,4 @@
+import { installNativeStreamState } from "../../web/src/native-stream-state.ts";
 import * as webStreams from "node:stream/web";
 import { spawnSync, type SpawnOptions, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -91,7 +92,10 @@ export function prepareSourceRuntime(scratch: string) {
   const script: string[] = [join(sourceRoot, "scripts/transpile-runtime.ts"), "--batch"];
   const result = runOwned("node", script.concat(pairs), SOURCE_BUILD_HANG_CAP_MS);
   if (result.status !== 0) throw new Error(`Emit runtime polyfills: ${result.stderr}`, { cause: result.error });
-  for (const name of names) emittedPolyfills.set(name, readFileSync(join(scratch, `${name}.js`), "utf8"));
+  const direct = runOwned("node", [join(sourceRoot, "scripts/generate-direct-stream.ts"),
+    join(sourceRoot, "web/src/native-direct-stream.ts"), join(scratch, "direct_stream.js")], SOURCE_BUILD_HANG_CAP_MS);
+  if (direct.status !== 0) throw new Error(`Emit direct stream adapter: ${direct.stderr}`, { cause: direct.error });
+  for (const name of names.concat("direct_stream")) emittedPolyfills.set(name, readFileSync(join(scratch, `${name}.js`), "utf8"));
 }
 
 export function sourceRuntime(scratch: string, options: {
@@ -100,6 +104,7 @@ export function sourceRuntime(scratch: string, options: {
 } = {}) {
   prepareSourceRuntime(scratch);
   const emitted = new Map<string, string>();
+  installNativeStreamState();
   const context = createContext({ ...webStreams, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextEncoderStream, TextDecoderStream, URL });
   function loadPolyfill(name: string) {
     const source = emittedPolyfills.get(name) ?? readFileSync(join(polyfillDirectory, `${name}.js`), "utf8");

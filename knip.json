@@ -83,10 +83,6 @@
     }
   },
   "ignoreBinaries": [
-    "mkfifo",
-    "rustc",
-    "rustup",
-    "build.mjs",
-    "^c\\+\\+$"
+    "build.mjs"
   ]
 }
