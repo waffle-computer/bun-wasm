@@ -17,7 +17,7 @@ const WORKERS = {
   "lane-worker.js": "kernel/lane/worker.ts",
   "runner.js": "kernel/lane/runner.ts",
 } as const;
-export const ADAPTER = "bun-adapter.js";
+const ADAPTER = "bun-adapter.js";
 const ADAPTER_SOURCE = join(ROOT, "web/src/program-adapter.ts");
 /** Writes the copies of a program that forks. */
 const WAFFLIFY = "interrupt/wafflify.wasm";
