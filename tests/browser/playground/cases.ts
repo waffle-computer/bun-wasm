@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import type { Visit } from "./visit.ts";
+import { HOME, type Visit } from "./visit.ts";
 
-const HOME = "/home/user";
 /** Listens until somebody kills it, whatever else they do. */
 const STUBBORN = `process.on("SIGINT", () => console.log("not yet"));
 console.log("holding on");

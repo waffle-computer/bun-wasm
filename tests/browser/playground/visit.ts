@@ -14,6 +14,8 @@ declare global {
   var playground: PageHandle | undefined;
 }
 
+/** The folder of the examples. */
+export const HOME = "/home/user";
 /** Longer than anything here takes, so that only a hang meets it. */
 const WAIT_MS = 60_000;
 const SHOWN_LINES = 40;
