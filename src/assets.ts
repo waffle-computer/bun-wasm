@@ -3,22 +3,16 @@ import { prepareLinkPlan, type SharedLinkPlan } from "waffle/adapter/host";
 import { engineLinkPlan } from "./quickjs-program.ts";
 import { memoryMaximumBytes, parseProgramFiles, programKind, type ProgramFiles } from "./engine-kind.ts";
 import { BUN_WASM_ASSET } from "./guest-asset.generated.ts";
-import { BunWasmAssetError, isPreparedReceipt, loadFile, type BunWasmFile } from "./program-files.ts";
+import { BunWasmAssetError, loadFile, readFileDescriptor, type BunWasmFile } from "./program-files.ts";
 export { BunWasmAssetError, type BunWasmFile } from "./program-files.ts";
 export { BUN_WASM_ASSET } from "./guest-asset.generated.ts";
 
 export type BunWasmAsset = ProgramFiles<BunWasmFile> & { readonly pm?: BunWasmFile };
 
-function parseBunWasmFile(file: unknown): BunWasmFile {
-  if (!file || typeof file !== "object" || !("url" in file) || typeof file.url !== "string"
-    || !("sha256" in file) || typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)
-    || !("bytes" in file) || typeof file.bytes !== "number" || !Number.isSafeInteger(file.bytes) || file.bytes < 8) {
-    throw new BunWasmAssetError("Guest descriptor requires a URL, SHA-256 hash and a valid byte count");
-  }
-  const parsed = { url: file.url, sha256: file.sha256, bytes: file.bytes };
-  if (!("prepared" in file) || file.prepared === undefined) return parsed;
-  if (!isPreparedReceipt(file.prepared)) throw new BunWasmAssetError("Guest descriptor has a receipt that can't be read");
-  return { ...parsed, prepared: file.prepared };
+function parseBunWasmFile(value: unknown): BunWasmFile {
+  const file = readFileDescriptor(value);
+  if (typeof file === "string") throw new BunWasmAssetError(file);
+  return file;
 }
 
 export function parseBunWasmAsset(value: unknown): BunWasmAsset {

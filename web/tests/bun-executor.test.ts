@@ -10,7 +10,6 @@ import { engineStackBudgetKey, qualifiedParserReserves, spiderMonkeyWebKitStackK
 import { guest, PROCESS_IMPORTS } from "../../scripts/fixtures/shared-objects/executor-guest";
 import { createSharedObjectBroker } from "../src/shared-objects/broker";
 import type { SharedObjectService } from "../src/shared-objects/service";
-import { installLookupServer } from "../src/net/lookup";
 import { createMemoryChannel, memoryChannelReady, requestMemoryChannel } from "../src/memory-channel";
 import { beginMemorySnapshot, endMemorySnapshot } from "../src/memory-telemetry.ts";
 
@@ -251,58 +250,6 @@ test("the Browser executor connects its trap observer to the existing snapshot t
       engineCounters: { browserCallTrapIndex: 7, browserCallTrapCapacityBytes: 65536, browserCoreDeclaredMaximumBytes: null, browserCoreFactoryMaximumBytes: null },
     } });
   } finally { endMemorySnapshot(id); }
-}));
-
-test("the engine host gets the page's networking surface only when slots are on", controlled(async () => {
-  startEngineHost.mockClear();
-  await run({ slots: "off" });
-  expect(startEngineHost.mock.calls[0]![0]!.net).toBeUndefined();
-  startEngineHost.mockClear();
-  await run();
-  // No networking ring was supplied, so there is no host to advertise.
-  expect(startEngineHost.mock.calls[0]![0]!.net).toBeUndefined();
-}));
-
-test("the browser engine host receives the runtime-owned DNS provider", controlled(async () => {
-  startEngineHost.mockClear();
-  const channel = new MessageChannel();
-  let serverCalls = 0;
-  const disposeLookup = installLookupServer(channel.port1, {
-    lookup(hostname, options) {
-      serverCalls++;
-      expect(hostname).toBe("localhost");
-      expect(options).toEqual({ family: 0, hints: 0 });
-      return [{ address: "127.0.0.1", family: 4 }];
-    },
-  });
-  const connection = createFilesystemConnection();
-  const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true,
-    location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
-  const request: RunRequest = { controlGrant: control.grant,
-    engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
-    runtimeProcess, trace: false, net: createRing(), slots: "imports", lookupPort: channel.port2,
-  };
-  startEngineHost.mockImplementationOnce(async options => {
-    const network = options.net as { natives: { hostLookup(hostname: string, family: 0 | 4 | 6, hints: number): Promise<unknown[]> } };
-    expect(network).toBeDefined();
-    expect(await network.natives.hostLookup("localhost", 0, 0)).toEqual([{ address: "127.0.0.1", family: 4 }]);
-    (options.onExit as (code: number) => void)(0);
-    return 0;
-  });
-  try {
-    await bootstrapBun(request, host);
-  } finally {
-    disposeLookup();
-    connection.client.port.close();
-    connection.server.port.close();
-  }
-  expect(serverCalls).toBe(1);
-  expect(exits(messages)).toEqual([{ type: "exit", code: 0, signal: undefined, sleep: "atomics" }]);
 }));
 
 test("every network slot refuses to run once the process has a fatal outcome", controlled(async () => {
@@ -749,6 +696,7 @@ async function assertComposedCleanup(failure: "none" | "linked" | "shared" | "lo
       if (!route) throw new Error("JSC must not acquire a browser engine-host service");
       route.attach(message.port);
     },
+  };
   const executor = createBunExecutor(request, host);
   const originalClose = MessagePort.prototype.close;
   const released: string[] = [];

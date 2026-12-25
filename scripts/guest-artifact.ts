@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { parseArgs } from "node:util";
-import { isPreparedReceipt, type PreparedReceipt } from "../src/program-files.ts";
+import { isPreparedReceipt, readFileDescriptor, type PreparedReceipt } from "../src/program-files.ts";
 import { readPrepared } from "./prepared-receipt.ts";
 
 export const GUEST_ORIGIN = "https://bun-artifacts.shaulavo.dev";
@@ -104,15 +104,9 @@ export function prepareGuest(input: ProgramFiles<Uint8Array> & { readonly pm?: U
 }
 
 export function parseGuestFileDescriptor(value: unknown): GuestFileDescriptor {
-  if (!value || typeof value !== "object" || !("url" in value) || typeof value.url !== "string"
-    || !("sha256" in value) || typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(value.sha256)
-    || !("bytes" in value) || typeof value.bytes !== "number" || !Number.isSafeInteger(value.bytes) || value.bytes < 8) {
-    throw new TypeError("Invalid guest file descriptor");
-  }
-  const file = { url: value.url, sha256: value.sha256, bytes: value.bytes };
-  if (!("prepared" in value) || value.prepared === undefined) return file;
-  if (!isPreparedReceipt(value.prepared)) throw new TypeError("Invalid receipt in a guest file descriptor");
-  return { ...file, prepared: value.prepared };
+  const file = readFileDescriptor(value);
+  if (typeof file === "string") throw new TypeError(`Invalid guest file descriptor: ${file}`);
+  return file;
 }
 
 export function parseGuestDescriptor(value: unknown): GuestDescriptor {
