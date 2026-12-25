@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/test-describe-argument-error",
-  "engines": ["quickjs", "jsc", "spidermonkey", "browser"]
-}

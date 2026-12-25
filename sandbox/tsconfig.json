@@ -13,5 +13,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "@remix-run/component"
   },
-  "include": ["src", "build.ts", "template/dev.ts"]
+  "include": ["src", "build.ts"]
 }

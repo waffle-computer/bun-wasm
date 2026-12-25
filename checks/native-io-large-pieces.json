@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/io-large-pieces",
-  "engines": ["quickjs", "jsc", "spidermonkey", "browser"]
-}

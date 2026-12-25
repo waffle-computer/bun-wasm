@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/process-rejection-listener-microtasks",
-  "engines": ["quickjs", "jsc", "browser"]
-}

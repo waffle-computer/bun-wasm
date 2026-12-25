@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/buffer-api-contract",
-  "engines": ["quickjs", "jsc", "browser", "spidermonkey"]
-}

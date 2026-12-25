@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/signal-ends-last-server",
-  "engines": ["browser"]
-}

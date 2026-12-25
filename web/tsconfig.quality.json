@@ -5,9 +5,7 @@
     "scripts",
     "build.ts",
     "serve.ts",
-    "tests/**/*.ts",
-    "tests/**/*.d.mts",
-    "guest-tests/**/*.ts"
+    "tests/**/*.ts"
   ],
   "compilerOptions": {
     "allowJs": true,
@@ -17,17 +15,6 @@
       "DOM.Iterable",
       "WebWorker"
     ],
-    "checkJs": false,
-    "paths": {
-      "benchmark:baseline-core": [
-        "./node_modules/waffle/core/index.ts"
-      ],
-      "benchmark:baseline-fs": [
-        "./node_modules/waffle/fs/memory.ts"
-      ]
-    }
-  },
-  "exclude": [
-    "tests/process-bench-baseline.ts"
-  ]
+    "checkJs": false
+  }
 }

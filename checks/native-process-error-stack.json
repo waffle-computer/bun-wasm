@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/process-error-stack",
-  "engines": ["quickjs", "jsc", "browser"]
-}

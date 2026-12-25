@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/require-esm-namespace-marker",
-  "engines": ["quickjs", "jsc", "spidermonkey"]
-}

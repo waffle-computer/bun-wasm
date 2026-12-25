@@ -2,5 +2,6 @@
   "owner": "web",
   "path": "scripts/worker-group-lanes.test.ts",
   "localRuntime": true,
-  "batch": "10-web"
+  "batch": "10-web",
+  "waiting": "needs the pipes between the lanes of a group, which come with linked programs"
 }
