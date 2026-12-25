@@ -154,7 +154,6 @@ declare namespace BunWasm {
     base64Decode(value: string): Uint8Array<ArrayBuffer>;
     transferArrayBuffers(buffers: ArrayBuffer[]): void;
     isWasmMemoryBuffer?(value: unknown): boolean;
-    isWasmCapability?(value: unknown): boolean;
   }
   /** `subscriptions` lists what the waiter waits for (poll.ts), so that an idle loop can sleep. A waiter
    * without it goes on when this program does something. */
@@ -243,8 +242,6 @@ declare namespace BunWasm {
     clonePorts?: (value: unknown, options: unknown) => unknown;
     isMessagePort?: (value: unknown) => boolean;
     isProxy?: (value: unknown) => boolean;
-    isWasmMemoryBuffer?: (value: unknown) => boolean;
-    isWasmCapability?: (value: unknown) => boolean;
   }
 }
 interface ArrayBuffer {

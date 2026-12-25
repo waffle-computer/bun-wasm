@@ -15,8 +15,7 @@ pub(crate) fn set_errno(e: c_int) {
     unsafe extern "C" {
         fn __errno_location() -> *mut c_int;
     }
-    // SAFETY: wasi-libc's accessor returns this program's errno, a plain global or, in a
-    // shared-group member, thread-local; a plain `static` of the latter is its TLS offset.
+    // SAFETY: wasi-libc returns this program's errno slot.
     unsafe { *__errno_location() = e };
 }
 

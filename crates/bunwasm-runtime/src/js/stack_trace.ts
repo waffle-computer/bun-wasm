@@ -56,8 +56,7 @@
     toString() { return internal.formatCallSite(this, false, this.#frame.anonymousFunction === true); }
     isNative() { return false; }
     isConstructor() { return this.#frame.name.startsWith("new "); }
-    // Suspended awaiting callers are named `async <name>` by JavaScriptCore and `async*<name>`
-    // by SpiderMonkey.
+    // Browsers spell async frames with either a space or an asterisk.
     isAsync() { return /^async[ *]/.test(this.#frame.name); }
   }
   internal.defineHidden(CallSite.prototype, methods);

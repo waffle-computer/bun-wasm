@@ -71,8 +71,7 @@
       const s: State = { handle, decrypt, gcm: handle.gcm, tagLength: handle.tagLength, tag: undefined };
       states.set(cipher, s);
       // The state is the unregister token: it is reachable only through the WeakMap and
-      // holds no reference to the cipher. A cipher that is its own token is never
-      // collected on QuickJS, which keeps every dropped cipher and its context alive.
+      // holds no reference to the cipher.
       finalizers.register(cipher, handle.id, s);
     }
 

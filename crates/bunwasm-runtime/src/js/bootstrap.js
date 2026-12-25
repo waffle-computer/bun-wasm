@@ -54,12 +54,6 @@
   internal.describeReceived = internal.require("received_value").describeReceived;
 
   // --- stack traces ---------------------------------------------------------
-  //
-  // QuickJS-ng supports V8's Error.prepareStackTrace. We use it to print
-  // frames in QuickJS's own format, but with positions mapped back to the
-  // file on disk (source maps for transpiled code, the injected ESM
-  // prologue), and without the Error subclass constructor frames that JSC
-  // doesn't show either.
 
   function isErrorConstructor(fn) {
     return typeof fn === "function" && (fn === Error || fn.prototype instanceof Error);
@@ -216,14 +210,11 @@
     return `${label} (${formatPosition(shown, line, col)})`;
   }
 
-  // CommonJS wrappers (registered by wrapperArguments) and ES module bodies,
-  // which QuickJS represents as nameless functions printing as native code.
   const topLevelFunctions = new WeakSet();
   internal.topLevelFunctions = topLevelFunctions;
   function isTopLevel(fn) {
     if (typeof fn !== "function") return false;
-    if (topLevelFunctions.has(fn)) return true;
-    return Function.prototype.toString.call(fn).startsWith("function () {\n    [native code]");
+    return topLevelFunctions.has(fn);
   }
 
   // The first line of Bun's error.stack: JavaScriptCore's sanitized "name: message", which
@@ -276,13 +267,8 @@
     let out = stackHeader(error);
     let raw = "";
     const hidden = showRuntimeFrames() ? undefined : hiddenCallSites(callsites);
-    // QuickJS captures past Error.stackTraceLimit, so hidden frames leave room for the program's.
-    const limit = internal.capturedStackLimit?.(callsites);
-    let shown = 0;
     for (let i = start; i < callsites.length; i++) {
       if (hidden?.[i] === true) continue;
-      if (shown === limit) break;
-      shown++;
       if (hidden?.[i] === tickPass) {
         out += `\n    at ${tickPassFrame}`;
         if (internal.hotRun) raw += `    at ${tickPassFrame}\n`;
@@ -367,10 +353,6 @@
 
   // --- async context ----------------------------------------------------------
   //
-  // QuickJS (patched in third_party/rquickjs-sys) keeps an async-context value
-  // that promise reactions capture at then/await time and restore when they
-  // run. Timers, ticks and immediates do the same here, so AsyncLocalStorage
-  // follows the logical flow of a program.
 
   function runInContext(context, fn, thisArg, args) {
     const previous = native.getAsyncContext();

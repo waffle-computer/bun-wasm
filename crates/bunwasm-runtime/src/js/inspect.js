@@ -8,7 +8,7 @@
 //   internal.getSourceLine(f, n)  -> string | undefined (1-based line)
 //   internal.isESMNamespace(v)    -> boolean
 // Optional hooks (feature-detected):
-//   internal.sourceColumn(rule, f, n, column) -> a stack column rule applied to line n of f
+//   internal.sourceColumn(f, n, column) -> a stack column rule applied to line n of f
 //                                    in the host ("callee" or "constructor")
 //   internal.getProxyTarget(p)    -> target object (Bun prints a proxy as its target)
 //   internal.isError(v) / internal.isPromise(v) -> exact brand checks
@@ -1530,7 +1530,7 @@
 
   // ───────────────────────────── errors ─────────────────────────────
 
-  // Parses QuickJS-ng (and V8/JSC-style) `err.stack` text into frames:
+  // Parses browser `err.stack` text into frames:
   //   "    at inner (/index.js:2:10)"   -> { name: "inner", file, line, column }
   //   "    at <anonymous> (/index.js:4:11)" -> { name: "<anonymous>", ... }
   //   "    at /index.js:4:11"           -> { name: "", ... }
@@ -1547,17 +1547,17 @@
   }
 
   // A column rule runs where the source line is stored when the host offers
-  // `internal.sourceColumn(rule, file, line, column)` (crates/bunwasm-runtime/src/source_column.rs):
+  // `internal.sourceColumn(file, line, column)` (crates/bunwasm-runtime/src/source_column.rs):
   // a minified bundle keeps its code on one line, and copying that line into the engine for
   // every frame made error.stack reads dominate `next build` on JSC. Hot-run modules keep
   // their lines in JavaScript (hot_run.ts serves them through getSourceLine), and hosts
   // without the native read the line too; both paths apply the same rule.
-  function sourceColumn(rule, file, lineNo, column, readText) {
+  function calleeColumn(file, lineNo, column) {
     const hot = file.startsWith("bunwasm:hot:");
-    if (!hot && typeof internal.sourceColumn === "function") return internal.sourceColumn(rule, file, lineNo, column);
+    if (!hot && typeof internal.sourceColumn === "function") return internal.sourceColumn(file, lineNo, column);
     if (typeof internal.getSourceLine !== "function") return column;
     const text = internal.getSourceLine(file, lineNo);
-    return typeof text === "string" ? readText(text, column) : column;
+    return typeof text === "string" ? calleeColumnInText(text, column) : column;
   }
 
   // JSC (without Bun's position remapping) reports a call at its open paren;
@@ -1569,7 +1569,7 @@
     return start < column - 1 ? start + 1 : column;
   }
 
-  // JavaScriptCore and SpiderMonkey frames: `name@file:line:col`, `module code@…`,
+  // Safari and Firefox frames: `name@file:line:col`, `module code@…`,
   // `forEach@[native code]`. Positions are in evaluated code; map them back.
   function parseJscFrameLine(line) {
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
@@ -1998,7 +1998,7 @@
   // Nesting that overflows Bun's native stack long before this much output builds up.
   const MAX_NESTING = 8192;
 
-  // An engine's own overflow error (QuickJS "stack overflow", V8 without the period) becomes
+  // An engine's own overflow error (including V8 without the period) becomes
   // the RangeError JSC throws.
   function overflowAsRangeError(error) {
     const message = ownMessage(error);
@@ -2257,7 +2257,7 @@ function createNodeInspect(internal) {
   const numberRegExp = /^(0|[1-9][0-9]*)$/;
   const classRegExp = /^(\s+[^(]*?)\s*{/;
   const stripCommentsRegExp = /(\/\/.*?\n)|(\/\*(.|\n)*?\*\/)/g;
-  // A QuickJS stack has frames only: "    at f (file:1:2)\n...".
+  // A headerless stack has frames only: "    at f (file:1:2)\n...".
   const headerlessStackRegExp = /^\s*at /;
 
   // Escapes for control characters, the single quote and the backslash.
@@ -3415,7 +3415,7 @@ function createNodeInspect(internal) {
     return `[${base}]`;
   }
 
-  // QuickJS returns the source text, so `class` declarations are recognisable.
+  // Function.toString returns the source text, so `class` declarations are recognisable.
   function isClassSource(stringified) {
     if (!stringified.startsWith("class") || stringified[stringified.length - 1] !== "}") return false;
     const slice = stringified.slice(5, -1);
@@ -3471,7 +3471,7 @@ function createNodeInspect(internal) {
     return { len: 0, offset: 0 };
   }
 
-  // The error's stack with a `Name: message` header. QuickJS stacks hold only
+  // The error's stack with a `Name: message` header. Some stacks hold only
   // frames (and end with a newline), so the header V8 would include is added.
   function getStackString(error) {
     const stack = error.stack;

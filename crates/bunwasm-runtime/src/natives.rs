@@ -1563,13 +1563,11 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     // bundle's line never crosses into the engine per frame (crate::source_column).
     let st = state.clone();
     t.add("sourceColumn", move |a| {
-        let rule = crate::source_column::Rule::parse(a.str(0)?)
-            .ok_or_else(|| NativeError::type_error("Unknown source column rule"))?;
-        let column = a.num(3)?;
+        let column = a.num(2)?;
         if !(column >= 1.0 && column.fract() == 0.0 && column <= u32::MAX as f64) {
             return Ok(column.into());
         }
-        let mapped = st.source_column(rule, a.str(1)?, a.num(2)? as usize, column as usize);
+        let mapped = st.source_column(a.str(0)?, a.num(1)? as usize, column as usize);
         Ok((mapped as f64).into())
     });
     // `Bun.build`: the options as JSON (src/js/bun.js normalizes them), the

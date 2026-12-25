@@ -580,13 +580,7 @@ impl State {
 
     /// `column` on `line` of `file` after a stack-frame column rule, read without copying the
     /// line out (crate::source_column). A missing line leaves the column unchanged.
-    pub fn source_column(
-        &self,
-        rule: crate::source_column::Rule,
-        file: &str,
-        line: usize,
-        column: usize,
-    ) -> usize {
+    pub fn source_column(&self, file: &str, line: usize, column: usize) -> usize {
         let Some(index) = line.checked_sub(1) else {
             return column;
         };
@@ -596,9 +590,7 @@ impl State {
         let generation = self.source_generation.get();
         let mut cache = self.source_columns.borrow_mut();
         let source = cache.get_or_insert(file, generation, &text);
-        source
-            .apply_column(&text, rule, index, column)
-            .unwrap_or(column)
+        source.apply_column(&text, index, column).unwrap_or(column)
     }
 
     fn source_text(&self, file: &str) -> Option<Rc<str>> {
@@ -973,14 +965,11 @@ mod tests {
         let state = State::new(Vec::new(), Box::new(MappedTranspiler));
         std::fs::write(&file, "  invoke(\n  throw new Error();\n").unwrap();
         state.load_source(path).unwrap();
-        let callee = crate::source_column::Rule::Callee;
-        let constructor = crate::source_column::Rule::Constructor;
         // The loaded code is uppercased; the rules read the file as written.
-        assert_eq!(state.source_column(callee, path, 1, 9), 3);
-        assert_eq!(state.source_column(constructor, path, 2, 9), 13);
+        assert_eq!(state.source_column(path, 1, 9), 3);
         // A missing line or file keeps the column.
-        assert_eq!(state.source_column(callee, path, 3, 9), 9);
-        assert_eq!(state.source_column(callee, "/missing.js", 1, 9), 9);
+        assert_eq!(state.source_column(path, 3, 9), 9);
+        assert_eq!(state.source_column("/missing.js", 1, 9), 9);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1397,39 +1386,24 @@ mod tests {
         );
         state.load_source(&path).unwrap();
         for i in 0..calls {
-            assert_eq!(
-                state.source_column(crate::source_column::Rule::Callee, &path, 1, 6 + 4 * i),
-                5 + 4 * i
-            );
+            assert_eq!(state.source_column(&path, 1, 6 + 4 * i), 5 + 4 * i);
         }
         assert_eq!(state.source_line(&path, 1).as_deref(), Some(first.as_str()));
         assert_eq!(state.source_line(&path, 2), None);
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 2, 10),
-            10
-        );
+        assert_eq!(state.source_column(&path, 2, 10), 10);
 
         // Reloading the file bumps source_generation and invalidates cached offsets.
         let second = format!("'é';{}", "abc();".repeat(100));
         file.write(&second);
         state.load_source(&path).unwrap();
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 8),
-            5
-        );
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 14),
-            11
-        );
+        assert_eq!(state.source_column(&path, 1, 8), 5);
+        assert_eq!(state.source_column(&path, 1, 14), 11);
 
         // Even a direct sources replacement without bumping source_generation misses on Rc::ptr_eq.
         state
             .sources
             .borrow_mut()
             .insert(path.clone(), (Rc::from("  invoke(1);"), Format::Cjs));
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 9),
-            3
-        );
+        assert_eq!(state.source_column(&path, 1, 9), 3);
     }
 }

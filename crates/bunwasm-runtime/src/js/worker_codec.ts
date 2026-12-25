@@ -124,7 +124,7 @@
         }
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
-        if (internal.isWasmCapability?.(object)) throw cloneError("WebAssembly tables and globals cannot be cloned");
+        if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");
         if (isSharedBuffer(object)) return sharedNode(object);
         if (typeof WebAssembly === "object" && object instanceof WebAssembly.Module) return wasmNode(object, implicit);
         if (typeof WebAssembly === "object" && object instanceof WebAssembly.Memory) return wasmNode(object, implicit);
@@ -215,7 +215,7 @@
         for (const plan of ports.values()) plan.validate();
         for (const buffer of buffers) {
           new Uint8Array(buffer);
-          if (internal.isWasmMemoryBuffer?.(buffer)) throw cloneError("WebAssembly memory is not transferable");
+          if (internal.native.isWasmMemoryBuffer?.(buffer)) throw cloneError("WebAssembly memory is not transferable");
         }
       }
       function detachBuffers() {

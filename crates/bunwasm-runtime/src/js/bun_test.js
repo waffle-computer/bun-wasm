@@ -2587,13 +2587,8 @@
     return new Promise((resolve) => { resolvePromise = resolve; });
   }
 
-  // Bun drains the microtask queue after calling a callback and only then reads its promise:
-  // one that awaited only settled values has finished by then. QuickJS, JSC and the other
-  // in-guest engines own their job queue, so they drain it here the same way. The Browser
-  // host cannot run its native jobs synchronously or see an async function's promise state,
-  // so there a callback still unsettled after three microtask turns counts as waiting: a
-  // finished one settles within two (its promise reaction, then completion), and no timer
-  // can have run yet.
+  // The browser owns the microtask queue. Allow the reaction and completion to
+  // run before counting a callback as waiting, while timers are still pending.
   function whenStillPending(invocation, blocked) {
     let turns = 3;
     const check = () => {
@@ -2871,10 +2866,7 @@
     return pf`<r><d>[<b>${time}ms<r><d>]<r>`;
   }
 
-  // Native Bun shows a test's duration when it exceeds 10µs: thrown errors
-  // and timeouts take that long, a trivial passing test under JSC rarely
-  // does. QuickJS in wasm is ~50x slower, so other results use a 1ms
-  // threshold to keep reports alike.
+  // Show failures and timeouts even when the elapsed time rounds to zero.
   function showsElapsed(result, ms) {
     if (result.status === "skip" || result.status === "todo") return false;
     if (result.status === "fail" && (result.error !== undefined || result.timeout !== undefined)) return true;

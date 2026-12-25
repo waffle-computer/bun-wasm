@@ -428,15 +428,15 @@
         return runWith(this.code, context, this.filename);
       }
     }
-    // Not a real separate realm: globals resolve through the context object
-    // first (`with`; Hermes has no `with`, see vm_context.ts), then fall back
-    // to this realm's globals.
+    // Look up globals on the context object first, then in this realm.
     function runWith(code, context, filename) {
       if (!("globalThis" in context) && Object.isExtensible(context)) {
         Object.defineProperty(context, "globalThis", { value: context, writable: true, configurable: true });
       }
-      const runner = native.evalScript(`(function (__ctx, __code) { with (__ctx) { return eval(__code); } })`, filename);
-      return runner(context, internal.prepareText(String(code), "eval", "vm-context", filename));
+      // Resolve the evaluator outside the context. A property named eval must
+      // not intercept the call before the browser parses the script.
+      const bind = native.evalScript(`(function (__ctx) { with (__ctx) { return function (eval, __code) { return eval(__code); }; } })`, filename);
+      return bind(context)(eval, internal.prepareText(String(code), "eval", "vm-context", filename));
     }
     return {
       Script,

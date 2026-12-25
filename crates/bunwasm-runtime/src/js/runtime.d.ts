@@ -1,6 +1,6 @@
 declare namespace BunWasm {
   type FunctionKind = "normal" | "async" | "generator" | "async-generator";
-  type PrepareGoal = "script" | "eval" | "wrapper" | "vm-context";
+  type PrepareGoal = "script" | "eval" | "wrapper";
   interface PreparedSource {
     version: number;
     alreadyPrepared: boolean;
@@ -9,8 +9,6 @@ declare namespace BunWasm {
     fallback: string | null;
     spreadEval: number;
     unhookedAwaitUsing: number;
-    /** Goal "vm-context": the scope parameter no declaration in the source shadows. */
-    scope?: string;
   }
   interface PreparedColumns { version: number; columns: Int32Array; }
   /** Builtins captured by bootstrap.js before user code can replace the globals. */
@@ -35,7 +33,6 @@ declare namespace BunWasm {
     /** `(function (scope, scope_typeof) {…})` source for `evalScript(text, name, 0)`: references the
      * source leaves free read their scope parameter, and the final top-level expression statement
      * returns. Throws SyntaxError before anything runs when the parser rejects the source. */
-    prepareContextScript(source: string, name: string): string;
     preparedColumns: Map<string, PreparedColumns>;
     preparation: {
       version: number; realm: string; counters: Record<string, number>;
@@ -458,7 +455,6 @@ declare namespace BunWasm {
     showRuntimeFrames(): boolean;
     /** Bun's frame for its tick pass, printed in place of the runtime's own. */
     tickPassFrame: string;
-    capturedStackLimit?(sites: object): number | undefined;
     hotErrorStacks: WeakMap<object, string>;
     require(name: "inspect"): ConsoleInspector;
     require(name: "host_call_sites"): object;
