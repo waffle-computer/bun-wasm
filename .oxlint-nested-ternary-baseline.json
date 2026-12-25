@@ -536,9 +536,6 @@
     "tests/package/quickjs-plan-fixture.ts": [
       "e6aee9d654dde59b"
     ],
-    "tests/test-directory-descriptors.ts": [
-      "c7a2adeed0368be7"
-    ],
     "tests/wasm-tables/client.ts": [
       "7e3a73bde10bec06",
       "8784aeef9dc618fc"
