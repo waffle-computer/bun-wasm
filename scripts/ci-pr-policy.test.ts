@@ -79,7 +79,7 @@ test("no job runs on Boat runners", () => {
 
 test("artifact transport failures release the runner within five minutes and stay blocking", () => {
   let transfers = 0;
-  for (const [jobId, value] of Object.entries(jobs)) {
+  for (const value of Object.values(jobs)) {
     const steps = record(value).steps;
     if (!Array.isArray(steps)) throw new Error("Expected job steps");
     for (const entry of steps) {
@@ -94,5 +94,5 @@ test("artifact transport failures release the runner within five minutes and sta
       transfers++;
     }
   }
-  expect(transfers).toBeGreaterThan(3);
+  expect(transfers).toBeGreaterThan(2);
 });

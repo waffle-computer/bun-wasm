@@ -7,7 +7,7 @@ type Scenario = (response: ServerResponse, trace: Trace) => void;
 function label(value: unknown): string {
   if (value === undefined || value === null) return "ok";
   if (typeof value === "object" && "code" in value && typeof value.code === "string") return value.code;
-  return value instanceof Error ? value.message : String(value);
+  return value instanceof Error ? value.message : JSON.stringify(value);
 }
 
 function attempt(trace: Trace, name: string, call: () => unknown): void {
@@ -35,7 +35,7 @@ function recordEnd(trace: Trace) {
   return (error?: Error) => trace.calls.push(`end callback ${label(error)}`);
 }
 
-export const scenarios: Record<string, Scenario> = {
+const scenarios: Record<string, Scenario> = {
   "destroy-before-headers"(response, trace) { response.destroy(); lateCalls(response, trace); },
   "destroy-after-headers"(response, trace) {
     response.flushHeaders();

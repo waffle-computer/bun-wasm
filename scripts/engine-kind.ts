@@ -136,9 +136,15 @@ export function memoryMaximumBytes(bytes: Uint8Array): number | undefined {
     const size = readUnsigned(module);
     const section: Cursor = { bytes: bytes.subarray(module.at, module.at + size), at: 0 };
     module.at += size;
-    const limits = id === 2 ? memoryImport(section) : id === 5 && readUnsigned(section) > 0 ? readLimits(section) : undefined;
+    const limits = limitsIn(id, section);
     if (limits) return limits.maximum === undefined ? undefined : limits.maximum * 65536;
   }
+  return undefined;
+}
+
+function limitsIn(id: number | undefined, section: Cursor): { shared: boolean; maximum: number | undefined } | undefined {
+  if (id === 2) return memoryImport(section);
+  if (id === 5 && readUnsigned(section) > 0) return readLimits(section);
   return undefined;
 }
 

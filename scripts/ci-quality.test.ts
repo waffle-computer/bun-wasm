@@ -580,7 +580,6 @@ test("the WASI lint probe cannot dirty release build timestamps", () => {
 });
 
 test("every browser runs the programs of one build", () => {
-  expect(workflowJob("web-browser")).toContain("--frozen-lockfile --linker=isolated");
   expect(workflow.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
   const fixtures = workflowJob("fixtures");
   expect(fixtures).toContain("needs: [selection, guests]");

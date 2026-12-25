@@ -35,7 +35,6 @@
         "scripts/stream-polyfill-node-hooks.ts",
         "scripts/ci-report.ts",
         "scripts/page-sizes.ts",
-        "tests/browser/run.ts",
         "tests/browser/page.ts",
         "tests/browser/{playground,sandbox}/run.ts"
       ],
