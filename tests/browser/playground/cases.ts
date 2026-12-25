@@ -122,16 +122,16 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.page.reload();
     await tab.ready();
     assert.equal(await tab.read(`${HOME}/kept.txt`), "kept\n");
-    assert.equal(await tab.read(`${HOME}/jsx.tsx`), null);
+    assert.equal(await tab.read(`${HOME}/jsx.tsx`), undefined);
   },
 
   async "keeps nothing in memory mode"(visit) {
     const [one, other] = await Promise.all([visit.open("?mode=memory"), visit.open("?mode=memory")]);
     await one.submit("echo one > only.txt");
-    assert.equal(await other.read(`${HOME}/only.txt`), null);
+    assert.equal(await other.read(`${HOME}/only.txt`), undefined);
     await one.page.reload();
     await one.ready();
-    assert.equal(await one.read(`${HOME}/only.txt`), null);
+    assert.equal(await one.read(`${HOME}/only.txt`), undefined);
   },
 
   async "opens in the next tab when this one closes"(visit) {

@@ -1,7 +1,7 @@
 import { on, ref, type Handle } from "@remix-run/component";
 import type { EditorView } from "@codemirror/view";
 import { HOME } from "../examples";
-import type { Editor } from "./editor";
+import type { Editor } from "../editor";
 import type { Playground } from "./playground";
 
 type Props = { playground: Playground };

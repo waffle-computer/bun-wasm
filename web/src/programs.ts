@@ -1,6 +1,6 @@
 /** Bun's programs as `web/build.ts` publishes them. */
-import type { BunProgram, BunPrograms } from "../../../src/install-bun";
-import { type BunWasmFile, loadFile, type PreparedReceipt } from "../../../src/program-files";
+import type { BunProgram, BunPrograms } from "../../src/install-bun";
+import { type BunWasmFile, loadFile, type PreparedReceipt } from "../../src/program-files";
 
 export interface PublishedProgram {
   readonly file: BunWasmFile;

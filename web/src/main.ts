@@ -11,4 +11,4 @@ const root = createRoot(document.querySelector<HTMLElement>("#app")!);
 root.render(createElement(App, { playground }));
 root.flush();
 followVisualViewport();
-void playground.start();
+playground.start();

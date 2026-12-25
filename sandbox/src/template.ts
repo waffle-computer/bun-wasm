@@ -40,43 +40,15 @@ export async function fetchTemplateSources(
   return files;
 }
 
-/**
- * Durable 3-step template replacement:
- * 1. Remove `app` and sync (`SEED_MARKER` durably absent).
- * 2. Recreate `app`, write all files, and sync (all files durably present).
- * 3. Create `initialized` marker and sync (`SEED_MARKER` durably present only after all files).
- */
-export async function writeTemplateSources(
-  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "sync">,
-  app: string,
-  files: TemplateSources,
-  reset = false,
-  options: { beforeFirstMutation?: () => void } = {},
-): Promise<TemplateSources> {
-  const initialized = `${app}/.bunwasm-initialized`;
-  if (reset || !(await fs.lookup(initialized))) {
-    options.beforeFirstMutation?.();
-    await fs.remove(app);
-    if (reset) await fs.sync();
-    await fs.mkdirp(app);
-    for (const [path, text] of Object.entries(files)) await fs.writeFile(`${app}/${path}`, text);
-    if (reset) await fs.sync();
-    await fs.mkdirp(initialized);
-    await fs.sync();
-  }
-  return files;
-}
-
-/** Fetches the template and seeds `app` with it on first use or reset. */
-export async function loadTemplate(
-  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "sync">,
-  app: string,
-  templateFile: string,
-  reset = false,
-  options: { signal?: AbortSignal; beforeFirstMutation?: () => void } = {},
-): Promise<TemplateSources> {
-  const files = await fetchTemplateSources(templateFile, { signal: options.signal });
-  return writeTemplateSources(fs, app, files, reset, { beforeFirstMutation: options.beforeFirstMutation });
+/** Fills `folder` with a project once. The marker comes last, so files that a closed page left half written are written again. */
+export async function writeTemplateSources(fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "sync">, folder: string, files: TemplateSources): Promise<void> {
+  const marker = `${folder}/.bunwasm-initialized`;
+  if (await fs.lookup(marker)) return;
+  await fs.remove(folder);
+  await fs.mkdirp(folder);
+  for (const [path, text] of Object.entries(files)) await fs.writeFile(`${folder}/${path}`, text);
+  await fs.mkdirp(marker);
+  await fs.sync();
 }
 
 function projectManifest(text: string): boolean {

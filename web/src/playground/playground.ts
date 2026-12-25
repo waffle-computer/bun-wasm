@@ -1,23 +1,22 @@
 import { TypedEventTarget } from "@remix-run/component";
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import { type ErrnoCode, Errno, type Runtime, VfsErrnoError, VfsError, VfsErrorCode } from "waffle";
-import { joinWorkspace, PresenceRole, type PresenceStartup, type PresenceState, type WorkspacePresence, workspaces } from "waffle/workspaces";
+import type { Terminal } from "@xterm/xterm";
+import { type ErrnoCode, Errno, type Runtime, VfsErrnoError } from "waffle";
 import { HOME, examples } from "../examples";
-import { normalize } from "../fs";
+import { Editor, followFiles } from "../editor";
 import { previewHostEnv, resolvePreviewOriginConfig } from "../preview-origin/protocol";
 import { type FrameWatch, RootPreviews } from "../preview-origin/root-previews";
+import { followServers, type GuestServer } from "../servers";
 import { errorText } from "../startup";
-import { openTerminal } from "../terminal-mount";
+import { createTerminal, openTerminal } from "../terminal-mount";
+import { type Undo, Workspace, WorkspaceState, workspaceTrouble } from "../workspace";
 import { demo as findDemo, type Demo } from "./demos";
-import { Editor } from "./editor";
 import { Engine, isEngine, isInThisBuild } from "./engines";
 import { installPreviewLinks } from "./preview-links";
+import { prepareWorkspace } from "./files";
 import { projectTemplate, type ProjectTemplate } from "./project-templates";
-import { followServers, type GuestServer } from "./servers";
 import { Shell, ShellState } from "./shell";
 import { copy } from "./showcase-copy";
-import { startSystem } from "./system";
 
 export type Status = { text: string; kind: "" | "ok" | "error" };
 /**
@@ -108,15 +107,13 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
   private readonly params: URLSearchParams;
   private readonly fit = new FitAddon();
   private readonly terminalOpen = Promise.withResolvers<void>();
-  private presence?: WorkspacePresence;
+  private readonly workspace: Workspace;
   private runtime?: Runtime;
   private shell?: Shell;
   private previews?: RootPreviews;
   private readonly previewTokens = new Map<number, symbol>();
   private previewKey = 0;
   private message: Status = { text: "", kind: "" };
-  /** What this page has to take back when its system ends, the last thing first. */
-  private readonly undo: (() => unknown)[] = [];
 
   constructor(search: string) {
     super();
@@ -127,6 +124,12 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     const requested = this.params.get("engine") ?? Engine.Browser;
     if (!isEngine(requested)) throw new TypeError(`Unknown Bun engine: ${requested}`);
     this.engine = requested;
+    this.workspace = new Workspace({
+      name: this.isKept ? this.workspaceName : undefined,
+      prepare: (files, signal) => prepareWorkspace(files, this.template, signal),
+      attach: (runtime, undo) => this.attach(runtime, undo),
+      onState: (state, error) => this.workspaceChanged(state, error),
+    });
   }
 
   get status(): Status { return this.message; }
@@ -159,51 +162,34 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
 
   // The start and the end
 
-  async start(): Promise<void> {
-    if (!isInThisBuild(this.engine)) return this.failStart(new Error(`${copy.engineOptions[this.engine]} is not in this build.`));
+  start(): void {
     this.term = createTerminal();
     this.term.loadAddon(this.fit);
     this.changed();
-    if (!this.isKept) return void await this.open({ filesystem: { storage: "memory" } }).catch(this.failStart);
-    const presence = this.presence = joinWorkspace(this.workspaceName, { start: startup => this.openKept(startup) });
-    presence.onChange = state => this.presenceChanged(state);
+    if (isInThisBuild(this.engine)) return this.workspace.start();
+    this.failure = "startup";
+    this.setStatus(`${copy.engineOptions[this.engine]} is not in this build.`, "error");
   }
 
-  private openKept({ signal, onStartupStage }: PresenceStartup): Promise<{ dispose(): Promise<void> }> {
-    const filesystem = { storage: "opfs", name: this.workspaceName, workspaceOwnership: { onBusy: "wait", signal } } as const;
-    return this.open({ filesystem, onStartupStage, signal });
-  }
-
-  /** Starts the system and everything that shows it. When a part fails, nothing is left. */
-  private async open(options: Omit<Parameters<typeof startSystem>[0], "template">): Promise<{ dispose(): Promise<void> }> {
-    try {
-      await this.attach(await startSystem({ ...options, template: this.template }));
-      return { dispose: () => this.close() };
-    } catch (error) {
-      await this.close();
-      throw error;
-    }
-  }
-
-  private async attach(runtime: Runtime): Promise<void> {
+  private async attach(runtime: Runtime, undo: Undo): Promise<void> {
     const term = this.term!;
     this.runtime = runtime;
-    this.undo.push(() => runtime.dispose());
+    undo(() => this.detached());
     stage("workspace-ready");
-    const editor = this.editor = new Editor(runtime.filesystem, { run: () => this.run(), report: this.report, changed: () => this.changed() });
+    const editor = this.editor = new Editor(runtime.filesystem, { root: HOME, run: () => this.run(), report: this.report, changed: () => this.changed() });
     this.changed();
-    await Promise.all([this.terminalOpen.promise, editor.open(this.template ? `${HOME}/${this.template.editorFile}` : editor.path), this.showServers(runtime, term)]);
-    this.watchFiles(runtime, editor);
+    await Promise.all([this.terminalOpen.promise, editor.open(`${HOME}/${this.template?.editorFile ?? "index.ts"}`), this.showServers(runtime, term, undo)]);
+    undo(followFiles(runtime.filesystem, HOME, editor, this.report));
     this.printWelcomeBanner(term);
-    await this.startShell(runtime, term);
+    await this.startShell(runtime, term, undo);
     this.ready = true;
-    Object.assign(globalThis, { playground: { runtime, fs: runtime.filesystem, shell: this.shell, term, editor, previews: this.previews, engine: this.engine, dispose: () => this.leave() } });
+    Object.assign(globalThis, { playground: { runtime, fs: runtime.filesystem, shell: this.shell, term, editor, previews: this.previews, engine: this.engine, dispose: () => this.workspace.leave() } });
     this.setStatus(`Bun ready · ${copy.engineOptions[this.engine]} · started in ${(performance.now() / 1000).toFixed(1)} s`, "ok");
     this.startRequestedDemo();
   }
 
   /** Resolves at its first prompt. */
-  private startShell(runtime: Runtime, term: Terminal): Promise<void> {
+  private startShell(runtime: Runtime, term: Terminal, undo: Undo): Promise<void> {
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const env = { ...SHELL_ENV, ...previewHostEnv(this.previewOrigins) };
     const shell = this.shell = new Shell(runtime, term, {
@@ -216,7 +202,7 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
         this.shellChanged(state, detail);
       },
     });
-    this.undo.push(() => shell.close());
+    undo(() => shell.close());
     return promise;
   }
 
@@ -228,33 +214,20 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     this.changed();
   }
 
-  private readonly failStart = (error: unknown): void => {
+  private workspaceChanged(state: WorkspaceState, error: unknown): void {
+    this.unreadable = state === WorkspaceState.Unreadable;
+    if (state === WorkspaceState.Starting || state === WorkspaceState.Ready) return this.changed();
+    if (state === WorkspaceState.Waiting) return this.setStatus("This workspace is open in another tab. It opens here when that tab closes.");
     console.error(error);
-    this.failure = "startup";
-    this.unreadable = error instanceof VfsError && error.code === VfsErrorCode.CorruptDisk;
-    const reason = this.unreadable ? "This browser's saved copy of the workspace cannot be opened. Start fresh deletes it and opens a new one. " : "";
-    this.setStatus(reason + errorText(error), "error");
-  };
-
-  private presenceChanged({ role, error }: PresenceState): void {
-    if (role === PresenceRole.Follower) this.setStatus("This workspace is open in another tab. It opens here when that tab closes.");
-    if (role !== PresenceRole.Ended) return;
-    if (!this.ready) return this.failStart(error ?? new Error("The start was given up."));
-    this.failure = "ownership";
-    this.setStatus(`This tab has lost the workspace. Unsaved changes are lost. ${error ? errorText(error) : ""}`, "error");
+    this.failure = state === WorkspaceState.Lost ? "ownership" : "startup";
+    this.setStatus(workspaceTrouble(state, error), "error");
   }
 
-  /** Ends the system. The page can start another one afterwards. */
-  private async close(): Promise<void> {
+  /** The system is about to end. The page can start another one afterwards. */
+  private detached(): void {
     this.ready = false;
-    for (const step of this.undo.splice(0).toReversed()) await Promise.try(step).catch(console.warn);
     this.runtime = this.shell = this.previews = undefined;
     this.closePreview();
-  }
-
-  private async leave(): Promise<void> {
-    await this.presence?.leave();
-    await this.close();
   }
 
   /** Deletes a workspace that cannot be opened, then reloads into a fresh one. */
@@ -263,8 +236,7 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     this.startingFresh = true;
     this.changed();
     try {
-      await this.leave();
-      await workspaces.eraseCorrupt(this.workspaceName);
+      await this.workspace.erase();
       location.reload();
     } catch (error) {
       this.startingFresh = false;
@@ -279,18 +251,18 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
     return resolvePreviewOriginConfig(location, Reflect.get(globalThis, "__bunwasmPreviewOrigin"));
   }
 
-  private async showServers(runtime: Runtime, term: Terminal): Promise<void> {
+  private async showServers(runtime: Runtime, term: Terminal, undo: Undo): Promise<void> {
     const config = this.previewOrigins;
     const network = await runtime.network();
     if (!config) {
-      this.undo.push(followServers(network, { opened: ({ port }) => term.write(noPreviewLine(port)), closed: () => {} }));
+      undo(followServers(network, { opened: ({ port }) => term.write(noPreviewLine(port)), closed: () => {} }));
       return;
     }
     // The servers belong to this tab, and so do their origins.
     const previews = this.previews = new RootPreviews({ config, identity: `pg-${this.tabId}` });
-    this.undo.push(() => previews.dispose());
-    this.undo.push(installPreviewLinks(term, previews, this.previewTokens, () => this.editor?.focus()));
-    this.undo.push(followServers(network, {
+    undo(() => previews.dispose());
+    undo(installPreviewLinks(term, previews, this.previewTokens, () => this.editor?.focus()));
+    undo(followServers(network, {
       opened: server => void this.serverOpened(previews, term, server).catch(this.report),
       closed: ({ port }) => this.serverClosed(previews, port),
     }));
@@ -534,30 +506,10 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
   async newFile(name: string): Promise<void> {
     const { editor } = this;
     if (!editor) return;
-    const path = normalize(name, HOME);
+    const path = absolutePath(name, HOME);
     await this.createIfMissing(path, new Uint8Array());
     await editor.open(path);
     editor.focus();
-  }
-
-  /** What programs change in ~ shows in the editor. */
-  private watchFiles(runtime: Runtime, editor: Editor): void {
-    const lifetime = new AbortController();
-    const watch = runtime.filesystem.watch(HOME, {
-      recursive: true,
-      onError: error => { if (!lifetime.signal.aborted) this.report(error); },
-      onBatch: batch => {
-        if (batch.kind === "closed") return;
-        const names = batch.events.map(({ name }) => name);
-        const isKnown = batch.kind === "events" && !names.includes(null);
-        const paths = names.filter(name => name !== null);
-        void (isKnown ? editor.syncPaths(paths, lifetime.signal) : editor.syncFromFs(lifetime.signal)).catch(this.report);
-      },
-    });
-    this.undo.push(() => {
-      lifetime.abort();
-      watch.close();
-    });
   }
 
   // What the page shows
@@ -611,16 +563,6 @@ function stage(name: string): void {
   performance.mark(`bunwasm:stage:${name}`);
 }
 
-function createTerminal(): Terminal {
-  return new Terminal({
-    cursorBlink: true,
-    fontFamily: 'ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace',
-    fontSize: typeof window !== "undefined" && window.matchMedia("(max-width: 800px)").matches ? 13 : 14,
-    scrollback: 5000,
-    theme: { background: "#14151a", foreground: "#e6e6e6", cursor: "#fbf0df", selectionBackground: "#3a3d4a" },
-  });
-}
-
 const noPreviewLine = (port: number): string => `\x1b[2m[${copy.terminal.previewLabel}] port ${port} is open. This page has no address for previews.\x1b[0m\r\n`;
 
 /** The short `localhost:<port>` text links to the real preview URL. */
@@ -647,4 +589,13 @@ export function wrapWords(text: string, width: number): string[] {
 /** Text width without SGR colour sequences (ESC [ ... m). */
 export function visibleLength(text: string): number {
   return text.split("\x1b[").reduce((length, part, index) => length + (index === 0 ? part : part.replace(/^[0-9;]*m/, "")).length, 0);
+}
+
+function absolutePath(name: string, folder: string): string {
+  const parts: string[] = [];
+  for (const part of (name.startsWith("/") ? name : `${folder}/${name}`).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== "" && part !== ".") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
 }

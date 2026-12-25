@@ -11,15 +11,15 @@ export function EditorPane(handle: Handle<{ sandbox: Sandbox }>) {
       <section class="pane editor-pane" aria-label="Editor">
         <div class="bar">
           <select
-            id="file-select" aria-label="File" disabled={sandbox.failure !== undefined}
-            mix={on("change", (event) => void editor?.open(event.currentTarget.value).catch(sandbox.report))}
+            id="file-select" aria-label="File" disabled={sandbox.isBroken}
+            mix={on("change", (event) => void sandbox.open(event.currentTarget.value).catch(sandbox.report))}
           >
-            {sandbox.files.filter((path) => !path.startsWith("node_modules/")).map((path) => <option key={path} value={path} selected={path === editor?.path}>{path}</option>)}
+            {sandbox.files.map((path) => <option key={path} value={path} selected={path === sandbox.openFile}>{path}</option>)}
           </select>
-          <span id="file-name">{editor?.path}</span>
+          <span id="file-name">{sandbox.openFile}</span>
           <span id="save-state" aria-live="polite" data-kind={saveState?.kind}>{saveState?.text}</span>
         </div>
-        {editor ? <EditorHost key="view" view={editor.view} /> : <div id="editor" />}
+        {editor ? <EditorHost key={sandbox.editorKey} view={editor.view} /> : <div id="editor" />}
       </section>
     );
   };

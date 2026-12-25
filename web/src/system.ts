@@ -1,0 +1,28 @@
+/** A Waffle runtime with Bun in it, for the pages of this site. */
+import { createRuntime, type Runtime, type RuntimeOptions } from "waffle";
+import { installBun } from "../../src/install-bun";
+import { publishedPrograms } from "./programs";
+
+export interface SystemOptions {
+  readonly filesystem: RuntimeOptions["filesystem"];
+  readonly onStartupStage?: RuntimeOptions["onStartupStage"];
+  readonly signal?: AbortSignal;
+}
+
+const ADAPTER = "/bun-adapter.js";
+
+/** Bun itself is loaded when somebody first runs it. `prepare` writes the files that have to be there before. */
+export async function startSystem({ filesystem, onStartupStage, signal }: SystemOptions, prepare: (files: Runtime["filesystem"]) => Promise<unknown>): Promise<Runtime> {
+  const runtime = createRuntime({ filesystem, onStartupStage });
+  try {
+    await runtime.filesystem.ready(signal);
+    await Promise.all([
+      prepare(runtime.filesystem),
+      installBun(runtime, { adapter: new URL(ADAPTER, location.href), programs: publishedPrograms() }),
+    ]);
+    return runtime;
+  } catch (error) {
+    await runtime.dispose().catch(() => {});
+    throw error;
+  }
+}

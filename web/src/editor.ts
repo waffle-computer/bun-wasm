@@ -4,17 +4,28 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import type { Runtime } from "waffle";
-import { HOME } from "../examples";
-import { decode } from "../fs";
 
-type Filesystem = Pick<Runtime["filesystem"], "listFiles" | "readFile" | "sync" | "writeFile">;
+type Filesystem = Pick<Runtime["filesystem"], "lookup" | "readText" | "sync" | "writeFile">;
 
-export type EditorHost = {
-  run(): Promise<void>;
-  report(error: unknown): void;
-  /** The file list, the open file or a dirty marker changed. */
-  changed(): void;
-};
+export interface EditorOptions {
+  /** The folder whose files it edits. */
+  readonly root: string;
+  /** What Ctrl/Cmd-Enter does. */
+  readonly run?: () => Promise<void>;
+  readonly report: (error: unknown) => void;
+  /** The file list, the open file, a dirty marker or the save state changed. */
+  readonly changed: () => void;
+  /** Saves so long after the last key. Without it only `save` does. */
+  readonly autosaveMs?: number;
+  /** Colours for files that aren't JavaScript or TypeScript. */
+  readonly language?: (path: string) => Promise<Extension | undefined>;
+  /** Names that the file list leaves out. Without it these are the packages. */
+  readonly hidden?: ReadonlySet<string>;
+}
+export type SaveState = { readonly text: string; readonly kind: "" | "ok" | "error" };
+
+/** What a package manager writes. Nobody edits it, and there are too many files to list them at each change. */
+const HIDDEN: ReadonlySet<string> = new Set(["node_modules"]);
 
 function matchesChangedPath(openPath: string, changedPaths: ReadonlySet<string>): boolean {
   if (changedPaths.has(openPath)) return true;
@@ -26,12 +37,14 @@ function matchesChangedPath(openPath: string, changedPaths: ReadonlySet<string>)
   return false;
 }
 
-/** One CodeMirror view over the files in ~. Each file keeps its own state, so undo survives tab switches. */
+/** One CodeMirror view over the files of a folder. Each file keeps its own state, so undo survives tab switches. */
 export class Editor {
   readonly view: EditorView;
-  path = `${HOME}/index.ts`;
-  /** The files in ~, plus open documents whose file was deleted. */
+  path = "";
+  /** The files in the folder without packages, plus open documents whose file was deleted. */
   files: string[] = [];
+  saveState: SaveState = { text: "", kind: "" };
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private states = new Map<string, EditorState>();
   private saved = new Map<string, string>();
   private pathRevision = new Map<string, number>();
@@ -43,9 +56,9 @@ export class Editor {
   private openRevision = 0;
   private filesRevision = 0;
 
-  constructor(private readonly fs: Filesystem, private readonly host: EditorHost) {
+  constructor(private readonly fs: Filesystem, private readonly options: EditorOptions) {
     // The view starts detached; the editor pane places view.dom.
-    this.view = new EditorView({ state: EditorState.create({ extensions: this.extensions(this.path) }) });
+    this.view = new EditorView({ state: EditorState.create({ extensions: [basicSetup, oneDark, EditorState.readOnly.of(true)] }) });
   }
 
   private bumpPathRevision(path: string): number {
@@ -54,24 +67,24 @@ export class Editor {
     return next;
   }
 
-  private extensions(path: string): Extension[] {
-    const ts = /\.(m|c)?tsx?$/.test(path);
-    const jsx = path.endsWith("x");
+  private async extensions(path: string): Promise<Extension[]> {
+    const { run, report, changed } = this.options;
+    const colours = await this.options.language?.(path) ?? javascript({ typescript: /\.(m|c)?tsx?$/.test(path), jsx: path.endsWith("x") });
     return [
       basicSetup,
-      javascript({ typescript: ts, jsx }),
+      colours,
       oneDark,
       EditorView.lineWrapping,
       // Ahead of basicSetup, whose default keymap binds Mod-Enter to "insert blank line".
       Prec.high(keymap.of([
-        { key: "Mod-s", preventDefault: true, run: () => (void this.save().catch(this.host.report), true) },
-        { key: "Mod-Enter", preventDefault: true, run: () => (void this.host.run().catch(this.host.report), true) },
+        { key: "Mod-s", preventDefault: true, run: () => (void this.save().catch(report), true) },
+        { key: "Mod-Enter", preventDefault: true, run: () => (void run?.().catch(report), true) },
       ])),
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) {
-          this.bumpPathRevision(path);
-          void this.refreshFiles().catch(this.host.report);
-        }
+        if (!u.docChanged) return;
+        this.bumpPathRevision(path);
+        this.saveSoon(path);
+        changed();
       }),
     ];
   }
@@ -80,12 +93,16 @@ export class Editor {
     let state = this.states.get(path);
     if (!state) {
       if (signal?.aborted) return undefined;
-      const text = decode(await this.fs.readFile(path) ?? new Uint8Array());
+      const text = await this.fs.readText(path) ?? "";
       if (signal?.aborted) return undefined;
       // Another open may have populated (and edited) this file while the read was pending.
       state = this.states.get(path);
       if (state) return state;
-      state = EditorState.create({ doc: text, extensions: this.extensions(path) });
+      const extensions = await this.extensions(path);
+      if (signal?.aborted) return undefined;
+      state = this.states.get(path);
+      if (state) return state;
+      state = EditorState.create({ doc: text, extensions });
       this.states.set(path, state);
       this.saved.set(path, text);
     }
@@ -119,10 +136,40 @@ export class Editor {
     await this.refreshFiles(signal);
   }
 
-  async save(): Promise<void> {
-    const path = this.path;
-    if (!path) return;
-    const text = this.view.state.doc.toString();
+  private setSaveState(text: string, kind: SaveState["kind"] = ""): void {
+    this.saveState = { text, kind };
+    this.options.changed();
+  }
+
+  private saveSoon(path: string): void {
+    const { autosaveMs } = this.options;
+    if (autosaveMs === undefined) return;
+    this.saveState = { text: "editing…", kind: "" };
+    clearTimeout(this.timers.get(path));
+    // The save state says when it failed.
+    this.timers.set(path, setTimeout(() => void this.save(path).catch(() => {}), autosaveMs));
+  }
+
+  /** Writes what is not written yet, before a program reads it. */
+  async saveAll(): Promise<void> {
+    await Promise.all(Array.from(this.states.keys()).filter(path => this.dirty(path)).map(path => this.save(path)));
+  }
+
+  /** Lets go of the open files. What is not saved is lost. */
+  close(): void {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.states.clear();
+    this.openRevision++;
+    this.filesRevision++;
+    this.view.destroy();
+  }
+
+  async save(path = this.path): Promise<void> {
+    const state = path === this.path ? this.view.state : this.states.get(path);
+    if (!path || !state) return;
+    clearTimeout(this.timers.get(path));
+    const text = state.doc.toString();
     this.inFlightCount.set(path, (this.inFlightCount.get(path) ?? 0) + 1);
     const perform = async () => {
       await this.fs.writeFile(path, text);
@@ -141,12 +188,16 @@ export class Editor {
     });
     try {
       await next;
+      if (!this.dirty(path)) this.setSaveState("saved", "ok");
+    } catch (error) {
+      this.setSaveState(`not saved: ${String(error)}`, "error");
+      throw error;
     } finally {
       const remaining = (this.inFlightCount.get(path) ?? 1) - 1;
       if (remaining <= 0) {
         this.inFlightCount.delete(path);
         if (this.deferredSync.delete(path)) {
-          void this.syncPaths([path]).catch(this.host.report);
+          void this.syncPaths([path]).catch(this.options.report);
         }
       } else {
         this.inFlightCount.set(path, remaining);
@@ -157,7 +208,7 @@ export class Editor {
   async syncPaths(relativeOrAbsolutePaths: readonly string[], signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
     const absSet = new Set(
-      relativeOrAbsolutePaths.map((p) => (p.startsWith("/") ? p : `${HOME}/${p.replace(/^\/+/, "")}`)),
+      relativeOrAbsolutePaths.map((p) => (p.startsWith("/") ? p : `${this.options.root}/${p}`)),
     );
     if (this.opened && this.path && this.states.has(this.path)) {
       this.states.set(this.path, this.view.state);
@@ -193,7 +244,7 @@ export class Editor {
   private async ensureActiveFileFallback(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted || (this.path && this.states.has(this.path))) return;
     const revision = this.openRevision;
-    const list = await this.fs.listFiles(HOME);
+    const list = await this.list();
     if (signal?.aborted || revision !== this.openRevision) return;
     const first = list[0];
     if (first) {
@@ -202,7 +253,7 @@ export class Editor {
     }
     this.path = "";
     this.view.setState(EditorState.create({ extensions: [EditorState.readOnly.of(true)] }));
-    this.host.changed();
+    this.options.changed();
   }
 
   private async syncFile(path: string, signal?: AbortSignal): Promise<void> {
@@ -212,7 +263,7 @@ export class Editor {
       return;
     }
     const revBefore = this.pathRevision.get(path) ?? 0;
-    const data = await this.fs.readFile(path);
+    const text = await this.fs.readText(path);
     if (signal?.aborted) return;
     if ((this.inFlightCount.get(path) ?? 0) > 0) {
       this.deferredSync.add(path);
@@ -220,7 +271,7 @@ export class Editor {
     }
     const revAfter = this.pathRevision.get(path) ?? 0;
     const dirtyNow = this.dirty(path) || revAfter !== revBefore;
-    if (!data) {
+    if (text === undefined) {
       if (!dirtyNow) {
         this.states.delete(path);
         this.saved.delete(path);
@@ -231,7 +282,6 @@ export class Editor {
       }
       return;
     }
-    const text = decode(data);
     if (text === this.saved.get(path) || dirtyNow) return;
     const state = path === this.path ? this.view.state : this.states.get(path);
     if (!state) return;
@@ -241,17 +291,49 @@ export class Editor {
     if (path === this.path) this.view.setState(next);
   }
 
+  private async list(folder = this.options.root): Promise<string[]> {
+    const entry = await this.fs.lookup(folder);
+    if (entry?.kind !== "dir") return [];
+    const { hidden = HIDDEN } = this.options;
+    const lists = Array.from(entry.children).filter(([name]) => !hidden.has(name)).map(async ([name, { kind }]) => {
+      const path = `${folder}/${name}`;
+      return kind === "dir" ? this.list(path) : [path];
+    });
+    return (await Promise.all(lists)).flat().toSorted();
+  }
+
   private async refreshFiles(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
     const revision = ++this.filesRevision;
-    const files = await this.fs.listFiles(HOME);
+    const files = await this.list();
     if (signal?.aborted || revision !== this.filesRevision) return;
     for (const path of this.states.keys()) if (!files.includes(path)) files.push(path);
     this.files = files;
-    this.host.changed();
+    this.options.changed();
   }
 
   focus(): void {
     this.view.focus();
   }
+}
+
+/** What programs change in the folder shows in the editor, until the answer is called. */
+export function followFiles(files: Pick<Runtime["filesystem"], "watch">, root: string, editor: Editor, report: (error: unknown) => void): () => void {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const watch = files.watch(root, {
+    recursive: true,
+    onError: error => { if (!signal.aborted) report(error); },
+    onBatch: batch => {
+      if (batch.kind === "closed") return;
+      const names = batch.events.map(({ name }) => name);
+      const isKnown = batch.kind === "events" && !names.includes(null);
+      const paths = names.filter(name => name !== null);
+      void (isKnown ? editor.syncPaths(paths, signal) : editor.syncFromFs(signal)).catch(report);
+    },
+  });
+  return () => {
+    lifetime.abort();
+    watch.close();
+  };
 }

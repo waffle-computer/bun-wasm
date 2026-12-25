@@ -2,10 +2,11 @@
 import type { BrowserContext, FrameLocator, Locator, Page } from "playwright";
 import type { Playground } from "../../../web/src/playground/playground.ts";
 import type { Shell } from "../../../web/src/playground/shell.ts";
+import { terminalText } from "../visitors.ts";
 
 /** What the page gives to its console. */
 interface PageHandle {
-  readonly fs: { readText(path: string): Promise<string | null>; writeFile(path: string, text: string): Promise<unknown> };
+  readonly fs: { readText(path: string): Promise<string | undefined>; writeFile(path: string, text: string): Promise<unknown> };
   readonly shell: Shell;
   readonly term: NonNullable<Playground["term"]>;
 }
@@ -49,16 +50,7 @@ export class Tab {
     await this.page.locator("#terminal textarea").focus();
     await this.page.keyboard.type(text);
   }
-  /** What the terminal shows, with all that has scrolled away. */
-  screen(): Promise<string> {
-    return this.page.evaluate(async () => {
-      const { term } = globalThis.playground!;
-      await new Promise<void>(resolve => term.write("", resolve));
-      const { active } = term.buffer;
-      const rows = Array.from({ length: active.length }, (_, y) => active.getLine(y)!);
-      return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").trimEnd();
-    });
-  }
+  screen(): Promise<string> { return terminalText(this.page, "playground"); }
   async shows(text: string): Promise<void> {
     const deadline = performance.now() + WAIT_MS;
     while (!(await this.screen()).includes(text)) {
@@ -66,7 +58,7 @@ export class Tab {
       await this.page.waitForTimeout(100);
     }
   }
-  read(path: string): Promise<string | null> { return this.page.evaluate(at => globalThis.playground!.fs.readText(at), path); }
+  read(path: string): Promise<string | undefined> { return this.page.evaluate(at => globalThis.playground!.fs.readText(at), path); }
   async write(path: string, text: string): Promise<void> {
     await this.page.evaluate(async ([at, bytes]) => void await globalThis.playground!.fs.writeFile(at, bytes), [path, text] as const);
   }

@@ -20,7 +20,7 @@ export function TerminalPane(handle: Handle<{ sandbox: Sandbox }>) {
   };
 }
 
-/** Opens the sandbox's output-only xterm once; later renders leave its DOM alone. */
+/** Opens the terminal once; later renders leave its DOM alone. */
 function TerminalHost(handle: Handle<{ term: Terminal; sandbox: Sandbox }>) {
   const open = ref((node, signal) => handle.props.sandbox.openTerminal(handle.props.term, node as HTMLElement, signal));
   return () => <div id="terminal" mix={open} />;

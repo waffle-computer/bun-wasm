@@ -21,13 +21,10 @@ function fileTree(paths: readonly string[]): Folder {
 }
 
 export function FileTree(handle: Handle<{ sandbox: Sandbox }>) {
-  /** Folders that are closed; node_modules starts closed. */
-  const closed = new Set<string>(["node_modules"]);
+  const closed = new Set<string>();
   const toggle = (path: string) => {
     if (!closed.delete(path)) closed.add(path);
-    const { sandbox } = handle.props;
     void handle.update();
-    void sandbox.refreshFiles().catch(sandbox.report);
   };
 
   function items(folder: Folder, prefix: string, depth: number) {
@@ -48,8 +45,8 @@ export function FileTree(handle: Handle<{ sandbox: Sandbox }>) {
       <li key={path} role="treeitem">
         <button
           type="button" class="file" style={`--depth: ${depth}`} data-path={path}
-          aria-current={path === sandbox.editor?.path ? "true" : undefined}
-          mix={on("click", () => void sandbox.editor?.open(path).catch(sandbox.report))}
+          aria-current={path === sandbox.openFile ? "true" : undefined}
+          mix={on("click", () => void sandbox.open(path).catch(sandbox.report))}
         >
           <span class="icon"></span>{path.slice(prefix.length)}
         </button>
