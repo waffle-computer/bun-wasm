@@ -60,6 +60,7 @@ A repeatable program is a fixture, below.
 | `bun tests/browser/run.ts --programs dist/programs [NAME…]` | Programs that Bun runs in a page, on the kernel: `tests/fixtures/` and `tests/browser/cases/` |
 | `bun tests/browser/playground/run.ts` | The built playground, driven like a visitor |
 | `bun tests/browser/sandbox/run.ts` | Real projects from npm in the built sandbox |
+| `bun tests/speed/run.ts [--against CHECKOUT]` | No test: how long a start, 600 modules, an install and a server's answers take, also in turns with another checkout |
 | `scripts/test-web-host.sh --unit` | Types and unit tests of the page's side |
 | `bun run quality` | Lint, types, unused code, duplicates and Rust checks ([Code quality](code-quality.md)) |
 | `bun run check && bun test ./tests/package/*.test.ts` | The package |
@@ -90,6 +91,7 @@ Optional files beside it:
 | `expected_exit`, `expected_stderr.txt` | The status, and what it writes to the error output |
 | `limit_seconds` | How long it may take. The default is 60 |
 | `skip-browser` | Why no browser can run it, in one line |
+| `manual` | For readers: why `expected.txt` is written by hand and not what Bun prints |
 
 What only Firefox or only Safari does otherwise stands in the table `tests/browser/differences.ts`.
 
