@@ -1,16 +1,14 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
-  const { native } = internal;
   const global = globalThis;
   const helper = "__bunwasmFunctionImport";
   Object.defineProperty(Function.prototype, helper, {
     value: (from: string) => (spec: unknown, options?: unknown) => global.__bunwasm_dynamicImport(from)(spec, options),
   });
 
-  if (native.engine === "host") Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
+  Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
     value: (meta: object, path: string) => global.__bunwasm_meta(meta, path),
   });
-  if (native.engine === "jsc") return {};
   const callerSourceOrigin = internal.require("builtins")["bun:jsc"]().callerSourceOrigin;
 
   function prepareArguments(args: readonly unknown[], kind: BunWasm.FunctionKind): string[] {

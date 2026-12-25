@@ -2595,11 +2595,6 @@
   // finished one settles within two (its promise reaction, then completion), and no timer
   // can have run yet.
   function whenStillPending(invocation, blocked) {
-    if (native.engine !== "host") {
-      native.runMicrotasks();
-      if (!invocation.settled) blocked();
-      return;
-    }
     let turns = 3;
     const check = () => {
       if (invocation.settled) return;

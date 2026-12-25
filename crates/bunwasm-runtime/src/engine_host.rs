@@ -1,6 +1,4 @@
-//! `engine-host`: the JavaScript engine is the host's own (the browser's V8
-//! or JavaScriptCore with JIT, or Node/Bun for headless tests), not one
-//! compiled into the wasm. See docs/engine-browser.md.
+//! The browser Worker runs JavaScript. See docs/engine-browser.md.
 //!
 //! The wasm keeps everything that is real Bun: transpiling, resolution,
 //! `bun build`, sqlite and every data native. The host (web/src/engine-host.js)
@@ -169,31 +167,9 @@ thread_local! {
     static INPUT_IN_USE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// A number or boolean argument as a word; a word native takes nothing else.
-fn word(value: &Val) -> u32 {
-    match value {
-        Val::Num(number) => *number as u32,
-        Val::Bool(flag) => u32::from(*flag),
-        _ => 0,
-    }
-}
-
-/// Calls a word native with plain-data arguments, as the host engine's one bridge carries them.
-fn call_word(function: crate::data::WordFn, args: Args<'_>) -> Val {
-    let mut words = [0; crate::data::WORD_ARGS];
-    for (slot, value) in words.iter_mut().zip(args.0) {
-        *slot = word(value);
-    }
-    Val::Num(function(&words) as f64)
-}
-
 /// Set the program up for the host to run; `_start` then returns.
 pub(crate) fn init(entry: Entry, state: Rc<State>, main_path: String) -> i32 {
     let mut table = crate::natives::table(&state);
-    // The host engine has one bridge, so a word native is an ordinary native here.
-    for (name, function) in std::mem::take(&mut table.words) {
-        table.add(name, move |args| Ok(call_word(function, args)));
-    }
     let polyfill_source = install_host_natives(&mut table, &state);
     let entry = match &entry {
         Entry::File(_) => Record::new().set("kind", "file").set("main", main_path),
@@ -531,7 +507,7 @@ fn module_record(state: &Rc<State>, path: &str) -> Result<Val, NativeError> {
     if format != modules::Format::Esm {
         return Ok(Record::new().set("format", format.name()).into());
     }
-    let record = state.module_record(path, &code, true)?;
+    let record = state.module_record(path, &code)?;
     Ok(Record::new()
         .set("format", "esm")
         .set("record", record)

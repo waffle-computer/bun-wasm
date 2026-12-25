@@ -3,8 +3,8 @@
 //! Rust owns the module loader, the event loop and the native primitives
 //! (files, clocks, randomness, hashing, URL parsing, networking). The public
 //! Bun/Node/Web APIs are JS polyfills in `src/js/`, built on the `native`
-//! object from [`natives`]. The JavaScript engine sits behind the `Engine`
-//! trait in the linked engine program; the core itself remains engine-free.
+//! object from [`natives`]. The Worker runs the JavaScript and calls
+//! the exports in [`engine_host`].
 
 #![cfg_attr(target_os = "wasi", feature(wasi_ext))]
 #![feature(io_error_more)]
@@ -29,18 +29,12 @@ mod csrf;
 pub(crate) mod data;
 mod directory;
 mod encoding;
-#[cfg(all(test, feature = "engine-split"))]
-#[allow(dead_code, unused_imports)]
-mod engine;
-#[cfg(feature = "engine-host")]
 pub mod engine_host;
 mod glob;
 mod hot_run;
 mod html_rewriter;
 pub mod import_requests;
 pub mod init;
-#[cfg(feature = "engine-split")]
-mod intl;
 mod mime_types;
 mod modules;
 mod natives;
@@ -50,17 +44,8 @@ mod node_dh;
 mod node_digest;
 mod node_path;
 mod node_rsa;
-#[cfg(any(feature = "engine-split", not(feature = "engine-host")))]
-pub(crate) mod ops;
 mod parse_env;
 mod password;
-#[cfg(all(test, feature = "engine-split"))]
-#[allow(dead_code)]
-#[path = "../../bunwasm-engine-quickjs/src/vm.rs"]
-mod quickjs_embedding;
-#[cfg(all(test, feature = "engine-split"))]
-#[path = "../../bunwasm-engine-quickjs/src/rejection_queue.rs"]
-mod rejection_queue;
 // Bun's diff printer, copied from vendor/bun (docs/bun-patches/test-diff-printer.md).
 mod print_diff;
 mod process_natives;
@@ -72,28 +57,11 @@ mod sourcemap;
 mod sqlite;
 mod streams;
 mod test_diff;
-#[cfg(feature = "engine-split")]
-mod time_zone;
 mod tls;
 pub mod transpiler;
-#[cfg(feature = "engine-split")]
-mod wasm;
 mod watch_natives;
-// Declared here and not in `wasm.rs`: `scripts/wasm-tables.test.ts` builds `wasm.rs` into a
-// crate of its own, and that crate has no `compression` module, whose test allocator this
-// test counts with.
-#[cfg(all(test, feature = "engine-split"))]
-#[path = "wasm/lane_allocation_tests.rs"]
-mod lane_allocation_tests;
 mod x509;
 mod zlib_ffi;
-
-#[cfg(feature = "engine-split")]
-mod split;
-#[cfg(feature = "engine-split")]
-mod split_api;
-#[cfg(not(any(feature = "engine-split", feature = "engine-host")))]
-compile_error!("bunwasm-runtime needs an engine: feature engine-split or engine-host");
 
 pub use data::{NativeError, Val};
 pub use transpiler::{
@@ -155,9 +123,7 @@ pub(crate) struct State {
     /// The CommonJS file the latest `load_source` read, until another load or a path change:
     /// the compile step right after a format check reuses that read (`load_source_once`).
     fresh_source: RefCell<Option<String>>,
-    #[cfg(feature = "engine-host")]
     source_imports: RefCell<HashMap<String, Rc<[transpiler::ModuleImport]>>>,
-    #[cfg(feature = "engine-host")]
     cjs_sources: RefCell<HashMap<String, transpiler::Transpiled>>,
     /// Stack-position fixups for files whose evaluated code differs from the
     /// file on disk (transpiled code, injected ESM prologue).
@@ -205,9 +171,7 @@ impl State {
             sources: RefCell::new(HashMap::new()),
             source_digests: RefCell::new(HashMap::new()),
             fresh_source: RefCell::new(None),
-            #[cfg(feature = "engine-host")]
             source_imports: RefCell::new(HashMap::new()),
-            #[cfg(feature = "engine-host")]
             cjs_sources: RefCell::new(HashMap::new()),
             positions: RefCell::new(HashMap::new()),
             source_generation: Cell::new(0),
@@ -265,12 +229,10 @@ impl State {
         self.directories.borrow_mut().close_all();
         self.flush();
         bunwasm_process::restore_terminal().ok();
-        // The linked engine program remains rooted until process exit.
         std::process::exit(code)
     }
 }
 
-#[cfg(all(feature = "engine-host", not(feature = "engine-split")))]
 pub fn run(options: Options) -> i32 {
     let Options {
         entry,
@@ -293,22 +255,9 @@ pub fn run(options: Options) -> i32 {
     engine_host::init(entry, state, main_path)
 }
 
-#[cfg(feature = "engine-split")]
-pub fn run(options: Options) -> i32 {
-    split::run(options)
-}
-
-/// True when `run` handed the program to the host engine (the binary must
-/// then return from `main` instead of exiting).
+/// The CLI returns to the Worker when there is JavaScript to run.
 pub fn host_engine_ready() -> bool {
-    #[cfg(feature = "engine-host")]
-    {
-        engine_host::bunwasm_ready() == 1
-    }
-    #[cfg(not(feature = "engine-host"))]
-    {
-        false
-    }
+    engine_host::bunwasm_ready() == 1
 }
 
 /// The process state for a program, and the entry's absolute path.

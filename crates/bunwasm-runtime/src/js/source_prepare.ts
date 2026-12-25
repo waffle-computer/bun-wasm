@@ -3,8 +3,8 @@
   type Prepared = BunWasm.PreparedSource;
   type RawPrepared = Omit<Prepared, "edits" | "columns"> & { edits: number[]; columns: number[] };
   const native = internal.native;
-  const hooks = native.engine === "host" && native.contextHooks;
-  const version = native.engine === "host" ? native.prepareVersion : 6;
+  const hooks = native.contextHooks;
+  const version = native.prepareVersion;
   function threadId(): number {
     const config: unknown = JSON.parse(process.env?.BUNWASM_WORKER_INIT || "null");
     if (!config || typeof config !== "object" || !("route" in config) || !Array.isArray(config.route)) return 0;
@@ -14,7 +14,7 @@
   const budget = 16 * 1024 * 1024;
   const maxEntry = 4 * 1024 * 1024;
   const cache = new Map<string, { bytes: number; values: Prepared[] }>();
-  const columns = native.engine === "host" ? native.preparedColumns : new Map<string, BunWasm.PreparedColumns>();
+  const columns = native.preparedColumns;
   const counters = { prepared: 0, skippedByAbsence: 0, cacheHits: 0, fallbacks: 0, unhookedAwaitUsing: 0, spreadEval: 0 };
   let bytes = 0;
   let columnBytes = 0;
@@ -152,7 +152,7 @@
     return `(function (${value.scope}, ${value.scope}_typeof) {\n${apply(source, value, name)}\n})`;
   }
   function constructorSource(args: string[], name: string | undefined, table: number[]): string[] {
-    if (native.engine !== "host" || args.length === 0) return args;
+    if (args.length === 0) return args;
     const display = sourceName(args[args.length - 1], name) ?? "<anonymous>";
     if (native.preparedSourceName(display) !== undefined) return args;
     const identity = native.preparedSourceURL(version, display, table, name ?? display);
@@ -173,22 +173,11 @@
       else if (index > 0) advance(mapping, ",");
       result.push(apply(source, prepared.values[index], name, mapping));
     }
-    if (native.engine !== "host" && prepared.values.some(value => value.edits.length > 0 || !value.alreadyPrepared)) {
-      register(sourceName(args[args.length - 1], name), mapping.columns);
-    }
     return constructorSource(result, name, mapping.columns);
   }
 
   function correctPosition(name: string, line: number, column: number): number {
-    if (native.engine === "host") return native.correctPreparedColumn(name, line, column);
-    const table = columns.get(name)?.columns;
-    if (!table) return column;
-    let correction = 0;
-    for (let index = 0; index < table.length; index += 3) {
-      if (table[index] !== line || table[index + 1] >= column) continue;
-      correction += Math.min(table[index + 2], column - table[index + 1]);
-    }
-    return column - correction;
+    return native.correctPreparedColumn(name, line, column);
   }
   function prepareEvalArgument(source: unknown, origin: string): unknown {
     if (typeof source !== "string") return source;
@@ -218,6 +207,6 @@
       if (callee !== NativeEval) return source;
       return prepareEvalSpread(source as Iterable<unknown>, origin);
     });
-  } else if (native.engine === "host") internal.defineGlobal("__bunwasm_evalArg", (_callee: unknown, source: unknown) => source);
+  } else internal.defineGlobal("__bunwasm_evalArg", (_callee: unknown, source: unknown) => source);
   return { prepareText, prepareFunctionArgs };
 })

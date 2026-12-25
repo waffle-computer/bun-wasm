@@ -72,7 +72,7 @@
   // so top-level code is recognised by its enclosing position (1:1).
   // Host JavaScriptCore captures text but ignores prepareStackTrace. Probe before
   // installing our formatter so native V8 CallSites stay native.
-  const isV8 = native.engine === "host" && internal.hasNativeStackTrace;
+  const isV8 = internal.hasNativeStackTrace;
   function v8TopLevel(site) {
     return typeof site.getEnclosingLineNumber === "function" && site.getEnclosingLineNumber() === 1 && site.getEnclosingColumnNumber() === 1;
   }
@@ -189,7 +189,7 @@
   function formatCallSite(site, keepIdentity = false, anonymousFunction = false) {
     // The host engine loads modules from blob:/data: URLs; show their paths.
     const rawFile = (typeof site.getScriptNameOrSourceURL === "function" && site.getScriptNameOrSourceURL()) || site.getFileName() || evalOriginFile(site);
-    const generated = native.engine === "host" && native.preparedSourceName(rawFile) !== undefined;
+    const generated = native.preparedSourceName(rawFile) !== undefined;
     const hotName = typeof rawFile === "string" && rawFile.startsWith("bunwasm:hot:");
     const file = callSiteName(rawFile, site);
     const name = site.getFunctionName();
@@ -1015,9 +1015,6 @@
     return internal.builtin("node:module")._resolveFilename(spec, parent, false, options);
   }
 
-  // Method dispatch preserves hook receivers without a native Reflect.apply reentry on
-  // QuickJS. The loader runs the module body directly; preparatory calls return before it.
-  // See docs/stack-limits.md for the separate native and ordinary bytecode frame budgets.
   function requireFunction(owner) {
     return function require(spec) {
       if (owner) return owner.require(spec);
@@ -1025,9 +1022,6 @@
       if (typeof spec === "string" && spec.startsWith("internal/") && globalThis.process.env.BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING === "1") {
         const exposed = internal.require("node_stream_internals").modules;
         if (Object.prototype.hasOwnProperty.call(exposed, spec)) return exposed[spec];
-        // Group lane ledger counts for the shared-group fixtures; read only.
-        const lanes = internal.sharedObjects?.groupLanes;
-        if (spec === "internal/bunwasm/group-lanes" && lanes) return { census: () => lanes.census() };
       }
       const resolved = typeof spec === "string" && spec.startsWith("node:")
         ? native.resolve(spec, parent.filename, true)
@@ -1489,45 +1483,6 @@
   internal.require("readable_stream_methods"); // Bun's ReadableStream text/json/bytes/blob
   internal.require("stream_inspect"); // Bun's util.inspect.custom for the web stream classes
   internal.require("crypto")(defineGlobal);
-  // process.env.TZ, once the engine applied it to local time: the Intl fallback's default zone
-  // follows the zone ID the engine resolved. A zone the fallback's data cannot use keeps the
-  // previous one; Intl never throws for it. Set before process, which applies the zone the
-  // process started with.
-  let fallbackIntl = null;
-  let intlTimeZone;
-  // The fallback's Date locale formatters by kind and locale (formatLocalDate below); they
-  // format in the zone they were made in, so a zone change drops them.
-  const localeFormats = new Map();
-  const {
-    getTime: dateGetTime, getTimezoneOffset: dateGetTimezoneOffset, getFullYear: dateGetFullYear,
-    getMonth: dateGetMonth, getDate: dateGetDate, getHours: dateGetHours, getMinutes: dateGetMinutes,
-    getSeconds: dateGetSeconds,
-  } = Date.prototype;
-  function applyIntlTimeZone() {
-    const DateTimeFormat = fallbackIntl.DateTimeFormat;
-    // FormatJS's data lacks Africa/Abidjan, which Bun knows as GMT all along (time_zone.ts).
-    DateTimeFormat.tzData["Africa/Abidjan"] ??= [[-Infinity, "GMT", 0, false]];
-    const previous = DateTimeFormat.__defaultTimeZone;
-    try {
-      DateTimeFormat.__setDefaultTimeZone(intlTimeZone);
-      if (typeof new DateTimeFormat().resolvedOptions().timeZone !== "string") throw new RangeError(intlTimeZone);
-      // FormatJS canonicalizes through its links (Asia/Kuala_Lumpur becomes Asia/Singapore);
-      // the default keeps the zone the engine resolved, whose data FormatJS has, as Bun does.
-      if (intlTimeZone !== undefined) DateTimeFormat.__defaultTimeZone = intlTimeZone;
-    } catch {
-      // Unknown to the fallback's zone data: the previous zone stays, as it was set.
-      DateTimeFormat.__defaultTimeZone = previous;
-    }
-  }
-  internal.setIntlTimeZone = zone => {
-    intlTimeZone = zone;
-    localeFormats.clear();
-    if (fallbackIntl) applyIntlTimeZone();
-  };
-  internal.fallbackIntlLoaded = intl => {
-    fallbackIntl = intl;
-    if (intlTimeZone !== undefined) applyIntlTimeZone();
-  };
   defineGlobal("process", internal.require("process"));
   // Node's setupWarningHandler: the default 'warning' listener and the warning flags.
   internal.require("process_warning");
@@ -1535,44 +1490,7 @@
   defineGlobal("console", internal.require("console"));
   defineGlobal("Bun", internal.require("bun"));
   defineLazyGlobal("Buffer", () => internal.require("buffer").Buffer);
-  function hasRealIntl() {
-    if (native.engine === "host") return true;
-    if (typeof globalThis.Intl === "undefined") return false;
-    try {
-      // JSC's WASI build has ICU but only root/English data. Check behavior,
-      // not just constructor presence, so those partial builds get FormatJS.
-      return new Intl.NumberFormat("de-DE").format(1234.5) === "1.234,5" &&
-        new Intl.PluralRules("he").select(2) === "two";
-    } catch {
-      return false;
-    }
-  }
-  const installIntlFallback = !hasRealIntl();
-  if (installIntlFallback) {
-    defineLazyGlobal("Intl", () => {
-      const intl = internal.require("intl");
-      internal.fakeTimers?.installIntl(intl);
-      internal.fallbackIntlLoaded?.(intl);
-      return intl;
-    });
-  }
   defineLazyGlobal("structuredClone", () => internal.require("structured_clone").structuredClone);
-  if (typeof globalThis.WebAssembly === "undefined") defineLazyGlobal("WebAssembly", () => internal.require("webassembly"));
-  // A group guest's workers share Module and Memory objects through its host. The polyfill
-  // owns them, so it loads only when a worker actually sends or receives one.
-  if (!internal.sharedObjects && native.wasm?.sharedMemorySupported?.()) {
-    const group = () => { internal.require("webassembly"); return internal.groupSharedObjects; };
-    internal.sharedObjects = {
-      begin: () => group().begin(),
-      // Nothing is owed before the polyfill has loaded, so this does not load it.
-      settle: () => { internal.groupSharedObjects?.settle(); },
-      read: reference => group().read(reference),
-      readWasm: reference => group().readWasm(reference),
-      wait: () => null,
-      // MessagePort frames between this group's guests travel in group memory (worker_lane.ts).
-      get groupLanes() { return internal.require("worker_lane"); },
-    };
-  }
   defineLazyGlobal("HTMLRewriter", () => internal.require("html_rewriter").HTMLRewriter);
   internal.require("builtins");
   internal.bunBuiltinGlobals = internal.require("bun_builtin_globals");
@@ -1582,134 +1500,6 @@
   internal.fakeTimers = internal.require("fake_timers");
   if (process.env.BUNWASM_IPC_CHANNEL) internal.require("child_ipc").initialize();
   if (process.env.BUNWASM_WORKER_INIT) internal.require("worker_threads").initialize();
-
-  // QuickJS prints local time without the zone's name; Bun's JavaScriptCore appends it, as in
-  // "GMT-0500 (Eastern Standard Time)". zone_names.js holds ICU's names for every zone
-  // (scripts/generate-zone-names.ts), so printing a date never loads Intl.
-  if (installIntlFallback && native.engine === "quickjs") {
-    const nativeToString = Date.prototype.toString;
-    const nativeToTimeString = Date.prototype.toTimeString;
-    // zone_names.js lists, per zone, "minutes:dst:name:day" entries: a name for that offset and
-    // daylight flag from that day (since 1970, base 36) on; a key's first entry applies to every
-    // earlier day too. Parsed once per zone, with the latest name for each daylight flag, which
-    // an offset the table never saw (before 1970, a future rule) takes: JavaScriptCore names a
-    // date by the zone's standard or daylight name.
-    let zoneNames;
-    const zoneTables = new Map();
-    function zoneTable(zone) {
-      let table = zoneTables.get(zone);
-      if (table) return table;
-      zoneNames ??= internal.require("zone_names");
-      table = { keys: new Map(), latest: [[-1, undefined], [-1, undefined]] };
-      for (const entry of (zoneNames.zones[zone] ?? "").split(",")) {
-        if (!entry) continue;
-        const [minutes, dst, index, day] = entry.split(":");
-        const key = `${minutes}:${dst}`;
-        const from = day === "0" ? -Infinity : parseInt(day, 36);
-        const name = zoneNames.names[Number(index)];
-        if (!table.keys.has(key)) table.keys.set(key, []);
-        table.keys.get(key).push([from, name]);
-        if (from >= table.latest[dst][0]) table.latest[dst] = [from, name];
-      }
-      zoneTables.set(zone, table);
-      return table;
-    }
-    function zoneName(date) {
-      const zone = internal.localTimeZone;
-      if (zone === undefined || zone === "UTC") return "Coordinated Universal Time";
-      const time = Reflect.apply(dateGetTime, date, []);
-      const minutes = -Reflect.apply(dateGetTimezoneOffset, date, []);
-      const dst = internal.localTimeZoneDaylight?.(time) ? 1 : 0;
-      const table = zoneTable(zone);
-      const day = Math.floor(time / 864e5);
-      let name;
-      for (const [from, value] of table.keys.get(`${minutes}:${dst}`) ?? []) if (from <= day) name = value;
-      name ??= table.latest[dst][1];
-      return name || gmtName(minutes);
-    }
-    // ICU's name for an offset with no name of its own, as in "GMT-03:00" (Etc/GMT+3).
-    function gmtName(minutes) {
-      if (minutes === 0) return "GMT";
-      const abs = Math.abs(minutes);
-      return `GMT${minutes < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
-    }
-    function withZoneName(date, text) {
-      return Number.isNaN(Reflect.apply(dateGetTime, date, [])) ? text : `${text} (${zoneName(date)})`;
-    }
-    defineHidden(Date.prototype, {
-      toString() {
-        return withZoneName(this, Reflect.apply(nativeToString, this, []));
-      },
-      toTimeString() {
-        return withZoneName(this, Reflect.apply(nativeToTimeString, this, []));
-      },
-    });
-  }
-
-  // Temporal probes Date's native locale methods during initialization. Install
-  // these wrappers last so that probe does not eagerly load the Intl bundle.
-  if (installIntlFallback) {
-    defineHidden(Number.prototype, {
-      toLocaleString(locales, options) {
-        return new globalThis.Intl.NumberFormat(locales, options).format(Number(this));
-      },
-    });
-    // Bun formats in en-US unless told otherwise, and so does the fallback Intl, so a call with
-    // no arguments is built from the local fields without loading Intl: "1/15/2024, 7:00:00 AM".
-    // Other calls keep one formatter per kind and locale until TZ changes (localeFormats).
-    // QuickJS's own toLocaleString ignores its arguments and pads ("01/15/2024, 07:00:00 AM");
-    // JavaScriptCore keeps its own.
-    const dateLocaleMethods = {
-      toLocaleDateString() {
-        return formatLocalDate(this, "date", arguments[0], arguments[1]);
-      },
-      toLocaleTimeString() {
-        return formatLocalDate(this, "time", arguments[0], arguments[1]);
-      },
-    };
-    if (native.engine === "quickjs") {
-      dateLocaleMethods.toLocaleString = function toLocaleString() {
-        return formatLocalDate(this, "any", arguments[0], arguments[1]);
-      };
-    }
-    defineHidden(Date.prototype, dateLocaleMethods);
-    function formatLocalDate(date, kind, locales, options) {
-      // A TypeError for a receiver that is not a Date, "Invalid Date" for NaN, as natively.
-      const time = Reflect.apply(dateGetTime, date, []);
-      if (Number.isNaN(time)) return "Invalid Date";
-      const year = Reflect.apply(dateGetFullYear, date, []);
-      if (locales === undefined && options === undefined && year > 0 && year < 10000) return defaultLocalDate(date, kind, year);
-      // ICU prints a narrow no-break space before AM/PM; Bun's Date methods print a space.
-      return localeFormat(kind, locales, options).format(time).replace(/ /g, " ");
-    }
-    function defaultLocalDate(date, kind, year) {
-      const day = `${Reflect.apply(dateGetMonth, date, []) + 1}/${Reflect.apply(dateGetDate, date, [])}/${year}`;
-      if (kind === "date") return day;
-      const hours = Reflect.apply(dateGetHours, date, []);
-      const minutes = String(Reflect.apply(dateGetMinutes, date, [])).padStart(2, "0");
-      const seconds = String(Reflect.apply(dateGetSeconds, date, [])).padStart(2, "0");
-      const time = `${hours % 12 || 12}:${minutes}:${seconds} ${hours < 12 ? "AM" : "PM"}`;
-      return kind === "time" ? time : `${day}, ${time}`;
-    }
-    function localeFormat(kind, locales, options) {
-      const key = options === undefined && (locales === undefined || typeof locales === "string") ? `${kind}|${locales}` : undefined;
-      let format = key === undefined ? undefined : localeFormats.get(key);
-      if (format) return format;
-      format = new globalThis.Intl.DateTimeFormat(locales, localeOptions(kind, options));
-      if (key !== undefined) localeFormats.set(key, format);
-      return format;
-    }
-    // ECMA-402 ToDateTimeOptions(options, "any", "all") for toLocaleString: the date and time
-    // defaults apply only when the options choose no field or style of their own. The date and
-    // time methods add theirs under the given options, as before.
-    const dateTimeFields = ["weekday", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "dateStyle", "timeStyle"];
-    function localeOptions(kind, options) {
-      if (kind === "date") return Object.assign({ year: "numeric", month: "numeric", day: "numeric" }, options);
-      if (kind === "time") return Object.assign({ hour: "numeric", minute: "2-digit", second: "2-digit" }, options);
-      if (options != null && dateTimeFields.some(field => options[field] !== undefined)) return options;
-      return Object.assign({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }, options);
-    }
-  }
 
   return internal;
 })

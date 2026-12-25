@@ -23,8 +23,6 @@
   "use strict";
   const { Boolean } = internal.primordials;
   const { native } = internal;
-  const savedErrorFrames = native.engine === "spidermonkey"
-    ? globalThis[Symbol.for("bunwasm.internal.spidermonkey.errorFrames")] : undefined;
 
   const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
   const objectToString = Object.prototype.toString;
@@ -1571,50 +1569,32 @@
     return start < column - 1 ? start + 1 : column;
   }
 
-  // SpiderMonkey points a constructor call at `new`, unlike Bun's callee.
-  function constructorColumnInText(text, column) {
-    const prefix = /^new[ \t]+(?=[$A-Z_a-z])/.exec(text.slice(column - 1));
-    return prefix ? column + prefix[0].length : column;
-  }
-
-  function calleeColumn(file, lineNo, column) {
-    return sourceColumn("callee", file, lineNo, column, calleeColumnInText);
-  }
-
-  function constructorColumn(file, lineNo, column) {
-    return sourceColumn("constructor", file, lineNo, column, constructorColumnInText);
-  }
-
   // JavaScriptCore and SpiderMonkey frames: `name@file:line:col`, `module code@…`,
   // `forEach@[native code]`. Positions are in evaluated code; map them back.
   function parseJscFrameLine(line) {
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
     if (m) return nativeFrame(m[1], m[2], Number(m[3]), Number(m[4]));
-    if (native.engine !== "jsc" && native.engine !== "host") return null;
     const unlocated = /^(.*?)@$/.exec(line);
     return unlocated ? nativeFrame(unlocated[1], "<eval>", 0, 0) : null;
   }
 
-  function nativeFrame(name, source, line, col, frameKind) {
-    const constructed = native.engine === "spidermonkey" && /^bun-wasm:function line \d+ > (?:Function|AsyncFunction|GeneratorFunction|AsyncGenerator)(?:$| > )/.test(source);
-    if (source.startsWith("bun-wasm:") && !constructed) return null;
-    const generated = native.engine === "host" && native.preparedSourceName(source) !== undefined;
+  function nativeFrame(name, source, line, col) {
+    if (source.startsWith("bun-wasm:")) return null;
+    const generated = native.preparedSourceName(source) !== undefined;
     const url = source.startsWith("bunwasm:hot:") ? source : typeof internal.displayName === "function" ? internal.displayName(source) : source;
     let [file, lineNo, column] = [url, line, col];
     const mapped = typeof internal.mapPosition === "function" ? internal.mapPosition(generated ? source : file, lineNo, column) : undefined;
     if (mapped) [lineNo, column] = mapped;
-    const spiderMonkey = native.engine === "spidermonkey";
-    if (!generated) column = spiderMonkey ? constructorColumn(file, lineNo, column) : calleeColumn(file, lineNo, column);
-    const topLevel = (spiderMonkey && !name) || name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
+    if (!generated) column = calleeColumn(file, lineNo, column);
+    const topLevel = name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
     const frame = { name: topLevel ? "" : name || "<anonymous>", file, line: lineNo, column };
-    if (frameKind === 2 && !name) frame.anonymousFunction = true;
     return frame;
   }
 
   function parseErrorStack(error) {
     const formattedStack = safeGet(error, "stack");
     const stack = internal.hotErrorStacks?.get(error) ?? withoutHeader(error, formattedStack);
-    return errorFrames(error, stack);
+    return parseStack(stack);
   }
 
   // The frames after the error's "Name: message" header, so no message line reads as a frame.
@@ -1623,20 +1603,7 @@
     return internal.stackWithoutHeader(error, stack);
   }
 
-  function errorFrames(error, stack) {
-    if (native.engine !== "spidermonkey" || typeof savedErrorFrames !== "function") return parseStack(stack);
-    let frames;
-    try { frames = savedErrorFrames(error, stack, true); }
-    catch { return parseStack(stack); }
-    if (!Array.isArray(frames)) return parseStack(stack);
-    return frames.map(frame => nativeFrame(frame.name, frame.file, frame.line, frame.column, frame.frameKind)).filter(frame => frame !== null);
-  }
-
   function parseFrameLine(line) {
-    if (native.engine === "spidermonkey" && line.includes("@")) {
-      const frame = parseJscFrameLine(line);
-      if (frame) return frame;
-    }
     if (!line.startsWith("at ")) return line.includes("@") ? parseJscFrameLine(line) : null;
     const body = line.slice(3);
     const withName = /^(.*?) \((.*)\)$/.exec(body);
@@ -4286,7 +4253,6 @@ function createNodeInspect(internal) {
     nodeFormat,
     nodeFormatWithOptions,
     parseStack,
-    errorFrames,
     frameText,
     inspectCustom: INSPECT_CUSTOM,
   };

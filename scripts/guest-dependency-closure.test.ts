@@ -22,32 +22,11 @@ function hasCrate(tree: string, name: string): boolean {
   return pattern.test(tree);
 }
 
-test("split core guest omits unreachable bun_react_compiler and retains wasmi for its WebAssembly polyfill", () => {
-  const tree = cargoTree([
-    "-p", "bunwasm-cli",
-    "--target", "wasm32-wasip1",
-    "--no-default-features",
-    "--features", "engine-split,bun-transpiler,bun-build",
-  ]);
+test("the browser CLI includes Bun's compiler and bundler without the React compiler or ICU collator", () => {
+  const tree = cargoTree(["-p", "bunwasm-cli", "--target", "wasm32-wasip1"]);
+  expect(hasCrate(tree, "bunwasm-build")).toBe(true);
+  expect(hasCrate(tree, "bunwasm-transpiler")).toBe(true);
   expect(hasCrate(tree, "bun_react_compiler")).toBe(false);
-  expect(hasCrate(tree, "wasmi")).toBe(true);
-  expect(hasCrate(tree, "wasmparser")).toBe(true);
-  expect(hasCrate(tree, "bunwasm-nested")).toBe(true);
-  expect(hasCrate(tree, "icu_collator")).toBe(true);
-  expect(hasCrate(tree, "icu_locale_fallback")).toBe(true);
-});
-
-test("host-engine browser guest omits unreachable bun_react_compiler, wasmi, wasmparser, bunwasm-nested and ICU collator", () => {
-  const tree = cargoTree([
-    "-p", "bunwasm-cli",
-    "--target", "wasm32-wasip1",
-    "--no-default-features",
-    "--features", "engine-host,bun-transpiler,bun-build",
-  ]);
-  expect(hasCrate(tree, "bun_react_compiler")).toBe(false);
-  expect(hasCrate(tree, "wasmi")).toBe(false);
-  expect(hasCrate(tree, "wasmparser")).toBe(false);
-  expect(hasCrate(tree, "bunwasm-nested")).toBe(false);
   expect(hasCrate(tree, "icu_collator")).toBe(false);
   expect(hasCrate(tree, "icu_locale_fallback")).toBe(false);
 });

@@ -21,7 +21,6 @@ impl Fixture {
         ));
         let table = crate::natives::table(&state);
         let mut names: Vec<_> = table.functions.iter().map(|(name, _)| *name).collect();
-        names.extend(table.words.iter().map(|(name, _)| *name));
         names.extend([
             "hostModuleSource",
             "hostUseModuleRecords",

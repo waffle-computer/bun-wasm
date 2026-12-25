@@ -6,9 +6,6 @@ import { bytesOf, type FixtureOutcome, type FixturePlan, Program } from "./plan.
 
 const ROOT = join(import.meta.dir, "../..");
 const FIXTURES = join(ROOT, "tests/fixtures");
-/** Which engines a fixture is for. */
-const CHECKS = join(ROOT, "checks");
-const ENGINE = "browser";
 /** Several programs of a system together, in a shell script. */
 const CASES = join(import.meta.dir, "cases");
 const RULES = join(ROOT, "tests/normalize.sed");
@@ -33,27 +30,13 @@ const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").fil
 const foldersIn = (path: string): string[] =>
   readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => name);
 export const allFixtures = (): string[] => foldersIn(CASES).concat(foldersIn(FIXTURES)).toSorted();
-interface Check { readonly path?: string; readonly engines?: readonly string[] }
-/** By the folder that each is about. */
-let checks: Map<string | undefined, Check> | undefined;
-function readChecks(): Map<string | undefined, Check> {
-  const files = readdirSync(CHECKS).filter(file => file.endsWith(".json"));
-  return new Map(files.map(file => {
-    const check = JSON.parse(readFileSync(join(CHECKS, file), "utf8")) as Check;
-    return [check.path, check];
-  }));
-}
-const checkOf = (name: string): Check => (checks ??= readChecks()).get(`tests/fixtures/${name}`) ?? {};
 /** Named in the table of differences, and gone. */
 export const unknownDifferences = (): string[] => namesOfDifferences().filter(name => !existsSync(folderOf(name)));
 /** Why a browser doesn't run it: `skip-browser` is about all of them, the table of differences about one. */
 export function reasonToSkip(name: string, browser: string): string | undefined {
   const [reason] = linesOf(read(name, "skip-browser"));
   if (reason) return reason;
-  const difference = differenceIn(browser, name);
-  if (difference) return difference;
-  const { engines } = checkOf(name);
-  return engines && !engines.includes(ENGINE) ? `for ${engines.join(", ")}` : undefined;
+  return differenceIn(browser, name);
 }
 /** Whether the browser has to be started with `gc()`. */
 export const needsGc = (name: string): boolean => existsSync(join(folderOf(name), "expose-gc"));

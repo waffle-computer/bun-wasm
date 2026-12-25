@@ -596,7 +596,6 @@ class EngineHost {
     native.hasDirectStreams = Boolean(
       globalThis.ReadableStream && Object.prototype.hasOwnProperty.call(globalThis.ReadableStream, Symbol.for("bunwasm.nativeDirectStreamAdapter")),
     );
-    native.engine = "host";
     // Name the host's engine only where the host reports it: Node's real V8 version.
     // Browser workers expose no engine version, so they add no key.
     const hostV8 = globalThis.process?.versions?.v8;

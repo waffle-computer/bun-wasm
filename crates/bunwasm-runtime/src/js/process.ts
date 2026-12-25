@@ -81,29 +81,10 @@
     if (key === "") return true;
     const text = `${value as string}`;
     target[key] = text;
-    if (key === "TZ") timeZoneChanged(text);
     if (internal.workerEnvChange) internal.workerEnvChange(key, text);
     return true;
   }
-  // Node's RealEnvStore::Set and ::Delete reset the time zone on every TZ write, on the main
-  // thread only (a worker's env is a map), and so does Bun. Updates another thread made
-  // to a shared environment do not, as in Bun. Names over 31 characters are ignored, as in Bun.
   const envTarget = native.env();
-  const workerProcess = Object.hasOwn(envTarget, "BUNWASM_WORKER_INIT");
-  // The engine answers with the zone ID ICU resolved (GMT and Etc/UTC are UTC, EST5EDT is
-  // America/New_York), and the Intl fallback takes that ID rather than the raw name.
-  function applyTimeZone(zone: string | undefined) {
-    let resolved = native.setTimeZone?.(zone ?? "");
-    // QuickJS has no zones of its own: time_zone.ts gives it one zone's offsets from the Intl
-    // fallback's zone data, read natively without loading that data (1 to 2 ms).
-    if (resolved === undefined && native.setLocalTimeOffsets) resolved = internal.require("time_zone")(zone ?? "");
-    if (typeof resolved === "string") internal.setIntlTimeZone?.(resolved);
-  }
-  function timeZoneChanged(zone: string | undefined) {
-    if (!workerProcess && !internal.envFromPeer) applyTimeZone(zone);
-  }
-  // The zone a process or worker starts with applies to the Intl fallback as well as to local time.
-  if (typeof envTarget.TZ === "string") applyTimeZone(envTarget.TZ);
   function defineError(message: string) {
     return Object.assign(new TypeError(message), { code: "ERR_INVALID_OBJECT_DEFINE_PROPERTY" });
   }
@@ -116,7 +97,6 @@
     },
     deleteProperty(target, key) {
       delete target[key];
-      if (key === "TZ") timeZoneChanged(undefined);
       if (typeof key === "string" && internal.workerEnvChange) internal.workerEnvChange(key, undefined);
       return true;
     },
@@ -441,8 +421,6 @@
     versions: {
       node: NODE_VERSION,
       bun: info.version,
-      // Only the running engine names itself (quickjs, webkit, spidermonkey, hermes, or the
-      // Node host's v8), so `process.versions.quickjs` detects QuickJS and nothing else.
       ...(native.engineVersion ? { [native.engineVersion[0]]: native.engineVersion[1] } : {}),
       modules: "147",
       wasi: "preview1",

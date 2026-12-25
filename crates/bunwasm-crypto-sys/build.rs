@@ -72,7 +72,6 @@ fn crypto(manifest: &Path, out: &Path) {
     let guard = manifest.join("../../scripts/check-cmake-cache.cmake");
     println!("cargo:rerun-if-changed={}", guard.display());
     check_crypto_cache(manifest, &build, wasm, &guard);
-    let profile = program_profile(&build);
     {
         let mut configure = Command::new("cmake");
         configure
@@ -93,10 +92,7 @@ fn crypto(manifest: &Path, out: &Path) {
             configure.arg(format!("-D{name}={launcher}"));
         }
         if wasm {
-            let flags = format!(
-                "-DOPENSSL_NO_THREADS_CORRUPT_MEMORY_AND_LEAK_SECRETS_IF_THREADED -DOPENSSL_NO_SOCK{}",
-                profile.c_flags()
-            );
+            let flags = "-DOPENSSL_NO_THREADS_CORRUPT_MEMORY_AND_LEAK_SECRETS_IF_THREADED -DOPENSSL_NO_SOCK";
             configure
                 .arg(format!(
                     "-DCMAKE_TOOLCHAIN_FILE={}",
@@ -117,7 +113,6 @@ fn crypto(manifest: &Path, out: &Path) {
             "BoringSSL configure failed"
         );
         check_crypto_cache(manifest, &build, wasm, &guard);
-        profile.stamp(&build);
         assert!(
             Command::new("cmake")
                 .arg("--build")
@@ -165,71 +160,9 @@ fn crypto(manifest: &Path, out: &Path) {
         let sysroot = std::env::var("BUN_WASM_SYSROOT").expect("source env.sh");
         println!("cargo:rustc-link-search=native={sysroot}/lib/wasm32-wasip1/noeh");
         println!("cargo:rustc-link-search=native={sysroot}/lib/wasm32-wasip1");
-        profile.link_cxx_runtime();
+        println!("cargo:rustc-link-lib=static=c++");
+        println!("cargo:rustc-link-lib=static=c++abi");
     } else {
         println!("cargo:rustc-link-lib=stdc++");
-    }
-}
-
-/// The program profile of this BoringSSL build (docs/shared-group-profile.md). A build
-/// directory keeps the profile it was configured for; any other profile is refused.
-#[derive(Clone, Copy, PartialEq)]
-enum Profile {
-    Split,
-    SharedGroup,
-}
-
-const STAMP: &str = "bunwasm-program-profile";
-
-fn program_profile(build: &Path) -> Profile {
-    println!("cargo:rerun-if-env-changed=BUN_WASM_PROGRAM_PROFILE");
-    let profile = match std::env::var("BUN_WASM_PROGRAM_PROFILE").as_deref() {
-        Err(_) => Profile::Split,
-        Ok("shared-group") => Profile::SharedGroup,
-        Ok(other) => panic!("unsupported BUN_WASM_PROGRAM_PROFILE {other}"),
-    };
-    let stamp = std::fs::read_to_string(build.join(STAMP)).ok();
-    let configured = build.join("CMakeCache.txt").exists();
-    let matches = match stamp.as_deref() {
-        Some(value) => value == profile.name(),
-        // A pre-profile build directory can only be a split build.
-        None => !configured || profile == Profile::Split,
-    };
-    assert!(
-        matches,
-        "BoringSSL build directory belongs to another program profile; choose a fresh BUNWASM_BORINGSSL_BUILD"
-    );
-    profile
-}
-
-impl Profile {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Split => "split",
-            Self::SharedGroup => "shared-group",
-        }
-    }
-
-    fn c_flags(self) -> &'static str {
-        match self {
-            Self::Split => "",
-            Self::SharedGroup => " -fPIC -matomics -mbulk-memory -mmutable-globals",
-        }
-    }
-
-    fn stamp(self, build: &Path) {
-        std::fs::write(build.join(STAMP), self.name()).expect("BoringSSL profile stamp");
-    }
-
-    /// The group core supplies its required C++ functions compiled with atomics.
-    /// Do not pull non-atomic SDK archive members into that profile.
-    fn link_cxx_runtime(self) {
-        let names: &[&str] = match self {
-            Self::Split => &["static=c++", "static=c++abi"],
-            Self::SharedGroup => &[],
-        };
-        for name in names {
-            println!("cargo:rustc-link-lib={name}");
-        }
     }
 }

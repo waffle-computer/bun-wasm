@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { selectChecks } from "./test-checks";
 import { qualityGates } from "./quality";
-import { rustTestPackages } from "./rust-test-packages";
 import { inBatches, missingPackages, parseArchives, planArchives, prefetchArchive } from "../web/scripts/ci-browser-deps";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -137,22 +136,8 @@ test("Rust tests are compiled and run once, with Clippy covering test targets an
   const script = readFileSync(new URL("./quality-rust.ts", import.meta.url), "utf8");
   expect(script.match(/await runCargoVerified\(/g)).toHaveLength(1);
   expect(script).toContain('"--all-targets", "--release", "--no-deps"');
-  expect(script).toContain('["cargo", "test", "--locked", "--release"].concat(rustTestPackages(metadata)');
+  expect(script).toContain('["cargo", "test", "--locked", "--release", "--workspace", "-j", jobs]');
   expect(script).toContain('["cargo", "test", "--locked", "--release", "-p", "bunwasm-crypto-sys", "-j", jobs]');
-  expect(script).toContain('["metadata", "--locked", "--no-deps", "--format-version", "1"]');
-});
-
-test("Rust tests select every workspace member and the patched crates without --workspace", () => {
-  const metadata = {
-    packages: [
-      { id: "path+file:///repo/crates/bunwasm-runtime#0.0.53", name: "bunwasm-runtime" },
-      { id: "path+file:///repo/crates/bunwasm-cli#0.0.53", name: "bunwasm-cli" },
-    ],
-    workspace_members: ["path+file:///repo/crates/bunwasm-runtime#0.0.53", "path+file:///repo/crates/bunwasm-cli#0.0.53"],
-  };
-  expect(rustTestPackages(metadata)).toEqual(["-p", "bunwasm-cli", "-p", "bunwasm-runtime", "-p", "wasmi_core"]);
-  expect(rustTestPackages(metadata)).not.toContain("--workspace");
-  expect(() => rustTestPackages({ packages: [], workspace_members: ["missing"] })).toThrow("workspace members");
 });
 
 test("local quality retains all gates and rejects invalid selections", () => {

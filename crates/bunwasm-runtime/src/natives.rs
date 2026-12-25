@@ -5,9 +5,7 @@
 //! These natives are engine-agnostic: they take and return plain data
 //! ([`Val`]). Byte buffers cross as `Uint8Array` (JS converts other views
 //! first), paths are absolute strings, and failures throw Node-style errors
-//! (`code`, `errno`, `syscall`, `path`). The natives that need engine values
-//! (module loading, promise and proxy introspection) are in
-//! Engine-independent data-native definitions.
+//! (`code`, `errno`, `syscall`, `path`). The Worker owns JavaScript values.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -48,7 +46,7 @@ const UNWRITTEN: i64 = i64::MIN;
 
 /// The worker control channel's write. `procWriteOnce(fd, bytes, token)` writes like
 /// `procWrite` and keeps its result under its attempt. A caller whose reply was lost after the
-/// bytes went out asks the word native `procWriteResult(fd, token high, token low)`, which
+/// bytes went out asks `procWriteResult(fd, token high, token low)`, which
 /// returns that result only for that same attempt: a call that never reached the core, or
 /// another channel's write, reads [`UNWRITTEN`].
 pub(crate) fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
@@ -58,17 +56,18 @@ pub(crate) fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
         WRITE_ONCE.with(|last| last.set(((fd, token), i64::from(result))));
         Ok(result.into())
     });
-    t.add_word("procWriteResult", |words| {
+    t.add("procWriteResult", |a| {
         let asked = (
-            words[0] as i32,
-            (u64::from(words[1]) << 32) | u64::from(words[2]),
+            a.i32(0)?,
+            (u64::from(a.u32(1)?) << 32) | u64::from(a.u32(2)?),
         );
         let (attempt, result) = WRITE_ONCE.with(std::cell::Cell::get);
-        if asked.1 != 0 && asked == attempt {
+        let value = if asked.1 != 0 && asked == attempt {
             result
         } else {
             UNWRITTEN
-        }
+        };
+        Ok(Val::Num(value as f64))
     });
 }
 
@@ -77,8 +76,6 @@ pub(crate) fn write_once_natives(t: &mut Table, write: fn(i32, &[u8]) -> i32) {
 pub struct Table {
     pub functions: Vec<(&'static str, DataFn)>,
     pub constants: Vec<(&'static str, Val)>,
-    /// Natives called through the scalar bridge, which has no failure status.
-    pub(crate) words: Vec<(&'static str, crate::data::WordFn)>,
 }
 
 impl Table {
@@ -88,10 +85,6 @@ impl Table {
         f: impl Fn(Args<'_>) -> NativeResult + 'static,
     ) {
         self.functions.push((name, Rc::new(f)));
-    }
-
-    pub(crate) fn add_word(&mut self, name: &'static str, f: crate::data::WordFn) {
-        self.words.push((name, f));
     }
 }
 
@@ -628,8 +621,6 @@ pub fn table(state: &Rc<State>) -> Table {
     t.add("bunStringRoundTrip", |a| {
         bun_string_round_trip(a.bytes(0)?, a.str(1)?)
     });
-    // The size of the one linear memory the core and every engine side allocate from, read by
-    // the core itself: engines report process.memoryUsage().rss differently (JSC: null).
     #[cfg(target_arch = "wasm32")]
     t.add("linearMemoryBytes", |_| {
         Ok(Val::Num(
@@ -637,8 +628,6 @@ pub fn table(state: &Rc<State>) -> Table {
         ))
     });
     crate::parse_env::install(&mut t);
-    #[cfg(feature = "engine-split")]
-    crate::time_zone::install(&mut t);
     crate::node_path::install(&mut t);
     install_encoding(&mut t);
     crate::streams::install(&mut t);
@@ -647,14 +636,10 @@ pub fn table(state: &Rc<State>) -> Table {
     crate::node_cipher::install(&mut t);
     crate::tls::install(&mut t, state.tls.clone());
     install_url(&mut t);
-    #[cfg(feature = "engine-split")]
-    crate::intl::install(&mut t);
     crate::network_natives::install(&mut t);
     crate::process_natives::install(&mut t, state);
     crate::watch_natives::install(&mut t);
     crate::sqlite::install(&mut t);
-    #[cfg(feature = "engine-split")]
-    crate::wasm::install(&mut t);
     // Last, so it sees every native that can create a path.
     forget_required_after_path_changes(&mut t, state);
     t.constants.push(("platformInfo", platform_info()));
@@ -1330,7 +1315,6 @@ fn close_descriptor(state: &State, args: Args<'_>) -> NativeResult {
 }
 
 mod descriptor_read;
-
 
 fn read_descriptor(args: Args<'_>) -> NativeResult {
     let fd = args.i32(0)?;
@@ -2789,9 +2773,15 @@ mod write_once_tests {
     }
 
     fn result(table: &Table, fd: u32, token: u64) -> i64 {
-        let mut words = [0; crate::data::WORD_ARGS];
-        words[..3].copy_from_slice(&[fd, (token >> 32) as u32, token as u32]);
-        (table.words[0].1)(&words)
+        let args = [
+            fd.into(),
+            ((token >> 32) as u32).into(),
+            (token as u32).into(),
+        ];
+        let Val::Num(value) = (table.functions[1].1)(Args(&args)).unwrap() else {
+            panic!("expected the write result");
+        };
+        value as i64
     }
 
     #[test]

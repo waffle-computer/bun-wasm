@@ -1,6 +1,0 @@
-[package]
-name = "bunwasm-jsc"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "Bun's JavaScriptCore (C loop, wasm32-wasip1): its C API, the C++ helpers the API lacks, and the link setup; bunwasm-runtime's engine-jsc builds on it"

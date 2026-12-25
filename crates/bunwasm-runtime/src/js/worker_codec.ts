@@ -40,9 +40,7 @@
   }
   function create(hooks: BunWasm.WorkerCodecHooks): BunWasm.WorkerCodec {
     const sharedObjects = hooks.sharedObjects;
-    const groupLanes = hooks.groupLanes;
-    const local: BunWasm.LaneCustody = { kind: "local" };
-    function prepare(value: unknown, transfer?: unknown, forbidden: readonly string[] = [], custody = local) {
+    function prepare(value: unknown, transfer?: unknown, forbidden: readonly string[] = []) {
       const processEnv = typeof internal.require === "function" ? internal.require("process").env : undefined;
       const list = transfer == null ? [] : transfer;
       if (typeof list !== "object" || !(Symbol.iterator in list)) throw new TypeError("transferList must be iterable");
@@ -121,9 +119,6 @@
           const queue = visit(snapshot.queue, true);
           const meta = { id: snapshot.id, peer: snapshot.peer, version: snapshot.version, sent: snapshot.sent,
             received: snapshot.received, pending: snapshot.pending, closing: snapshot.closing, closed: snapshot.closed };
-          // A group lane travels as the end's ledger slot, never as a raw address.
-          const group = snapshot.groupLane;
-          if (group) return ["port", { ...meta, lane: [group.slot, group.generation, group.side, group.epoch] }, queue];
           if (!snapshot.lane) return ["port", meta, queue];
           return ["port", { ...meta, side: snapshot.lane.side, poolIndex: snapshot.lane.poolIndex }, queue, visit(snapshot.lane.buffer, true)];
         }
@@ -192,7 +187,7 @@
         if (phase === "aborted") return;
         publication?.abort(); phase = "aborted";
       }
-      function commit(deliver?: () => void, toward?: string, reserved = false) {
+      function commit(deliver?: () => void, toward?: string) {
         if (phase !== "prepared") throw cloneError("Worker transfer is no longer prepared");
         try {
           validateTransfers();
@@ -202,15 +197,14 @@
             const plans = Array.from(ports.values());
             for (const plan of plans) plan.beforeCommit?.();
             validateTransfers(); detachBuffers();
-            for (let index = 0; index < plans.length; index++) plans[index].commit(custody);
+            for (let index = 0; index < plans.length; index++) plans[index].commit();
           };
           const routes = sharedObjects?.routes;
           if (routes?.enabled) routes.transaction(stage, finish);
           else {
             stage();
-            // Without a broker transaction, delivery already made this receipt observable. A
-            // reserved frame is not visible until the caller publishes it after this commit.
-            if (deliver && !reserved) publication?.commit();
+            // Without a broker transaction, delivery already made this receipt observable.
+            if (deliver) publication?.commit();
             finish();
           }
           publication?.commit();
@@ -228,29 +222,11 @@
         try { internal.native.transferArrayBuffers(buffers); }
         catch { throw cloneError("ArrayBuffer is not detachable"); }
       }
-      // A group-lane post commits in the engine's transfer native, which detaches the buffers,
-      // moves the ports and publishes the frame in one call. So `stage` makes every check
-      // `commit` makes and moves nothing, and `settle` records what that call came to.
-      function stage(): BunWasm.StagedSend {
-        if (phase !== "prepared") throw cloneError("Worker transfer is no longer prepared");
-        try {
-          validateTransfers();
-          const plans = Array.from(ports.values());
-          for (const plan of plans) plan.beforeCommit?.();
-          validateTransfers();
-          return { buffers, ports: plans };
-        } catch (error) { abort(); throw error; }
-      }
-      function settle(committed: boolean) {
-        if (!committed) { abort(); return; }
-        if (phase === "aborted") return;
-        publication?.commit(); phase = "committed";
-      }
-      return { graph, commit, abort, stage, settle };
+      return { graph, commit, abort };
     }
 
     function decode(value: unknown) {
-      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects), Boolean(groupLanes));
+      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects));
       const memory = new Map<number, unknown>();
       hydrate(graph, memory);
       function hydrate(graph: Graph, values?: Map<number, unknown>) {
@@ -338,10 +314,9 @@
           case "boxed": result = Object(read(node[1])); break;
           case "port": {
             const queue: unknown[] = [];
-            const { side, poolIndex, lane: group, ...meta } = node[1];
+            const { side, poolIndex, ...meta } = node[1];
             const lane = node.length === 4 && side !== undefined && poolIndex !== undefined ? { buffer: read(node[3]) as SharedArrayBuffer, side, poolIndex } : null;
-            const groupLane = group ? { slot: group[0], generation: group[1], side: group[2], epoch: group[3] } : null;
-            const port = hooks.restore({ ...meta, queue, lane, groupLane });
+            const port = hooks.restore({ ...meta, queue, lane });
             memory.set(index, port); restored.push(port);
             const messages = read(node[2]);
             if (!Array.isArray(messages)) throw cloneError("Invalid port queue");
@@ -361,7 +336,7 @@
       const plan = prepare(value, transfer, forbidden); plan.commit(); return plan.graph;
     }
     function wait(value: unknown, ready: () => void) {
-      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects), Boolean(groupLanes));
+      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects));
       const references = sharedReferences(graph);
       return references.length ? sharedObjects!.wait(references, ready) : null;
     }
@@ -411,7 +386,7 @@
     if (name.endsWith("16Array")) return 2;
     return name.endsWith("32Array") ? 4 : 8;
   }
-  function validateGraph(value: unknown, depth = 0, nodeBuffer = false, shared = false, group = false): Graph {
+  function validateGraph(value: unknown, depth = 0, nodeBuffer = false, shared = false): Graph {
     if (depth > 256) throw cloneError("Worker port nesting exceeds 256 levels");
     if (!value || typeof value !== "object" || !("root" in value) || !("nodes" in value) || !Array.isArray(value.nodes)) throw cloneError("Invalid worker message");
     const nodes: unknown[] = value.nodes;
@@ -433,9 +408,8 @@
     }
     // A port node may name its channel's shared lane and the side of it this end reads.
     function validPortNode(node: unknown[]) {
-      if (!validPort(node[1], depth, nodeBuffer, shared, group) || !ref(node[2])) return false;
-      const { side, poolIndex, lane } = node[1] as { side?: unknown; poolIndex?: unknown; lane?: unknown };
-      if (lane !== undefined) return node.length === 3 && side === undefined && poolIndex === undefined && group && validGroupLane(lane);
+      if (!validPort(node[1], depth, nodeBuffer, shared) || !ref(node[2])) return false;
+      const { side, poolIndex } = node[1] as { side?: unknown; poolIndex?: unknown };
       if (node.length === 3) return side === undefined && poolIndex === undefined;
       return node.length === 4 && shared && ref(node[3]) && validShared(nodes[node[3]]) && (side === 0 || side === 1)
         && (poolIndex === null || typeof poolIndex === "number" && Number.isInteger(poolIndex) && poolIndex >= 0 && poolIndex < 32);
@@ -468,24 +442,18 @@
     if (!ref(value.root) || !nodes.every(valid)) throw cloneError("Invalid worker message graph");
     return value as Graph;
   }
-  /** Ledger slot, generation, side and in-flight epoch: bounded integers, checked again by the core. */
-  function validGroupLane(value: unknown) {
-    const generation = (item: unknown) => Number.isInteger(item) && (item as number) > 0 && (item as number) < 2 ** 28;
-    return Array.isArray(value) && value.length === 4 && Number.isInteger(value[0]) && value[0] >= 0 && value[0] < 512
-      && generation(value[1]) && (value[2] === 0 || value[2] === 1) && generation(value[3]);
-  }
-  function validPort(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean, group: boolean) {
+  function validPort(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean) {
     if (!value || typeof value !== "object") return false;
     return "id" in value && typeof value.id === "string" && "peer" in value && (value.peer === null || typeof value.peer === "string")
       && "version" in value && counter(value.version) && "sent" in value && counter(value.sent)
-      && "received" in value && counter(value.received) && "pending" in value && Array.isArray(value.pending) && value.pending.every(packet => validPending(packet, depth, nodeBuffer, shared, group))
+      && "received" in value && counter(value.received) && "pending" in value && Array.isArray(value.pending) && value.pending.every(packet => validPending(packet, depth, nodeBuffer, shared))
       && "closing" in value && (value.closing === null || counter(value.closing))
       && "closed" in value && typeof value.closed === "boolean";
   }
   function counter(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
-  function validPending(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean, group: boolean) {
+  function validPending(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean) {
     if (!Array.isArray(value) || value.length !== 2 || !counter(value[0])) return false;
-    validateGraph(value[1], depth + 1, nodeBuffer, shared, group);
+    validateGraph(value[1], depth + 1, nodeBuffer, shared);
     return true;
   }
   return { create };
