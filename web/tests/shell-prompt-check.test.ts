@@ -134,8 +134,6 @@ const nonTranscriptCallers = [
   "web/tests/playground-navigation.ts", "scripts/navigation-server-browser.test.ts",
   // Starts the server session only; its scenario module reads the transcript.
   "scripts/typescript-language-server-browser.test.ts",
-  // The preview-origin check starts servers and reads preview frames; it uses playground.mjs only to serve the site.
-  "scripts/isolated-preview-origins-browser.test.ts",
   // Serves the browser-guest site and launches a browser; its callers read the transcript.
   "scripts/browser-guest-page.ts",
 ];

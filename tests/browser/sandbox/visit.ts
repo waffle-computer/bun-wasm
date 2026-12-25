@@ -2,7 +2,7 @@
 import type { BrowserContext, FrameLocator, Locator, Page } from "playwright";
 import type { Runtime } from "waffle";
 import type { Sandbox } from "../../../sandbox/src/sandbox.ts";
-import { terminalText } from "../visitors.ts";
+import { terminalText, withQuery } from "../visitors.ts";
 
 declare global {
   /** What the page gives to its console. */
@@ -57,7 +57,7 @@ export class Visit {
   async tab(template = "hono"): Promise<Tab> {
     const tab = new Tab(await this.context.newPage());
     this.tabs.push(tab);
-    await tab.page.goto(`${this.url}?template=${template}`);
+    await tab.page.goto(withQuery(this.url, `template=${template}`));
     return tab;
   }
   async open(template?: string): Promise<Tab> { return (await this.tab(template)).ready(); }

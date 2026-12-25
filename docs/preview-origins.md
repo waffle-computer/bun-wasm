@@ -198,7 +198,8 @@ worker skips injection and leaves the policies unchanged. The page still loads, 
   tab", and later navigations of an `about:blank` popup hit the preview origin directly and get the
   `403` page. A `target="_top"` link navigates the IDE tab itself.
 
-Tests live in `web/tests/preview-origin-*.test.ts` and
-`scripts/isolated-preview-origins-browser.test.ts` for Chromium, Firefox, and WebKit across
-same-site, cross-site, and public-shaped hostnames. The browser test reads preview documents through
-a `postMessage` probe in the app because Playwright does not see every preview frame in Firefox.
+Tests live in `web/tests/preview-origin-*.test.ts` and `tests/browser/playground/preview-cases.ts`,
+which `bun tests/browser/playground/run.ts` runs in Chromium, Firefox or WebKit. The page is at
+`localhost` there, another site than its previews. With `--public`, for Chromium only, both are parts of
+one site with a made-up name, over HTTPS. The cases read a previewed document through messages, because
+Playwright doesn't see every preview frame in Firefox.

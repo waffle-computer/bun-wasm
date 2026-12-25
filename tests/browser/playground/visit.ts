@@ -2,7 +2,7 @@
 import type { BrowserContext, FrameLocator, Locator, Page } from "playwright";
 import type { Playground } from "../../../web/src/playground/playground.ts";
 import type { Shell } from "../../../web/src/playground/shell.ts";
-import { terminalText } from "../visitors.ts";
+import { terminalText, withQuery } from "../visitors.ts";
 
 /** What the page gives to its console. */
 interface PageHandle {
@@ -74,7 +74,7 @@ export class Visit {
   async tab(query = ""): Promise<Tab> {
     const tab = new Tab(await this.context.newPage());
     this.tabs.push(tab);
-    await tab.page.goto(`${this.url}${query}`);
+    await tab.page.goto(withQuery(this.url, query));
     return tab;
   }
   async open(query = ""): Promise<Tab> { return (await this.tab(query)).ready(); }

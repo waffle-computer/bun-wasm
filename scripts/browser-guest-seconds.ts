@@ -20,7 +20,6 @@ export const browserGuestSeconds: Readonly<Record<string, number>> = {
   "scripts/install-download-browser.test.ts": 16,
   "scripts/installer-links-browser.test.ts": 163,
   "scripts/interrupted-persistence-browser.test.ts": 117,
-  "scripts/isolated-preview-origins-browser.test.ts": 98,
   "scripts/jsc-parser-reserve-browser.test.ts": 38,
   "scripts/playground-demos-browser.test.ts": 97,
   "scripts/preview-websocket-headers-browser.test.ts": 80,

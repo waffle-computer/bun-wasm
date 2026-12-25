@@ -171,7 +171,7 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
 
   async "offers a fresh start for a workspace that is broken"(visit) {
     const tab = await visit.open();
-    await tab.page.goto(`${visit.url}preview-frame.html`);
+    await tab.page.goto(new URL("preview-frame.html", visit.url).href);
     await tab.page.evaluate(breakStoredFiles);
     await tab.page.goto(visit.url);
     await tab.offers("reload");

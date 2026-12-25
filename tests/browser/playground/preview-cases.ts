@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright";
+import type { RootPreviews } from "../../../web/src/preview-origin/root-previews.ts";
 import { Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
@@ -33,10 +34,20 @@ async function openLink(visit: Visit, link: string): Promise<Previewed> {
   return new Previewed(page, LINKED);
 }
 
+/** Does what a browser does with a worker that had no request for a while. Only Chromium has a call for it. */
+async function stopWorkers({ page }: Tab, port: number): Promise<void> {
+  if (page.context().browser()!.browserType().name() !== "chromium")
+    return page.evaluate(at => (globalThis.playground as unknown as { previews: RootPreviews }).previews.dropAttachment(at), port);
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("ServiceWorker.enable");
+  await browser.send("ServiceWorker.stopAllWorkers");
+  await browser.detach();
+}
+
 /** How a new frame at `url` settles, while one frame beside it has no address and another one never gets an answer. */
 function settling(page: Page, url: string, never: string) {
   return page.evaluate(([target, waiting]) => {
-    const { previews } = globalThis.playground as unknown as { previews: import("../../../web/src/preview-origin/root-previews.ts").RootPreviews };
+    const { previews } = globalThis.playground as unknown as { previews: RootPreviews };
     const { promise, resolve } = Promise.withResolvers<string>();
     const wrong: string[] = [];
     const watched = (settled: (how: string) => void, src?: string) => {
@@ -50,6 +61,20 @@ function settling(page: Page, url: string, never: string) {
     const ends = [watched(how => wrong.push(how)), watched(how => wrong.push(how), waiting), watched(resolve, target)];
     return promise.then(how => ({ how, wrong })).finally(() => { for (const end of ends) end(); });
   }, [url, never] as const);
+}
+
+/** Runs in the page of the playground. */
+function watchedFrame(src: string) {
+  const { previews } = globalThis.playground as unknown as { previews: RootPreviews };
+  const first = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const settle = (how: string) => { seen.push(how); first.resolve(); };
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  previews.watchFrame(frame, { loaded: href => settle(`loaded ${href}`), failed: () => settle("failed") });
+  document.body.append(frame);
+  frame.src = src;
+  return { frame, seen, first: first.promise };
 }
 
 export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
@@ -114,6 +139,33 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     assert.equal((await preview.tells(asked, "/api/asked")).filter(line => line === "one /dashboard").length, 2);
   },
 
+  async "goes on after the browser has stopped a preview's worker"(visit) {
+    const tab = await visit.open();
+    await writeServer(tab, "app.ts");
+    await tab.type("bun app.ts\n");
+    await tab.shows("[preview] localhost:3000");
+    const link = await linkOf(tab, 3000);
+    const [first, second] = [await openLink(visit, link), await openLink(visit, link)];
+    await second.shows("#name", "one");
+    await first.shows("#name", "one");
+    await first.tells(() => new Promise<boolean>((done, fail) => {
+      const socket = new WebSocket("/ws");
+      Object.assign(globalThis, { socket });
+      socket.onopen = () => done(true);
+      socket.onerror = () => fail(new Error("the socket failed"));
+    }));
+    await stopWorkers(tab, 3000);
+    await second.page.reload();
+    await second.shows("#name", "one");
+    // The socket goes past the worker, so it is still the same.
+    const answer = await first.tells(() => new Promise<string>(done => {
+      const { socket } = globalThis as unknown as { socket: WebSocket };
+      socket.onmessage = ({ data }) => done(data);
+      socket.send("still here");
+    }));
+    assert.equal(answer, "echo: still here");
+  },
+
   async "opens an app's new tabs"(visit) {
     const tab = await visit.open();
     await writeServer(tab, "app.ts");
@@ -161,6 +213,33 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
       const since = (await preview.tells(asked, "/asked")).slice(before);
       assert.ok(since.includes(path) && since.includes(last), `${path}: ${since.join(" ")}`);
     }
+  },
+
+  async "shows where a frame goes while it still waits for its first page"(visit) {
+    const tab = await visit.open();
+    await runServer(tab, "silent.ts");
+    const preview = new Previewed(tab.page, DOCKED);
+    const origin = await preview.tells(() => location.origin);
+    const settled = await tab.page.evaluateHandle(watchedFrame, `${origin}/detour`);
+    // The redirect of the first address is followed, and never answered.
+    await preview.tells(asked, "/asked", paths => paths.includes("/never"));
+    assert.deepEqual(await settled.evaluate(({ seen }) => seen), []);
+    const how = await settled.evaluate(async ({ frame, seen, first }, target) => {
+      frame.src = target;
+      await first;
+      frame.remove();
+      return seen;
+    }, `${origin}/plain`);
+    assert.deepEqual(how, ["loaded null"]);
+  },
+
+  /** At a public name the browser itself takes such a source for the page's own `https`. */
+  async "gives a page its cookies when its scripts come from an http address"(visit) {
+    const tab = await visit.open();
+    await runServer(tab, "http-source.ts");
+    const preview = new Previewed(tab.page, DOCKED);
+    assert.equal(await preview.tells(() => document.cookie), "theme=source");
+    assert.match(await preview.tells(() => document.querySelector("#policy")!.textContent!), /^script-src http:/);
   },
 
   async "says that a server hangs up"(visit) {
