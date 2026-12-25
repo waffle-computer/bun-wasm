@@ -222,6 +222,8 @@ The host engine exposes neither, so the browser engine reconstructs both:
 
 `bun tests/browser/run.ts` runs every fixture, and the cases of `tests/browser/cases`, in a page on Waffle's kernel. A case is a shell script that starts Bun together with other programs.
 
+A fixture that can't pass has a file with the reason in one line: `skip-browser` for every browser, or `skip-chromium`, `skip-firefox` or `skip-webkit` for one. The run counts them. `--with-skipped` runs them too and names those that pass, so that a reason which no longer holds is found.
+
 `scripts/test-host-profile.sh` builds the exact `--no-default-features --features engine-host,bun-build` profile and runs eval plus TypeScript static and dynamic imports. Run it through the build slot wrapper.
 
 `scripts/bench-module-preparation.mjs <wasm> [hostModuleSource|hostCjsSource]` measures the actual module-preparation ABI on 242 KB plain JS, JS with await, and TypeScript inputs. Its TypeScript harness runs the guest in a worker with the headless host's real process imports and descriptor table; the main thread keeps the shared process broker responsive. It reports medians across 15 fresh paths and 31 cached preparations per input. Run it through the light slot wrapper on before/after artifacts. It stops its worker and removes temporary fixtures on success, failure, interruption or its 120-second deadline. `--check` validates the host source wrapper without a Wasm artifact. These are module-preparation timings in Node, not browser startup timings.
