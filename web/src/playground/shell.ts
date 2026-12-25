@@ -57,7 +57,7 @@ export class Shell {
   private readonly terminal: RuntimeTerminal;
   private command: RunningCommand | undefined;
   /** Its process number, which it says with each prompt. */
-  private pid: string | undefined;
+  private pid: number | undefined;
   private status = 0;
   private submitted: PromiseWithResolvers<number> | undefined;
   private readonly view: TerminalScreen;
@@ -87,11 +87,21 @@ export class Shell {
 
   /** The process group that has the terminal now, when that isn't the shell itself. */
   async foregroundGroup(): Promise<number | undefined> {
-    const text = this.pid && await this.runtime.filesystem.readText(`/proc/${this.pid}/stat`);
+    const shell = await this.groupsOf(this.pid);
+    return shell && shell.foreground > 0 && shell.foreground !== shell.own ? shell.foreground : undefined;
+  }
+
+  /** Whether a process belongs to the command that has the terminal now. */
+  async isInForeground(pid: number): Promise<boolean> {
+    const [group, foreground] = await Promise.all([this.groupsOf(pid), this.foregroundGroup()]);
+    return group !== undefined && group.own === foreground;
+  }
+
+  private async groupsOf(pid: number | undefined): Promise<{ own: number; foreground: number } | undefined> {
+    const text = pid && await this.runtime.filesystem.readText(`/proc/${pid}/stat`);
     if (!text) return undefined;
     const fields = text.slice(text.lastIndexOf(")") + 1).trim().split(" ");
-    const group = Number(fields[Stat.ForegroundGroup]);
-    return group > 0 && group !== Number(fields[Stat.Group]) ? group : undefined;
+    return { own: Number(fields[Stat.Group]), foreground: Number(fields[Stat.ForegroundGroup]) };
   }
 
   /** Ends the running command, whatever it does about an interrupt. */
@@ -121,11 +131,11 @@ export class Shell {
     const [kind, value = ""] = mark.split(";");
     if (kind === Mark.Begin) this.change(ShellState.Running);
     if (kind === Mark.End) this.status = Number(value);
-    if (kind === Mark.Prompt) this.atPrompt(value.replace("pid=", ""));
+    if (kind === Mark.Prompt) this.atPrompt(Number(value.replace("pid=", "")));
     return true;
   }
 
-  private atPrompt(pid: string): void {
+  private atPrompt(pid: number): void {
     this.pid = pid;
     const { submitted } = this;
     this.submitted = undefined;

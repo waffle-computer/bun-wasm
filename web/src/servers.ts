@@ -7,8 +7,8 @@ type Listener = ReturnType<Network["getListenerSnapshot"]>[number];
 
 export interface GuestServer extends PreviewServer {
   readonly port: number;
-  /** The process group that it belongs to. */
-  readonly group: number | undefined;
+  /** The program that has it. */
+  readonly pid: number | undefined;
 }
 
 export interface ServersOptions {
@@ -35,7 +35,7 @@ function serverOf(network: Network, { route, owner }: Listener): GuestServer | u
   if (!way) return undefined;
   return {
     port: route.port,
-    group: owner.kind === "process" ? owner.job : undefined,
+    pid: owner.kind === "process" ? owner.pid : undefined,
     request: (_port, request, sink, options) => way.request(request, sink, options),
     connect: (_port, sink, options) => way.connect(sink, options),
   };

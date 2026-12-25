@@ -288,9 +288,9 @@ export class Playground extends TypedEventTarget<{ change: Event }> {
   }
 
   /** The playground's own command, when the server is one of its foreground processes. */
-  private async launchOf({ group }: GuestServer): Promise<Launch | undefined> {
+  private async launchOf({ pid }: GuestServer): Promise<Launch | undefined> {
     const launch = this.lastLaunch;
-    return launch && group !== undefined && await this.shell?.foregroundGroup() === group ? launch : undefined;
+    return launch && pid !== undefined && await this.shell?.isInForeground(pid) ? launch : undefined;
   }
 
   /** Each announcement gets a fresh frame, so a restarted server is loaded again. */
