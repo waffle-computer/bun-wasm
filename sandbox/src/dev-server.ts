@@ -1,5 +1,5 @@
 /** Installs a project's packages and runs its dev script, on one terminal. */
-import { ProcessExitKind, type RunningCommand, type Runtime, type RuntimeTerminal } from "waffle";
+import type { RunningCommand, Runtime, RuntimeTerminal } from "waffle";
 import { type Screen, TerminalScreen } from "../../web/src/terminal-screen";
 
 export const ServerState = {
@@ -86,7 +86,8 @@ export class DevServer {
     this.command = this.runtime.spawn(BUN, args, { cwd, env: { ...env, PWD: cwd }, terminal, onLeaderExit: "stop" });
     const { exit } = await this.command.result;
     if (!exit) return "no answer";
-    if (exit.kind === ProcessExitKind.START_FAILED) return exit.error;
-    return exit.kind === ProcessExitKind.EXITED ? `status ${exit.status}` : `signal ${exit.code}`;
+    // It never started.
+    if (exit.status === null) return exit.error;
+    return exit.kind === "exited" ? `status ${exit.status}` : `signal ${exit.code}`;
   }
 }
