@@ -124,7 +124,8 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.run.click();
     await tab.shows("\nholding on");
     await tab.run.click();
-    await tab.shows("\nnot yet");
+    // The echo of the key has the same line.
+    await tab.shows("^Cnot yet");
     await tab.offers("stop");
     await tab.run.click();
     await tab.offers("run");
