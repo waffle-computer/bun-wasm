@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Build the wasi-compat shim (common.sh), then ninja targets in the JSC tree (default: the libraries and the
-# jsc shell). Usage: jsc/build.sh [ninja targets...]
+# Build ninja targets in the JSC tree (default: the libraries and the jsc shell). Usage: jsc/build.sh [ninja targets...]
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 bash "$REPO/scripts/check-wasi-cmake-cache.sh" "$JSC_OBJ" "$JSC_TOOLCHAIN_FILE"
-build_shim
+copy_jsc_config_inputs
 
 # The derived-sources generators need ERB; Arch's ruby ships it as a separate gem.
 if ! ruby -e 'require "erb"' 2>/dev/null; then

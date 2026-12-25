@@ -49,7 +49,6 @@ fn main() {
         "icu/prefix/lib/libicuuc.a",
         "icu/prefix/lib/libicui18n.a",
         "icu/prefix/lib/libicudata.a",
-        "shim/libwasi-compat.a",
     ] {
         println!("cargo:rerun-if-changed={}", jsc.join(lib).display());
     }
@@ -66,10 +65,6 @@ fn main() {
     println!(
         "cargo:rustc-link-search=native={}",
         jsc.join("icu/prefix/lib").display()
-    );
-    println!(
-        "cargo:rustc-link-search=native={}",
-        jsc.join("shim").display()
     );
     // A shared-group side links the atomics libc++ from jsc/build-libcxx.sh; the SDK's is refused.
     let shared_group = env::var("BUN_WASM_PROGRAM_PROFILE").as_deref() == Ok("shared-group");
@@ -88,7 +83,6 @@ fn main() {
         "icui18n",
         "icuuc",
         "icudata",
-        "wasi-compat",
     ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
@@ -102,7 +96,7 @@ fn main() {
 }
 
 /// helpers.cpp uses JSC internals, so it is compiled exactly like the jsc shell (jsc.cpp):
-/// same defines, include paths, forced shim header and language flags, taken from the JSC
+/// same defines, include paths and language flags, taken from the JSC
 /// build's compile_commands.json.
 fn compile_helpers(sdk: &Path, sysroot: &Path, obj: &Path, manifest: &Path, out: &Path) {
     let db = fs::read_to_string(obj.join("compile_commands.json")).expect("compile_commands.json");

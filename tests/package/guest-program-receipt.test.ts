@@ -57,7 +57,7 @@ test("engine identity binds actual Rust build-std sources and helper headers", a
     const changed = await captureProgramInputs(selected, "jsc");
     expect(changed.contentSha256).not.toBe(started.contentSha256);
     await writeFile(source, original);
-    await writeFile(join(options.jscBuild!, "inputs/shim/wasi-compat.h"), "changed private helper header");
+    await writeFile(join(options.jscBuild!, "inputs/wasi-jsc.cmake"), "changed private toolchain");
     const headers = await captureProgramInputs(selected, "jsc");
     expect(headers.contentSha256).not.toBe(started.contentSha256);
     const profile = join(options.jscBuild!, "build/jsc/compile_commands.json");
