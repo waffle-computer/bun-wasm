@@ -38,9 +38,9 @@ That script records the version each Worker is serving and uploads this build as
 version of each. It moves the preview Worker's traffic to its new version and waits
 until a preview host answers exactly as this build would: the service worker, the
 relay, the framed bootstrap and the top-level refusal. Only then does it move the site
-Worker's traffic and wait for the ordinary live URLs to match the local build,
-including the template catalogs as well as the pages and the runtime's files. If any step fails, it moves both Workers back to the recorded versions and
-exits non-zero.
+Worker's traffic and wait until each file of the build is at its address on the live site: the
+pages, the templates, the runtime's files and all programs. If any step fails, it moves both
+Workers back to the recorded versions and exits non-zero.
 
 The sandbox picker and template payload build use
 `sandbox/src/template-catalog.ts`, which includes every entry from

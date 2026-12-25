@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 import { restore, type Versions, type Worker } from "../site/deploy";
+import { waitForSite } from "../site/live-checks";
 
 const prior: Record<Worker, string> = { preview: "preview-old", site: "site-old" };
 
@@ -42,3 +47,34 @@ test("a Worker already on its recorded version is left alone", async () => {
   await restore(prior, new Set<Worker>(["preview", "site"]), fake);
   expect(activated).toEqual([["site", "site-old"]]);
 });
+
+/** A built site, and a host that serves it with what `live` changes. */
+async function withSite(work: (waitForAll: () => Promise<number>, live: Map<string, string>) => Promise<void>): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), "bun-wasm-live-site-"));
+  const built = { "index.html": "sandbox", "preview-frame.html": "frame", "playground/index.html": "playground", "lane-worker.js": "lane", "programs/manifest.json": "{}" };
+  const live = new Map(Object.entries({ "/": "sandbox", "/preview-frame": "frame", "/playground/": "playground", "/lane-worker.js": "lane", "/programs/manifest.json": "{}", "/bun-browser.wasm": "bun" }));
+  await Promise.all(Object.entries(built).map(([name, text]) => Bun.write(join(folder, name), text)));
+  await Bun.write(join(folder, "bun-browser.wasm.br"), brotliCompressSync("bun"));
+  await Bun.write(join(folder, "_headers"), "/*");
+  await using host = Bun.serve({ port: 0, fetch(request) {
+    const text = live.get(new URL(request.url).pathname);
+    return text === undefined ? new Response("none", { status: 404 }) : new Response(text);
+  } });
+  try { await work(() => waitForSite({ folder, at: host.url.origin, waitMs: 0 }), live); }
+  finally { await rm(folder, { recursive: true }); }
+}
+
+test("a deployed site is right when each file of the build is at its address", async () => {
+  await withSite(async waitForAll => expect(await waitForAll()).toBe(6));
+});
+
+for (const path of ["/", "/preview-frame", "/lane-worker.js", "/bun-browser.wasm"]) {
+  test(`a deployed site is wrong while ${path} is old or missing`, async () => {
+    await withSite(async (waitForAll, live) => {
+      live.set(path, "of the build before");
+      await expect(waitForAll()).rejects.toThrow("still stale (HTTP 200)");
+      live.delete(path);
+      await expect(waitForAll()).rejects.toThrow("still stale (HTTP 404)");
+    });
+  });
+}

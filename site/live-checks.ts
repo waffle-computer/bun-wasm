@@ -1,8 +1,7 @@
 // What `deploy.ts` waits for after each Worker deploy. A cache-busting query string doesn't prove
 // the edge has dropped the old copy, so each check compares the plain URLs with this build's bytes.
 import { join } from "node:path";
-import { templates } from "../sandbox/src/template-catalog";
-import { projectTemplates } from "../web/src/playground/project-templates";
+import { brotliDecompressSync } from "node:zlib";
 import { handlePreviewOriginRequest, type PreviewOriginAsset } from "../web/src/preview-origin/host";
 import { RELAY_PATH, SW_PATH } from "../web/src/preview-origin/protocol";
 
@@ -19,49 +18,67 @@ const ideOrigins = previewWorker.vars.IDE_ORIGINS.split(",").map(value => value.
 if (!ideOrigins.includes(origin)) throw new Error(`wrangler.preview.jsonc IDE_ORIGINS does not include ${origin}, so previews would refuse its frames`);
 // Any name with the preview shape reaches the preview Worker; this one is never a real workspace's.
 export const previewHost = `${"a".repeat(52)}-5173-pv.${previewWorker.vars.PREVIEW_DOMAIN}`;
-const waitMs = 120_000;
-const fetchTimeoutMs = 15_000;
+const WAIT_MS = 120_000;
+const POLL_MS = 2000;
+/** Long enough for the largest program. */
+const FETCH_MS = 60_000;
 
-/** Retries `check` until it returns nothing, or throws with its last complaint after two minutes. */
-async function settle(what: string, check: () => Promise<string | undefined>): Promise<void> {
+/** Retries `check` until it returns nothing, or throws with its last complaint when the time is over. */
+async function settle(what: string, check: () => Promise<string | undefined>, waitMs = WAIT_MS): Promise<void> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     let problem: string | undefined;
     try { problem = await check(); }
     catch (error) { problem = String(error); }
     if (problem === undefined) return;
-    if (Date.now() > deadline) throw new Error(`${what}: ${problem} after 2 minutes`);
-    await Bun.sleep(2000);
+    if (Date.now() >= deadline) throw new Error(`${what}: ${problem} after ${waitMs / 1000} s`);
+    await Bun.sleep(POLL_MS);
   }
 }
 
-function siteFiles(): string[] {
-  const hashedEntries = Array.from(new Bun.Glob("{,__bunwasm/,playground/,playground/__bunwasm/}entry-*").scanSync(dist)).toSorted();
-  const chunkFiles = Array.from(new Bun.Glob("{,__bunwasm/,playground/,playground/__bunwasm/}chunks/*.js").scanSync(dist)).toSorted();
-  return [
-    "index.html", "main.js", "worker.js", "sw.js",
-    "playground/index.html", "playground/main.js", "playground/sw.js",
-    "deployment.json", "engine-builds.json", "playground/engine-builds.json",
-  ].concat(hashedEntries, chunkFiles, templates.map(template => template.file), projectTemplates.map(template => `playground/${template.file}`));
+export interface BuiltSite {
+  readonly folder: string;
+  /** Where it should be by now. */
+  readonly at: string;
+  readonly waitMs?: number;
 }
 
-async function siteFile(file: string): Promise<void> {
-  const want = await Bun.file(join(dist, file)).text();
-  await settle(file, async () => {
+/** Rules for the host, which it doesn't serve. */
+const HOST_RULES = "_headers";
+const COMPRESSED = /\.(?:br|gz)$/;
+
+/** All that the build has written, by the plain name. The Worker answers with a compressed copy where there is one. */
+function siteFiles(folder: string): string[] {
+  const names = Array.from(new Bun.Glob("**/*").scanSync(folder), name => name.replace(COMPRESSED, ""));
+  return Array.from(new Set(names)).filter(name => name !== HOST_RULES).toSorted();
+}
+
+/** Bun's programs are in the build compressed only. */
+async function builtFile(path: string): Promise<Uint8Array> {
+  const plain = Bun.file(path);
+  return await plain.exists() ? plain.bytes() : brotliDecompressSync(await Bun.file(`${path}.br`).bytes());
+}
+
+/** The host leaves `.html` out of an address, and `index` too. */
+const addressOf = (name: string): string => name.replace(/(^|\/)index\.html$/, "$1").replace(/\.html$/, "");
+
+async function siteFile(name: string, { folder, at, waitMs }: BuiltSite): Promise<void> {
+  const want = await builtFile(join(folder, name));
+  await settle(name, async () => {
     // A redirect is a failure: the gate must prove this origin itself serves the build.
-    const response = await fetch(`${origin}/${file.replace(/index\.html$/, "")}`, { redirect: "manual", signal: AbortSignal.timeout(fetchTimeoutMs) });
-    const got = response.ok ? await response.text() : "";
-    return got === want ? undefined : `still stale (HTTP ${response.status})`;
-  });
+    const response = await fetch(`${at}/${addressOf(name)}`, { redirect: "manual", signal: AbortSignal.timeout(FETCH_MS) });
+    const got = await response.bytes();
+    return response.ok && Buffer.compare(got, want) === 0 ? undefined : `still stale (HTTP ${response.status})`;
+  }, waitMs);
 }
 
-/** Waits until the site origin serves this build's files at their plain URLs. */
-export async function waitForSite(): Promise<number> {
-  const files = siteFiles();
+/** Waits until the site origin serves this build's files at their plain URLs. Answers how many there are. */
+export async function waitForSite(site: BuiltSite = { folder: dist, at: origin }): Promise<number> {
+  const files = siteFiles(site.folder);
   // Bounded batches finish quickly without flooding the edge.
   const concurrency = 12;
   for (let index = 0; index < files.length; index += concurrency) {
-    await Promise.all(files.slice(index, index + concurrency).map(siteFile));
+    await Promise.all(files.slice(index, index + concurrency).map(name => siteFile(name, site)));
   }
   return files.length;
 }
@@ -93,7 +110,7 @@ export async function waitForPreviewHost(): Promise<void> {
     if (!expected) throw new Error(`${previewHost} does not have the preview host shape`);
     const want = await describe(expected);
     await settle(`${previewHost} ${request.name}`, async () => {
-      const got = await describe(await fetch(url, { headers: request.headers, redirect: "manual", signal: AbortSignal.timeout(fetchTimeoutMs) }));
+      const got = await describe(await fetch(url, { headers: request.headers, redirect: "manual", signal: AbortSignal.timeout(FETCH_MS) }));
       return got === want ? undefined : `serves ${got.slice(0, 200)}, not this build's answer`;
     });
   }
