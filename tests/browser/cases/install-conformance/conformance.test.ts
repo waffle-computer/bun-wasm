@@ -1,6 +1,5 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -9,7 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createGzip } from "node:zlib";
 import { runBun, startBun } from "./command.ts";
-import { createRegistry, packageFixture, tarEntry } from "./registry.ts";
+import { createRegistry, type PackageFixture, packageFixture, tarEntry } from "./registry.ts";
 
 type Env = Readonly<Record<string, string>>;
 
@@ -250,6 +249,16 @@ async function nextSwcWasmAndEphemeralCacheCleanup() {
   }
 }
 
+/** What Bun writes on a computer: esbuild and Next are there with their native programs. */
+function nativeLockfile(project: string, base: string, packages: readonly PackageFixture[]): string {
+  const dependencies = { esbuild: "0.25.12", next: "16.4.3" };
+  const locked = packages.map(({ manifest: { name, version, optionalDependencies }, integrity }) => {
+    const tarball = `${base}/tarballs/${encodeURIComponent(name)}-${version}.tgz`;
+    return [name, [`${name}@${version}`, tarball, optionalDependencies ? { optionalDependencies } : {}, integrity]] as const;
+  });
+  return JSON.stringify({ lockfileVersion: 2, configVersion: 1, workspaces: { "": { name: project, dependencies } }, packages: Object.fromEntries(locked) }, null, 2);
+}
+
 async function nativeLockfileReconcilesWasmSubstitutions() {
   const directory = mkdtempSync(join(tmpdir(), "bun-wasm-conformance-native-lock-"));
   const nextPkg = packageFixture("next", "16.4.3", {
@@ -274,30 +283,8 @@ async function nativeLockfileReconcilesWasmSubstitutions() {
       dependencies: { esbuild: "0.25.12", next: "16.4.3" },
     }, null, 2));
 
-    // Generate a real native bun.lock using host Bun (no node_modules, native esbuild, no @next/swc-wasm-nodejs).
-    const native = await new Promise<{ status: number | null; stderr: string }>((resolveExit, rejectExit) => {
-      const child = spawn(process.execPath, ["install", "--lockfile-only"], {
-        cwd: directory,
-        env: {
-          ...process.env,
-          NPM_CONFIG_REGISTRY: registry.base,
-          BUN_INSTALL_CACHE_DIR: join(directory, "native-cache"),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stderr = "";
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", chunk => { stderr += chunk; });
-      child.on("error", rejectExit);
-      child.on("close", status => resolveExit({ status, stderr }));
-    });
-    assert.equal(native.status, 0, `native bun install --lockfile-only failed: ${native.stderr}`);
-    rmSync(join(directory, "native-cache"), { recursive: true, force: true });
-    rmSync(join(directory, "node_modules"), { recursive: true, force: true });
-
-    const beforeLock = readFileSync(join(directory, "bun.lock"), "utf8");
-    assert.ok(!beforeLock.includes("esbuild-wasm"), "native bun.lock unexpectedly contained esbuild-wasm");
-    assert.ok(!beforeLock.includes("@next/swc-wasm-nodejs"), "native bun.lock unexpectedly contained @next/swc-wasm-nodejs");
+    const packages = [nextSwcDarwin, nextSwcNative, packageFixture("esbuild", "0.25.12"), nextPkg];
+    writeFileSync(join(directory, "bun.lock"), nativeLockfile("conformance-native-lock", registry.base, packages));
 
     // Frozen install (`bun ci`) must refuse an incompatible native lockfile instead of installing native binaries.
     await runPm(directory, ["ci"], { NPM_CONFIG_REGISTRY: registry.base }, 1);
