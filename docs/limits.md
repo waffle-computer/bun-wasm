@@ -67,7 +67,7 @@ No engine is a security boundary. Do not run untrusted code on the assumption th
 
 ## Browsers
 
-The browser gates, including CI, run in Chromium, Firefox and WebKit through Playwright. WebKit through Playwright is not Safari. Real Safari and the iOS simulator have separate manual scripts (`bun run test:browser:safari` in `web/`) that are not part of CI.
+The browser gates, including CI, run in Chromium, Firefox and WebKit through Playwright. WebKit through Playwright is not Safari. Safari on an iPhone simulator has a small check of its own that isn't part of CI ([Sandbox deployment](sandbox-deployment.md)).
 
 | Requirement | Reason |
 | --- | --- |
