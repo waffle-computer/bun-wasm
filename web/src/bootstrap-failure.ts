@@ -13,7 +13,7 @@ export function bootstrapFailure(error: unknown): string {
   const stack = property(error, "stack");
   const name = property(error, "name");
   const message = property(error, "message");
-  const header = [name, message].filter(Boolean).join(": ");
+  const header = [name, message].filter(part => part.length > 0).join(": ");
   if (!header) return stack || "[object Object]";
   if (!stack) return header;
   return stack.startsWith(header) ? stack : header + "\n" + stack;
