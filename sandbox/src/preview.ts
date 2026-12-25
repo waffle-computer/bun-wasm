@@ -1,6 +1,9 @@
 /** Shows the dev server in the page's frame: which of its ports, when to load it, and how that went. */
-import type { FrameWatch, RootPreviews } from "../../web/src/preview-origin/root-previews";
-import type { GuestServer } from "../../web/src/servers";
+import type { Terminal } from "@xterm/xterm";
+import type { PreviewOriginConfig } from "../../web/src/preview-origin/protocol";
+import { type FrameWatch, RootPreviews } from "../../web/src/preview-origin/root-previews";
+import { followServers, type GuestServer } from "../../web/src/servers";
+import { linkLocalUrls } from "../../web/src/terminal-links";
 
 export const PreviewState = { Loading: "loading", Shown: "shown", Failed: "failed", Gone: "gone" } as const;
 export type PreviewState = (typeof PreviewState)[keyof typeof PreviewState];
@@ -81,4 +84,40 @@ export class Preview {
     };
     frame.src = url;
   }
+}
+
+export interface PreviewsOptions {
+  readonly config: PreviewOriginConfig;
+  /** What the addresses come from. */
+  readonly identity: string;
+  /** The cookies outlive the page. */
+  readonly isKept: boolean;
+  readonly network: Parameters<typeof followServers>[0];
+  /** Links to a server in it open the preview. */
+  readonly term: Terminal;
+  readonly onState: ConstructorParameters<typeof Preview>[1];
+}
+
+/** The previews of one project: every server that runs while it is open. */
+export interface ProjectPreviews {
+  readonly preview: Preview;
+  linkUrl(port: number): string;
+  close(): Promise<void>;
+}
+
+export function openPreviews({ config, identity, isKept, network, term, onState }: PreviewsOptions): ProjectPreviews {
+  const previews = new RootPreviews({ config, identity, persistCookies: isKept });
+  const preview = new Preview(previews, onState);
+  const endFollow = followServers(network, { opened: server => preview.opened(server), closed: server => preview.closed(server) });
+  const links = linkLocalUrls(term, previews);
+  return {
+    preview,
+    linkUrl: port => previews.linkUrl(port),
+    close() {
+      links.dispose();
+      endFollow();
+      preview.close();
+      return previews.dispose();
+    },
+  };
 }
