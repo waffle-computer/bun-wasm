@@ -1,0 +1,11 @@
+direct metadata main true false true false
+imported TLA 42 dependency started,dependency finished
+live 1 true
+rejection identity true
+metadata true true true
+synthetic default null true
+synthetic default undefined true
+synthetic default false true
+synthetic default zero true
+synthetic default text true
+synthetic default empty true
