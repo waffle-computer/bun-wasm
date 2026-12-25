@@ -54,3 +54,13 @@ test("memory inspection covers defined and imported memories", () => {
   expect(wasmMemoryLimits(module(section(5, [1, 0, 1])))[0]?.maximum).toBeUndefined();
   expect(wasmMemoryLimits(module())).toEqual([]);
 });
+
+test("memory inspection rejects malformed section framing and reads past non-memory imports", () => {
+  const functionImport = name("api").concat(name("call"), [0, 0]);
+  const memoryImport = name("other").concat(name("heap"), [2, 1, 1, 2]);
+  const bytes = module(section(2, [2].concat(functionImport, memoryImport)));
+  expect(wasmMemoryLimits(bytes)).toEqual([{ origin: "imported", initial: 1, maximum: 2, shared: false }]);
+  expect(() => wasmMemoryLimits(bytes.subarray(0, bytes.length - 1))).toThrow(/Truncated Wasm section/);
+  expect(() => wasmMemoryLimits(module(section(5, [1, 0, 0x80, 0x80, 0x80, 0x80, 0x10])))).toThrow(/Invalid Wasm integer/);
+  expect(() => wasmMemoryLimits(module(section(5, [1, 0, 0x80]), section(6, [0])))).toThrow(/Truncated Wasm integer/);
+});

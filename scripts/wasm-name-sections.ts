@@ -3,46 +3,10 @@
 // gzipped guest. Every shipped guest drops it; each producer keeps a named
 // copy (`*.named.wasm`) for tools. CLI: `strip IN OUT` and `check FILE...`.
 import { readFileSync, writeFileSync } from "node:fs";
+import { sections } from "./wasm-sections.ts";
 
 /** Guests that ship to users and must stay free of debug names. */
 export const nameFreeGuests: readonly string[] = ["bun-browser.wasm", "bun-tools.wasm", "bun-pm.wasm"];
-
-interface Section { readonly id: number; readonly start: number; readonly end: number; readonly name: string | undefined }
-
-function readUnsigned(bytes: Uint8Array, at: number): { value: number; next: number } {
-  let value = 0;
-  for (let shift = 0; shift < 35; shift += 7) {
-    const byte = bytes[at++];
-    if (byte === undefined) throw new TypeError("Truncated Wasm integer");
-    if (shift === 28 && byte > 0x0f) throw new TypeError("Invalid Wasm integer");
-    value += (byte & 0x7f) * 2 ** shift;
-    if (byte < 0x80) return { value, next: at };
-  }
-  throw new TypeError("Invalid Wasm integer");
-}
-
-function sections(bytes: Uint8Array): Section[] {
-  const magic = [0, 97, 115, 109, 1, 0, 0, 0];
-  if (!magic.every((byte, index) => bytes[index] === byte)) throw new TypeError("Expected a Wasm version 1 module");
-  const found: Section[] = [];
-  let at = 8;
-  while (at < bytes.length) {
-    const start = at;
-    const id = bytes[at++]!;
-    const size = readUnsigned(bytes, at);
-    const end = size.next + size.value;
-    if (end > bytes.length) throw new TypeError("Truncated Wasm section");
-    let name: string | undefined;
-    if (id === 0) {
-      const length = readUnsigned(bytes, size.next);
-      if (length.next + length.value > end) throw new TypeError("Truncated Wasm custom section name");
-      name = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(bytes.subarray(length.next, length.next + length.value));
-    }
-    found.push({ id, start, end, name });
-    at = end;
-  }
-  return found;
-}
 
 export function hasNameSection(bytes: Uint8Array): boolean {
   return sections(bytes).some(section => section.name === "name");
