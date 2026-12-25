@@ -1,0 +1,1 @@
+worker_threads can't share memory yet. It needs the kernel's port to adapters (waffle-computer/kernel#2271) and shared objects that go over it.

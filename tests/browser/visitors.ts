@@ -1,10 +1,11 @@
 /**
  * Runs the cases of a built page in a browser, each with a browser profile of its own.
  *
- *   bun tests/browser/<page>/run.ts [--site DIST] [--browser chromium] [--tabs 3] [--public] [NAME…]
+ *   bun tests/browser/<page>/run.ts [--site DIST] [--browser chromium] [--tabs 3] [--public] [--with-skipped] [NAME…]
  *
  * A NAME is part of a case's name. The page is at `localhost`, and its previews are under it, which makes them another site.
  * With `--public` they are parts of one site with a name of its own, over HTTPS, as the published pages are.
+ * `--with-skipped` also runs what is known to fail, to find what passes by now.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
 import type { Sandbox } from "../../sandbox/src/sandbox.ts";
+import { byCase, type Difference } from "./differences.ts";
 
 export interface VisitorCases<V> {
   /** The folder of the built page, when `--site` names no other. */
@@ -20,6 +22,8 @@ export interface VisitorCases<V> {
   /** `url` is where the page is, and can have a query. */
   readonly visit: (context: BrowserContext, url: string) => V;
   readonly cases: Readonly<Record<string, (visit: V) => Promise<void>>>;
+  /** What is known to fail, and why. A reason that waits for a repair names it. */
+  readonly skips?: readonly Difference[];
   /** Longer than any case takes, so that only a hang meets it. */
   readonly caseMs: number;
 }
@@ -93,7 +97,7 @@ async function servePublicly(site: string): Promise<Served> {
   };
 }
 
-export async function runCases<V extends Reporting>({ site, visit, cases, caseMs }: VisitorCases<V>): Promise<void> {
+export async function runCases<V extends Reporting>({ site, visit, cases, skips = [], caseMs }: VisitorCases<V>): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -101,13 +105,20 @@ export async function runCases<V extends Reporting>({ site, visit, cases, caseMs
       browser: { type: "string", default: "chromium" },
       tabs: { type: "string", default: "3" },
       public: { type: "boolean", default: false },
+      "with-skipped": { type: "boolean", default: false },
     },
   });
   const { browser: engine } = values;
   if (!isEngine(engine)) throw new Error(`--browser is one of ${Object.keys(ENGINES).join(", ")}`);
   if (values.public && engine !== "chromium") throw new Error("--public needs Chromium");
-  const chosen = Object.entries(cases).filter(([name]) => positionals.length === 0 || positionals.some(part => name.includes(part)));
-  if (chosen.length === 0) throw new Error(`No case is called ${positionals.join(" or ")}`);
+  const gone = skips.flatMap(skip => skip.cases).filter(name => !Object.hasOwn(cases, name));
+  if (gone.length > 0) throw new Error(`Skipped, but no case has this name: ${gone.join(", ")}`);
+  const named = Object.entries(cases).filter(([name]) => positionals.length === 0 || positionals.some(part => name.includes(part)));
+  if (named.length === 0) throw new Error(`No case is called ${positionals.join(" or ")}`);
+  const reasons = byCase(values["with-skipped"] ? [] : skips);
+  const chosen = named.filter(([name]) => !reasons.has(name));
+  for (const [name] of named) if (reasons.has(name)) console.log(`SKIP ${name} (${reasons.get(name)})`);
+  if (chosen.length === 0) throw new Error("Every case with this name is skipped");
 
   /** Answers what went wrong. */
   async function failureOf(browser: Browser, url: string, run: (visit: V) => Promise<void>): Promise<string | undefined> {
@@ -144,6 +155,6 @@ export async function runCases<V extends Reporting>({ site, visit, cases, caseMs
     await browser.close();
     await server.stop();
   }
-  console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} passed, ${failed.length} failed`);
+  console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} passed, ${failed.length} failed, ${named.length - chosen.length} skipped`);
   process.exit(failed.length > 0 ? 1 : 0);
 }

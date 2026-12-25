@@ -39,6 +39,9 @@ bun tests/browser/sandbox/run.ts next       # those with "next" in their name
 
 One case for each template installs it from the npm registry, uses its page, edits a file and waits for the change.
 
+What is known to fail is skipped and stands with its reason in `skips` in `cases.ts`. The run prints and counts it. `--with-skipped`
+runs it too, to find what passes by now.
+
 ## Where things are
 
 | File | Has |

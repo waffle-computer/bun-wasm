@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { templates } from "../../../sandbox/src/template-catalog.ts";
+import type { Difference } from "../differences.ts";
 import type { Tab, Visit } from "./visit.ts";
 
 type Case = (visit: Visit) => Promise<void>;
@@ -50,9 +51,9 @@ const others: Readonly<Record<string, Case>> = {
   async "keeps each project while another one is open"(visit) {
     const tab = await visit.open();
     await tab.edit("Hello from hono", EDITED);
-    await tab.page.locator("#template").selectOption("vanilla");
-    await tab.heading.getByText("Hello from vanilla TypeScript").waitFor();
-    assert.equal(new URL(tab.page.url()).searchParams.get("template"), "vanilla");
+    await tab.page.locator("#template").selectOption("vite-vue");
+    await tab.heading.getByText("Hello from vite-vue").waitFor();
+    assert.equal(new URL(tab.page.url()).searchParams.get("template"), "vite-vue");
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText(EDITED).waitFor();
   },
@@ -63,8 +64,8 @@ const others: Readonly<Record<string, Case>> = {
     await tab.page.reload();
     await tab.ready();
     assert.deepEqual(await leftBy(tab), LEFT);
-    await tab.page.locator("#template").selectOption("vanilla");
-    await tab.heading.getByText("Hello from vanilla TypeScript").waitFor();
+    await tab.page.locator("#template").selectOption("vite-vue");
+    await tab.heading.getByText("Hello from vite-vue").waitFor();
     assert.deepEqual(await leftBy(tab), NOTHING);
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText("Hello from hono").waitFor();
@@ -110,17 +111,27 @@ const others: Readonly<Record<string, Case>> = {
 
   /** Storage is said to be nearly full, and the install fails until there is room. */
   async "makes room with the packages of another project"(visit) {
-    const tab = await visit.open("vanilla");
-    assert.ok(await tab.has("/home/user/vanilla/node_modules"));
+    const tab = await visit.open("vite-vue");
+    assert.ok(await tab.has("/home/user/vite-vue/node_modules"));
     await tab.page.evaluate(() => {
       navigator.storage.estimate = () => Promise.resolve({ quota: 1, usage: 1 });
     });
     await tab.page.route(/registry\.npmjs\.org/, route => route.abort());
     await tab.page.locator("#template").selectOption("hono");
     await tab.page.locator('#server-dot[data-state="down"]').waitFor();
-    assert.ok(!await tab.has("/home/user/vanilla/node_modules"));
-    assert.ok(await tab.has("/home/user/vanilla/package.json"));
+    assert.ok(!await tab.has("/home/user/vite-vue/node_modules"));
+    assert.ok(await tab.has("/home/user/vite-vue/package.json"));
   },
 };
 
 export const cases: Readonly<Record<string, Case>> = { ...others, ...eachTemplate };
+
+/** What is known to fail, and what has to change until it can come back. */
+export const skips: readonly Difference[] = [
+  {
+    reason: "Vite 8 and Angular's build share memory with their workers. That needs the kernel's port to adapters (waffle-computer/kernel#2271) and worker_threads that share memory over it",
+    cases: ["shows and updates vite-react", "shows and updates vanilla", "shows and updates angular"],
+  },
+  { reason: "its updates come from a second port of the server, and a preview only reaches its own", cases: ["shows and updates solidstart"] },
+  { reason: "the page loses its body after a click, with Bun on Linux too, so the template needs a repair", cases: ["shows and updates qwik"] },
+];

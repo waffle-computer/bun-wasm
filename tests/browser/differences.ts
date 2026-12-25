@@ -1,5 +1,5 @@
 /** Which cases can't pass in a browser because of its own engine, and why. The runner skips them there and prints the reason. */
-interface Difference { readonly reason: string; readonly cases: readonly string[] }
+export interface Difference { readonly reason: string; readonly cases: readonly string[] }
 
 const FIREFOX: readonly Difference[] = [
   {
@@ -114,7 +114,7 @@ const WEBKIT: readonly Difference[] = [
   },
 ];
 
-const byCase = (differences: readonly Difference[]): Map<string, string> =>
+export const byCase = (differences: readonly Difference[]): Map<string, string> =>
   new Map(differences.flatMap(({ reason, cases }) => cases.map((name): [string, string] => [name, reason])));
 const DIFFERENCES = new Map([["firefox", byCase(FIREFOX)], ["webkit", byCase(WEBKIT)]]);
 
