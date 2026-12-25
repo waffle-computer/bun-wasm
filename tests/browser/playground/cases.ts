@@ -177,7 +177,8 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.page.goto(visit.url);
     await tab.offers("reload");
     tab.page.on("dialog", dialog => void dialog.accept());
-    await tab.page.locator("#start-fresh").click();
+    // Until the page has loaded again it still shows what was wrong.
+    await Promise.all([tab.page.waitForEvent("load"), tab.page.locator("#start-fresh").click()]);
     await tab.ready();
     assert.match(await tab.read(`${HOME}/index.ts`) ?? "", /Hello/);
   },
