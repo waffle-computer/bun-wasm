@@ -12,7 +12,6 @@
     "test:browser": "bun tests/browser-smoke.mjs",
     "test:browser:site-shell": "bun tests/browser-site-shell.ts",
     "test:browser:startup-mode": "bun tests/browser-startup-mode.ts",
-    "test:browser:network-consumer": "bun tests/browser-network-consumer.ts chromium firefox webkit",
     "test:browser:child-ipc": "bun tests/browser-child-process-ipc.ts",
     "test:browser:bun-runtime-proc": "bun tests/bun-runtime-proc-browser.ts",
     "test:browser:safari:build": "bun tests/browser-safari.ts --build",

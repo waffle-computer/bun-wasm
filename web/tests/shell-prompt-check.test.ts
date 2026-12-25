@@ -117,7 +117,7 @@ const transcriptCallers = [
   "web/tests/browser-installer-links.ts", "web/tests/browser-jsc-parser-reserve.ts", "web/tests/browser-memory.mjs", "web/tests/browser-module-records.ts", "web/tests/browser-module-retry.ts",
   "web/tests/browser-prepare-context.ts", "web/tests/browser-solid-stack.ts", "web/tests/browser-stack.mjs", "web/tests/browser-subprocess.ts",
   "web/tests/browser-tools.ts", "web/tests/browser-worker-modules.ts", "web/tests/next-framework-browser.ts",
-  "web/tests/browser-playground-stdin.ts", "web/tests/browser-vite-react.ts", "web/tests/browser-next-dev.ts", "web/tests/browser-next-production.ts",
+  "web/tests/browser-playground-stdin.ts",
   "web/tests/shell-stop-check.ts", "scripts/deploy-upgrade-browser.test.ts", "scripts/playground-demos-browser.test.ts",
   "web/tests/browser-typescript-language-server.ts",
 ];
@@ -126,7 +126,7 @@ const nonTranscriptCallers = [
   "scripts/browser-guest-selection.ts", "scripts/browser-guest-selection.test.ts",
   // The unit-test module hook substitutes helpers without reading a real browser transcript.
   "scripts/fixtures/stack-measurement-provider.ts", "scripts/fixtures/quickjs-stack-policy.ts",
-  "sandbox/tests/next-dev.ts", "scripts/app-matrix/isolation.test.mjs", "scripts/verify-engine-memory-browser.ts",
+  "scripts/app-matrix/isolation.test.mjs", "scripts/verify-engine-memory-browser.ts",
   "web/tests/browser-child-process-ipc.ts", "web/tests/browser-editor.ts", "web/tests/browser-next-sockets.ts",
   "web/tests/browser-type.ts", "web/tests/browser-native-readable-iteration.ts", "web/tests/playground.mjs", "web/tests/shell-prompt-check.test.ts",
   "scripts/app-matrix/next-acceptance-observer-control.ts",
