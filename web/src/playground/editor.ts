@@ -7,15 +7,13 @@ import type { Runtime } from "waffle";
 import { HOME } from "../examples";
 import { decode } from "../fs";
 
-type Filesystem = Runtime["filesystem"];
+type Filesystem = Pick<Runtime["filesystem"], "listFiles" | "readFile" | "sync" | "writeFile">;
 
 export type EditorHost = {
   run(): Promise<void>;
   report(error: unknown): void;
   /** The file list, the open file or a dirty marker changed. */
   changed(): void;
-  /** Optional host-managed claimed & teardown-tracked file writer. */
-  saveFile?(path: string, text: string): Promise<void>;
 };
 
 function matchesChangedPath(openPath: string, changedPaths: ReadonlySet<string>): boolean {
@@ -127,12 +125,8 @@ export class Editor {
     const text = this.view.state.doc.toString();
     this.inFlightCount.set(path, (this.inFlightCount.get(path) ?? 0) + 1);
     const perform = async () => {
-      if (this.host.saveFile) {
-        await this.host.saveFile(path, text);
-      } else {
-        await this.fs.writeFile(path, text);
-        await this.fs.flush(path);
-      }
+      await this.fs.writeFile(path, text);
+      await this.fs.sync();
       this.saved.set(path, text);
       await this.refreshFiles();
     };

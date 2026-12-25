@@ -1,7 +1,7 @@
 /** Builds the page that runs the fixtures, with the Workers of the runtime, and serves both. */
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { BunPlugin } from "bun";
+import { bundleForBrowser, PROGRAMS, runtimeScripts, WAFFLIFY_URL, wafflifyOf } from "../../scripts/runtime-files.ts";
 import { folderOf } from "./fixtures.ts";
 import { Served } from "./plan.ts";
 
@@ -25,35 +25,9 @@ export interface SiteFolders {
   readonly imports?: Readonly<Record<string, string>>;
 }
 
-/** What the runtime asks an app to serve, with the sources in its package. */
-const WORKERS = {
-  "worker.js": "kernel/worker/worker.ts",
-  "disk-worker.js": "kernel/page/disk-worker.ts",
-  "admission-worker.js": "kernel/worker/admission-worker.ts",
-  "lane-worker.js": "kernel/lane/worker.ts",
-  "runner.js": "kernel/lane/runner.ts",
-} as const;
-
-const runtimeAt = (folder: string, imports: Readonly<Record<string, string>>): BunPlugin => ({
-  name: "waffle runtime",
-  setup(build) {
-    build.onResolve({ filter: /^[^./]/ }, ({ path }) => Object.hasOwn(imports, path) ? { path: imports[path]! } : undefined);
-    build.onResolve({ filter: /^@waffle-os\/runtime$/ }, () => ({ path: join(folder, "index.ts") }));
-    build.onResolve({ filter: /^#prepared-receipt$/ }, () => ({ path: join(folder, "interrupt/prepared.ts") }));
-  },
-});
-
-async function bundle(source: string, { runtime, imports = {} }: SiteFolders): Promise<Blob> {
-  const built = await Bun.build({ entrypoints: [source], target: "browser", format: "esm", plugins: [runtimeAt(runtime, imports)] });
-  const [output] = built.outputs;
-  if (!built.success || !output) throw new AggregateError(built.logs, `cannot build ${source}`);
-  return new Blob([await output.arrayBuffer()], { type: "text/javascript" });
-}
-
-async function buildScripts(folders: SiteFolders): Promise<Map<string, Blob>> {
-  const sources: [string, string][] = Object.entries(WORKERS).map(([name, source]) => [`/${name}`, join(folders.runtime, source)]);
-  sources.push(["/page.js", folders.page ?? join(import.meta.dir, "page.ts")], [Served.Adapter, join(ROOT, "web/src/program-adapter.ts")]);
-  return new Map(await Promise.all(sources.map(async ([path, source]) => [path, await bundle(source, folders)] as const)));
+async function buildScripts({ runtime, imports, page = join(import.meta.dir, "page.ts") }: SiteFolders): Promise<Map<string, Blob>> {
+  const [scripts, own] = await Promise.all([runtimeScripts({ runtime }), bundleForBrowser(page, { runtime, imports })]);
+  return new Map(Array.from(scripts, ([name, script]) => [`/${name}`, script] as const)).set("/page.js", own);
 }
 
 /** Without an entry for the folder itself, which isn't the user's in the guest. */
@@ -70,10 +44,10 @@ async function existing(path: string): Promise<Blob | undefined> {
 }
 
 async function findFile(path: string, folders: SiteFolders): Promise<Blob | Uint8Array<ArrayBuffer> | undefined> {
-  if (path === "/wafflify.wasm") return existing(join(folders.runtime, "interrupt/wafflify.wasm"));
+  if (path === WAFFLIFY_URL) return existing(wafflifyOf(folders.runtime));
   if (path === Served.Servers) return archive(SERVERS);
   const name = basename(path);
-  if (path.startsWith("/programs/")) return existing(join(folders.programs, name));
+  if (path.startsWith(`/${PROGRAMS}/`)) return existing(join(folders.programs, name));
   if (path.startsWith("/guests/")) return existing(join(folders.guests, name));
   if (path.startsWith(Served.Fixtures)) return archive(folderOf(basename(name, ".tar")));
   return undefined;

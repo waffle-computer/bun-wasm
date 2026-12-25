@@ -42,12 +42,12 @@ export async function fetchTemplateSources(
 
 /**
  * Durable 3-step template replacement:
- * 1. Remove `app` and flush (`SEED_MARKER` durably absent).
- * 2. Recreate `app`, write all files, and flush (all files durably present).
- * 3. Create `initialized` marker and flush (`SEED_MARKER` durably present only after all files).
+ * 1. Remove `app` and sync (`SEED_MARKER` durably absent).
+ * 2. Recreate `app`, write all files, and sync (all files durably present).
+ * 3. Create `initialized` marker and sync (`SEED_MARKER` durably present only after all files).
  */
 export async function writeTemplateSources(
-  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "flush">,
+  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "sync">,
   app: string,
   files: TemplateSources,
   reset = false,
@@ -57,19 +57,19 @@ export async function writeTemplateSources(
   if (reset || !(await fs.lookup(initialized))) {
     options.beforeFirstMutation?.();
     await fs.remove(app);
-    if (reset) await fs.flush();
+    if (reset) await fs.sync();
     await fs.mkdirp(app);
     for (const [path, text] of Object.entries(files)) await fs.writeFile(`${app}/${path}`, text);
-    if (reset) await fs.flush();
+    if (reset) await fs.sync();
     await fs.mkdirp(initialized);
-    await fs.flush();
+    await fs.sync();
   }
   return files;
 }
 
 /** Fetches the template and seeds `app` with it on first use or reset. */
 export async function loadTemplate(
-  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "flush">,
+  fs: Pick<Filesystem, "lookup" | "remove" | "mkdirp" | "writeFile" | "sync">,
   app: string,
   templateFile: string,
   reset = false,

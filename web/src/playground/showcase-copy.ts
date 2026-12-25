@@ -1,7 +1,7 @@
 // Every visible string of the playground showcase (demo bar, engine note, compatibility line,
 // docked preview). Copy edits happen here; components only read these values.
 
-import type { Engine } from "../engine-loader";
+import type { Engine } from "./engines";
 
 export const copy = {
   demoBarLabel: "Run in this tab",

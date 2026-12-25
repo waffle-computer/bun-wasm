@@ -7,7 +7,7 @@ import { DemoBar } from "./demo-bar";
 import { PreviewDock } from "./preview-dock";
 import { copy } from "./showcase-copy";
 import { SiteBrand, SiteNav } from "../site-header";
-import { engineUnavailable, type Engine } from "../engine-loader";
+import { type Engine, isInThisBuild } from "./engines";
 
 type Props = { playground: Playground };
 
@@ -16,13 +16,6 @@ const RELOAD_TITLES = { startup: "Retry playground startup", ownership: "Open th
 const PANES = ["code", "preview", "terminal"] as const satisfies readonly Pane[];
 /** The phone layout in style.css starts at the same width. */
 const PHONE_QUERY = "(max-width: 800px)";
-
-function engineOption(engine: Engine, label: string, playground: Playground) {
-  try {
-    const unavailable = engineUnavailable(engine, playground.profileForEngine(engine));
-    return { label: unavailable ? `${label} (not in this build)` : label, unavailable };
-  } catch (error) { return { label: `${label} (unsupported profile)`, unavailable: String(error) }; }
-}
 
 export function App(handle: Handle<Props>) {
   const { playground } = handle.props;
@@ -113,10 +106,8 @@ function EngineField(handle: Handle<Props>) {
           mix={on("change", (event) => playground.chooseEngine(event.currentTarget.value))}
         >
           {ENGINE_OPTIONS.map(([value, label]) => {
-            const option = engineOption(value, label, playground);
-            return <option value={value} selected={value === playground.engine}
-              disabled={option.unavailable !== null} title={option.unavailable ?? undefined}
-            >{option.label}</option>;
+            const isHere = isInThisBuild(value);
+            return <option value={value} selected={value === playground.engine} disabled={!isHere}>{isHere ? label : `${label} (not in this build)`}</option>;
           })}
         </select>
       </label>

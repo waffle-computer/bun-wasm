@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import type { Visit } from "./visit.ts";
+
+const HOME = "/home/user";
+/** Listens until somebody kills it, whatever else they do. */
+const STUBBORN = `process.on("SIGINT", () => console.log("not yet"));
+console.log("holding on");
+setInterval(() => {}, 1000);
+`;
+const SERVER = `const server = Bun.serve({ port: 4000, fetch: () => new Response("from the terminal") });
+console.log("listening on " + server.port);
+`;
+
+export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
+  async "runs lines in one shell"(visit) {
+    const tab = await visit.open();
+    assert.equal(await tab.submit("echo one && false"), 1);
+    await tab.shows("\none");
+    assert.equal(await tab.submit("cd /tmp && export HERE=$PWD"), 0);
+    assert.equal(await tab.submit('test "$HERE" = /tmp'), 0);
+  },
+
+  async "takes what is typed"(visit) {
+    const tab = await visit.open();
+    await tab.type("echo typed-$((40 + 2))\n");
+    await tab.shows("typed-42");
+  },
+
+  async "keeps a line that is being typed out of a command"(visit) {
+    const tab = await visit.open();
+    await tab.type("echo half a li");
+    assert.equal(await tab.submit("echo whole"), 0);
+    await tab.shows("\nwhole");
+    assert.ok(!(await tab.screen()).includes("half a liecho"));
+  },
+
+  async "runs the open file"(visit) {
+    const tab = await visit.open();
+    await tab.run.click();
+    await tab.shows("Hello, Bun!");
+    await tab.offers("run");
+    assert.match(await tab.screen(), /bun run \/home\/user\/index\.ts/);
+  },
+
+  async "runs a demo from its link"(visit) {
+    const tab = await visit.open("?demo=sqlite");
+    await tab.shows("bun run sqlite.ts");
+    await tab.offers("run");
+    assert.equal(await tab.submit("true"), 0);
+  },
+
+  async "shows a server and stops it"(visit) {
+    const tab = await visit.open();
+    await tab.demo("serve");
+    await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
+    await tab.previewPage.locator("body").getByText(/visit/i).first().waitFor();
+    await tab.offers("stop");
+    await tab.run.click();
+    await tab.preview.waitFor({ state: "detached" });
+    await tab.offers("run");
+  },
+
+  async "starts a stopped server again"(visit) {
+    const tab = await visit.open();
+    await tab.demo("serve");
+    await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
+    await tab.preview.evaluate(dock => { dock.dataset.old = ""; });
+    await tab.preview.getByRole("button", { name: "Restart" }).click();
+    await tab.page.locator('.preview-dock:not([data-old])[data-frame="loaded"]').waitFor();
+    await tab.previewPage.locator("body").getByText(/visit/i).first().waitFor();
+  },
+
+  async "changes from a server to another demo"(visit) {
+    const tab = await visit.open();
+    await tab.demo("serve");
+    await tab.preview.waitFor();
+    await tab.demo("shell");
+    await tab.preview.waitFor({ state: "detached" });
+    await tab.shows("bun run shell.ts");
+    await tab.offers("run");
+  },
+
+  async "links a server that was started by hand"(visit) {
+    const tab = await visit.open();
+    await tab.write(`${HOME}/own.ts`, SERVER);
+    await tab.type("bun own.ts\n");
+    await tab.shows("[preview] localhost:4000");
+    assert.equal(await tab.preview.count(), 0);
+    const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4000) as string);
+    const preview = await visit.context.newPage();
+    await preview.goto(link);
+    await preview.frameLocator("iframe").getByText("from the terminal").waitFor();
+  },
+
+  async "kills what ignores an interrupt"(visit) {
+    const tab = await visit.open();
+    await tab.write(`${HOME}/index.ts`, STUBBORN);
+    await tab.page.locator(".cm-content").getByText("holding on").waitFor();
+    await tab.run.click();
+    await tab.shows("\nholding on");
+    await tab.run.click();
+    await tab.shows("\nnot yet");
+    await tab.offers("stop");
+    await tab.run.click();
+    await tab.offers("run");
+    assert.equal(await tab.submit("true"), 0);
+  },
+
+  async "gives a new shell after exit"(visit) {
+    const tab = await visit.open();
+    await tab.submit("OLD=yes");
+    await tab.type("exit\n");
+    await tab.page.waitForFunction(async () => {
+      const { shell } = globalThis.playground!;
+      return shell.state === "ready" && await shell.submit('test -z "$OLD"').catch(() => undefined) === 0;
+    });
+  },
+
+  async "keeps files, and starts with them"(visit) {
+    const tab = await visit.open();
+    await tab.submit("echo kept > kept.txt; rm jsx.tsx; sync");
+    await tab.page.reload();
+    await tab.ready();
+    assert.equal(await tab.read(`${HOME}/kept.txt`), "kept\n");
+    assert.equal(await tab.read(`${HOME}/jsx.tsx`), null);
+  },
+
+  async "keeps nothing in memory mode"(visit) {
+    const [one, other] = await Promise.all([visit.open("?mode=memory"), visit.open("?mode=memory")]);
+    await one.submit("echo one > only.txt");
+    assert.equal(await other.read(`${HOME}/only.txt`), null);
+    await one.page.reload();
+    await one.ready();
+    assert.equal(await one.read(`${HOME}/only.txt`), null);
+  },
+
+  async "opens in the next tab when this one closes"(visit) {
+    const first = await visit.open();
+    const second = await visit.tab();
+    await second.status.getByText("open in another tab").waitFor();
+    await first.submit("echo handed over > note.txt; sync");
+    await first.page.close();
+    await second.ready();
+    assert.equal(await second.read(`${HOME}/note.txt`), "handed over\n");
+  },
+
+  async "offers a fresh start for a workspace that is broken"(visit) {
+    const tab = await visit.open();
+    await tab.page.goto(`${visit.url}preview-frame.html`);
+    await tab.page.evaluate(breakStoredFiles);
+    await tab.page.goto(visit.url);
+    await tab.offers("reload");
+    tab.page.on("dialog", dialog => void dialog.accept());
+    await tab.page.locator("#start-fresh").click();
+    await tab.ready();
+    assert.match(await tab.read(`${HOME}/index.ts`) ?? "", /Hello/);
+  },
+
+  async "shows what a program writes"(visit) {
+    const tab = await visit.open();
+    await tab.submit("echo 'console.log(\"written outside\")' > index.ts; echo > another.ts");
+    await tab.page.locator(".cm-content").getByText("written outside").waitFor();
+    await tab.page.locator('#tabs [title="/home/user/another.ts"]').waitFor();
+  },
+
+  async "saves what is edited"(visit) {
+    const tab = await visit.open();
+    await tab.page.locator(".cm-content").click();
+    await tab.page.keyboard.press("ControlOrMeta+A");
+    await tab.page.keyboard.type('console.log("edited here")');
+    await tab.run.click();
+    await tab.shows("\nedited here");
+    assert.equal(await tab.read(`${HOME}/index.ts`), 'console.log("edited here")');
+  },
+
+  async "opens a project"(visit) {
+    const tab = await visit.open("?template=hono");
+    assert.match(await tab.read(`${HOME}/package.json`) ?? "", /hono/);
+    assert.equal(await tab.submit("test -d /home/user && ls package.json"), 0);
+  },
+};
+
+/** Runs in the page. */
+async function breakStoredFiles(): Promise<void> {
+  const spoil = async (folder: FileSystemDirectoryHandle): Promise<void> => {
+    for await (const entry of folder.values()) {
+      if (entry.kind === "directory") await spoil(entry);
+      else await overwrite(entry);
+    }
+  };
+  const overwrite = async (file: FileSystemFileHandle): Promise<void> => {
+    const { size } = await file.getFile();
+    const writer = await file.createWritable();
+    await writer.write(new Uint8Array(size).fill(0xa5));
+    await writer.close();
+  };
+  await spoil(await navigator.storage.getDirectory());
+}

@@ -2,8 +2,7 @@
 // The app owns `/` there, with its own cookies and storage. This page mounts one hidden relay
 // frame per origin and hands it a MessagePort bound to that port's one Waffle grant; the origin's
 // service worker carries every request of the app over it (docs/preview-origins.md).
-import type { PreviewServer, PreviewHostRelay } from "waffle/preview";
-import { Previews, type PreviewState } from "../preview.js";
+import { PreviewRouter, type PreviewHostRelay, type PreviewServer } from "waffle/preview";
 import { CookieJar } from "./cookie-jar.js";
 import { frameIndex, UnreadableNavigation, withoutFragment, type FrameWatch } from "./frame-watch.js";
 import { PortSession } from "./port-session.js";
@@ -88,7 +87,10 @@ function readStored(store: Storage, key: string): { saved?: unknown; cookies?: u
   }
 }
 
-export class RootPreviews extends Previews {
+/** Whether the preview of a server can be shown. */
+export type PreviewState = "ready" | "failed";
+
+export class RootPreviews extends PreviewRouter {
   private readonly listening = new Map<number, Listening>();
   /** By preview origin. */
   private readonly relays = new Map<string, RelayFrame>();
@@ -140,7 +142,6 @@ export class RootPreviews extends Previews {
   constructor(options: RootPreviewsOptions) {
     const origins = new Map<number, string>();
     super({
-      mode: "root",
       originForPort(port) {
         const origin = origins.get(port);
         if (!origin) throw new Error("No allocated preview origin");
@@ -179,9 +180,13 @@ export class RootPreviews extends Previews {
    * The link for a new tab: an IDE-origin page that frames the preview (preview-origin/frame-page.ts).
    * It also serves a preview URL that another tab of this workspace published.
    */
-  override linkFor(url: string): string {
+  linkFor(url: string): string {
     if (!isPreviewOrigin(new URL(url).origin, this.config)) return url;
     return this.frameLink?.(url) ?? previewFrameLink(url, this.frameBase, this.config);
+  }
+
+  linkUrl(port: number, path = "/"): string {
+    return this.linkFor(this.url(port, path));
   }
 
   /**
@@ -411,7 +416,7 @@ export class RootPreviews extends Previews {
       sockets: new Set(),
       state: "starting",
     };
-    this.registerRouter(port, server);
+    super.register(port, server);
     this.listening.set(port, entry);
     void this.start(entry).catch(error => {
       // A listener replaced while it was starting is not a failure worth a warning.
@@ -425,7 +430,7 @@ export class RootPreviews extends Previews {
     void this.registerRoot(port, server);
   }
 
-  override registerListener(port: number, server: PreviewServer): symbol {
+  registerListener(port: number, server: PreviewServer): symbol {
     return this.registerRoot(port, server);
   }
 
@@ -434,11 +439,11 @@ export class RootPreviews extends Previews {
     if (!entry || entry.server !== server) return;
     this.listening.delete(port);
     this.retire(entry);
-    try { this.unregisterRouter(port, server); } catch {}
+    try { super.unregister(port, server); } catch {}
     this.origins.delete(port);
   }
 
-  override unregisterListener(port: number, token: symbol): void {
+  unregisterListener(port: number, token: symbol): void {
     const entry = this.listening.get(port);
     if (entry?.token === token) this.unregister(port, entry.server);
   }
@@ -447,29 +452,29 @@ export class RootPreviews extends Previews {
     return !this.rootDisposed && super.serves(port) && this.listening.get(port)?.state === "ready";
   }
 
-  override hasListener(port: number, token: symbol): boolean {
+  hasListener(port: number, token: symbol): boolean {
     return !this.rootDisposed && this.listening.get(port)?.token === token;
   }
 
-  override isListenerReady(port: number, token: symbol): boolean {
+  isListenerReady(port: number, token: symbol): boolean {
     const entry = this.listening.get(port);
     return !this.rootDisposed && entry?.token === token && entry.state === "ready";
   }
 
-  override get ready(): Promise<PreviewState> {
+  get ready(): Promise<PreviewState> {
     if (this.rootDisposed) return Promise.resolve("failed");
     return Promise.all(Array.from(this.listening.values(), entry => entry.ready.promise))
       .then(states => (states.every(state => state === "ready") ? "ready" : "failed"));
   }
 
-  override async waitUntilRegistered(port: number, token: symbol): Promise<PreviewState> {
+  async waitUntilRegistered(port: number, token: symbol): Promise<PreviewState> {
     const entry = this.listening.get(port);
     if (this.rootDisposed || entry?.token !== token) return "failed";
     const state = await entry.ready.promise;
     return this.listening.get(port) === entry && !this.rootDisposed ? state : "failed";
   }
 
-  override dispose(): Promise<void> {
+  dispose(): Promise<void> {
     if (this.rootDisposed) return Promise.resolve();
     this.rootDisposed = true;
     window.removeEventListener("message", this.onWindowMessage);
@@ -478,13 +483,14 @@ export class RootPreviews extends Previews {
     this.watchers.clear();
     for (const [port, entry] of Array.from(this.listening)) {
       this.retire(entry);
-      try { this.unregisterRouter(port, entry.server); } catch {}
+      try { super.unregister(port, entry.server); } catch {}
     }
     this.listening.clear();
     this.origins.clear();
     for (const relay of Array.from(this.relays.values()).concat(Array.from(this.inspectors.values()))) relay.frame.remove();
     this.relays.clear();
     this.inspectors.clear();
-    return super.dispose();
+    this.close();
+    return Promise.resolve();
   }
 }

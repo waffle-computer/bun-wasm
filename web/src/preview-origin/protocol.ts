@@ -140,18 +140,19 @@ function localName(hostname: string): boolean {
  * The configuration a page runs with. A build bakes production's in (`__bunwasmPreviewOrigin`);
  * a public preview domain comes from there and from nowhere else.
  *
- * The `?preview-origin=<domain>` parameter is for local runs. A page hands each preview origin a
- * port to its dev server, so a link must never choose where that goes: the parameter is honored
- * only when the page itself is on a loopback or `.test` host, and only for a preview domain that
- * is one too.
+ * A page on a loopback host shows previews under its own server's `localhost`, or under the domain
+ * of the `?preview-origin=<domain>` parameter. A page hands each preview origin a port to its dev
+ * server, so a link must never choose where that goes: the parameter is honored only when the page
+ * itself is on a loopback or `.test` host, and only for a preview domain that is one too.
  */
 export function resolvePreviewOriginConfig(location: { hostname: string; port: string; search: string }, built?: unknown): PreviewOriginConfig | null {
   const baked = configFrom(built);
   if (baked) return baked;
   const params = new URLSearchParams(location.search);
   const requested = params.get("preview-origin");
-  if (requested === null || !(loopbackHost(location.hostname) || localName(location.hostname))) return null;
-  if (requested === "") return { domain: location.port ? `localhost:${location.port}` : "localhost" };
+  const isLoopback = loopbackHost(location.hostname);
+  if (!isLoopback && (requested === null || !localName(location.hostname))) return null;
+  if (!requested) return { domain: location.port ? `localhost:${location.port}` : "localhost" };
   const config = configFrom(requested);
   return config && localName(domainHostname(config.domain)) ? config : null;
 }
