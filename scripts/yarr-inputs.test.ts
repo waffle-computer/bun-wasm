@@ -97,6 +97,8 @@ for file in "\${YARR_ARTIFACTS[@]}"; do mkdir -p "$(dirname "$file")"; printf 'b
 
 test("warm YARR stamp rejects partial and corrupt archives", () => {
   warmFixture(({ shell, reject }) => {
+    reject('rm "${YARR_HEADERS[0]}"');
+    shell('printf "built archive\n" > "${YARR_HEADERS[0]}"; check_yarr_inputs_stamp');
     reject('rm "$YARR_OBJ/lib/libWTF.a"');
     shell('printf "built archive\\n" > "$YARR_OBJ/lib/libWTF.a"; check_yarr_inputs_stamp');
     reject('printf "corrupt archive\\n" > "$YARR_OBJ/lib/libWTF.a"');

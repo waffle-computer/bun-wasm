@@ -41,8 +41,10 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
 }
 
 test("a worker is told the limits it was started with", () => {
-  const launch = workerModule().launch({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
-  expect(JSON.parse(launch.env.BUNWASM_WORKER_INIT!)).toMatchObject({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
+  const resourceLimits = { maxOldGenerationSizeMb: 32, stackSizeMb: 1 };
+  const launch = workerModule().launch({ resourceLimits });
+  expect(JSON.parse(launch.env.BUNWASM_WORKER_INIT!)).toMatchObject({ resourceLimits });
+  expect(Object.keys(launch.env).sort()).toEqual(Object.keys(workerModule().launch().env).sort());
 });
 
 const operandCases = [

@@ -909,7 +909,6 @@
       const env: Record<string, string> = {};
       const sourceEnv = options.env === undefined || options.env === SHARE_ENV ? process.env : record(options.env);
       for (const [key, value] of Object.entries(sourceEnv)) if (value !== undefined) env[key] = String(value);
-      if (this.resourceLimits.stackSizeMb) env.BUN_WASM_STACK_KIB = String(Math.max(16, Math.min(Number(env.BUN_WASM_STACK_KIB || 4096), this.resourceLimits.stackSizeMb * 1024)));
       const [publicPort, childPort] = portOps.pair();
       this.#port = publicPort;
       let transferPlan: ReturnType<BunWasm.WorkerCodec["prepare"]>;

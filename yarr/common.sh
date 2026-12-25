@@ -24,7 +24,8 @@ mkdir -p "$YARR_BUILD_DIR"
 YARR_INPUTS_STAMP="$YARR_BUILD_DIR/build/yarr/.bunwasm-inputs"
 YARR_ARTIFACTS=("$YARR_OBJ"/lib/lib{WTF,bmalloc}.a "$ICU_PREFIX"/lib/libicu{uc,i18n,data}.a "$YARR_OBJ/CMakeCache.txt" "$YARR_OBJ/compile_commands.json" "$YARR_OBJ/cmakeconfig.h")
 YARR_ARTIFACTS+=("$YARR_OBJ"/JavaScriptCore/DerivedSources/yarr/{YarrCanonicalizeUnicode.cpp,UnicodePatternTables.h,RegExpJitTables.h})
-YARR_ARTIFACTS+=("$YARR_OBJ"/JavaScriptCore/PrivateHeaders/JavaScriptCore/JSCWebPreferenceOptions.h)
+YARR_HEADERS=("$YARR_OBJ"/JavaScriptCore/PrivateHeaders/JavaScriptCore/{GCLogging,JSCWebPreferenceOptions,JSExportMacros,OSCheck,Options,YarrInterpreter}.h)
+YARR_ARTIFACTS+=("${YARR_HEADERS[@]}")
 
 yarr_source_hashes() (
   cd "$YARR_SRC" || return 1

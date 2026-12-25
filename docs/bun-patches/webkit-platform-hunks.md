@@ -9,7 +9,7 @@ Class **Port**. [The patch](../../yarr/webkit-wasi.patch) applies to Bun's WebKi
 | `Source/WTF/wtf/PlatformRegisters.h` | Avoid the native ucontext header. | The header is unavailable. |
 | `Source/WTF/wtf/RandomDevice.cpp` | Use `getentropy` in chunks of at most 256 bytes. | WASI has no `/dev/urandom` path. |
 | `Source/WTF/wtf/RawHex.h` | Include WASI's distinct 32-bit integer overloads. | The integer overload set is incomplete for the WASI ABI. |
-| `Source/WTF/wtf/StackBounds.cpp` | Read wasm-ld's shadow-stack bound symbols. | Native pthread stack discovery cannot find the wasm shadow stack. |
+| `Source/WTF/wtf/StackBounds.cpp` | Read wasm-ld's shadow-stack bounds. Keep Yarr's 320 KiB recursion allowance and 128 KiB error reserve independent of Worker options. | Native pthread stack discovery cannot find the wasm shadow stack. |
 | `Source/WTF/wtf/posix/CPUTimePOSIX.cpp` | Read the monotonic clock as the time of the thread. | The C library has no clock for the time of one thread. |
 | `Source/WTF/wtf/posix/ThreadingPOSIX.cpp` | Refuse to create, join, detach, suspend and resume a thread, and signal none. | The engine has one thread, and the C library declares no `pthread_kill` for such a target. |
 | `Source/WTF/wtf/dtoa/utils.h` | Recognize wasm's correct double operations. | double-conversion rejects the unrecognized architecture at compile time. |
