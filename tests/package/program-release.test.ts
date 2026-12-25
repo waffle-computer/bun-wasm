@@ -52,7 +52,7 @@ test("takes the files of a full run on main", async () => {
 const without = (name: string) => jobs.filter(job => job.name !== name);
 const skipped = (name: string) => jobs.map(job => job.name === name ? { ...job, conclusion: "skipped" } : job);
 test.each<[string, Partial<CiRun>, string]>([
-  ["of another workflow", { workflow: ".github/workflows/timing-report.yml" }, "not CI for a push to main"],
+  ["of another workflow", { workflow: ".github/workflows/owned-dependency-update.yml" }, "not CI for a push to main"],
   ["for a pull request", { event: "pull_request" }, "not CI for a push to main"],
   ["on another branch", { branch: "feature" }, "not CI for a push to main"],
   ["that failed", { conclusion: "failure" }, "has not succeeded: failure"],

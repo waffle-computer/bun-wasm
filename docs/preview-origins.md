@@ -80,9 +80,9 @@ The jar records `SameSite` without enforcing it because a preview is always firs
 ## Names
 
 The `<id>` label is the 52-character lowercase base32 SHA-256 hash of the IDE origin and workspace
-identity. Persistent sandbox workspaces store a random UUID in `~/.bun-wasm/preview-identity`, so
-all tabs compute the same origins and deleting the workspace resets its origins and cookies. Memory
-workspaces and the playground use the tab's identity.
+identity. Each sandbox project keeps a random UUID in its `.sandbox-preview` file, so its previews
+have the same origins and cookies after a reload, share them with no other project, and get new ones
+when the project starts over from its template. The playground uses the tab's identity.
 
 ## New tabs
 

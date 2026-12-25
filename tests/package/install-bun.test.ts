@@ -107,13 +107,12 @@ test("a second installation is refused and doesn't end the first", async () => {
 
 test("the published files are the programs, with what the release says about them", async () => {
   const file = (name: string) => ({ url: `https://files.test/${name}.gz`, sha256: "0".repeat(64), bytes: 8, prepared: program(name).prepared });
-  const programs = publishedIn({ kind: "single", core: file("bun.wasm"), pm: file("bun-pm.wasm") });
+  const programs = publishedIn({ bun: file("bun.wasm"), packageManager: file("bun-pm.wasm"), tools: file("bun-tools.wasm") });
   const system = runtimeWith();
   await installBun(system.runtime, { adapter, programs });
-  expect(Array.from(system.programs, ([path, { prepared }]) => [path, prepared?.revision])).toEqual([[BUN, 1], [PACKAGE_MANAGER, 1]]);
+  expect(Array.from(system.programs, ([path, { prepared }]) => [path, prepared?.revision])).toEqual([[BUN, 1], [PACKAGE_MANAGER, 1], [TOOLS, 1]]);
 });
 
 test("a version without published programs asks for them", () => {
   expect(() => publishedIn(null)).toThrow("Give them in `programs`");
-  expect(() => publishedIn({ kind: "single", core: { url: "https://files.test/bun.wasm.gz", sha256: "0".repeat(64), bytes: 8 } })).toThrow("Give them in `programs`");
 });

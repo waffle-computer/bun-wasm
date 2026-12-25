@@ -33,14 +33,23 @@
         "scripts/vendor-intl.ts",
         "scripts/wasm-size-breakdown.ts",
         "scripts/stream-polyfill-node-hooks.ts",
-        "scripts/ci-report.ts"
+        "scripts/ci-report.ts",
+        "scripts/page-sizes.ts",
+        "tests/browser/run.ts",
+        "tests/browser/page.ts",
+        "tests/browser/{playground,sandbox}/run.ts",
+        "tests/speed/{run,page}.ts"
       ],
       "project": [
         "src/**/*.ts",
         "scripts/**/*.{ts,mts,mjs,js}",
-        "tests/package/**/*.ts"
+        "tests/package/**/*.ts",
+        "tests/browser/*.ts",
+        "tests/browser/{playground,sandbox}/*.ts",
+        "tests/speed/*.ts"
       ],
       "ignoreDependencies": [
+        "^@waffle-os/base$",
         "^bash-web(?:/.*)?$",
         "^oxlint$",
         "^oxlint-tsgolint$",
@@ -49,6 +58,7 @@
     },
     "web": {
       "entry": [
+        "src/main.ts",
         "tests/*.test.{ts,js}",
         "scripts/*.ts",
         "src/preview-websocket-client.ts",
@@ -60,15 +70,12 @@
       "project": [
         "src/**/*.{ts,tsx,js}",
         "scripts/**/*.{ts,mjs}",
-        "tests/**/*.{ts,mjs,js}",
-        "guest-tests/**/*.ts"
+        "tests/**/*.{ts,mjs,js}"
       ],
       "ignoreDependencies": [
-        "benchmark",
-        "pg"
-      ],
-      "ignoreUnresolved": [
-        "../src/subprocess.js"
+        "@waffle-os/base",
+        "@waffle-os/relay",
+        "@waffle-os/runtime"
       ]
     },
     "sandbox": {
@@ -93,18 +100,10 @@
     }
   },
   "ignoreBinaries": [
-    "flock",
     "mkfifo",
-    "unshare",
     "rustc",
     "rustup",
-    "ss",
     "build.mjs",
-    "^c\\+\\+$",
-    "openssl",
-    "podman"
-  ],
-  "ignoreUnresolved": [
-    "./space # ü.mjs"
+    "^c\\+\\+$"
   ]
 }

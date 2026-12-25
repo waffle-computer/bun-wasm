@@ -6,15 +6,12 @@ import type { Runtime } from "waffle";
 import { Editor, followFiles } from "../../web/src/editor";
 import { HOME } from "../../web/src/examples";
 import { Engine, isEngine, isInThisBuild } from "../../web/src/playground/engines";
-import { previewHostEnv, resolvePreviewOriginConfig } from "../../web/src/preview-origin/protocol";
-import { RootPreviews } from "../../web/src/preview-origin/root-previews";
-import { followServers } from "../../web/src/servers";
+import { type PreviewOriginConfig, previewHostEnv, resolvePreviewOriginConfig } from "../../web/src/preview-origin/protocol";
 import { errorText, measureStartup } from "../../web/src/startup";
-import { linkLocalUrls } from "../../web/src/terminal-links";
 import { createTerminal, openTerminal } from "../../web/src/terminal-mount";
 import { type Undo, Workspace, WorkspaceState, workspaceTrouble } from "../../web/src/workspace";
 import { DevServer, ServerState } from "./dev-server";
-import { DEV_PORT, Preview, PreviewState } from "./preview";
+import { DEV_PORT, openPreviews, PreviewState, type ProjectPreviews } from "./preview";
 import { folderOf, hiddenIn, Projects } from "./projects";
 import { defaultTemplate, selectTemplate, type Template, templates } from "./template-catalog";
 
@@ -57,11 +54,15 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
   private readonly fit = new FitAddon();
   private readonly terminalOpen = Promise.withResolvers<void>();
   private readonly workspace: Workspace;
+  /** The browser keeps the projects. */
+  private readonly isKept: boolean;
   private runtime: Runtime | undefined;
   private projects: Projects | undefined;
   private devServer: DevServer | undefined;
-  private previews: RootPreviews | undefined;
-  private preview: Preview | undefined;
+  /** Where previews can be. Without it a dev server runs unseen. */
+  private origins: PreviewOriginConfig | null = null;
+  private network: Awaited<ReturnType<Runtime["network"]>> | undefined;
+  private previews: ProjectPreviews | undefined;
   private frame: HTMLIFrameElement | undefined;
   private endFollow: () => void = () => {};
   /** Since when the visitor waits for a page that isn't shown yet. */
@@ -74,8 +75,9 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
     const engine = params.get("engine") ?? Engine.Browser;
     if (!isEngine(engine)) throw new TypeError(`Unknown Bun engine: ${engine}`);
     this.engine = engine;
+    this.isKept = params.get("mode") !== "memory";
     this.workspace = new Workspace({
-      name: params.get("mode") === "memory" ? undefined : NAME,
+      name: this.isKept ? NAME : undefined,
       prepare: async (files, signal) => {
         const projects = this.projects = new Projects(files);
         await this.withRoom(() => projects.open(this.template, signal));
@@ -90,7 +92,7 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
   get openFile(): string { return this.editor?.path.slice(this.folder.length + 1) ?? ""; }
   /** Opens the preview in a tab of its own. */
   get previewLink(): string | undefined {
-    const port = this.preview?.port;
+    const port = this.previews?.preview.port;
     return port === undefined || this.server.state !== "up" ? undefined : this.previews?.linkUrl(port);
   }
   get canChange(): boolean { return this.workspace.state === WorkspaceState.Ready && !this.isBusy; }
@@ -112,7 +114,7 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
 
   attachPreview(frame: HTMLIFrameElement): void {
     this.frame = frame;
-    this.preview?.attach(frame);
+    this.previews?.preview.attach(frame);
   }
 
   // What the visitor asks for
@@ -185,22 +187,13 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
     const term = this.term!;
     this.runtime = runtime;
     undo(() => {
-      this.runtime = this.devServer = this.preview = this.previews = undefined;
+      this.runtime = this.devServer = this.network = undefined;
     });
-    const origins = resolvePreviewOriginConfig(location, Reflect.get(globalThis, "__bunwasmPreviewOrigin"));
-    const [network] = await Promise.all([runtime.network(), this.terminalOpen.promise]);
-    if (origins) {
-      const previews = this.previews = new RootPreviews({ config: origins, identity: `sandbox-${crypto.randomUUID()}` });
-      undo(() => previews.dispose());
-      const preview = this.preview = new Preview(previews, (state, port) => this.previewChanged(state, port));
-      undo(() => preview.close());
-      undo(followServers(network, { opened: server => preview.opened(server), closed: server => preview.closed(server) }));
-      const links = linkLocalUrls(term, previews);
-      undo(() => links.dispose());
-      if (this.frame) preview.attach(this.frame);
-    }
+    this.origins = resolvePreviewOriginConfig(location, Reflect.get(globalThis, "__bunwasmPreviewOrigin"));
+    [this.network] = await Promise.all([runtime.network(), this.terminalOpen.promise]);
+    undo(() => this.closePreviews());
     const devServer = this.devServer = new DevServer(runtime, term, {
-      env: { ...ENV, ...previewHostEnv(origins) },
+      env: { ...ENV, ...previewHostEnv(this.origins) },
       onState: (state, detail) => this.serverChanged(state, detail),
       installFailed: () => this.makeRoom(),
     });
@@ -226,7 +219,23 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
     });
     this.changed();
     this.endFollow = followFiles(filesystem, this.folder, editor, this.report);
+    await this.showPreviews();
     await Promise.all([editor.open(`${this.folder}/${this.template.editorFile}`), this.startServer()]);
+  }
+
+  private async showPreviews(): Promise<void> {
+    await this.closePreviews();
+    const { origins: config, network, term, isKept } = this;
+    if (!config || !network || !term) return;
+    const identity = await this.projects!.previewIdentity(this.template);
+    const { preview } = this.previews = openPreviews({ config, identity, isKept, network, term, onState: (state, port) => this.previewChanged(state, port) });
+    if (this.frame) preview.attach(this.frame);
+  }
+
+  private async closePreviews(): Promise<void> {
+    const { previews } = this;
+    this.previews = undefined;
+    await previews?.close();
   }
 
   private async startServer(): Promise<void> {
@@ -268,7 +277,7 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
       this.server = { state: "down", text: detail };
       return this.say(`${detail} · press Restart`, "error");
     }
-    if (state === ServerState.Running && !this.preview) return this.runsUnseen();
+    if (state === ServerState.Running && !this.previews) return this.runsUnseen();
     const text = state === ServerState.Installing ? "bun install…" : "bun run dev…";
     this.server = { state: "starting", text };
     this.say(text);

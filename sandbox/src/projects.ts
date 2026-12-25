@@ -4,10 +4,12 @@ import { HOME } from "../../web/src/examples";
 import { fetchTemplateSources, type TemplateSources } from "./template";
 import type { Template } from "./template-catalog";
 
-type Files = Pick<Runtime["filesystem"], "lookup" | "mkdirp" | "remove" | "sync" | "writeFile">;
+type Files = Pick<Runtime["filesystem"], "lookup" | "mkdirp" | "readFile" | "remove" | "sync" | "writeFile">;
 
 /** Says that a project has all of its first files, and by its time when it was opened last. */
 const MARKER = ".sandbox-project";
+/** What the addresses of its previews come from. */
+const IDENTITY = ".sandbox-preview";
 const PACKAGES = "node_modules";
 /** What each framework writes beside the sources, and writes again when it is gone. */
 const OUTPUTS: Readonly<Record<string, readonly string[]>> = {
@@ -27,7 +29,7 @@ export const folderOf = ({ id }: Project): string => `${HOME}/${id}`;
 /** What of a project can be made again without the visitor. */
 const madeAgain = ({ id }: Project): readonly string[] => [PACKAGES].concat(OUTPUTS[id] ?? []);
 /** Names in a project that are no sources. */
-export const hiddenIn = (project: Project): ReadonlySet<string> => new Set(madeAgain(project).concat(MARKER));
+export const hiddenIn = (project: Project): ReadonlySet<string> => new Set(madeAgain(project).concat(MARKER, IDENTITY));
 
 export class Projects {
   constructor(private readonly files: Files) {}
@@ -46,6 +48,14 @@ export class Projects {
     await this.files.sync();
     await this.write(template, sources);
     await this.mark(template);
+  }
+
+  /**
+   * Each project's previews have addresses of their own, so that its cookies and storage are there
+   * after a reload and no other project sees them. A project that starts over gets new ones.
+   */
+  async previewIdentity(project: Project): Promise<string> {
+    return new TextDecoder().decode(await this.files.readFile(`${folderOf(project)}/${IDENTITY}`));
   }
 
   /** Deletes what can be made again of the project that nobody has opened for the longest time. Answers whether there was any. */
@@ -73,6 +83,7 @@ export class Projects {
     await this.files.remove(folder);
     await this.files.mkdirp(folder);
     for (const [path, text] of Object.entries(sources)) await this.files.writeFile(`${folder}/${path}`, text);
+    await this.files.writeFile(`${folder}/${IDENTITY}`, crypto.randomUUID());
     // The marker may only be kept when all of these are.
     await this.files.sync();
   }

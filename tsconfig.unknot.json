@@ -3,8 +3,5 @@
   "include": [
     "src/**/*",
     "web/src/**/*"
-  ],
-  "exclude": [
-    "src/published-programs.generated.ts"
   ]
 }

@@ -5,7 +5,6 @@
     "tests/*.js",
     "tests/async-context-rejection/**/*",
     "tests/browser/**/*.ts",
-    "tests/helpers/**/*",
     "tests/install/**/*",
     "tests/language-server/typescript/lsp-client.ts",
     "tests/linker/**/*",
@@ -31,6 +30,7 @@
     "tests/browser/cases/**",
     "tests/browser/projects/*/**",
     "tests/browser/sandbox/apps/**",
+    "tests/speed/programs/**",
     "web/tests/fixtures/**/*",
     ".internal/reproducers/**/*"
   ]

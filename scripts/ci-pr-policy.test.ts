@@ -88,7 +88,9 @@ test("artifact transport failures release the runner within five minutes and sta
       const artifact = record(step.with);
       expect(step["timeout-minutes"]).toBe(5);
       expect(step["continue-on-error"]).toBeUndefined();
-      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(1);
+      // A release takes the programs of a run on main, so those stay for a while.
+      const kept = artifact.name === "browser-program" ? "${{ github.event_name == 'push' && 30 || 1 }}" : 1;
+      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(kept);
       transfers++;
     }
   }
