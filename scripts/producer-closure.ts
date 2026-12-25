@@ -5,6 +5,7 @@ import type { ProgramProfile } from "./src/program-profile.ts";
 import { DELIVERY_RECORDS, EXECUTABLE_ROLES, type HandoffRole } from "./c1/contract.ts";
 import waffleRelease from "./waffle-release-inputs.json";
 import webPackage from "../web/package.json";
+import { preparedPath } from "./prepared-receipt.ts";
 
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
@@ -153,7 +154,7 @@ export function executableMemberPaths(): readonly string[] {
 
 /** Required outer delivery files. Existing byte, actor, matrix and custody validators still apply. */
 export function completePublicationArtifactPaths(releaseMembers?: ReleaseArchiveMembers): string[] {
-  const guests = Object.values(publicationGuestPaths).flatMap(path => [path, `${path}.build.json`]);
+  const guests = Object.values(publicationGuestPaths).flatMap(path => [path, `${path}.build.json`, preparedPath(path)]);
   const custody = ["before", "after", "preseal"].flatMap(phase => [
     `inputs/${phase}.json`, `inputs/vendor-custody-${phase}.json`, `inputs/native-custody-${phase}.json`,
   ]);

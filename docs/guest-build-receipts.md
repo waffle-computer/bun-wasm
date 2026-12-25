@@ -119,20 +119,18 @@ the target files. This permits Bun's committed documentation and CLI links witho
 accepting hidden retargeting or links to source outside that repository. The main
 repository group continues to reject source symlinks.
 
-## Normal CI Browser producer
+## Bun's programs in CI
 
-Normal CI runs `scripts/build-bun-browser.sh` once with
-`BROWSER_CARGO_TARGET_DIR="$CARGO_TARGET_DIR" JOBS=2`. It uses the standard
-`browser` recipe, including `engine-host,bun-transpiler,bun-build` and the
-required optimizer. The recipe captures its own source and selected tools and
-writes the original receipt beside the final optimized Wasm.
+The job `Bun's programs` runs `scripts/build-bun-browser.sh`, `build-bun-pm.sh` and
+`build-bun-tools.sh` once. `bun-browser.wasm` uses the standard `browser` recipe, including
+`engine-host,bun-transpiler,bun-build` and the required optimizer. Each recipe captures its
+own source and selected tools and writes the original receipt beside the final optimized Wasm.
+`scripts/prepare-guest.ts` then prepares the file for the kernel and writes `*.prepared.json`.
 
-Native fixtures, Web guest cases and the closed browser-guest site consume that
-one output. After the existing Web guest gates, `scripts/ci-browser-program.ts`
-checks exact `browser` and `tools` labels, artifact bytes, companions and common
-composing source, then exports their raw bytes and unchanged receipts as
-`browser-program`. Its source-cache and Wasm-transfer browser consumers use the
-same guest. The former CI source-cache-only build and artifact names are removed.
+`scripts/ci-browser-program.ts` checks exact `browser`, `pm` and `tools` labels, artifact bytes,
+companions, a common composing source and that each program was prepared. Then it exports the
+raw bytes and unchanged receipts as `browser-program`. The jobs that run the programs in
+Chromium, Firefox and WebKit check it again and use these files.
 
 C1 retains its real distinct `source-cache-browser` recipe with
 `engine-host,bun-build` and optimizer unused. Both recipes produce the filename

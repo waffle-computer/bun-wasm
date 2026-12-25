@@ -66,6 +66,7 @@ eval "$("$BUN_EXE" scripts/guest-build-receipt.ts environment)"
 "$GUEST_CARGO" build --release --locked -j "$CARGO_BUILD_JOBS" --target wasm32-wasip1 -p bunwasm-cli --no-default-features --features engine-host,bun-build
 mkdir -p "$(dirname "$3")"
 cp "$CARGO_TARGET_DIR/wasm32-wasip1/release/bun.wasm" "$3"
+"$BUN_EXE" scripts/prepare-guest.ts "$3"
 "$BUN_EXE" scripts/guest-build-receipt.ts write "$3" "$2"
 `;
 const command = (make: (context: StageContext) => Command): Action => ({ kind: "command", command: make });
