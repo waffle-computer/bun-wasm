@@ -13,6 +13,20 @@ sockets of the machine that runs it.
 `Bun.serve`, `node:http` and `node:net` listen on TCP ports and Unix paths of the kernel, so any
 program can talk to them, and a page reaches them through Waffle's `preview` and `network` APIs.
 
+To a program, `localhost` is the computer inside the page. A server on the computer that shows the page
+needs another name there, and the page's `fetch` or `rewritePackageUrl` leads that name to it:
+
+```ts
+await installBun(runtime, {
+  adapter,
+  programs,
+  // With `registry = "http://registry.test:4873/"` in bunfig.toml.
+  rewritePackageUrl: ({ url }) => url.replace("//registry.test:", "//127.0.0.1:"),
+});
+```
+
+The registry's own answers have to name its tarballs that way too.
+
 ## Natives
 
 Nothing here waits, except `procPoll` and looking up a name. Every call works on a handle, a number
