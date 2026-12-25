@@ -13,7 +13,7 @@ constructor calls, class fields and source coordinates. The loader still
 looks up the same extension-free names. Type erasure leaves existing `.js` sources untouched (minifying, below, is a separate step). No TypeScript parser
 or typecheck is added to the wasm runtime.
 
-The same script then minifies every embedded runtime module except `intl.js` and `tz_data.js`
+The same script then minifies every embedded runtime module
 with the host `Bun.Transpiler` (`minifyWhitespace` only: no syntax or identifier minification).
 This is an original adapter around that API; no Bun source is copied or changed. It keeps the
 `"use strict"` directives Bun would drop and every leading comment that carries a copyright,

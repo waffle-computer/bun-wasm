@@ -13,7 +13,7 @@ not print, optimize, bundle or downlevel code. `erasableSyntaxOnly` rejects Type
 constructs requiring runtime generation, such as enums and parameter properties.
 
 Second, Bun's transpiler (`--minify-whitespace`) removes whitespace and comments from
-every module, `.js` ones included, except `intl.js` and `tz_data.js`. That step changes
+every module, `.js` ones included. That step changes
 no names: identifiers, function names and messages keep their source spelling. Bun
 reprints the code, so `Function.prototype.toString()` returns the reprinted text (string
 escapes may be normalized). Dead-code elimination is off, and `process.env.NODE_ENV`,
