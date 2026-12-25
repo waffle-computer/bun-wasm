@@ -24,6 +24,8 @@ const WAFFLIFY = "interrupt/wafflify.wasm";
 export const WAFFLIFY_URL = "/wafflify.wasm";
 export const PROGRAMS = "programs";
 const PROGRAM_LIST = "manifest.json";
+/** The names of all of it at the root of a site. */
+export const RUNTIME_FILES: readonly string[] = Object.keys(WORKERS).concat(ADAPTER, PROGRAMS);
 
 export interface BrowserBundle {
   /** The folder of the package `@waffle-os/runtime`. */
