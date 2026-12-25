@@ -1,0 +1,23 @@
+== delayed
+TypeError: require() async module "/programs/delayed/tla-throws.mjs" is unsupported. use "await import()" instead.
+done
+status 0
+== immediate
+Error: Cannot find module './absent.mjs' from '/programs/immediate/parent.mjs'
+Error: body failure
+done
+status 0
+== inspection
+TypeError: require() async module "/programs/inspection/then.mjs" is unsupported. use "await import()" instead.
+peek same true
+inspect rejected true
+done
+status 0
+== pending-adoption
+TypeError: require() async module "/programs/pending-adoption/then.mjs" is unsupported. use "await import()" instead.
+done
+status 0
+== settled-adoption
+Error: settled adoption
+done
+status 0

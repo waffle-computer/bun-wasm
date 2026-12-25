@@ -1,5 +1,5 @@
 import { captureProgramInputs, inputProfile, parseProgramReceipt, verifyProgramReceipt, type ProgramBuildReceipt } from "./guest-core-receipt.ts";
-import { importedMemory, isSupportedPairedEngine, parseProgramFiles, programKind, programKindForBuild, programProfile, sharedGroupPair, verifyProgramSide, type ProgramFiles } from "../src/engine-kind.ts";
+import { importedMemory, isSupportedPairedEngine, parseProgramFiles, programKind, programKindForBuild, programProfile, sharedGroupPair, verifyProgramSide, type ProgramFiles } from "./engine-kind.ts";
 import { basename, dirname, join, resolve } from "node:path";
 import { captureSourceManifest, git, guestBuilds, guestToolEnvironment, hash, run, sourceOptions, type GuestBuild, type SourceManifest, type SourceOptions } from "./guest-source-manifest.ts";
 import { parseProgramProfile, verifySharedSysroot, verifySplitSysroot, type ProgramProfile } from "./src/program-profile.ts";

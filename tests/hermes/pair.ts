@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseProgramReceipt, record, verifyProgramReceipt, type ProgramInputSnapshot } from "../../scripts/guest-core-receipt";
 import { hash } from "../../scripts/guest-source-manifest";
-import { tagProgramCore } from "../../src/engine-kind";
+import { tagProgramCore } from "../../scripts/engine-kind";
 
 function argument(index: number): string {
   const value = process.argv[index];

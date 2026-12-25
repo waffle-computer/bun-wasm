@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { constants, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { allocationBoundaryBytes, boundaryGenerationFindings, boundaryRejections, boundaryStates, decodeAllocationBoundary } from '../web/src/jsc-allocation-boundary.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -115,27 +114,6 @@ test('WASI JSC allocation boundary arms the subject only after an acknowledged c
     for (const scenario of boundaryScenarios) {
       assert.equal(execFileSync(binary, [scenario], { encoding: 'utf8' }).trim(), scenario);
     }
-    const words = execFileSync(binary, ['dump'], { encoding: 'utf8' }).trim().split('\n').map(BigInt);
-    assert.equal(words.length * 8, allocationBoundaryBytes);
-    const record = decodeAllocationBoundary(words, 0x1f2e3d4c5b6a7);
-    assert.equal(boundaryStates[record.state ?? -1], 'subjectArmed');
-    assert.equal(boundaryRejections[record.rejection ?? -1], 'none');
-    assert.equal(record.controlLength, 1001);
-    assert.equal(record.generation, 0x1f2e3d4c5b6a7);
-    assert.deepEqual(boundaryGenerationFindings([record]), [[]]);
-    assert.equal(record.control.generation, record.generation);
-    assert.equal(record.subject.generation, record.generation);
-    assert.equal(record.subjectFailures, 2);
-    assert.equal(record.coverageMisses, 1);
-    assert.equal(record.control.requestBytes, 1001);
-    assert.equal(record.control['coreAfter.allocations'], (record.control['coreBefore.allocations'] ?? 0) + 1);
-    assert.equal(record.subject.requestBytes, 25297737);
-    assert.equal(record.subject.errnoAfterCall, constants.errno.ENOMEM, 'the raw value the fake allocator left');
-    assert.equal(record.subject['heap.ramSize'], 1073741824);
-    assert.equal(record.subject['coreAfter.failures'], (record.subject['coreBefore.failures'] ?? 0) + 1);
-    assert.equal(record.subject['coreBefore.firstFailureSize'], null, 'the core reports no failure as UINT64_MAX');
-    assert.equal(record.subject['coreBefore.firstFailureCategory'], 0);
-    assert.equal(record.last.requestBytes, 40000000);
   });
 });
 

@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { lstatSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { isSupportedPairedEngine, programKindForBuild, tagProgramCore, verifyProgramSide, type SupportedPairedEngine } from "../src/engine-kind.ts";
+import { isSupportedPairedEngine, programKindForBuild, tagProgramCore, verifyProgramSide, type SupportedPairedEngine } from "./engine-kind.ts";
 import { captureSourceManifest, guestBuilds, hash, run, sourceOptions, type SourceOptions } from "./guest-source-manifest.ts";
 import { parseProgramProfile, SHARED_GROUP_OPTIMIZER, sharedGroupCoreLink, sharedGroupEnvironment, sharedGroupSideLink, verifySharedSysroot,
   verifySplitSysroot, type ProgramProfile } from "./src/program-profile.ts";

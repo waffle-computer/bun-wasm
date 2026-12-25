@@ -148,7 +148,6 @@ esac
         version: "0.0.114",
         sourceCommit: oldCommit,
       }, null, 2)}\n`,
-      "scripts/build-bash-web-shell.sh": `commit=${oldCommit}\n`,
       ".github/scripts/update-waffle-records.sh": "exit 0\n",
       "scripts/ci-update-lock.ts": "export {};\n",
     });
@@ -201,7 +200,6 @@ esac
       version: "0.0.115",
       sourceCommit: newCommit,
     });
-    expect(await readFile(join(repository, "scripts/build-bash-web-shell.sh"), "utf8")).toBe(`commit=${newCommit}\n`);
 
     const manifestCheck = Bun.spawnSync(["bash", checkManifests], { cwd: repository, stdout: "pipe", stderr: "pipe" });
     expect(manifestCheck.stderr.toString()).toBe("");

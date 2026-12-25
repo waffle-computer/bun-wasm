@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { ReplaceFilesError, replaceFiles, writeWasmWithSidecars } from "./stage-wasm-sidecars";
-import { writeShellGuests } from "./browser-build";
 
 test("program staging writes the raw WASM with smaller Brotli and gzip twins of the same bytes", async () => {
   const directory = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "bw-sidecars-"));
@@ -152,28 +151,6 @@ test("a cleanup failure after a successful replacement is still reported", async
     const remove = async () => { throw new Error("cleanup failed"); };
     await expect(replaceFiles([[`${path}.gz`, new TextEncoder().encode("new gzip")]], writeFile, { remove })).rejects.toThrow("cleanup failed");
     expect(await Bun.file(`${path}.gz`).text()).toBe("new gzip");
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("a failed shell guest is reported only after the sibling guest finished writing", async () => {
-  const directory = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "bw-sidecars-"));
-  try {
-    const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
-    await Bun.write(join(directory, "shell.wasm"), wasm);
-    await Bun.write(join(directory, "env.wasm"), wasm);
-    let shellWrites = 0;
-    const write = async (target: string, bytes: Uint8Array) => {
-      if (target.includes("/programs/env.wasm")) throw new Error("env write failed");
-      await Bun.sleep(50);
-      await writeFile(target, bytes);
-      shellWrites++;
-    };
-    const guests = [{ program: "shell-engine.wasm", path: join(directory, "shell.wasm") }, { program: "env.wasm", path: join(directory, "env.wasm") }];
-    await expect(writeShellGuests(guests, join(directory, "out"), write)).rejects.toThrow("env write failed");
-    expect(shellWrites).toBe(3);
-    expect((await readdir(join(directory, "out/programs"))).toSorted()).toEqual(["shell-engine.wasm", "shell-engine.wasm.br", "shell-engine.wasm.gz"]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

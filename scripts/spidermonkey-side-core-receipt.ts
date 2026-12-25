@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { importedMemory, tagProgramCore } from "../src/engine-kind.ts";
+import { importedMemory, tagProgramCore } from "./engine-kind.ts";
 import { verifyEngineInputs } from "../spidermonkey/prepare-engine-inputs.ts";
 import { sideSourceSha256 } from "./spidermonkey-side-inputs.ts";
 import { importDelta } from "./side-import-delta.ts";

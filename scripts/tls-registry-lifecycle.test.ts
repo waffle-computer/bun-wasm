@@ -13,7 +13,6 @@ const tls = source("crates/bunwasm-runtime/src/tls.rs");
 const bindings = source("crates/bunwasm-runtime/src/tls/bindings.rs");
 const trust = source("crates/bunwasm-runtime/src/tls/trust.rs");
 const bootstrap = source("crates/bunwasm-runtime/src/js/bootstrap.js");
-const launcher = source("crates/bunwasm-host/src/main.rs");
 
 function fieldIndex(text: string, field: string, start = 0): number {
   const index = text.indexOf(field, start);
@@ -49,7 +48,6 @@ describe("process-owned TLS registry source contract", () => {
     expect(trust).toContain(".take(MAX_MATERIAL as u64)");
     expect(trust).toContain("bytes.len() > MAX_MATERIAL");
     expect(runtime).toContain("tls::new_shared_registry(tls::snapshot_startup_extras())");
-    expect(launcher).not.toContain("NODE_EXTRA_CA_CERTS");
   });
 
   test("disposal releases all native TLS ownership and blocks later allocation", () => {

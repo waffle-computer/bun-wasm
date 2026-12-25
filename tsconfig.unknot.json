@@ -5,6 +5,6 @@
     "web/src/**/*"
   ],
   "exclude": [
-    "src/guest-asset.generated.ts"
+    "src/published-programs.generated.ts"
   ]
 }

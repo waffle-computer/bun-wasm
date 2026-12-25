@@ -14,7 +14,7 @@ cd "$REPO"
 cargo build --locked --release -j "$JOBS" --target wasm32-wasip1 -p bunwasm-hermes --example smoke --features standalone
 smoke="$CARGO_TARGET_DIR/wasm32-wasip1/release/examples/smoke.wasm"
 node "$HERMES_SRC/check-build.ts" "$HERMES_BUILD_DIR" "$smoke"
-# Match bunwasm-host's 16 MiB native Wasm stack limit.
+# The probe's frames need 16 MiB of native stack.
 timeout 60s wasmtime run -W max-wasm-stack=16777216 "$smoke"
 # The wasmtime CLI rejects guest statuses >=126; WASI returnOnExit preserves 134.
 timeout 60s node --disable-warning=ExperimentalWarning "$HERMES_SRC/check-fatal.ts" "$smoke" \

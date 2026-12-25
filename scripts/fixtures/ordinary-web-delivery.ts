@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { appendCustomSection, ENGINE_SECTION } from "../../src/engine-kind.ts";
+import { appendCustomSection, ENGINE_SECTION } from "../engine-kind.ts";
 import { fixtureReceipt, wasm } from "../../tests/package/guest-receipt-fixture.ts";
 import { preparedFixture } from "../../tests/package/prepared-fixture.ts";
 import { quickjsPair } from "../../tests/package/quickjs-plan-fixture.ts";

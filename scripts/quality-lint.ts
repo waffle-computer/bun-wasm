@@ -540,7 +540,7 @@ function runOxlint(): { diagnostics: Diagnostic[]; files: string[] } {
 
 // Playwright's waitForFunction does not await its predicate. An async predicate returns a
 // Promise, which is truthy, so the wait ends after one evaluation whatever the Promise resolves
-// to. A predicate that must await polls from Node instead, with pollPage in web/tests/page-poll.ts.
+// to. A predicate that must await polls from Node instead.
 const WAIT_PROGRAM_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
   lib: ["lib.esnext.d.ts", "lib.dom.d.ts"], types: [], allowJs: true, allowImportingTsExtensions: true,
@@ -565,7 +565,7 @@ function asyncWaitPredicates(sourceFile: ts.SourceFile, checker: ts.TypeChecker)
     const predicate = waitPredicate(node, checker);
     if (predicate && returnsPromise(predicate, checker)) {
       const { line, character } = sourceFile.getLineAndCharacterOfPosition(predicate.getStart(sourceFile));
-      failures.push(`${relative(process.cwd(), resolve(sourceFile.fileName))}:${line + 1}:${character + 1}: waitForFunction does not await an async predicate; poll with pollPage from web/tests/page-poll.ts`);
+      failures.push(`${relative(process.cwd(), resolve(sourceFile.fileName))}:${line + 1}:${character + 1}: waitForFunction does not await an async predicate; ask page.evaluate from Node until it is so`);
     }
     ts.forEachChild(node, visit);
   };

@@ -14,7 +14,8 @@ const RULES = join(ROOT, "tests/normalize.sed");
 const SCRIPT = "run.sh";
 const WANTED = "expected.txt";
 const ENTRIES = ["index.js", "index.mjs", "index.cjs", "index.ts", "index.tsx", "index.jsx"];
-const LIMIT_MS = 60_000;
+/** `limit_seconds` of a case is in its place. */
+const LIMIT_SECONDS = 60;
 const ROOT_FOLDER = "/";
 /** `bun test` looks through all folders below its own, and `/proc` below `/` has no end: it links to `/` itself. */
 const PROJECT = "/project";
@@ -82,7 +83,7 @@ export function planOf(name: string): FixturePlan {
     input: read(name, "stdin", "latin1") ?? "",
     show: linesOf(read(name, "show")).filter(Boolean),
     needsServer: existsSync(join(folderOf(name), "host")),
-    limitMs: LIMIT_MS,
+    limitMs: Number(read(name, "limit_seconds") ?? LIMIT_SECONDS) * 1000,
   };
 }
 

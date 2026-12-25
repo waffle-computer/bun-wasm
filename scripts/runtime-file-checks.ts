@@ -8,17 +8,11 @@ export type RuntimeJobs = 1 | 2 | 3 | 4;
 
 // Start the slowest manifest-isolated files first so long tails overlap the serial batch.
 const isolatedDispatchPriority = [
-  "scripts/spidermonkey-panic-process.test.ts",
   "scripts/wasm-tables.test.ts",
   "scripts/runtime-assert-util.test.ts",
   "scripts/rust-native-cache.test.ts",
-  "scripts/hot-run-live.test.ts",
   "scripts/spidermonkey-module-evaluation-info.test.ts",
   "scripts/package-port-typed.test.ts",
-  "scripts/install-tarballs.test.ts",
-  "scripts/install-metadata.test.ts",
-  "scripts/install-conformance.test.ts",
-  "scripts/legacy-cli-runtime.test.ts",
   "scripts/wasm-validation.test.ts",
 ];
 
@@ -80,7 +74,7 @@ export async function dispatchRuntime(
     while (failure === 0) {
       const paths = batches[next++];
       if (paths === undefined) return;
-      const status = run ? await run(paths) : await execute(checkCommand("runtime", paths), slotEnv);
+      const status = run ? await run(paths) : await execute(checkCommand(paths), slotEnv);
       failure ||= status;
     }
   }

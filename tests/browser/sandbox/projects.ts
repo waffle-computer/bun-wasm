@@ -23,7 +23,7 @@ export interface Project {
 
 const passed = (on: string): Result => ({ on, passed: true });
 const failed = (on: string, why?: string): Result => ({ on, passed: false, ...(why === undefined ? {} : { why }) });
-const FIRST_TABLE = "2026-10-17", ALL_PRODUCTS = "2026-10-26", NEXT_ACCEPTANCE = "2026-10-29", ALL_STARTERS = "2026-11-23";
+const PACKAGES = "2026-10-16", FIRST_TABLE = "2026-10-17", ALL_PRODUCTS = "2026-10-26", NEXT_ACCEPTANCE = "2026-10-29", ALL_STARTERS = "2026-11-23", RELAY = "2026-12-03";
 const EARLIER_STEP = "the step before it failed";
 
 const BUILDS = "ends with 0 and writes its output";
@@ -173,6 +173,34 @@ export const projects: readonly Project[] = [
     ],
   },
 
+  {
+    name: "esbuild", versions: "esbuild-wasm 0.25.12, asked for as esbuild",
+    // Its programs are in tests/esbuild.
+    steps: [
+      { name: "api", shows: "transforms, bundles, builds again after a change, runs plugins and rejects wrong syntax", last: passed(PACKAGES) },
+      { name: "sync", shows: "the four synchronous calls", last: passed(PACKAGES) },
+      { name: "watch", shows: "builds again after an edit", last: passed(PACKAGES) },
+      { name: "command", shows: "its command line writes a bundle", last: passed(PACKAGES) },
+    ],
+  },
+  {
+    name: "rollup", versions: "@rollup/wasm-node 4.64.7, asked for as rollup",
+    // Its program is tests/rollup/check.ts.
+    steps: [{ name: "api", shows: "parses Unicode, rejects wrong syntax, hashes and writes a bundle", last: passed(PACKAGES) }],
+  },
+  {
+    name: "oxc", versions: "oxc-parser, oxc-transform and oxc-minify 0.94.0",
+    // Its files are in tests/real-oxc-consumer.
+    steps: [{ name: "api", shows: "each package and its WebAssembly binding parse, transform and shorten a file, and two calls do it on a thread", ...NEVER }],
+  },
+  {
+    name: "pg-through-a-relay", versions: "pg 8.16.3, PostgreSQL 17.2",
+    steps: [
+      { name: "tls", shows: "200,000 rows over TLS, an error and the next query, and a wrong password, certificate and host", last: passed(RELAY) },
+      { name: "https", shows: "downloads and uploads up to 64 MiB, eight at once, a redirect, and a connection that is refused or stays silent", last: passed(RELAY) },
+    ],
+  },
+
   next(16, "app", APP), next(16, "app-ppr", PARTIAL), next(16, "app-static", EXPORTED),
   next(16, "pages", PAGES, failed(ALL_PRODUCTS, "its page came, the edit didn't")), next(16, "pages-static", EXPORTED),
   next(15, "app", APP), next(15, "app-ppr", PARTIAL), next(15, "app-static", EXPORTED),
@@ -205,7 +233,7 @@ export function notRunYet(cases: ReadonlySet<string>): string {
   return [
     `Not run yet: ${whole.length} of ${count(projects.length, "project")}, and ${count(partly.flatMap(({ steps }) => steps).length, "step")} of ${partly.length} others`,
     `  worked at their last run: ${names(whole.filter(({ steps }) => worked(steps)))}`,
-    `  did not: ${names(whole.filter(({ steps }) => !worked(steps)))}`,
+    `  did not, or never ran: ${names(whole.filter(({ steps }) => !worked(steps)))}`,
     ...Array.from(bySteps, ([steps, list]) => `  only ${steps} of ${names(list)}`),
   ].join("\n");
 }

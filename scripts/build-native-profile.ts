@@ -3,11 +3,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { programProfile, sharedGroupPair, tagProgramCore, verifyProgramSide } from '../src/engine-kind.ts';
+import { programProfile, sharedGroupPair, tagProgramCore, verifyProgramSide } from './engine-kind.ts';
 import { assertQualifiedEnvironment, captureProgramInputs, parseProgramReceipt, prepareProgramOutputs, record, verifyProgramReceipt } from './guest-core-receipt.ts';
 import { hash, sourceOptions } from './guest-source-manifest.ts';
 import { sharedGroupEnvironment, verifySharedSysroot } from './src/program-profile.ts';
-import { nativeProfile } from './test-checks.ts';
 import { checkGroupFeatures, groupFlags } from '../spidermonkey/shared-group.ts';
 import { archiveMembers } from '../spidermonkey/check-build.ts';
 import { pin } from '../spidermonkey/native-profile.ts';
@@ -114,7 +113,7 @@ async function buildSpiderMonkeyProfile(root: string, sysroot: string): Promise<
 
 export async function buildNativeProfile(profile: unknown, directory: string, selectedEngine: unknown = 'quickjs') {
   const engine = nativeProfileEngine(selectedEngine);
-  if (nativeProfile(profile) !== 'shared-group') throw new Error('Split production remains owned by scripts/build.sh');
+  if (profile !== 'shared-group') throw new Error('Split production remains owned by scripts/build.sh');
   assertQualifiedEnvironment(engine, process.env);
   const sysroot = process.env.BUN_WASM_SYSROOT;
   if (!sysroot || sysroot !== process.env.BUN_WASM_SHARED_SYSROOT) throw new Error('Explicit matching shared-pic sysroot paths are required');

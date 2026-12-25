@@ -6,8 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { discoverChecks, automaticChecks, checkId, nativeGroups, selectChecks } from "./test-checks";
-import { proveCheckMigration } from "./migrations/discover-checks";
+import { selectChecks } from "./test-checks";
 import { qualityGates } from "./quality";
 import { rustTestPackages } from "./rust-test-packages";
 import { inBatches, missingPackages, parseArchives, planArchives, prefetchArchive } from "../web/scripts/ci-browser-deps";
@@ -65,7 +64,7 @@ test("Web parser probe uses the pinned compiler and restored toolchain before it
   const web = (workflow.split("\n  web-unit:\n")[1] ?? "").split(/\n  \S/)[0] ?? "";
   const channel = readFileSync(new URL("../rust-toolchain.toml", import.meta.url), "utf8").match(/^channel\s*=\s*"([^"]+)"/m)?.[1];
   if (!channel) throw new Error("Missing pinned compiler");
-  const unit = web.indexOf("- name: Web host unit, CLI shim, type and bundle gates");
+  const unit = web.indexOf("- name: Types and tests of the page side");
   const setup = web.indexOf("- name: Configure Web compiler toolchain");
   const restore = web.indexOf("id: web-rustup-cache");
   const install = web.indexOf("uses: dtolnay/rust-toolchain@nightly");
@@ -125,33 +124,8 @@ test("owned Rust formatting blocks before native setup and has no late duplicate
   expect(rust).toContain("bun run quality:wasi");
 });
 
-test("native fixture groups cover every fixture once across parallel runs", () => {
-  const paths = selectChecks("native");
-  for (const count of [1, 2, 4, 1000]) {
-    const groups = nativeGroups(paths, count);
-    expect(groups).toHaveLength(Math.min(count, paths.length));
-    expect(groups.every(group => group.length > 0)).toBe(true);
-    expect(groups.flat().toSorted()).toEqual(paths.toSorted());
-  }
-});
-
-const originalCmakeOwners = ["scripts/cmake-cache.test.ts", "scripts/jsc-memory-telemetry.test.ts"];
-
-function expectOriginalCmakeOwners(paths: readonly string[]): void {
-  expect(paths.filter(path => originalCmakeOwners.includes(path))).toEqual(originalCmakeOwners);
-}
-
-test("CMake owner migration accepts new features and rejects missing original owners", () => {
-  expectOriginalCmakeOwners(originalCmakeOwners.concat(["scripts/future-feature.test.ts"]));
-  expect(() => expectOriginalCmakeOwners(originalCmakeOwners.slice(1))).toThrow();
-});
-
-test("every migrated selection retains one blocking owner and the original local runtime set", () => {
-  expect(proveCheckMigration().deduplicated).toHaveLength(7);
-  expectOriginalCmakeOwners(selectChecks("cmake"));
-  // By check id: two commands of one shared-group fixture share a path and are two executions.
-  const checks = discoverChecks().map(checkId).concat(automaticChecks().map(check => check.path));
-  expect(new Set(checks).size).toBe(checks.length);
+test("each check runs in the job that has what it needs, once", () => {
+  for (const path of ["scripts/cmake-cache.test.ts", "scripts/jsc-memory-telemetry.test.ts"]) expect(selectChecks("cmake")).toContain(path);
   expect(selectChecks("quality")).toContain("scripts/runtime-ts-small.test.ts");
   expect(selectChecks("web")).toContain("scripts/runtime-sqlite.test.ts");
   expect(selectChecks("runtime")).not.toContain("scripts/runtime-emission.test.ts");
@@ -194,7 +168,7 @@ test("type projects have one successful CI owner", () => {
   const web = readFileSync(new URL("./test-web-host.sh", import.meta.url), "utf8");
   expect(manifest).not.toContain("tsc -p crates/bunwasm-runtime/tsconfig.json &&");
   expect(manifest).not.toContain("&& tsc -p tsconfig.package.json &&");
-  expect(web).toContain("tsc -p ../crates/bunwasm-runtime/tsconfig.json");
+  expect(web).toContain("tsc -p crates/bunwasm-runtime/tsconfig.json");
   expect(quality).toContain("bun run check");
 });
 

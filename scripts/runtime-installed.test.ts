@@ -5,7 +5,6 @@ import { createRuntime as aliasedRuntime } from "waffle";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { browserBuildConfig, resolveRuntimePackage } from "./browser-build";
 import { stageReleasePackages, verifyStagedResolutions } from "./ci-stage-release-packages";
 import release from "./waffle-release-inputs.json";
 import { waffleRuntimeName } from "./waffle-release-inputs";
@@ -153,26 +152,3 @@ test("a clean consumer installs prepared Waffle Node exports without lifecycle s
     scratches.delete(scratch);
   }
 }, 270_000);
-
-test("browser builds resolve Waffle through the installed consumer package", async () => {
-  const root = resolve(import.meta.dir, "..");
-  const scratch = mkdtempSync(join(process.env.TMPDIR ?? (existsSync("/work/tmp") ? "/work/tmp" : tmpdir()), "bun-wasm-waffle-build-"));
-  scratches.add(scratch);
-  try {
-    const entry = join(root, "web/src/main.ts");
-    const installed = resolveRuntimePackage(entry);
-    expect(installed.metadata.name).toBe(waffleRuntimeName);
-    expect(installed.source("@waffle-os/runtime/adapter/worker")).toBe(installed.source("waffle/adapter/worker"));
-    expect(installed.relativeInput(installed.source("waffle/adapter/worker"))).toBe("adapter/worker.ts");
-    const { outdir: _outdir, ...config } = browserBuildConfig([entry], join(scratch, "dist"), { runtimeWorker: true });
-    const result = await Bun.build(config);
-    if (!result.success) throw new Error(result.logs.map(String).join("\n"));
-    const inputs = Object.keys(result.metafile!.inputs);
-    expect(inputs.some(input => installed.relativeInput(input)?.startsWith("core/"))).toBe(true);
-    // No copy of the retired in-repo runtime/ tree; installed packages (bash-web's src/runtime/) are fine.
-    expect(inputs.some(input => !input.includes("node_modules/") && input.split("/").includes("runtime"))).toBe(false);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-    scratches.delete(scratch);
-  }
-});

@@ -1,11 +1,8 @@
-import { expect, test as bunTest } from "bun:test";
+import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { nativeProducerEngines } from "./test-checks.ts";
 import { nativeBackingControl } from "./jsc-resizable-native.ts";
-
-const test = nativeProducerEngines().includes("jsc") ? bunTest : bunTest.skip;
 
 test("native resizable backing publishes moved views and rolls failed charges back", () => {
   const root = resolve(import.meta.dir, "..");

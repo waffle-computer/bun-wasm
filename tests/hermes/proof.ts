@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fixtureCases, fixturesDir } from "../../scripts/esm-loader-harness";
-import { selectChecks } from "../../scripts/test-checks";
 
 type Output = { status: number | null; signal: string | null; stdout: string; stderr: string };
 type Proof = { name: string; pass: boolean; actual: Output; expected: Output };
@@ -76,10 +75,8 @@ function virtualEval(): void {
 }
 function nativeFixtures(): void {
   const names = ["cjs-interop", "commonjs-builtin-resolution", "esm-async-dependency-reimport", "package-resolution", "require-esm-caught-failure", "require-esm-after-lowered-import", "require-esm-after-native-import", "timer-promises", "timer-promises-pending-close", "timer-promises-unref", "wasm-memory-growth"];
-  const discovered = new Set(selectChecks("native"));
   for (const name of names) {
     const path = `tests/fixtures/${name}`;
-    if (!discovered.has(path)) throw new Error(`Not a discovered native check: ${path}`);
     const directory = join(scratch, name);
     cpSync(join(root, path), directory, { recursive: true });
     const entry = ["index.ts", "index.js", "index.mjs"].find(file => existsSync(join(directory, file)));

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { captureProgramInputs, engineEnvironment, parseProgramInputs, verifyProgramReceipt, writeProgramReceipt } from "./guest-core-receipt.ts";
 import { sourceOptions } from "./guest-source-manifest.ts";
-import { isSupportedPairedEngine, type SupportedPairedEngine } from "../src/engine-kind.ts";
+import { isSupportedPairedEngine, type SupportedPairedEngine } from "./engine-kind.ts";
 import { parseProgramProfile } from "./src/program-profile.ts";
 
 // An engine receipt is captured before the build from an explicit path list. After Cargo builds the

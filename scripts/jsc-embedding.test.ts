@@ -4,8 +4,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseEngineAllocationFault, refusingAllocator } from "../web/scripts/node-linked";
-import { arrayLiteralFixture, assignmentChainFixtures, boundCallDispatchFixture, getterDispatchFixture, handshakeCommands, jscEmbeddingArchives, parserChainFixture, proxyGetForwardingFixture, proxyGetLifetimeFixture, stackFixture, statementRecordFixtures, verifyEmbeddingReceipt, verifyJscEmbedding } from "./jsc-embedding";
+import { jscEmbeddingArchives, verifyEmbeddingReceipt, verifyJscEmbedding } from "./jsc-embedding";
 import { deliveryFixtureSource, writeJscDeliveryFixture } from "./fixtures/ordinary-web-delivery.ts";
 import { hash } from "./guest-source-manifest.ts";
 
@@ -42,11 +41,6 @@ test("split embedding verification retains original archive, source and companio
     rmSync(join(directory, "jsc-engine.wasm"));
     await expect(verifyJscEmbedding(artifact, current)).rejects.toThrow();
   } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test("the JSC artifact check runs the busy-loop stdout handshake on the same guest", () => {
-  const [command] = handshakeCommands("/dist/bun-jsc.wasm");
-  expect(command!.slice(2)).toEqual([new URL("../tests/test-stdout-busy-loop.ts", import.meta.url).pathname, "--engine", "jsc", "--wasm", "/dist/bun-jsc.wasm"]);
 });
 
 test("only the four parser sites read the parser reserve; every other reservation stays constant", () => {
@@ -98,74 +92,7 @@ test("a refused constant array buffer falls back to ordinary array construction 
   expect(patch.match(/emitNewArray\(/g)).toHaveLength(1);
 });
 
-test("the JSC gate refuses the array literal's buffer, then the array's storage", () => {
-  expect(arrayLiteralFixture()).toEqual({ path: "tests/jsc-embedding/array-literal-allocation", hostOptions: ["--refuse-engine-allocation", "80000-80511:2"] });
-  const fixture = readFileSync(new URL("../tests/jsc-embedding/array-literal-allocation/index.ts", import.meta.url), "utf8");
-  // The range must hold the buffer (16 + 8 bytes per element) and stay narrow enough to name only it.
-  const elementCount = Number(/const elementCount = ([\d_]+);/.exec(fixture)?.[1]?.replaceAll("_", ""));
-  expect(16 + 8 * elementCount).toBe(80_016);
-});
-
-test("the Node host's engine allocation fault refuses only its byte range and count", () => {
-  expect(parseEngineAllocationFault("80000-80511:2")).toEqual({ minimumBytes: 80_000, maximumBytes: 80_511, remaining: 2 });
-  for (const invalid of [undefined, "", "80000", "80000-80511", "9-8:1", "a-b:c", "1-2:-1"]) expect(() => parseEngineAllocationFault(invalid)).toThrow("--refuse-engine-allocation");
-  const fault = parseEngineAllocationFault("100-200:2");
-  const calls: number[][] = [];
-  const allocate = (...args: number[]) => { calls.push(args); return 4096; };
-  const wrapped = (name: string) => refusingAllocator(name, allocate, fault) as (...args: number[]) => number;
-  expect(wrapped("malloc")(99)).toBe(4096);
-  expect(wrapped("malloc")(100)).toBe(0);
-  expect(wrapped("calloc")(3, 50)).toBe(0);
-  // The count is spent: later requests in the range reach the allocator again.
-  expect(wrapped("posix_memalign")(8, 16, 200)).toBe(4096);
-  expect(calls).toEqual([[99], [8, 16, 200]]);
-  const armed = parseEngineAllocationFault("100-200:3");
-  expect((refusingAllocator("posix_memalign", allocate, armed) as (...args: number[]) => number)(8, 16, 150)).toBe(48);
-  expect((refusingAllocator("aligned_alloc", allocate, armed) as (...args: number[]) => number)(16, 150)).toBe(0);
-  expect((refusingAllocator("realloc", allocate, armed) as (...args: number[]) => number)(4096, 150)).toBe(0);
-  // Only the libc allocation imports are wrapped.
-  expect(refusingAllocator("free", allocate, armed)).toBe(allocate);
-});
-
-test("the JSC gate requires the parser chain fixture's deeper chain to be refused", () => {
-  expect(parserChainFixture()).toEqual({ path: "tests/fixtures/parser-chain-stack", hostOptions: ["--env", "BUNWASM_STACK_EXPECT_CAUGHT=1"] });
-});
-
-test("the JSC gate requires the code generator to refuse deep assignment chains on a small host stack", () => {
-  const strict = (budget: string) => ["--stack-mb", "1", "--env", `BUN_WASM_STACK_KIB=${budget}`, "--env", "BUNWASM_STACK_EXPECT_CAUGHT=1"];
-  expect(assignmentChainFixtures()).toEqual([
-    { path: "tests/fixtures/assignment-chain-depth", hostOptions: strict("192") },
-    { path: "tests/fixtures/assignment-chain-depth", hostOptions: strict("800") },
-  ]);
-});
-
-test("the JSC gate requires the exact statement record limit at the smallest browser budget", () => {
-  const exact = ["--env", "BUN_WASM_STACK_KIB=192", "--env", "BUNWASM_STATEMENT_RECORDS_EXACT=1"];
-  expect(statementRecordFixtures()).toEqual([
-    { path: "tests/fixtures/statement-record-cap", hostOptions: exact },
-    { path: "tests/fixtures/statement-records-async-using", hostOptions: exact },
-  ]);
-});
-
-test("JSC stack controls use their discovered fixture with a small real host stack", () => {
-  expect(stackFixture()).toEqual({
-    path: "tests/fixtures/stack-getter-headroom",
-    hostOptions: ["--stack-mb", "1", "--env", "BUN_WASM_STACK_KIB=800", "--env", "BUNWASM_STACK_EXPECT_CAUGHT=1"],
-  });
-});
-
-test("the JSC gate runs Proxy forwarding semantics and recovery on a small host stack", () => {
-  expect(proxyGetForwardingFixture()).toEqual({
-    path: "tests/fixtures/proxy-get-forwarding",
-    hostOptions: ["--stack-mb", "0.3125", "--env", "BUN_WASM_STACK_KIB=800", "--env", "BUNWASM_STACK_EXPECT_CAUGHT=1"],
-  });
-});
-
 test("native-only Proxy captures cross targeted lookup, key-conversion and call collections", () => {
-  expect(proxyGetLifetimeFixture()).toEqual({
-    path: "tests/jsc-embedding/proxy-get-lifetime",
-    hostOptions: ["--env", "BUN_WASM_JSC_PROXY_GET_GC=1"],
-  });
   const section = patch.split("diff --git a/Source/JavaScriptCore/runtime/ProxyObject.cpp")[1]?.split("diff --git")[0] ?? "";
   expect(section.match(/^\+ +collectForProxyGetLifetimeTest\(vm, propertyName\);$/gm)).toHaveLength(2);
   expect(section.match(/Strong<JSObject>/g)).toHaveLength(6);
@@ -217,13 +144,6 @@ test("WASI Proxy forwarding charges each iterative level before its guard", () =
   expect(loop).not.toContain("performProxyGet(globalObject, next");
 });
 
-test("the JSC gate runs getter semantics at the smallest browser budget, past the old getter depth", () => {
-  expect(getterDispatchFixture()).toEqual({
-    path: "tests/fixtures/getter-dispatch",
-    hostOptions: ["--stack-mb", "1", "--env", "BUN_WASM_STACK_KIB=192", "--env", "GETTER_DISPATCH_AJV_DEPTH=2000", "--env", "GETTER_DISPATCH_WIDE_LOCALS=33000"],
-  });
-});
-
 test("in-loop getter calls are limited to the WASI C loop and to the three named bytecodes", () => {
   const sections = (file: string) => patch.split(`diff --git a/Source/JavaScriptCore/llint/${file}`).slice(1).map(part => part.split("diff --git")[0]).join("");
   const slowPaths = sections("LLIntSlowPaths.cpp");
@@ -247,13 +167,6 @@ test("in-loop getter calls are limited to the WASI C loop and to the three named
   expect(helper.indexOf("stack.setCurrentStackPointer(callerStackPointer);")).toBeGreaterThan(helper.indexOf("setUpCall(calleeFrame"));
   expect(helper.indexOf("if (throwScope.exception()) [[unlikely]]")).toBeGreaterThan(helper.indexOf("stack.setCurrentStackPointer(callerStackPointer);"));
   expect(helper.indexOf("ensureJSStackCapacityFor")).toBeLessThan(helper.indexOf("calleeFrame->setCallerFrame"));
-});
-
-test("the JSC gate runs bound call semantics at the smallest browser budget, past the old printer depth", () => {
-  expect(boundCallDispatchFixture()).toEqual({
-    path: "tests/fixtures/bound-call-dispatch",
-    hostOptions: ["--stack-mb", "1", "--env", "BUN_WASM_STACK_KIB=192", "--env", "BOUND_CALL_BABEL_DEPTH=2000", "--env", "BOUND_CALL_WIDE_LOCALS=33000"],
-  });
 });
 
 test("bound calls run in the WASI C loop through their own call entry, after the getter hunks", () => {

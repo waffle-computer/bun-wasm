@@ -32,7 +32,6 @@ test("multi-worker runtime scheduling keeps all unclassified files in one serial
   expect(batches.flat().toSorted()).toEqual(paths.toSorted());
   expect(new Set(batches.flat()).size).toBe(paths.length);
   for (const isolated of plan.isolated) expect(batches.slice(1)).toContainEqual([isolated]);
-  expect(plan.serial).toContain("scripts/spidermonkey-ordinary-fixtures.test.ts");
   expect(plan.serial).toContain("scripts/spidermonkey-loop-controls.test.ts");
 });
 
@@ -49,14 +48,12 @@ test("only audited runtime files opt into process isolation", () => {
   const paths = selectChecks("runtime", checks);
   const plan = runtimePlan(paths, checks);
   expect(plan.isolated).toEqual([
-    "scripts/legacy-cli-runtime.test.ts",
     "scripts/package-port-typed.test.ts",
     "scripts/runtime-assert-util.test.ts",
     "scripts/rust-native-cache.test.ts",
     "scripts/wasm-tables.test.ts",
     "scripts/wasm-validation.test.ts",
   ]);
-  expect(plan.serial).toContain("scripts/spidermonkey-ordinary-fixtures.test.ts");
   expect(plan.serial).toContain("scripts/spidermonkey-loop-controls.test.ts");
   expect(plan.serial.concat(plan.isolated).toSorted()).toEqual(paths);
   expect(() => runtimePlan(paths.concat([paths[0]!]), checks)).toThrow("selection");

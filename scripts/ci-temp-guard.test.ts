@@ -106,26 +106,15 @@ test("the Web-owned process identity test turns RED with its original hosted CI 
 test("blocking quality discovery owns this guard and every selected test is audited", () => {
   expect(selectChecks("quality")).toContain("scripts/ci-temp-guard.test.ts");
   const sources = new Set(ciTemporarySources());
-  const selected = discoverChecks().filter(check => check.owner !== "native").map(check => check.path)
+  const selected = discoverChecks().map(check => check.path)
     .concat(automaticChecks().map(check => check.path));
   for (const path of selected) expect(sources.has(path)).toBe(true);
-  expect(sources.has("scripts/app-matrix/next-acceptance-fixture.ts")).toBe(true);
   expect(Array.from(sources).some(path => path.includes("node_modules"))).toBe(false);
 });
 
 test("actual CI-discovered test and imported setup sources have no hard-coded temporary directories", () => {
   expect(auditTemporaryPaths()).toEqual([]);
 });
-
-test("real selected NEXT01 source turns RED when its original argument is restored", () => {
-  const path = "scripts/app-matrix/next-acceptance.test.ts";
-  const source = readFileSync(join(root, path), "utf8");
-  const original = source.replace('join(tmpdir(), "bun-wasm-next01-argv-")', '"/work/tmp/bun-wasm-next01-argv-"');
-  expect(original).not.toBe(source);
-  expect(temporaryPathFailures(path, source)).toEqual([]);
-  expect(temporaryPathFailures(path, original)).toHaveLength(1);
-});
-
 
 test("discovery audits imported setup and reruns GREEN after portable roots replace both regressions", () => {
   const directory = mkdtempSync(join(tmpdir(), "bun-wasm-ci-temp-guard-"));

@@ -53,7 +53,5 @@ wasm-tools validate "$SPIDERMONKEY_G2_DIR/spidermonkey-engine.wasm"
 bun scripts/side-import-delta.ts "$SPIDERMONKEY_G2_DIR/spidermonkey-engine.wasm" > "$report/import-delta.txt"
 
 node spidermonkey/build-probe-core.ts "$SPIDERMONKEY_G2_DIR/spidermonkey-engine.wasm" "$SPIDERMONKEY_G2_DIR/core.wasm"
-export SPIDERMONKEY_G2_CORE="$SPIDERMONKEY_G2_DIR/core.wasm"
-BUN_WASM_HOST_STACK_KIB=16384 CARGO_TARGET_DIR="${SPIDERMONKEY_HOST_TARGET_DIR:-$SPIDERMONKEY_G2_DIR/host-target}" cargo test --locked --release -j 6 -p bunwasm-host spidermonkey_g2::real_side_loading -- --ignored --nocapture 2>&1 | tee "$report/linked.log"
 
 node spidermonkey/check-smoke.ts "$SPIDERMONKEY_G2_DIR" "$report"

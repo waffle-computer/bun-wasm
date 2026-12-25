@@ -14,7 +14,7 @@ const recipes = [
   "scripts/build-engine-spidermonkey.sh", "scripts/build-bun-spidermonkey.sh",
   "scripts/side-import-delta.ts", "scripts/spidermonkey-side-core-receipt.ts", "scripts/spidermonkey-side-inputs.ts",
   "scripts/guest-build-receipt.ts", "scripts/guest-source-manifest.ts",
-  "scripts/src/engine-init.c", "src/engine-kind.ts",
+  "scripts/src/engine-init.c", "scripts/engine-kind.ts",
 ];
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
