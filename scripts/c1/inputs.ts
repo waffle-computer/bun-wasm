@@ -23,8 +23,8 @@ const DONOR_DESTINATIONS: Readonly<Record<DonorName, { readonly root: "source" |
 /** The original sysroot receipt pins these at their canonical paths; staging a copy would shadow them. */
 const RECEIPT_CANONICAL_TOOLS = ["cmake", "ninja"];
 const JSC_PATHS = ["build/jsc/.bunwasm-inputs", ".bunwasm-artifacts", "build/jsc/compile_commands.json", "build/jsc/CMakeCache.txt", "build/jsc/cmakeconfig.h",
-  "inputs/wasi-jsc.cmake", "inputs/shim/wasi-compat.h", "inputs/shim/wasi-compat.c", "inputs/shim/madvise.c", "build/jsc/lib/libJavaScriptCore.a", "build/jsc/lib/libWTF.a",
-  "build/jsc/lib/libbmalloc.a", "icu/prefix/lib/libicuuc.a", "icu/prefix/lib/libicui18n.a", "icu/prefix/lib/libicudata.a", "shim/libwasi-compat.a", "jsc.wasm", "webkit/.git"];
+  "inputs/wasi-jsc.cmake", "build/jsc/lib/libJavaScriptCore.a", "build/jsc/lib/libWTF.a",
+  "build/jsc/lib/libbmalloc.a", "icu/prefix/lib/libicuuc.a", "icu/prefix/lib/libicui18n.a", "icu/prefix/lib/libicudata.a", "jsc.wasm", "webkit/.git"];
 const SDK_PATHS = ["VERSION", "lib/clang", "share/wasi-sysroot", "bin/clang", "bin/clang++", "bin/llvm-ar", "bin/wasm-ld"];
 const SYSROOT_PATHS = ["bun-wasm-sysroot.json", "include", "lib/wasm32-wasip1/libc.a", "include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh/libc++.a", "lib/wasm32-wasip1/noeh/libc++abi.a"];
 

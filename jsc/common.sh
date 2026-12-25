@@ -26,9 +26,7 @@ ICU_DIR="$JSC_BUILD_DIR/icu"
 ICU_PREFIX="$ICU_DIR/prefix"
 LIBCXX_DIR="$JSC_BUILD_DIR/libcxx"
 JSC_OBJ="$JSC_BUILD_DIR/build/jsc"
-SHIM_DIR="$JSC_BUILD_DIR/shim"
 JSC_CONFIG_DIR="$JSC_BUILD_DIR/inputs"
-JSC_CONFIG_SHIM_DIR="$JSC_CONFIG_DIR/shim"
 JSC_TOOLCHAIN_FILE="$JSC_CONFIG_DIR/wasi-jsc.cmake"
 JOBS="${JOBS:-6}"
 # The commit Bun pins (oven-sh/bun scripts/build/deps/webkit.ts) and its ICU (icu/source.json there).
@@ -45,7 +43,7 @@ PATH_NO_BINARYEN="$(echo "$PATH" | tr ':' '\n' | grep -v binaryen | paste -sd:)"
 mkdir -p "$JSC_BUILD_DIR"
 
 JSC_INPUTS_STAMP="$JSC_BUILD_DIR/build/jsc/.bunwasm-inputs"
-JSC_ARTIFACTS=("$JSC_OBJ"/lib/lib{JavaScriptCore,WTF,bmalloc}.a "$ICU_PREFIX"/lib/libicu{uc,i18n,data}.a "$SHIM_DIR/libwasi-compat.a" "$JSC_OBJ/CMakeCache.txt" "$JSC_OBJ/compile_commands.json" "$JSC_OBJ/cmakeconfig.h")
+JSC_ARTIFACTS=("$JSC_OBJ"/lib/lib{JavaScriptCore,WTF,bmalloc}.a "$ICU_PREFIX"/lib/libicu{uc,i18n,data}.a "$JSC_OBJ/CMakeCache.txt" "$JSC_OBJ/compile_commands.json" "$JSC_OBJ/cmakeconfig.h")
 # The jsc shell is a standalone split program; a group side has no shell.
 if [[ "$JSC_PROFILE" == split ]]; then
   JSC_ARTIFACTS+=("$JSC_BUILD_DIR/jsc.wasm")
@@ -86,10 +84,8 @@ jsc_inputs_hash() {
     done
     printf 'scripts/build-jsc.sh='
     sha256sum "$REPO/scripts/build-jsc.sh" | cut -d' ' -f1 || return 1
-    for file in wasi-jsc.cmake shim/wasi-compat.h shim/wasi-compat.c shim/madvise.c; do
-      printf 'embedded/%s=' "$file"
-      sha256sum "$JSC_CONFIG_DIR/$file" | cut -d' ' -f1 || return 1
-    done
+    printf 'embedded/wasi-jsc.cmake='
+    sha256sum "$JSC_TOOLCHAIN_FILE" | cut -d' ' -f1 || return 1
     printf 'crates/bunwasm-cli/max-memory.txt='
     sha256sum "$JSC_MAX_MEMORY_FILE" | cut -d' ' -f1 || return 1
     jsc_source_hashes || return 1
@@ -111,17 +107,11 @@ jsc_inputs_hash() {
 }
 
 copy_jsc_config_inputs() {
-  mkdir -p "$JSC_CONFIG_SHIM_DIR"
-  # Preserve identical input timestamps: the injected header is a dependency of
-  # every WebKit object, so touching it makes a no-op refresh rebuild the engine.
+  mkdir -p "$JSC_CONFIG_DIR"
+  # Preserve the timestamp of an identical file: every object depends on it.
   if ! cmp -s "$JSC_SRC/wasi-jsc.cmake" "$JSC_TOOLCHAIN_FILE"; then
     cp "$JSC_SRC/wasi-jsc.cmake" "$JSC_TOOLCHAIN_FILE"
   fi
-  for file in wasi-compat.h wasi-compat.c madvise.c; do
-    if ! cmp -s "$JSC_SRC/shim/$file" "$JSC_CONFIG_SHIM_DIR/$file"; then
-      cp "$JSC_SRC/shim/$file" "$JSC_CONFIG_SHIM_DIR/$file"
-    fi
-  done
 }
 
 # Read-only: the prebuild and its WebKit repository are never written. The patched index,
@@ -173,19 +163,4 @@ check_jsc_inputs_stamp() {
   sha256sum "${JSC_ARTIFACTS[@]}" | cmp -s "$JSC_BUILD_DIR/.bunwasm-artifacts" - || return 1
   check_jsc_webkit_tree || return 1
   bash "$REPO/scripts/check-wasi-cmake-cache.sh" "$JSC_OBJ" "$JSC_TOOLCHAIN_FILE"
-}
-
-# The shim: wasi-compat.o (temp files) and madvise.o, separate members so a link that already
-# defines madvise (bunwasm-posix) doesn't pull a duplicate. configure.sh needs it to exist
-# (every CMake link test links it), build.sh refreshes it.
-build_shim() {
-  mkdir -p "$SHIM_DIR"
-  copy_jsc_config_inputs
-  local c
-  for c in wasi-compat madvise; do
-    # shellcheck disable=SC2086
-    "$WASI_SDK_PATH/bin/clang" --target=wasm32-wasip1 --sysroot="$BUN_WASM_SYSROOT" -fPIC $JSC_PROFILE_FLAGS -O2 -c "$JSC_CONFIG_SHIM_DIR/$c.c" -o "$SHIM_DIR/$c.o"
-  done
-  rm -f "$SHIM_DIR/libwasi-compat.a"
-  "$WASI_SDK_PATH/bin/llvm-ar" rcs "$SHIM_DIR/libwasi-compat.a" "$SHIM_DIR/wasi-compat.o" "$SHIM_DIR/madvise.o"
 }

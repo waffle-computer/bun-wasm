@@ -468,7 +468,7 @@ function stampFixture(root: string, stamp: string) {
   write(join(root, "sdk/VERSION"), "1\n");
   write(join(root, "sysroot/bun-wasm-sysroot.json"), "{}");
   write(join(root, "jsc/build/jsc/.bunwasm-inputs"), stamp);
-  for (const file of ["wasi-jsc.cmake", "shim/wasi-compat.h", "shim/wasi-compat.c", "shim/madvise.c"]) write(join(root, "jsc/inputs", file), `${file}\n`);
+  for (const file of ["wasi-jsc.cmake"]) write(join(root, "jsc/inputs", file), `${file}\n`);
   const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: root, WASM_TOOLS: join(root, "tools"), WASI_SDK_PATH: join(root, "sdk"), BUN_WASM_SYSROOT: join(root, "sysroot"),
     JSC_BUILD_DIR: join(root, "jsc"), CARGO_HOME: join(root, "cargo"), RUSTUP_HOME: join(root, "rustup"), CARGO_TARGET_DIR: join(root, "t"), TMPDIR: join(root, "tmp"), BUN_EXE: process.execPath };
   mkdirSync(env.TMPDIR, { recursive: true });

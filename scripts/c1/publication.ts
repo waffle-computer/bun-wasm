@@ -40,7 +40,7 @@ export interface PublicationContext {
 const PHASES = ["before", "after", "preseal"] as const;
 export type Phase = typeof PHASES[number];
 const NATIVE_COPIES = [".bunwasm-artifacts", "build/jsc/.bunwasm-inputs", "build/jsc/CMakeCache.txt", "build/jsc/cmakeconfig.h", "build/jsc/compile_commands.json",
-  "inputs/wasi-jsc.cmake", "inputs/shim/wasi-compat.h", "inputs/shim/wasi-compat.c", "inputs/shim/madvise.c"];
+  "inputs/wasi-jsc.cmake"];
 const NATIVE_GROUPS = ["jsc-prebuild", "sdk", "sysroot", "jsc-helper-sdk-headers", "jsc-helper-sysroot-headers"];
 /** Recipe logs that must exist with exit 0 before a delivery is complete. */
 const REQUIRED_GATES = ["native-before.log", "browser-producer.log", "source-cache-browser-producer.log", "tools-producer.log", "pm-producer.log", "tls-page-producer.log", "split-producer.log", "jsc-embedding.log",
