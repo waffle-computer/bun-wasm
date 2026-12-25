@@ -58,7 +58,6 @@ web/tests/browser-install.mjs
 web/tests/browser-memory.mjs
 web/tests/browser-net.mjs
 web/tests/browser-smoke.mjs
-web/tests/browser-splitting.mjs
 web/tests/browser-stack.mjs
 web/tests/compare-memory.mjs
 web/tests/crypto-hash-validation.test.js

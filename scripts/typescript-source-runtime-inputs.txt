@@ -5,6 +5,7 @@ tests/async-context-runtime/escaped-callsite.mjs
 tests/async-context-runtime/eval-callsite.mjs
 tests/async-context-runtime/yield-callsite.mjs
 tests/bench/micro.js
+tests/browser/playground/servers/probe.js
 tests/build/app/node_modules/@scope/pkg/lib/cjs.js
 tests/build/app/node_modules/@scope/pkg/lib/esm.js
 tests/build/app/node_modules/cjs-lib/index.js
