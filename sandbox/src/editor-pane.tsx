@@ -1,5 +1,5 @@
 import { on, ref, type Handle } from "@remix-run/component";
-import type { EditorView } from "@codemirror/view";
+import type { Editor } from "../../web/src/editor";
 import type { Sandbox } from "./sandbox";
 
 export function EditorPane(handle: Handle<{ sandbox: Sandbox }>) {
@@ -26,7 +26,7 @@ export function EditorPane(handle: Handle<{ sandbox: Sandbox }>) {
 }
 
 /** Places the editor's CodeMirror view; the view, its documents and undo history belong to the editor. */
-function EditorHost(handle: Handle<{ view: EditorView }>) {
+function EditorHost(handle: Handle<Pick<Editor, "view">>) {
   const place = ref((node, signal) => {
     const { view } = handle.props;
     node.append(view.dom);

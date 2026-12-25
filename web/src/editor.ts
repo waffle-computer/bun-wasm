@@ -17,8 +17,6 @@ export interface EditorOptions {
   readonly changed: () => void;
   /** Saves so long after the last key. Without it only `save` does. */
   readonly autosaveMs?: number;
-  /** Colours for files that aren't JavaScript or TypeScript. */
-  readonly language?: (path: string) => Promise<Extension | undefined>;
   /** Names that the file list leaves out. Without it these are the packages. */
   readonly hidden?: ReadonlySet<string>;
 }
@@ -35,6 +33,16 @@ function matchesChangedPath(openPath: string, changedPaths: ReadonlySet<string>)
     }
   }
   return false;
+}
+
+/**
+ * Here and not in an app that uses the editor: CodeMirror takes only extensions that were made with its own copy of
+ * `@codemirror/state`, and each app's folder has another one.
+ */
+async function coloursFor(path: string): Promise<Extension> {
+  if (path.endsWith(".css")) return (await import("@codemirror/lang-css")).css();
+  if (/\.html?$/.test(path)) return (await import("@codemirror/lang-html")).html();
+  return javascript({ typescript: /\.(m|c)?tsx?$/.test(path), jsx: path.endsWith("x") });
 }
 
 /** One CodeMirror view over the files of a folder. Each file keeps its own state, so undo survives tab switches. */
@@ -69,10 +77,9 @@ export class Editor {
 
   private async extensions(path: string): Promise<Extension[]> {
     const { run, report, changed } = this.options;
-    const colours = await this.options.language?.(path) ?? javascript({ typescript: /\.(m|c)?tsx?$/.test(path), jsx: path.endsWith("x") });
     return [
       basicSetup,
-      colours,
+      await coloursFor(path),
       oneDark,
       EditorView.lineWrapping,
       // Ahead of basicSetup, whose default keymap binds Mod-Enter to "insert blank line".

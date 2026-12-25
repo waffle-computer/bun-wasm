@@ -1,4 +1,3 @@
-import type { Extension } from "@codemirror/state";
 import { TypedEventTarget } from "@remix-run/component";
 import { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
@@ -24,12 +23,6 @@ const SAVE_DELAY_MS = 350;
 /** With less than this left, a failed install or write is taken for a lack of storage. */
 const ROOM_BYTES = 256 * 1024 * 1024;
 const ENV = { HOME, USER: "user", PATH: "/usr/bin:/bin", TERM: "xterm-256color", COLORTERM: "truecolor", TMPDIR: "/tmp", LANG: "C.UTF-8", PORT: String(DEV_PORT), CI: "true" };
-
-async function language(path: string): Promise<Extension | undefined> {
-  if (path.endsWith(".css")) return (await import("@codemirror/lang-css")).css();
-  if (/\.html?$/.test(path)) return (await import("@codemirror/lang-html")).html();
-  return undefined;
-}
 
 async function isAlmostFull(): Promise<boolean> {
   const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
@@ -213,7 +206,6 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
       root: this.folder,
       hidden: hiddenIn(this.template),
       autosaveMs: SAVE_DELAY_MS,
-      language,
       report: this.report,
       changed: () => this.changed(),
     });
