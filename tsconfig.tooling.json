@@ -7,6 +7,7 @@
     "tests/*.js",
     "tests/*.mjs",
     "tests/async-context-rejection/**/*",
+    "tests/browser/**/*.ts",
     "tests/bench/**/*",
     "tests/builtins/**/*",
     "tests/embed/**/*",
