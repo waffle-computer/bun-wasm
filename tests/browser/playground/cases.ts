@@ -10,6 +10,21 @@ setInterval(() => {}, 1000);
 const SERVER = `const server = Bun.serve({ port: 4000, fetch: () => new Response("from the terminal") });
 console.log("listening on " + server.port);
 `;
+/** Takes each message slowly, and says how many it has. Its page sends more at once than may wait for a server. */
+const SLOW_SOCKET = `const page = \`<output>nothing</output><script>
+const socket = new WebSocket("/");
+socket.binaryType = "arraybuffer";
+socket.onopen = () => { for (let i = 0; i < 64; i++) socket.send(new Uint8Array(65536)); };
+socket.onmessage = ({ data }) => { document.querySelector("output").textContent = data + " taken, " + socket.bufferedAmount + " left"; };
+socket.onclose = () => { document.querySelector("output").textContent += ", closed"; };
+</script>\`;
+let taken = 0;
+Bun.serve({
+  port: 4001,
+  fetch: (request, server) => server.upgrade(request) ? undefined : new Response(page, { headers: { "content-type": "text/html" } }),
+  websocket: { message(socket) { Bun.sleepSync(20); taken++; socket.send(String(taken)); } },
+});
+`;
 
 export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
   async "runs lines in one shell"(visit) {
@@ -90,6 +105,17 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     const preview = await visit.context.newPage();
     await preview.goto(link);
     await preview.frameLocator("iframe").getByText("from the terminal").waitFor();
+  },
+
+  async "sends a slow server no more than it takes"(visit) {
+    const tab = await visit.open();
+    await tab.write(`${HOME}/socket.ts`, SLOW_SOCKET);
+    await tab.type("bun socket.ts\n");
+    await tab.shows("[preview] localhost:4001");
+    const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4001) as string);
+    const preview = await visit.context.newPage();
+    await preview.goto(link);
+    await preview.frameLocator("iframe").getByText("64 taken, 0 left").waitFor();
   },
 
   async "kills what ignores an interrupt"(visit) {

@@ -37,7 +37,7 @@ function serverOf(network: Network, { route, owner }: Listener): GuestServer | u
     port: route.port,
     group: owner.kind === "process" ? owner.job : undefined,
     request: (_port, request, sink, options) => way.request(request, sink, options),
-    connect: (_port, sink) => way.connect(sink),
+    connect: (_port, sink, options) => way.connect(sink, options),
   };
 }
 

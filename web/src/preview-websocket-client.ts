@@ -28,6 +28,11 @@ let nextStream = 1;
 const HANDSHAKE_MS = 10_000;
 /** The runtime rejects a longer response header (crates/bunwasm-runtime/src/js/websocket.ts). */
 const MAX_RESPONSE_HEAD = 16_384;
+/**
+ * So much may be on its way to the server that it hasn't taken yet. The runtime ends a connection at 1 MiB, and counts
+ * a little more for each message than it has.
+ */
+const UNREAD_BYTES = 256 * 1024;
 
 function concatBytes(chunks: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(chunks.reduce((size, bytes) => size + bytes.length, 0));
@@ -49,7 +54,11 @@ function bufferFrom(input: string | ArrayBuffer | ArrayLike<number>) {
 class Connection {
   closed = false;
   queue: Uint8Array[] = [];
-  get bufferedAmount(): number { return this.queue.reduce((size, bytes) => size + bytes.length, 0); }
+  get bufferedAmount(): number { return this.queue.reduce((size, bytes) => size + bytes.length, 0) + this.unreadBytes; }
+  /** The sizes of the messages that the server hasn't taken yet, the oldest first. */
+  private readonly unread: number[] = [];
+  private unreadBytes = 0;
+  private taken = Promise.withResolvers<void>();
   onData: ((bytes: Uint8Array) => void) | null = null;
   onEnd: (() => void) | null = null;
   onClose: (() => void) | null = null;
@@ -88,6 +97,7 @@ class Connection {
     if (this.closed) { this.port.close(); return; }
     // "accepted" only says a tab took the tunnel. The server's complete response header settles the handshake.
     if (message.type === "accepted") return;
+    if (message.type === "pull") { this.took(); return; }
     if (message.type === "ping") { this.port.postMessage({ type: "pong" }); return; }
     if (message.type === "data" && "chunk" in message && message.chunk instanceof Uint8Array) { this.readHead(message.chunk); this.onData?.(message.chunk); return; }
     if (message.type === "end") { this.onEnd?.(); this.destroy(); return; }
@@ -130,11 +140,27 @@ class Connection {
 
   private async writeReady(bytes: Uint8Array): Promise<void> {
     const upgrade = this.upgrading ? await this.upgradeRequest(bytes) : null;
+    await this.room(bytes.length);
     this.queue.shift();
     if (this.closed) return;
     if (upgrade instanceof Uint8Array) bytes = upgrade;
     else if (upgrade) { this.port.postMessage(upgrade); return; }
+    this.unread.push(bytes.length);
+    this.unreadBytes += bytes.length;
     this.port.postMessage({ type: "data", chunk: bytes }, [bytes.buffer]);
+  }
+
+  /** Resolves when the server can be sent so much more. A message that is larger than the limit goes alone. */
+  private async room(bytes: number): Promise<void> {
+    while (!this.closed && this.unread.length > 0 && this.unreadBytes + bytes > UNREAD_BYTES) await this.taken.promise;
+  }
+
+  /** The server has taken the oldest message. */
+  private took(): void {
+    this.unreadBytes -= this.unread.shift() ?? 0;
+    const { taken } = this;
+    this.taken = Promise.withResolvers();
+    taken.resolve();
   }
 
   private async upgradeRequest(bytes: Uint8Array): Promise<Uint8Array | ReturnType<typeof rootOpen>> {
@@ -163,6 +189,7 @@ class Connection {
     if (this.pinger !== undefined) clearInterval(this.pinger);
     this.port.removeEventListener("close", this.peerGone);
     this.queue.length = 0;
+    this.taken.resolve();
     this.port.postMessage({ type: "end" });
     // On a preview origin the other end travels page, service worker, IDE page. WebKit terminates the
     // process of a page that closes a port whose other end is still in transit, so wait for an answer.
