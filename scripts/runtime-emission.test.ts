@@ -328,7 +328,8 @@ test("minifying keeps every directive prologue of every runtime module, as a rea
 /** Whether `node` sits in code that a "use strict" directive of an enclosing function or the script makes strict. */
 function inStrictCode(node: ts.Node): boolean {
   for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
-    const body = ts.isFunctionLike(scope) ? (scope as ts.FunctionLikeDeclaration).body : ts.isSourceFile(scope) ? scope : undefined;
+    if (!ts.isSourceFile(scope) && !ts.isFunctionLike(scope)) continue;
+    const body = ts.isSourceFile(scope) ? scope : (scope as ts.FunctionLikeDeclaration).body;
     const statements = body && (ts.isBlock(body) || ts.isSourceFile(body)) ? body.statements : [];
     const first = statements[0];
     if (first && ts.isExpressionStatement(first) && ts.isStringLiteral(first.expression) && first.expression.text === "use strict") return true;

@@ -35,6 +35,7 @@ function readImport(cursor: Cursor, memories: MemoryLimits[]): void {
   skipName(cursor);
   skipName(cursor);
   const kind = cursor.bytes[cursor.at++];
+  if (kind === undefined) throw new TypeError("Truncated Wasm import");
   switch (kind) {
     case ImportKind.Memory: memories.push({ origin: Origin.Imported, ...limits(cursor) }); return;
     case ImportKind.Function: unsigned(cursor); return;

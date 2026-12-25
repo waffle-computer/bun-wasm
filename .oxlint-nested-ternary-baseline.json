@@ -213,9 +213,6 @@
     "scripts/rolldown-memory-browser.ts": [
       "176a68485b2240a9"
     ],
-    "scripts/runtime-emission.test.ts": [
-      "b670f64605fe176d"
-    ],
     "scripts/runtime-events.test.ts": [
       "172a957479c5a8f9",
       "1e1af63e13ed7e93",
