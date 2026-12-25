@@ -431,6 +431,7 @@ fn sync_descriptor(
         }
         flush_descriptor_output(state)?;
     }
+    // SAFETY: takes a number.
     if unsafe { save(fd) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -485,6 +486,7 @@ fn descriptor_metadata(fd: i32) -> io::Result<StatMetadata> {
 fn file_system(path: &str) -> io::Result<libc::statfs> {
     let path = std::ffi::CString::new(path).map_err(|_| io::ErrorKind::InvalidInput)?;
     let mut found = MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: a string that ends, and room for the record.
     if unsafe { libc::statfs(path.as_ptr(), found.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -823,6 +825,7 @@ mod rm_tests;
 fn create_dir_with_mode(path: &Path, mode: u32) -> io::Result<()> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: a string that ends.
     if unsafe { libc::mkdir(path.as_ptr(), mode as libc::mode_t) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -981,6 +984,7 @@ fn install_fs(t: &mut Table) {
         let mode = a.num(1)? as u32 & PERMISSIONS;
         let name = std::ffi::CString::new(path)
             .map_err(|_| io_error(io::ErrorKind::InvalidInput.into(), "chmod", Some(path)))?;
+        // SAFETY: a string that ends.
         if unsafe { libc::chmod(name.as_ptr(), mode as libc::mode_t) } < 0 {
             return Err(io_error(io::Error::last_os_error(), "chmod", Some(path)));
         }
@@ -988,6 +992,7 @@ fn install_fs(t: &mut Table) {
     });
     t.add("fchmod", |a| {
         let mode = a.num(1)? as u32 & PERMISSIONS;
+        // SAFETY: takes numbers.
         if unsafe { libc::fchmod(a.i32(0)?, mode as libc::mode_t) } < 0 {
             return Err(io_error(io::Error::last_os_error(), "fchmod", None));
         }

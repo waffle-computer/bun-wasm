@@ -11,6 +11,8 @@
   const { Request, Response, Headers } = internal.web;
 
   const AGAIN = -2;
+  /** How soon to look again when nothing tells that there is news. */
+  const LATER_MS = 10;
 
   // --- I/O core -------------------------------------------------------------
 
@@ -19,12 +21,27 @@
   const waiters = new Set();
   const watchWaiters = new Set();
 
+  // Has the event loop step the waiters soon. A host-owned one (engine-host) steps them only when woken.
+  function lookAgain() {
+    if (internal.markIoDirty) internal.markIoDirty();
+    if (native.wake) native.wake(0);
+  }
+
+  // The same for a waiter that nothing in the kernel would wake.
+  let looksLater = false;
+  function lookLater() {
+    if (looksLater) return;
+    looksLater = true;
+    internal.realTimers.setTimeout(() => {
+      looksLater = false;
+      lookAgain();
+    }, LATER_MS);
+  }
+
   function addWaiter(waiter) {
     if (waiter.ref === undefined) waiter.ref = true;
     (waiter.watch === true ? watchWaiters : waiters).add(waiter);
-    // A host-owned event loop (engine-host) steps waiters only when woken.
-    if (internal.markIoDirty) internal.markIoDirty();
-    if (native.wake) native.wake(0);
+    lookAgain();
     return waiter;
   }
 
@@ -122,7 +139,7 @@
   // Promise of the response head JSON for a fetch handle.
   function waitHead(handle, signal, close) {
     return internal.require("fetch_lifetime").waitHead({
-      signal, close,
+      signal, close, lookLater,
       read: () => native.hostFetchHead(handle),
       wants: () => native.hostWants(handle, false),
       error: () => hostError(handle, "fetch failed"),
@@ -187,9 +204,12 @@
     let closed = false;
     let onAbort;
     const closeHandle = () => {
-      if (!closed) native.hostClose(handle);
+      if (closed) return;
       closed = true;
+      native.hostClose(handle);
       if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      // Another request may have waited for the place of this one.
+      lookAgain();
     };
     onAbort = closeHandle;
     if (signal) signal.addEventListener("abort", onAbort, { once: true });
@@ -387,8 +407,7 @@
         if (this.onData) this.ownership.dispatch(() => this.onData?.(chunk));
         if (this.closed || !this.ownership.valid(epoch)) return true;
       }
-      if (internal.markIoDirty) internal.markIoDirty();
-      if (native.wake) native.wake(0);
+      lookAgain();
       return progressed ? "progress" : false;
     }
     write(bytes, callback) {
@@ -540,8 +559,7 @@
       const chunked = (header(head.headers, "transfer-encoding") || "").toLowerCase().includes("chunked");
       const length = Number(header(head.headers, "content-length") || 0);
       if (!chunked && !(length > 0)) return null;
-      const onDemand = () => { if (internal.markIoDirty) internal.markIoDirty(); if (native.wake) native.wake(0); };
-      const body = new (uploads().RequestUpload)(chunked, length, onDemand, maxBody);
+      const body = new (uploads().RequestUpload)(chunked, length, lookAgain, maxBody);
       return Object.assign(head, { body: internal.require("body_streams").markNetwork(body.stream), streamed: true, chunked, trailers: [], length: buffer.length, upload: body, initial: buffer.subarray(head.headLength) });
     }
     function declaredTooLarge() {

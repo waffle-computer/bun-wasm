@@ -6,24 +6,24 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-/// Calls `f` until it stops returning AGAIN, polling in between.
-fn wait(net: &mut Net, mut f: impl FnMut(&mut Net) -> i32) -> i32 {
+/// Calls `f` until it stops returning AGAIN and LATER, polling in between.
+pub fn wait(net: &mut Net, mut f: impl FnMut(&mut Net) -> i32) -> i32 {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let result = f(net);
-        if result != AGAIN {
+        if !matches!(result, AGAIN | LATER) {
             return result;
         }
         assert!(Instant::now() < deadline, "timed out waiting");
-        net.poll(1000);
+        net.poll(if result == AGAIN { 1000 } else { 10 });
     }
 }
 
-fn json(answer: Result<Vec<u8>, i32>) -> serde_json::Value {
+pub fn json(answer: Result<Vec<u8>, i32>) -> serde_json::Value {
     serde_json::from_slice(&answer.expect("bytes")).unwrap()
 }
 
-fn read_all(net: &mut Net, handle: i32) -> Vec<u8> {
+pub fn read_all(net: &mut Net, handle: i32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
     loop {
@@ -114,7 +114,60 @@ fn connect_write_backpressure_and_refused() {
     assert_eq!(error["message"], "connect ECONNREFUSED 127.0.0.1:9");
 }
 
-fn whole(bytes: &[u8]) -> Upload {
+/// A port where so many clients wait that further connections stay on their way.
+fn full_port(net: &mut Net) -> i32 {
+    let listener = net.listen("127.0.0.1", 0);
+    let port = net.local_port(listener);
+    let Some(Handle::Listener(listener)) = net.handles.get(&listener) else {
+        unreachable!("a listener")
+    };
+    // SAFETY: takes numbers. From now on one client may wait.
+    assert_eq!(
+        unsafe { libc::listen(listener.socket().descriptor(), 0) },
+        0
+    );
+    for _ in 0..4 {
+        net.connect("127.0.0.1", port);
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    port
+}
+
+/// It runs in a process with one thread, as a guest has. The signal of a child goes to any thread otherwise.
+#[test]
+fn a_child_that_ends_makes_no_connection() {
+    fn check() {
+        let mut net = Net::default();
+        let port = full_port(&mut net);
+        let connection = net.connect("127.0.0.1", port);
+        assert_eq!(net.write(connection, &[]), AGAIN);
+        let child = bunwasm_process::spawn(&bunwasm_process::Program {
+            file: "/bin/true",
+            search: None,
+            argv: &["true".to_owned()],
+            env: &[],
+            cwd: ".",
+            descriptors: &[bunwasm_process::Source::Nothing; 3],
+            detached: false,
+        });
+        assert!(child.is_ok());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(net.write(connection, &[]), AGAIN);
+    }
+    // SAFETY: the child runs only `check` and leaves without the parent's exit handlers.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        let failed = std::panic::catch_unwind(check).is_err();
+        // SAFETY: ends the child.
+        unsafe { libc::_exit(i32::from(failed)) };
+    }
+    let mut status = 0;
+    // SAFETY: room for a number.
+    assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert_eq!(status, 0);
+}
+
+pub fn whole(bytes: &[u8]) -> Upload {
     Upload::Whole(bytes.to_vec())
 }
 
@@ -132,7 +185,7 @@ fn http_server(response: &'static [u8]) -> u16 {
 }
 
 /// The head of the answer, or what became of the request.
-fn answer(net: &mut Net, fetch: i32) -> Result<serde_json::Value, serde_json::Value> {
+pub fn answer(net: &mut Net, fetch: i32) -> Result<serde_json::Value, serde_json::Value> {
     match wait(net, |net| fetch_head_ready(net, fetch)) {
         0 => Ok(json(net.fetch_head(fetch))),
         _ => Err(json(net.error(fetch))),
@@ -157,7 +210,7 @@ fn fetch_reports_the_reason_phrase_and_how_the_body_is_packed() {
     assert_eq!(net.close(handle), 0);
 }
 
-fn fetch_head_ready(net: &mut Net, fetch: i32) -> i32 {
+pub fn fetch_head_ready(net: &mut Net, fetch: i32) -> i32 {
     net.fetch_head(fetch).map_or_else(|code| code, |_| 0)
 }
 
@@ -562,7 +615,7 @@ fn slow_server(parts: &'static [&'static [u8]]) -> u16 {
     port
 }
 
-fn get(net: &mut Net, port: u16) -> i32 {
+pub fn get(net: &mut Net, port: u16) -> i32 {
     net.fetch(
         format!(r#"{{"url":"http://127.0.0.1:{port}/"}}"#).as_bytes(),
         whole(b""),
@@ -624,17 +677,17 @@ fn a_server_that_hangs_up_without_an_answer_is_a_failure() {
     assert_eq!(error["code"], "ConnectionClosed");
 }
 
-struct Folder(std::path::PathBuf);
+pub struct Folder(std::path::PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Folder {
+    pub fn new(name: &str) -> Folder {
         let name = format!("bunwasm-net-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&path).unwrap();
         Folder(path)
     }
 
-    fn file(&self, name: &str) -> String {
+    pub fn file(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_owned()
     }
 }

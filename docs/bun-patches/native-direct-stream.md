@@ -58,8 +58,8 @@ On Node.js 24+ hosts (`web/scripts/node-host.ts`), `native-stream-state.ts` leav
 the native `ReadableStream` constructor unwrapped so native stream reflection checks
 keep the original global constructor, while browser hosts mark their installed
 `ReadableStream` adapter with `Symbol.for("bunwasm.nativeDirectStreamAdapter")`
-and publish `native.hostCaps.nativeDirectStream`. When that host capability is
-absent on a host engine, `stream_context.ts` delegates
+and `engine-host.js` sets `native.hasDirectStreams`. When that is false on a host
+engine, `stream_context.ts` delegates
 `new ReadableStream({ type: "direct", ... })` inside the guest wrapper to
 `direct_stream.constructNativeReadable`, which wraps `directSource` in the same
 lazy-dictionary constructor path exported from `web/src/native-direct-stream.ts`.

@@ -18,7 +18,7 @@ use bun_http_types::ETag::HeaderEntryColumns as _;
 use bun_picohttp::{Header, HeaderList, Response};
 use bun_threading::IntrusiveWorkTask as _;
 use bun_threading::thread_pool::Batch;
-use bunwasm_net::{self as net, AGAIN, Upload};
+use bunwasm_net::{self as net, AGAIN, LATER, Upload};
 use serde_json::{Value, json};
 
 const BODY_LIMIT: usize = 256 * 1024 * 1024;
@@ -405,7 +405,7 @@ fn step_in_flight(flight: &mut InFlight, scratch: &mut [u8], now: Instant) -> St
 fn step_head(flight: &mut InFlight, now: Instant) -> StepOutcome {
     let head_bytes = match net::with(|net| net.fetch_head(flight.handle)) {
         Ok(bytes) => bytes,
-        Err(AGAIN) => return check_timeout(flight, now),
+        Err(AGAIN | LATER) => return check_timeout(flight, now),
         Err(_) => return StepOutcome::Finished(Err(classify_failure(flight.handle))),
     };
     flight.last_progress = now;

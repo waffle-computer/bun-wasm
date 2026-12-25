@@ -5,13 +5,16 @@
 //! No call waits, except [`Net::poll`] and whatever needs the address of a name. Each works on a
 //! handle, a number above 0, and answers a number that is not negative or one of the codes below.
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use bunwasm_process::Watch;
 
 mod address;
 mod body;
 mod failure;
+#[cfg(test)]
+mod limit_tests;
+mod place;
 mod request;
 mod socket;
 #[cfg(test)]
@@ -22,6 +25,7 @@ pub use failure::Failure;
 pub use request::{SERVICE, Upload};
 
 use address::{Wanted, found_json, lookup};
+use place::Places;
 use request::Request;
 use socket::{Listener, Stream};
 
@@ -31,6 +35,8 @@ pub const ERROR: i32 = -1;
 pub const AGAIN: i32 = -2;
 /// No such handle, or not one for this call.
 pub const BADF: i32 = -3;
+/// There is nothing yet, and nothing to wait for either. Ask again a little later.
+pub const LATER: i32 = -4;
 
 enum Handle {
     Listener(Listener),
@@ -45,6 +51,9 @@ pub struct Net {
     failure: Option<Failure>,
     /// The path of [`SERVICE`].
     service: String,
+    places: Places,
+    /// Requests that had no place yet when somebody last looked, in the order in which they came.
+    waiting: VecDeque<i32>,
 }
 
 impl Default for Net {
@@ -69,11 +78,17 @@ fn count(result: Result<usize, i32>) -> i32 {
 impl Net {
     /// Sends requests for other computers to the socket at `service`.
     pub fn with_service(service: &str) -> Net {
+        Net::with_places(service, Places::wanted())
+    }
+
+    fn with_places(service: &str, places: Places) -> Net {
         Net {
             handles: HashMap::new(),
             last: 0,
             failure: None,
             service: service.to_owned(),
+            places,
+            waiting: VecDeque::new(),
         }
     }
 
@@ -191,19 +206,66 @@ impl Net {
 
     // ── requests ──────────────────────────────────────────────────────────
 
-    /// Starts an HTTP request. `meta` is JSON with `method`, `url`, `headers`, `redirect` and
-    /// `credentialPolicy`.
+    /// An HTTP request. It begins when somebody asks for its answer. `meta` is JSON with `method`,
+    /// `url`, `headers`, `redirect` and `credentialPolicy`.
     pub fn fetch(&mut self, meta: &[u8], body: Upload) -> i32 {
-        let request = Request::start(meta, body, &self.service);
-        self.keep_or_fail(request.map(|request| Handle::Request(Box::new(request))))
+        let request = Request::new(meta, body, &self.service, &self.places);
+        let handle = self.keep_or_fail(request.map(|request| Handle::Request(Box::new(request))));
+        if handle > 0 {
+            self.waiting.push_back(handle);
+        }
+        handle
     }
 
     /// The head of the answer as JSON, as often as somebody asks.
     pub fn fetch_head(&mut self, handle: i32) -> Result<Vec<u8>, i32> {
-        match self.handles.get_mut(&handle) {
-            Some(Handle::Request(request)) => request.answer(),
-            _ => Err(BADF),
+        while self
+            .waiting
+            .front()
+            .is_some_and(|&first| !self.is_waiting(first))
+        {
+            self.waiting.pop_front();
         }
+        let has_more = self.needs_a_place(handle) && self.make_room();
+        let Some(Handle::Request(request)) = self.handles.get_mut(&handle) else {
+            return Err(BADF);
+        };
+        request.answer().map_err(|code| match code {
+            AGAIN if has_more => LATER,
+            code => code,
+        })
+    }
+
+    fn is_waiting(&self, handle: i32) -> bool {
+        matches!(self.handles.get(&handle), Some(Handle::Request(request)) if request.is_waiting())
+    }
+
+    /// Whether `handle` gets the next place that becomes free.
+    fn needs_a_place(&self, handle: i32) -> bool {
+        if !self.places.are_taken() || !self.is_waiting(handle) {
+            return false;
+        }
+        let first = self.waiting.iter().find(|&&each| self.is_waiting(each));
+        first == Some(&handle)
+    }
+
+    /// An answer keeps its place until all of it has come, and nobody has to read it. So the bodies that
+    /// nobody waits for are taken in, as Bun takes in every body. Answers whether there may be more at once.
+    fn make_room(&mut self) -> bool {
+        let requests = self.handles.values_mut().filter_map(|handle| match handle {
+            Handle::Request(request) => Some(request),
+            _ => None,
+        });
+        requests.fold(false, |has_more, request| request.take_in() || has_more)
+    }
+
+    /// What brings the end of an answer that somebody else holds up.
+    fn left_alone(&self) -> Vec<Watch> {
+        let requests = self.handles.values().filter_map(|handle| match handle {
+            Handle::Request(request) => request.left_alone(),
+            _ => None,
+        });
+        requests.collect()
     }
 
     // ── names ─────────────────────────────────────────────────────────────
@@ -243,6 +305,7 @@ impl Net {
         match self.handles.get(&handle) {
             Some(Handle::Listener(listener)) => vec![Watch::Read(listener.socket().descriptor())],
             Some(Handle::Stream(stream)) => stream.wait_for(writes).into_iter().collect(),
+            Some(Handle::Request(_)) if self.needs_a_place(handle) => self.left_alone(),
             Some(Handle::Request(request)) => request.wait_for(writes),
             None => Vec::new(),
         }

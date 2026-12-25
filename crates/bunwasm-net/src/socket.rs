@@ -109,7 +109,7 @@ impl Socket {
 
     /// What has become of the connection: nothing yet, or whether it is there.
     fn arrival(&self) -> Option<Result<(), Errno>> {
-        match bunwasm_process::poll(&[Watch::Write(self.0)], 0) {
+        match bunwasm_process::is_ready(self.0, libc::POLLOUT) {
             Ok(true) => {}
             Ok(false) => return None,
             Err(errno) => return Some(Err(errno)),
@@ -233,7 +233,7 @@ impl Stream {
         stream
     }
 
-    /// The failure that stays is the one of the last address.
+    /// The failure that stays is the one of the last address, or of the first that is crowded.
     fn try_each(&mut self, mut others: VecDeque<Address>) {
         while let Some(address) = others.pop_front() {
             match Socket::dial(&address) {
@@ -251,7 +251,15 @@ impl Stream {
     }
 
     fn refused(&mut self, errno: Errno, address: &Address) {
-        self.failure = Some(Failure::of_socket("connect", errno, &address.to_string()));
+        if !self.is_crowded() {
+            self.failure = Some(Failure::of_socket("connect", errno, &address.to_string()));
+        }
+    }
+
+    /// Whether somebody listens, but has as many clients waiting as may wait there. Nothing tells when that changes.
+    pub fn is_crowded(&self) -> bool {
+        let failure = self.failure.as_ref();
+        failure.is_some_and(|failure| failure.code.as_deref() == Some("EAGAIN"))
     }
 
     pub fn failure(&self) -> Option<&Failure> {

@@ -244,7 +244,8 @@ fn append(pipe: i32, contents: &mut Vec<u8>) -> Result<bool, Errno> {
 
 const READ_BYTES: usize = 64 * 1024;
 
-fn is_ready(fd: i32, events: i16) -> Result<bool, Errno> {
+/// Whether `fd` itself is ready for `events`, broken or closed, whatever else has happened.
+pub fn is_ready(fd: i32, events: i16) -> Result<bool, Errno> {
     let mut asked = [libc::pollfd {
         fd,
         events,
@@ -304,8 +305,9 @@ struct Actions(Box<libc::posix_spawn_file_actions_t>);
 
 impl Actions {
     fn new() -> Result<Actions, Errno> {
-        let mut actions = Box::new(MaybeUninit::uninit());
-        // SAFETY: initializes the record it gets.
+        // The C library fills only a part of the record.
+        let mut actions = Box::new(MaybeUninit::zeroed());
+        // SAFETY: initializes the record it gets, which is all numbers and null pointers before.
         unsafe {
             succeeded(libc::posix_spawn_file_actions_init(actions.as_mut_ptr()))?;
             Ok(Actions(actions.assume_init()))
@@ -570,7 +572,8 @@ struct Signals(libc::sigset_t);
 
 impl Signals {
     fn none() -> Signals {
-        let mut set = MaybeUninit::uninit();
+        // The C library fills only a part of a set.
+        let mut set = MaybeUninit::zeroed();
         // SAFETY: initializes the set.
         unsafe {
             libc::sigemptyset(set.as_mut_ptr());
@@ -579,7 +582,7 @@ impl Signals {
     }
 
     fn all() -> Signals {
-        let mut set = MaybeUninit::uninit();
+        let mut set = MaybeUninit::zeroed();
         // SAFETY: initializes the set.
         unsafe {
             libc::sigfillset(set.as_mut_ptr());
