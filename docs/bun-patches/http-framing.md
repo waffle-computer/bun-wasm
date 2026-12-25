@@ -49,7 +49,7 @@ before informational, upgrade or bodyless-response dispatch.
 The Streams main integration keeps HTTP transport work in Writable lifecycle
 hooks. The original TCP adapter defers socket-destroy completion to the check
 phase so the completed request stream closes before its socket, as in Node.
-`net-http-close-order` compares this order unchanged on Node and all engines.
+`net-http-close-order` compares this order unchanged on Node and in the browser.
 
 The server streaming code is original typed adapters for Bun response
 streaming and fetch-body abort cleanup. Bun Response streams send headers and

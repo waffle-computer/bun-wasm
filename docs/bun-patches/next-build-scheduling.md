@@ -17,12 +17,8 @@ The setting runs those passes in the existing build process. It keeps the
 one-CPU policy, TypeScript verification, static generation, dependency tracing
 and production output checks. No upstream source is modified.
 
-Matched Linux WebKit diagnostics on the original post-J11 host and guests
-sampled 5.88% lower build PSS on QuickJS and 21.84% lower PSS on SpiderMonkey,
-and both modified workflows passed all nine phases. These are sampled process
+These are sampled process
 tree readings, not native Safari qualification or proof of an initiating OOM.
-The separate `webpackMemoryOptimizations` option reduced the QuickJS sample by
-only 0.14% and was not selected.
 
 The upstream selectors are
 `next/dist/server/route-modules/{app-page,app-route,pages,pages-api}/module.compiled.js`.

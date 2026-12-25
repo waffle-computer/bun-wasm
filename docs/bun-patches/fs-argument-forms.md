@@ -39,6 +39,3 @@ No code is copied. Native comparisons use Bun 1.4.4.
   options slot as no options, as Node's `getOptions` does.
 - Every function exported by `node:fs` is named after its key, and `fs.promises` is an
   enumerable getter that returns `node:fs/promises`.
-
-The `fs-argument-forms` fixture compares these with native Bun 1.4.4 on QuickJS, JSC and
-the Browser engine.

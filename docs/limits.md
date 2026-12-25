@@ -6,26 +6,11 @@ bun-wasm is pre-1.0 and experimental. The package is private and not on npm. Tre
 
 ## Memory
 
-| Limit | Value | Source |
-| --- | --- | --- |
-| Linear memory of one guest | 1 GiB maximum (`--max-memory=1073741824`) | `crates/bunwasm-cli/max-memory.txt`, the one source for every link, admission check and JSC's heap sizing. A maximum is not memory a device can supply. See [Memory ceiling](memory-ceiling.md). |
-| Address space of one shared-group memory | 2 GiB maximum (`--max-memory=2147483648` on a shared-group core and side) | `crates/bunwasm-cli/group-address-space.txt`. Its members together hold at most the 1 GiB above; shared memories and buffers use the rest. See [Memory ceiling](memory-ceiling.md). |
-| Typed arrays live at once on JSC | About 485 MiB before `RangeError: Out of memory`, measured at the earlier 512 MiB maximum | [JavaScriptCore for wasm32-wasip1](jsc-build.md) |
-| Small live objects on JSC | About 3 million (QuickJS: about 4 million) | same |
-| Heap exhaustion on JSC | The process aborts instead of throwing | same |
-
-A package install that needs more than the maximum fails with `memory allocation of N bytes failed`. Prisma 6.17.1 failed this way at the earlier 512 MiB maximum in the app matrix snapshot.
+Each executable can grow its linear memory to [1 GiB](memory-ceiling.md). The browser manages the JavaScript heap and the memories of WebAssembly modules loaded by scripts separately.
 
 ## Stack
 
-Deep recursion must reach the engine's own stack guard, which throws a catchable `RangeError`. A host stack overflow is a wasm trap. A trap ends the program, and no JavaScript `catch` runs.
-
-| Host | Stack |
-| --- | --- |
-| Safari and WebKit on Apple platforms | 512 KiB for a worker thread, the smallest host |
-| V8 in Chromium and Node | The engine's stack limit |
-
-JSC leaves some deep-nesting paths unguarded: its parser, regular-expression compiler, `Array.prototype.flat`, `JSON.parse` revivers and trap-less Proxy chains still trap when nested deeply. [Stack overflow in wasm](stack-limits.md) has the measured depths per engine and host.
+The programs link with 8 MiB of stack. The browser limits JavaScript recursion independently. See [Stack limits](stack-limits.md).
 
 ## Threads
 
@@ -56,14 +41,9 @@ All programs of a page share one filesystem. The app decides whether the browser
 
 The installer advertises the guest as `linux` on `wasm32`. A package whose optional dependencies need another platform loses those dependencies. A required dependency that needs another platform fails the install. Native addons cannot load.
 
-## Engines
+## Script execution
 
-| Engine | Limit |
-| --- | --- |
-| JSC | No JIT. English is the only `Intl` locale with data. Other locales fall back to root. |
-| `browser` | User code shares the worker's global object with the host glue. Isolation is not a goal. See [The browser engine](engine-browser.md). |
-
-No engine is a security boundary. Do not run untrusted code on the assumption that the guest contains it.
+Next.js in development can lose request data in the browser engine. If a layout suspends while Next resolves metadata, the page can resume without its `AsyncLocalStorage` store and throw E696. There is no workaround. See [browser differences](engine-browser.md#what-is-inherently-different).
 
 ## Browsers
 
@@ -73,5 +53,5 @@ The browser gates, including CI, run in Chromium, Firefox and WebKit through Pla
 | --- | --- |
 | Cross-origin isolation | Shared memory for `Atomics.wait` sleeps and the network bridge |
 | `script-src` allows `blob:` | The `browser` engine loads each acyclic module from a `blob:` URL |
-| Service workers | Import cycles on the `browser` engine and server previews |
-| Module workers | The `bun-wasm/worker` entry must be bundled as an ES module worker |
+| Service workers | Server previews |
+| Module workers | Waffle runs each process in a Worker |

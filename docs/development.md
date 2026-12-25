@@ -9,11 +9,11 @@ The native build runs on Linux x86_64. The CI job "Bun's programs" is the refere
 | Tool | Version | Used for |
 | --- | --- | --- |
 | Rust | nightly `nightly-2026-09-15`, pinned in `rust-toolchain.toml`, with the `wasm32-wasip1` target | Every crate |
-| WASI SDK | 34.0 | C and C++ parts: QuickJS, SQLite, BoringSSL, JavaScriptCore |
+| WASI SDK | 34.0 | C and C++ parts: SQLite, BoringSSL, WebKit support libraries |
 | Bun | 1.4.4 | Build scripts, tests, the web apps |
 | Node.js | 26 or later | Runtime TypeScript transpile step, host scripts and lexical spread eval |
 | cmake, ninja, nasm, clang, libclang-dev, pkg-config, ruby, gperf, bison | Current distro packages | Native dependency builds |
-| Binaryen | 133 | `wasm-opt`. The JSC guest requires it. The other builds use it when present. |
+| Binaryen | 133 | `wasm-opt`. All three programs use it. |
 
 `env.sh` sets the toolchain environment, and every build script sources it. Its defaults point at the maintainer's workstation layout under `/work/cache`. Override `RUSTUP_HOME`, `CARGO_HOME`, `WASM_TOOLS`, `WASI_SDK_PATH`, `BUN_WASM_SYSROOT` and `CARGO_TARGET_DIR` before sourcing it to use your own paths. The default `BUN_WASM_SYSROOT` is named after the libc builder and patch pinned in `scripts/waffle-release-inputs.json`, so the first guest build after a Waffle update builds a matching sysroot. Large builds need several GB of RAM, so lower `-j` on a small machine.
 
@@ -26,10 +26,10 @@ source env.sh
 scripts/sync-bun.sh                          # clone oven-sh/bun at the pinned commit and apply patches/bun
 scripts/build-bun-browser.sh                 # dist/bun-browser.wasm: bun run, test, build, exec
 scripts/build-bun-pm.sh                      # dist/bun-pm.wasm: install, add, remove, update, pm
-scripts/build-jsc.sh && scripts/build-bun-tools.sh   # dist/bun-tools.wasm: lint, fmt, check
+scripts/build-yarr.sh && scripts/build-bun-tools.sh   # dist/bun-tools.wasm: lint, fmt, check
 ```
 
-The linter uses the regular expressions of JavaScriptCore, so the tools need its libraries. They take about 10 minutes at `-j6` on a workstation. Leave the tools out until you work on them: everything else runs without.
+The linter uses WebKit's Yarr regular expression interpreter and Bun's number conversions. `scripts/build-yarr.sh` prepares ICU, WTF, bmalloc, generated headers and Unicode tables. `bunwasm-lint-native` compiles Yarr with WebKit's compiler flags. Set `YARR_BUILD_DIR` to choose a new prebuild directory.
 
 Next to each file a build writes
 
@@ -40,8 +40,6 @@ Next to each file a build writes
 Run a build through `bash scripts/with-build-cache.sh <command...>` to use sccache when it is installed. Rust dependencies and CMake's C and C++ objects share the disk cache, and each call owns and stops a private sccache server. Local crates keep Cargo's incremental builds, and Rust `staticlib` packaging always runs through rustc, because the cache does not see all of its native inputs ([the cache contract](bun-patches/rust-compiler-cache.md)). `SCCACHE_DIR` chooses another cache and `BUILD_CACHE=0` turns it off. Set `CARGO_TARGET_DIR` to a folder of this checkout first.
 
 Dev builds and tests keep function names and lines in backtraces with `line-tables-only`. For local variables set `CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2`. Release profiles are unchanged.
-
-`scripts/build.sh`, `scripts/build-bun-jsc.sh`, `scripts/build-bun-spidermonkey.sh` and `scripts/build-bun-hermes.sh` build Bun with an engine inside Wasm. Nothing runs those files at the moment: they are two modules each, and the kernel loads programs of one.
 
 ## Run a program
 
@@ -137,7 +135,6 @@ Run the normal quality and package checks, and every program in a page.
 | The browser engine or module loading | [The browser engine](engine-browser.md) |
 | Files, processes, waiting | [What Bun needs from the system](host-abi.md) |
 | Network functions | [Network](network.md) |
-| JavaScriptCore | [JavaScriptCore for wasm32-wasip1](jsc-build.md), [A portable backend for Bun's Rust host functions](bun-jsc-backend.md) |
 | The installer | [Installing npm packages](install.md) |
 | A release | [Publish Bun's programs](program-publishing.md) |
 | Stack behavior | [Stack overflow in wasm](stack-limits.md) |

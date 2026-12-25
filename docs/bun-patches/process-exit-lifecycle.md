@@ -11,7 +11,6 @@ below reimplement these upstream functions:
 | `BunProcess.cpp` `Process_functionExit`, `Process_functionReallyExit` | `process.exit()` sets the code, emits `exit` (which sets `_exiting`), then calls `process.reallyExit` as a method with the code the listeners left; a non-callable `reallyExit` throws `TypeError: process.reallyExit is not a function`. `reallyExit` keeps an integer's low byte and exits 0 for anything else | `process.ts` |
 | `BunProcess.cpp` `Process_setUncaughtExceptionCaptureCallback`, `Process_hasUncaughtExceptionCaptureCallback`, `Process_functionFatalException` | The capture callback, its `ERR_INVALID_ARG_TYPE` and `ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET` errors, and `_fatalException(error, fromPromise)` returning whether a handler claimed the error | `process.ts` |
 | `BunProcess.cpp` `Bun__handleUncaughtException`, `src/jsc/VirtualMachine.rs` `uncaught_exception` | A non-callable `process._fatalException` exits 6. `uncaughtExceptionMonitor` runs first, then the capture callback or else the `uncaughtException` listeners. A throw from a listener exits 7 (1 in a worker), one from the capture callback exits 1. An unclaimed error exits with the code the `exit` listeners leave | `crates/bunwasm-runtime/src/js/bootstrap.js` `dispatchUncaught`, `fatalExit` |
-| `VirtualMachine.rs` `on_before_exit`, `BunProcess.cpp` `Process__dispatchOnBeforeExit` | A throw from a `beforeExit` listener goes to the uncaught handlers. The microtasks and ticks the listeners queue run before `exit`, and `beforeExit` comes again only after loop work they left alive | `bootstrap.js` `emitBeforeExit`, `loopAlive`; `crates/bunwasm-engine-quickjs/src/program.rs` `resume_idle` (QuickJS and JSC); `web/src/engine-host.js` `finish` (Browser) |
 | `VirtualMachine.rs` `on_exit` | A throw from an `exit` listener goes to the uncaught handlers before it counts as fatal | `bootstrap.js` `emitExit` |
 | `src/js/builtins/ProcessObjectInternals.ts` `createProcessFinalization` | `process.finalization.register`, `registerBeforeExit` and `unregister`, with listeners appended at the first registration and only the target validated | `process.ts` |
 
@@ -34,7 +33,7 @@ or `beforeExit` listener exits 3 instead of being reported as that listener's er
 
 ## Known differences in workers (not changed here)
 
-These predate this change and behave the same on all three engines:
+These predate this change and behave the same in the browser:
 
 - `process.exit(13)` inside a worker's `exit` listener gives the parent an error event before exit
   13, because `native.exit` does not publish `internal.workerExit` first.

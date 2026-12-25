@@ -15,11 +15,7 @@ metadata is unavailable, perform exactly one read capped at 64 KiB, then scatter
 its possibly short result in vector order. This avoids blocking on a second read
 after filling an earlier view. It also bounds the sequential process-stdin
 waiter's staging allocation to 64 KiB; stdin keeps EAGAIN, saved async context,
-EOF and errno handling without waiting for more input after progress. The JSC
-C API explicitly does not guarantee `JSObjectGetTypedArrayBytesPtr` pointers
-across subsequent API calls (`JSTypedArray.h`, WebKit
-`3d3257150c40a1aabdc5f8b48d5b33d0413674cb`), so this adapter does not collect
-unpinned engine pointers for a zero-copy native iovec call.
+EOF and errno handling without waiting for more input after progress.
 
 At most 1024 views participate, while every supplied view is validated. Writes
 stay within each borrowed view and leave bytes after EOF unchanged. Positioned

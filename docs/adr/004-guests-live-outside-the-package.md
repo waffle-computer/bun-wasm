@@ -5,7 +5,7 @@ Date: 2026-10-18
 
 ## Context
 
-The `bun-wasm` package is a Git dependency that a page installs with Bun's `prepare` script. A guest is 9 to 43 MB. Static hosts cap file sizes (Cloudflare Workers assets cap at 25 MiB, and `bun-jsc.wasm` is 43 MB raw). A guest must also match the host package's source revision, because the host and the guest share an ABI and a stale guest broke `fs.readv` once.
+The `bun-wasm` package is a Git dependency that a page installs with Bun's `prepare` script. The programs can be larger than a static host accepts. A guest must also match the host package's source revision, because the host and the guest share an ABI and a stale guest broke `fs.readv` once.
 
 ## Decision
 
@@ -13,7 +13,7 @@ The package ships no `.wasm` file. The kernel downloads a published program from
 
 ## Alternatives considered
 
-- **Bundle the wasm in the package.** It bloats every install and every Git checkout, and it cannot hold the 43 MB JSC guest on a static host.
+- **Bundle the wasm in the package.** It bloats every install and every Git checkout.
 - **A mutable `bun.wasm.gz` URL on the site.** It breaks silently when the host package and the guest drift apart. An old mutable URL is the failure this decision removes.
 - **Trust the download.** A truncated or substituted guest would compile. The loader stops streaming once the body exceeds the declared size plus a 64 KiB allowance.
 

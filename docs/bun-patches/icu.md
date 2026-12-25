@@ -1,6 +1,6 @@
 ### ICU
 
-`jsc/build-icu.sh` builds ICU **78.3**. Class **Port** for each of the following changes.
+`yarr/build-icu.sh` builds ICU **78.3**. Class **Port** for each of the following changes.
 
 The script copies `source/config/mh-linux` to `mh-unknown` in the wasm source tree and clears `GENCCODE_ASSEMBLY` there. Without this build-time rewrite ICU has no usable WASI platform makefile and attempts unsupported native assembly output. There are no other local ICU source edits.
 
@@ -11,8 +11,8 @@ The script also filters the embedded data to root and English locales and remove
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| [`jsc/build-icu.sh`, makefile rewrite](#icu) | Port | Select a usable cross-build makefile without native assembly output. |
-| [`jsc/build-icu.sh`, filtered ICU data](#icu) | Port | Reduce the embedded locale data to fit the wasm memory budget. |
+| [`yarr/build-icu.sh`, makefile rewrite](#icu) | Port | Select a usable cross-build makefile without native assembly output. |
+| [`yarr/build-icu.sh`, filtered ICU data](#icu) | Port | Reduce the embedded locale data to fit the wasm memory budget. |
 
 [Parent context](bun-patch-series.md).
 

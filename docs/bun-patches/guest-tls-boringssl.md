@@ -44,7 +44,7 @@ The lightweight CMake owner runs only source utility assertions. The separate
 Its native-quality prerequisite records package and exact output-directory
 events from the existing host Cargo test and final WASI Clippy invocation.
 It validates every archive object's ABI, compiler metadata, CMake cache, source,
-SDK, sysroot and split stamp. It never selects a first cache glob or runs another
+SDK and sysroot. It never selects a first cache glob or runs another
 crypto build. Native and WASI archives remain distinct.
 
 The producer links the client and matched baseline once from those archives.
@@ -61,7 +61,5 @@ only the crypto entropy call retained. Stripped, gzip, and Brotli increments
 include newly reachable verifier and TLS code. These are probe measurements,
 not the size, startup, or heap increment of an application guest.
 
-This preparation does not qualify shared-group globals, concurrent execution,
-process teardown, browser behavior, PostgreSQL, or a release. The source manifest now inventories `ssl/` for guest and common-core inputs,
-without changing separate engine inputs. Roots are not added until consumed.
-CI input integration remains a separate gate. No application guest is built.
+The source manifest now inventories `ssl/` for guest and common-core inputs,
+without changing separate engine inputs. Roots are not added until consumed. CI input integration remains a separate gate. No application guest is built.

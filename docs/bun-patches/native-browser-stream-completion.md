@@ -4,8 +4,7 @@ Class **Host feature**, original bun-wasm completion bridge with a WHATWG
 iterable-conversion adapter. No upstream implementation source was copied into
 `web/src/native-stream-state.ts`. Chromium and WebKit lack
 Node's private closed-promise and controller-error symbols. The host installs
-those hooks before the runtime bootstrap; Node-host execution retains Node's
-existing hooks and embedded engines retain the reference ponyfill hooks. Detection
+those hooks before the runtime bootstrap. Detection
 checks both the prototype and a closed native stream instance: Node 24/25 assign
 own symbol properties in their constructors, while Node 26 exposes prototype
 getters. Native instance hooks receive writable prototype capability slots for

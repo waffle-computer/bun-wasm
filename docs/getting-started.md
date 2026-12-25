@@ -132,7 +132,7 @@ The last command prints the address. Open it:
 serving /path/to/bun-wasm/web/dist at http://127.0.0.1:4173/ (cross-origin isolated)
 ```
 
-The page behaves like the hosted playground. The engine picker also lists QuickJS and JSC. They report their guests as missing, because this build did not include them. [Development](development.md) builds all three.
+The playground runs scripts in the browser Worker.
 
 ## Where to go next
 

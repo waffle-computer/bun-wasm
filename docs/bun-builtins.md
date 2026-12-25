@@ -1,6 +1,6 @@
 # Bun JavaScript builtins
 
-Bun's generated module factories can run on QuickJS, JavaScriptCore in wasm, and the browser engine. Public modules switch to these factories only after a measured comparison. The generated registry also contains modules that still need native bindings; listing a module does not enable it.
+The browser runs Bun's generated module factories. Public modules switch to these factories only after a measured comparison. The generated registry also contains modules that still need native bindings; listing a module does not enable it.
 
 ## Module loader
 
@@ -10,7 +10,7 @@ The generator consumes `tmp_modules/modules_out`, immediately before Bun rewrite
 
 `scripts/bun-builtins.json` selects module roots. Their generated static dependency closure is embedded in `crates/bunwasm-runtime/generated/builtins/`. All other source stays out of the wasm. The full catalog records 211 registry entries, 198 JavaScript modules and 13 native modules, together with 236 generated native-hook IDs. Its revision is the last commit affecting src/js, codegen, the native-module list, or the error-code table. Each JavaScript entry also records its original source hash. It is review metadata and is not embedded in the wasm.
 
-The Rust `bunBuiltinSource` data native returns one factory source. Its registry, source lookup, hook names, and error codes live in the shared data-native table used by all engines. The adapter compiles it with the existing `native.evalScript`, backed by `Engine::eval_script` for QuickJS and JSC and the browser host's evaluator for the host engine. It does not evaluate the factory body. `src/js/bun_builtins.ts` invokes that body on first require and caches its exported value by Bun's registry ID. Failed initializations can be retried. Circular initialization fails explicitly instead of recurring indefinitely. CJS require and ESM import share the existing builtin registry and its exports.
+The Rust `bunBuiltinSource` data native returns one factory source. Its registry, source lookup, hook names, and error codes live in the native function table. The adapter compiles it with the existing `native.evalScript`, which uses the Worker's evaluator. It does not evaluate the factory body. `src/js/bun_builtins.ts` invokes that body on first require and caches its exported value by Bun's registry ID. Failed initializations can be retried. Circular initialization fails explicitly instead of recurring indefinitely. CJS require and ESM import share the existing builtin registry and its exports.
 
 An unembedded public dependency delegates to the existing `internal.builtin` implementation. An internal dependency listed under `runtimeProvided` in `scripts/bun-builtins.json` resolves to the runtime's own implementation, mapped in `bun_builtins.ts`; `internal:streams/duplex` is the `node:stream` Duplex, and `internal:tls` and `internal:webstreams_adapters` come from `bun_provided_internals.ts`. Any other unembedded internal dependency fails explicitly. This is the module migration boundary, not support for mixed software versions. No new global variables or prototype properties implement intrinsics. Before application code runs, bootstrap stores the original intrinsic constructors and adapter primitives in a frozen runtime-owned table from `bun_builtin_globals.ts`. This realizes the runtime Buffer constructor during bootstrap. The lazy adapter receives those captured values instead of reading mutable globals. Its code and generated factories still load and compile only when a switched module first requires them.
 
@@ -24,7 +24,7 @@ The generated [catalog](../crates/bunwasm-runtime/generated/builtins/catalog.jso
 | call, apply, bind | Captured Function methods and Reflect.apply | User-defined own call/apply/bind properties do not intercept them. |
 | getPrototypeOf, setPrototypeOf, getOwnPropertyDescriptor | ECMAScript object operations | No engine-specific layout assumptions. |
 | isCallable, isObject, isJSArray, isArray | JavaScript type checks and Array.isArray | No native hook. |
-| isPromise, isProxy, isError | Existing value natives over Engine | Same implementation as runtime introspection. |
+| isPromise, isProxy, isError | Worker value bindings | Same implementation as runtime introspection. |
 | newArrayWithSize | New array with the specified length | Creates holes, as Bun's builtin expects. |
 | getByIdDirect | Own property descriptor value | Does not invoke accessors or inherited getters. |
 | putByIdDirect | Define an own writable enumerable configurable data property | Does not invoke inherited setters. |
@@ -70,8 +70,8 @@ The catalog is the complete hook inventory. The following groups block the next 
 | Module | Status | Reason |
 | --- | --- | --- |
 | internal:freelist | Bun's | Loader probe; no native hooks. Not a public Node module. |
-| querystring | Bun's | Four focused upstream files pass on all engines, versus one before. |
-| punycode | Bun's | The focused upstream file passes on all engines, versus zero before. |
+| querystring | Bun's | Four focused upstream files pass in the browser, versus one before. |
+| punycode | Bun's | The focused upstream file passes in the browser, versus zero before. |
 | node-fetch, undici, isomorphic-fetch, @vercel/fetch | Bun's | Resolved ahead of `node_modules`, as in Bun. See [the record](bun-patches/bun-thirdparty-fetch-builtins.md). |
 | events | Blocked | Validators, Node errors, shared hooks, EventTarget and async resources. |
 | util | Blocked | Native comparison, validation and MIME helpers. |
@@ -96,12 +96,6 @@ The intrinsic table holds original constructor values captured during bootstrap,
 
 Capturing the original Buffer realizes the existing runtime Buffer module during bootstrap. The generated Bun factories still compile only on first require. Loader regressions check zero factory compilations at adapter initialization, one on first require, and no additional compilation on a cache hit.
 
-
-## Measured cost and coverage
-
-The querystring and punycode batch adds 60,330 wasm bytes (14,750 gzip-9) on QuickJS, 61,083 (14,907) on JSC and 58,718 (12,853) on the browser engine, compared with the build before the loader mechanism. Median empty-startup time moves by less than the run-to-run noise on a shared host (seven runs, first discarded), so no speedup or slowdown is claimed.
-
-The complete runtime fixture suite passes 95/95 on QuickJS, JSC and the browser engine. Upstream Node assertion files for querystring (1/4 → 4/4) and punycode (0/1 → 1/1) pass on all three engines when run with `--isolated-common`. The unchanged common harness stays at 0/5 because `node:net` lacks `getDefaultAutoSelectFamilyAttemptTimeout`. The standard 30-file URL, events, util/parse_args and assert slice is unchanged at 10/30 fully passing files on every engine.
 
 ## Console constructor
 

@@ -32,9 +32,9 @@ cancellation while waiting for child-pipe capacity. No Wasmtime code is copied.
 
 The browser's top-level stdout and stderr write to a terminal through messages,
 so they have no OS reader that can close. Browser child pipes do have readers;
-the real-browser subprocess check cancels those readers on all three engines.
+the real-browser subprocess check cancels those readers in the browser.
 The regression fixtures and Python OS-pipe driver are original test code.
-The driver checks QuickJS and JSC under both the native launcher and Node's
+The driver checks the browser under both the native launcher and Node's
 worker host, plus the host engine under Node.
 
 ## Classification

@@ -2,7 +2,7 @@
 
 All three engines use the same WebCrypto provider: the runtime's JS adapter over the wasm
 RustCrypto/BoringSSL backend. It owns every argument check, key object and message, so a
-program behaves the same on every engine and in every browser, including algorithms the host
+program behaves the same in every browser, including algorithms the host
 browser lacks (Chromium has no ChaCha20-Poly1305, ML-KEM, ML-DSA or AES-192).
 
 On the browser engine, the bulk computation of a validated call runs on the host's own Web
@@ -80,22 +80,6 @@ all GCM tag sizes, AES-192, non-96-bit GCM IVs, CTR field wrap and binary OAEP l
 `scripts/generate-crypto-vectors.mjs` regenerates those vectors with native Node.
 [webcrypto-settlement](../tests/fixtures/webcrypto-settlement) checks the receiver and
 settlement order.
-
-Measured against main `6f1e576` on 2026-10-16, all 24 selected upstream crypto files run
-without timeouts. Observed passing tests rise from 165 to 185 on QuickJS and browser, and
-164 to 184 on JSC. The comparison includes failures and collection errors; no file is fully
-passing yet. The separate regression fixtures pass on all three engines.
-
-| Engine artifact | Size in bytes | Increase | Gzip-9 increase |
-| --- | ---: | ---: | ---: |
-| bun.wasm | 12,835,399 | 750,829 | 277,645 |
-| bun-jsc.wasm | 48,810,447 | 951,362 | 312,268 |
-| bun-browser.wasm | 12,126,319 | 764,535 | 284,310 |
-
-These builds use the existing BoringSSL Release archive with assembly disabled. The default
-fresh build uses MinSizeRel. JSC uses the shared prebuilt C-loop engine. The measurements
-include the required workspace patch bump from 0.0.13 to 0.0.14.
-
 ## Node key APIs
 
 `node:crypto` provides KeyObject, createSecretKey, createPrivateKey, createPublicKey,
@@ -135,25 +119,9 @@ The Node key fixture includes six native Node encrypted-key vectors and signatur
 because native Bun 1.4.2 reports the wrong private/public type for createPublicKey with
 encrypted PKCS#8 DER. The adapter returns a public key, matching Node.
 
-With the Node key adapters, the same 24-file census records 270 observed passes on QuickJS
-and browser and 269 on JSC, with two fully passing signing files and no timeouts. The
-KeyObject file now collects: 75 passing, 12 failing, 31 skipped and one todo. Its former
-collection failure did not register those cases, so the overall observed totals increase.
-The complete fixture gate passes 108 fixtures on each engine, plus web checks and six HMR runs.
-
-| Node artifact | Size in bytes | Increase over WebCrypto | Gzip-9 increase |
-| --- | ---: | ---: | ---: |
-| bun.wasm | 13,295,126 | 459,727 | 161,864 |
-| bun-jsc.wasm | 49,465,549 | 655,102 | 184,277 |
-| bun-browser.wasm | 12,589,890 | 463,571 | 164,916 |
-
-An offline Next 15.5.6 browser-engine/native-host replay passes installation. Build advances beyond the missing crypto
-operation and stops at `TypeError: _promises.default.opendir is not a function`. Dev has no
-useful diagnostic; start is blocked by build. The replay is not a passing Next application.
-
 ### KeyObject conversion
 
-KeyObject and CryptoKey share the provider's key records on every engine. Secret KeyObject conversion imports raw bytes, including HKDF and PBKDF2 material. RSA
+KeyObject and CryptoKey share the provider's key records in the browser. Secret KeyObject conversion imports raw bytes, including HKDF and PBKDF2 material. RSA
 signature padding accepts the default, PKCS#1 v1.5 and PSS modes. Other values throw before
 the backend runs. Native Bun also throws on streamed verification; Node 26 returns false
 there, while its one-shot verification throws. The runtime follows the requested throwing
@@ -165,7 +133,7 @@ behavior on both paths.
 streams), getCiphers, getCipherInfo, createDiffieHellman, getDiffieHellman and
 createDiffieHellmanGroup, createECDH and `ECDH.convertKey`, `crypto.diffieHellman`,
 generatePrime, generatePrimeSync, checkPrime and checkPrimeSync. They run on the
-BoringSSL already linked for WebCrypto and TLS, on every engine, so the cipher list,
+BoringSSL already linked for WebCrypto and TLS, in the browser, so the cipher list,
 curves and failures are Bun's: AES in CBC, CTR, ECB, CFB, OFB and GCM, DES, 3DES,
 Blowfish, RC2 and RC4; no ChaCha20-Poly1305 and no secp256k1, as in Bun 1.4.4. The
 browser engine uses the same wasm implementation; SubtleCrypto has no streaming

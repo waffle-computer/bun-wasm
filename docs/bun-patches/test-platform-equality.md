@@ -30,9 +30,7 @@ candidate index, result cache, or collection copy. Public Bun.deepEquals remains
 synchronous. The [awaited comparison contract](test-awaited-asymmetric.md) stays
 in effect for private expectation comparisons.
 
-Reading each element's descriptor costs time on large arrays: a
-million-element `Bun.deepEquals` takes about 1.16 s on the QuickJS guest versus
-0.13 s on main (host JSC: 150 ms versus 1 ms). Reusing `descriptor.value` does not
+Reusing `descriptor.value` does not
 change this; the descriptor allocation dominates. Removing it needs an engine
 native that reports an index's data value without running accessors.
 

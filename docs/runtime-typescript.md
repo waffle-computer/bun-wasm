@@ -49,7 +49,7 @@ the required cwd and positional boolean parameters of its native declaration.
 Runtime frames keep the existing `bun-wasm:<module>` filename. The shipped modules are
 minified, so a frame's line and column point into compacted code, not into the `.ts`
 source. The runtime fixture checks that constructor, match and scan errors still carry a
-`bun-wasm:glob:<line>:<column>` frame on all three engines. A host test checks that type
+`bun-wasm:glob:<line>:<column>` frame in the browser. A host test checks that type
 erasure alone keeps every token at its source position.
 
 To read a frame against the source, rebuild with `BUNWASM_JS_PRESERVE_POSITIONS=1`.

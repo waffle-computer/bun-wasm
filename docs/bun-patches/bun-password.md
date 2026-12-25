@@ -18,4 +18,4 @@ Bun has no BoringSSL password hashing, so it routes argon2 to its vendored pure-
 
 Defaults match Bun: argon2id with 64 MiB and 2 passes, bcrypt cost 10. Verification caps the costs a stored argon2 hash may ask for (memory 4 GiB, time 65536, parallelism 64), rejects any argon2 version other than 0x13, and reads bcrypt hashes in both `$2b$` and PHC `$bcrypt$` form.
 
-`cargo test -p bunwasm-runtime password` covers round trips, the long-password prehash, wrong algorithms and hostile hashes. The `Bun.password` checks of `tests/fixtures/bun-probe-utils` compare the runtime with native Bun on every engine.
+`cargo test -p bunwasm-runtime password` covers round trips, the long-password prehash, wrong algorithms and hostile hashes. The `Bun.password` checks of `tests/fixtures/bun-probe-utils` compare the runtime with native Bun in the browser.

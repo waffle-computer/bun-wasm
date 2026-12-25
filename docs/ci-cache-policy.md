@@ -14,7 +14,7 @@ again.
 The first saves it as `native-v4` after its quality gates, the second as
 `native-cargo-v2` after the programs are built and verified. The fallback to
 `native-v4` runs only when nothing of v2 was restored, so it can't lie over a v2 hit.
-`Bun's programs` also restores and saves [JavaScriptCore's libraries](ci-jsc-cache.md).
+`Bun's programs` also restores and saves the [Yarr inputs and WebKit support libraries](bun-patches/webkit-platform-hunks.md).
 
 `Bun's programs` hands the programs with their receipts to the three browser jobs as a
 one-day run artifact, not as a cache. `scripts/ci-browser-program.ts` checks them before

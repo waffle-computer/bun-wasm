@@ -31,6 +31,6 @@ returned and thrown result distinctions, including thrown `undefined`.
 
 `scripts/test-mock-spy.test.ts` runs the actual factories against the maintained
 `tests/fixtures/test-mock-spy-contract/` contract. The native manifest registers
-that fixture for QuickJS, JSC, Browser and SpiderMonkey. The fixture checks
+that fixture for the browser. The fixture checks
 receiver errors, borrowed methods, identities and order, temporary queues,
 promise wrapping, indexed spies, restoration and malformed matcher inputs.

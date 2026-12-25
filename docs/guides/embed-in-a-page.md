@@ -120,7 +120,7 @@ await installBun(runtime, {
 
 ## Engines
 
-Your code runs on the browser's own JavaScript engine. The builds with QuickJS, JavaScriptCore and SpiderMonkey need several Wasm modules in one process, which the kernel does not have yet.
+Your code runs in the browser Worker. See [JavaScript execution](../engine-browser.md).
 
 ## If it fails
 

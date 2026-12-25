@@ -6,8 +6,7 @@ filesystem, subprocess, shell, native-stream, crypto and browser test adapters
 get typed test doubles, checked entrypoints and named control-flow helpers.
 The preview WebSocket declaration describes our bundler's export of the existing
 classic-script factory; it does not import another WebSocket implementation.
-The JSC Rust adapter retains its raw engine-value API, with a specific documented
-Clippy exception for those engine-owned handles. The source ledger's prior
+The source ledger's prior
 classifications and upstream paths still apply to each mixed file.
 
 Host builds now link the existing native glue and bundler hooks too, so workspace

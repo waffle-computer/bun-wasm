@@ -1,14 +1,5 @@
 # The browser engine (`bun-browser.wasm`)
 
-bun-wasm has four engines behind one runtime:
-
-| engine | JS runs on | wasm |
-|---|---|---|
-| QuickJS | QuickJS-ng compiled into the wasm | `dist/bun.wasm` with `quickjs.wasm` |
-| JSC | JavaScriptCore (no JIT) compiled into the wasm | `dist/bun-jsc.wasm` with `jsc-engine.wasm` |
-| SpiderMonkey (experimental) | SpiderMonkey compiled into the wasm | `bun-spidermonkey.wasm` with `spidermonkey-engine.wasm` |
-| browser | the host's own engine: V8 in Chromium and Node, SpiderMonkey in Firefox, JavaScriptCore with JIT in Safari | `dist/bun-browser.wasm` |
-
 The browser engine runs user code and the runtime's JS polyfills (`crates/bunwasm-runtime/src/js/*.js`) directly on the host JS engine, in the same Web Worker as the wasm. The wasm keeps the parts that are Bun proper and don't depend on a JS engine:
 
 - argument parsing and `bun test` / `bun -e` entry selection;
@@ -19,18 +10,11 @@ The browser engine runs user code and the runtime's JS polyfills (`crates/bunwas
 
 Isolation isn't a goal: user code shares the worker's global object with the host glue.
 
-Build it with `scripts/build-bun-browser.sh`, which compiles `bunwasm-cli` with `--no-default-features --features engine-host,bun-transpiler,bun-build` and then runs wasm-opt `-O2`. For the 2026-11-23 split-profile and Brotli sizes across all four engines, plus shared-group sizes for the three in-Wasm engines, see [Compatibility](compatibility.md#engines).
+Build the executable with `scripts/build-bun-browser.sh`. Waffle starts `web/src/program-adapter.ts` in the process Worker. The adapter calls `web/src/engine-host.js` after the guest returns from startup.
 
-The host side is one plain-JS ES module, `web/src/engine-host.js`. `web/src/program-adapter.ts` starts it in the Worker that Waffle runs the program in, once `_start` has returned.
+## The Worker and the guest
 
-## How the Engine trait maps onto the host
-
-The QuickJS and JSC engines implement the `Engine` trait (`crates/bunwasm-runtime/src/engine.rs`) inside the wasm. The browser engine cannot do that, because its values live outside the wasm. The split is the one the trait already draws:
-
-- **Data natives** (`natives.rs`, a `Table` of `DataFn`s taking and returning `Val`) need no engine. The wasm exports them by index.
-- **Value natives** take or return live JS values: functions, promises, module namespaces. On the other engines they are `ValueFn<E>`. Here `engine-host.js` implements them in JS (see `valueNatives()`).
-
-Feature `engine-host` (crate `bunwasm-runtime`, forwarded by `bunwasm-cli` together with its required `bun-transpiler` feature) compiles `src/engine_host.rs` instead of the QuickJS/JSC engines. `run()` builds the runtime `State` as usual: entry, argv, environment, transpiler. It then fills a native `Table` and returns instead of running an event loop, and `main` returns from `_start` without calling `proc_exit`. The host checks `bunwasm_ready()` to tell "ready for the host engine" from an early exit, such as `bun --version` or a usage error.
+The Worker keeps live JavaScript values such as functions, promises and namespaces. The Rust functions in `crates/bunwasm-runtime/src/engine_host.rs` exchange plain data with the Worker.
 
 ### Exports
 
@@ -64,7 +48,7 @@ An error result is `{kind, message, name, props}`, which `nativeError()` turns b
 - **`hostUseModuleRecords()`:** makes this process parse every module, including its first preparation pass, in record mode. A host without a module store calls it once, before the entry.
 - **`hostModuleRecord(path)`:** the module's registration record (`{format: "esm", record}`), or the format of a CommonJS, JSON, text or builtin key. See below.
 - **`hostModuleSource(path)`:** the transpiled ESM source, plus the byte spans of every static and dynamic import specifier, each resolved to a module key or an error. Used with a module store.
-- **`hostCjsSource(path)`:** the CommonJS-wrapped source. It is the same wrapper the other engines use, named `__bunwasm_cjs__`.
+- **`hostCjsSource(path)`:** the CommonJS-wrapped source. Its name is `__bunwasm_cjs__`.
 - **`polyfillSource(name)`:** the embedded runtime JS (`bootstrap`, `builtins`, …).
 - **`flushOutput()`:** writes buffered stdout/stderr through WASI.
 
@@ -88,7 +72,7 @@ The host engine owns the microtask queue and the worker's task loop, so the runt
 - **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onExit(code)`.
 - **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards.
 - **`process.nextTick`:** the tick queue is drained by a native microtask. Bun runs ticks before promise jobs that were queued earlier, but the host's job queue can't be reordered. Instead, `Promise.prototype.then` is wrapped, and each callback drains pending ticks before it runs. `queueMicrotask` goes through `then`, so the fixtures' orderings match Bun. The same wrapper restores the AsyncLocalStorage context the callback was registered in.
-- **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as on the other engines. They come in from the worker's `error`/`unhandledrejection` events.
+- **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as in the Worker. They come in from the worker's `error`/`unhandledrejection` events.
 
 ## ES modules: records, with live bindings
 
@@ -118,30 +102,7 @@ The engine's stack is mapped back to the original TS/JS positions with the same 
 - Strict-mode frames hide their function. A nameless frame is top-level (printed bare) only when its enclosing position is 1:1; otherwise it prints `<anonymous>`, as in Bun.
 - V8 puts `new Error()` at `new`, while Bun (JSC) puts it at the constructor name. The column is moved past `new `.
 
-**JavaScriptCore (Safari) and SpiderMonkey** ignore `prepareStackTrace`. Their `name@url:line:col` stacks are parsed when printed (`parseJscFrameLine` in `inspect.js`), with the same `displayName` and `mapPosition` steps. The output is Bun's format in both cases. Raw `err.stack` strings read by user code follow the host engine's own format.
-
-## Performance
-
-These are Chromium medians of three runs on localhost, before Bun was a program of the kernel, in ms. "cold" is a first `console.log(1)` and "warm" is a repeat. The other columns are small loops of 2026-10.
-
-| engine | wasm .gz | page→ready | cold | warm | loop | regexp | json | alloc | strings | total of the loops |
-|---|---|---|---|---|---|---|---|---|---|---|
-| QuickJS | 3.2 MB | 195 | 57 | 24 | 195 | 96 | 163 | 434 | 9 | 922 |
-| JSC (no JIT) | 11.5 MB | 278 | 157 | 35 | 250 | 69 | 49 | 543 | 6 | 936 |
-| browser | 2.9 MB | 199 | 31 | 15 | 3 | 6 | 15 | 66 | 4 | 107 |
-
-### What the records cost
-
-Measured in V8 with the same guest, best of five rounds. Each loop runs 20 million times. "Native modules" are what an engine loads itself when the host can give each file an address of its own.
-
-| Work | Native modules | Registration records | Ratio |
-|---|---:|---:|---:|
-| Named import reads | 6.28 ms | 32.41 ms | 5.2x |
-| Namespace property reads | 6.28 ms | 280.41 ms | 45x |
-| Imported calls | 30.69 ms | 32.20 ms | 1.05x |
-| 200-module cyclic graph load | 27.5 ms | 68.7 ms | 2.5x |
-
-A named read is about 1.31 ns slower and a read through a namespace about 13.71 ns. Named reads use live-binding accessors, and namespace reads the exact-namespace Proxy. In exchange cycles, live bindings and hoisted functions work in every browser without a service worker.
+**Safari and Firefox** ignore `prepareStackTrace`. Their `name@url:line:col` stacks are parsed when printed (`parseJscFrameLine` in `inspect.js`), with the same `displayName` and `mapPosition` steps. The output is Bun's format in both cases. Raw `err.stack` strings read by user code follow the host engine's own format.
 
 ## The kernel
 
@@ -169,11 +130,15 @@ The host engine exposes neither, so the browser engine reconstructs both:
   - The TC39 AsyncContext proposal (`AsyncContext.Variable`) would make the hooks unnecessary. It was at stage 2 at the time of writing and no engine we target ships it, even behind a flag.
   - **Leak, and how it is contained:** a resumed context would stay set for whatever runs after the function suspends again or returns. A microtask puts the previous context back once the resumed job left it unchanged. Native jobs queued before that microtask (for example a MessagePort event in user code) can still see the resumed context.
 
+## Next.js request context
+
+Next.js in development can lose request data in the browser engine. If a layout suspends while Next resolves metadata, the page can resume without its `AsyncLocalStorage` store and throw E696. There is no workaround.
+
+The [metadata case](bun-patches/next-metadata-context.md) uses four captured functions from Next.js 15.5.6. The layout alone finishes. Adding a page causes a second store lookup after a raw `await`. This isolates the continuation failure without making an HTTP request.
+
 ## Tests
 
-`bun tests/browser/run.ts` runs every fixture, and the cases of `tests/browser/cases`, in a page on Waffle's kernel. A case is a shell script that starts Bun together with other programs.
-
-A fixture that can't pass in any browser has a file `skip-browser` with the reason in one line. What only Firefox or Safari does otherwise is in `tests/browser/differences.ts`, by reason. The run counts and names both. `--with-skipped` runs them too and names those that pass, so that a reason which no longer holds is found.
+Run the [browser fixtures](development.md#run-the-tests) against the prepared programs. The page tests also exercise the binary codec, module records, stream state and buffer transfers.
 
 ## What is inherently different
 
@@ -195,7 +160,6 @@ These follow from running on a standard JS engine without engine hooks. The diff
 | Stack strings | `err.stack` read directly is V8's `    at f (url:line:col)` or JSC's `f@url:line:col`, with module URLs. Bun-style printing (uncaught errors, `console.log(err)`, `bun test`) is mapped and matches the other engines. |
 | `process.nextTick` vs `await` continuations | Ticks run before `.then`/`queueMicrotask` callbacks queued earlier, but not before `await` continuations queued earlier. |
 
-Everything else, including the transpiler, resolver, `bun test`, `bun build`, sqlite, fetch, timers, the file system, stdin and exit codes, matches the other engines on the fixture suite.
 
 ### Runtime-built source and async context
 

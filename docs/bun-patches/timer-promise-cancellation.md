@@ -7,13 +7,10 @@ Comparison APIs are Bun `src/js/node/timers.promises.ts` at the Bun pin
 Executable reference checks use native Bun 1.4.4 and Node 26.12.1.
 
 The small timer factory in `builtins.js` loads `timer_promises.ts`. Every wait
-owns its handle and named abort listener, and removes both on settlement.
-Interval waits pass through `signal` and `ref`. Closing an iterator resolves
+owns its handle and named abort listener, and removes both on settlement. Interval waits pass through `signal` and `ref`. Closing an iterator resolves
 its private wait without yielding another value, so `return`, `throw`, and
 `for await` break cannot retain a delay or abort listener. Queued `next` calls
-are serialized before entering the generator. QuickJS-ng bundled with
-rquickjs-sys 0.13.0 can leave requests pending behind a completed generator,
-so only one request enters it at a time. The timer is still cancelled
+are serialized before entering the generator. The timer is still cancelled
 synchronously when closing, including with multiple queued reads. Scheduling
 remains with the existing runtime timers. The abort listener is registered
 through the runtime's protected abort listener, so it still runs after another

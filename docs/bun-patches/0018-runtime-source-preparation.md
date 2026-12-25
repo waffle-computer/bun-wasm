@@ -12,7 +12,7 @@ The cache key includes preparation version, process/thread realm, parse goal wit
 
 Runtime preparation preserves all original text outside edits, including comments, directives, sourceURL/sourceMappingURL, and lone UTF-16 surrogates. A sanitized parse copy preserves surrogate code-unit lengths; JS edits the original string. Parse failure returns no edits and leaves native SyntaxError behavior in charge. The _compile body validation remains to prevent executable wrapper breakout, then the entire executable wrapper goes through preparation.
 
-The original constructor import-only API is removed. The same preparation call returns import locations and async/eval edits. Non-host engines request import edits only; a host native continuation provider bypasses hook preparation.
+The same preparation call returns import locations and async or eval edits. The Worker uses direct eval for context scripts, so the parser only needs the parse pass.
 
 The preparation counter/trace entry is exposed through bun:internal-for-testing. BUN_WASM_PREPARE_TRACE=1 records version, realm, goal, map policy, origin, name, bytes, edits, milliseconds, cache hit and fallback. This is evidence about the origin of code, not a full-language guarantee.
 

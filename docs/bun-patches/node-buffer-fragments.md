@@ -12,17 +12,11 @@ intrinsic view getters rather than shadowable backing properties and validate an
 the receiver, retain element-count bounds for wider typed-array receivers, and
 read or write their underlying bytes. One-byte writers check the offset's type
 before the value range; wider writers preserve value-first validation. Variable
-width writers require an offset while fixed-width writers default it to zero.
-`Buffer.concat` captures every input getter once, validates all resulting views
+width writers require an offset while fixed-width writers default it to zero. `Buffer.concat` captures every input getter once, validates all resulting views
 including detached views, then measures their current lengths. A later getter
 can shrink an earlier resizable view without leaving an oversized result. These
 are original adapter corrections against unchanged Bun tests at
-`9510e74152073d850a18758ca41114d8f214ffa6` and native Bun 1.4.4 and Node 26.12.1.
-The new transcoding adapter has its own [record](buffer-transcode.md).
-`tests/fixtures/buffer-concat-resizable` keeps the shrink assertions mandatory
-on QuickJS, Browser, SpiderMonkey and JSC, which has a [malloc resizable
-backing](jsc-resizable-backing.md). It uses no capability probe or caught OOM to pass.
-`web.js` creates the shared constructors in `internal.web` and installs those same
+`9510e74152073d850a18758ca41114d8f214ffa6` and native Bun 1.4.4 and Node 26.12.1. The new transcoding adapter has its own [record](buffer-transcode.md). It uses no capability probe or caught OOM to pass. `web.js` creates the shared constructors in `internal.web` and installs those same
 references as globals; the Buffer factory now re-exports those exact references. This
 preserves constructor identity across global, CommonJS, and named/default ESM access, so
 `class extends` and `super` use the existing web prototypes rather than a wrapper or a
@@ -53,15 +47,6 @@ tests are `tests/fixtures/buffer-resizable-construction` and
 `scripts/buffer-resizable-construction.test.ts`. They cover the three subprocess
 programs at Bun `9510e74152073d850a18758ca41114d8f214ffa6`,
 `test/js/node/buffer.test.js` lines 4415 and 4691, in the factory directly.
-The encoding and ordinary ArrayBuffer constructor fixtures select QuickJS, JSC
-and Browser. Every resizable ArrayBuffer assertion remains in the RAB fixture,
-which selects QuickJS, Browser and JSC; JSC backs resizable ArrayBuffers with
-[malloc memory](jsc-resizable-backing.md). JSC on WASI still refuses growable
-SharedArrayBuffers ([record](wasi-resizable-buffer-allocation.md)), so GSAB
-construction fails there before Buffer is used. The full shared-growth assertion
-remains in the blocking host/source controls. That unavailable guest capability
-is not passing coverage. No constructor probe, error catch or OOM suppression selects tests.
-
 
 `buffer_fill_args.ts` is an original adapter, not copied upstream code. It selects
 Buffer.fill's encoding overload before the existing Buffer adapter validates the
@@ -104,7 +89,6 @@ The maintained small-buffer checks are
 `scripts/buffer-residual-semantics.test.ts`. They require no private hooks or
 large allocations and preserve the existing raw encoding binding tests.
 
-
 `buffer_concat_length.ts` is an original allocation-boundary adapter, using
 Bun `src/jsc/bindings/JSBuffer.cpp` at
 `9510e74152073d850a18758ca41114d8f214ffa6` as its comparison source.
@@ -121,7 +105,7 @@ does not alter that upstream expectation or pretend it passes.
 
 `scripts/buffer-allocation-boundaries.test.ts` loads the production factories.
 `tests/fixtures/buffer-allocation-boundaries` checks the public functions across
-QuickJS, JSC, Browser and SpiderMonkey, using one 64 MiB input repeated by
+the browser, using one 64 MiB input repeated by
 reference for the oversized concatenation.
 
 `fillImpl` and `bidirectionalIndexOf` delegate argument/view coercion to the

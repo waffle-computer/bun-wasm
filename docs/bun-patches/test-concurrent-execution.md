@@ -28,9 +28,7 @@ reading the callback's promise, so a callback that awaited only settled values
 has finished and never counts as waiting. Here tests run in lanes that take
 tests in order, and a new lane starts whenever a running callback really waits,
 up to `--max-concurrency` lanes at once (default 20; 0 removes the limit). So
-tests that never wait run one after another, and tests that wait overlap.
-Results are reported as tests finish.
-- QuickJS, JSC and the other in-guest engines own their job queue. They drain it
+tests that never wait run one after another, and tests that wait overlap. They drain it
   fully after the call and then check whether the callback settled, as Bun
   does.
 - The Browser host can neither run its native promise jobs synchronously nor
@@ -71,18 +69,13 @@ unknown-test behavior. Code outside every test of a group, such as a timer the
 group did not start, reports errors between tests.
 
 Two known differences remain:
-- An uncaught error inside a concurrent group differs by engine. QuickJS, JSC
-  and Browser with `--context hooks` print "Unhandled error between tests", and
-  the test passes, as in Bun. On Browser without an async-context provider, the
+- An uncaught error inside a concurrent group differs by engine. On Browser without an async-context provider, the
   error fails the test.
 - `expect.assertions`, `expect.hasAssertions` and `onTestFinished` work inside
   concurrent tests here. Bun throws for them there.
 
 The `test-concurrent-groups`, `test-concurrent-flags` and
-`test-concurrent-stores` fixtures cover these rules on every engine, and on the
+`test-concurrent-stores` fixtures cover these rules in the browser, and on the
 Browser engine also with `--context hooks`. `test-concurrent-stores` has
-hand-written expectations because of the Bun timeout bug above.
-`test-concurrent-settled` covers callbacks that await only settled values. It
-runs on QuickJS, JSC and SpiderMonkey and skips the Browser engine.
-`test-concurrent-uncaught` skips Browser only without `--context hooks`. Both
+hand-written expectations because of the Bun timeout bug above. `test-concurrent-settled` covers callbacks that await only settled values. `test-concurrent-uncaught` skips Browser only without `--context hooks`. Both
 skips are for the differences described above.

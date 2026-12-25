@@ -41,8 +41,5 @@ bun test scripts/rust-native-cache.test.ts
 
 Changing `RUSTC_WRAPPER` alone does not invalidate a target that Cargo already
 considers fresh. The regression prevents new bad cache hits. It does not repair
-previously poisoned output files. For a known affected private QuickJS target,
-clean only `bunwasm-engine-quickjs` in that target and remove its derived
-`engine.wasm`, `engine.wasm.engine.json`, and `engine.implicit.wasm` before rebuilding.
-Do not clear the disk object cache. The dispatcher rebuilds the final staticlib
+previously poisoned output files. Do not clear the disk object cache. The dispatcher rebuilds the final staticlib
 without `SCCACHE_RECACHE=1` and still reuses valid dependency objects.

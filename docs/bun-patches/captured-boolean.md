@@ -15,7 +15,7 @@ constructor. `no-restricted-globals` in `.oxlintrc.json` rejects a bare
 `Boolean` in runtime, browser host and preview page modules.
 
 The prebuilt bundles that oxlint ignores (`intl.js`, `temporal.js`,
-`streams_polyfill.js`, `node_stream_core.js`, `ws_builtin.js`) and Bun's own
+`node_stream_core.js`, `ws_builtin.js`) and Bun's own
 builtin modules still read the global.
 
 ## Classification

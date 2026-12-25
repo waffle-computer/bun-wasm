@@ -53,13 +53,10 @@ Differences from native Bun, all deliberate:
   `verifyError` native Bun 1.4.4 prints for modp5 to modp18, and the check took up to
   14 seconds for modp16 in the guest.
 
-The FinalizationRegistry that frees unfinished ciphers uses each cipher's state, not
-the cipher, as its unregister token: QuickJS never collects an object that is its own
-token. `bun:internal-for-testing` exposes `liveCipherCount()` for the
+`bun:internal-for-testing` exposes `liveCipherCount()` for the
 `node-crypto-cipher-finalization` fixture, which drops 1000 unfinished ciphers and
-checks that their contexts are released. It runs on QuickJS, JSC and the browser
-engine. The experimental SpiderMonkey embedding does not install SpiderMonkey's
-FinalizationRegistry cleanup hook, so no registry callback runs there for any module.
+checks that their contexts are released. It runs on the browser
+engine.
 
 The `node-crypto-ciphers`, `node-crypto-dh` and `node-crypto-primes` fixtures are
 original test code. They check NIST SP 800-38A, the GCM specification's test cases 2, 4

@@ -75,10 +75,8 @@ There is one wait for everything. Whatever has to wait puts a waiter with a `ste
 `subscriptions()` into the event loop. A subscription is a record of two words: its kind (readable 0,
 writable 1, the end of a child 2) and a descriptor or a process. `poll.ts` makes them.
 
-- **QuickJS, JavaScriptCore and SpiderMonkey** have their thread to themselves. Their loop sleeps in
-  `procPoll` until something is ready, a signal comes or the next timer is due.
-- **The browser's engine** may not sleep, because the program's scripts run on the Worker's own event
-  loop. It asks `procPoll` without waiting, and the kernel then changes a word of shared memory when
+The browser runs scripts on the Worker's own event
+loop. It asks `procPoll` without waiting, and the kernel then changes a word of shared memory when
   one of those descriptors does. `web/src/news-listener.ts` waits for that word with
   `Atomics.waitAsync`.
 

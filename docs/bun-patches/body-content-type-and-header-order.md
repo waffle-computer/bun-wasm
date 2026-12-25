@@ -27,6 +27,6 @@ the other names, each group in insertion order, because FetchHeaders keeps commo
 uncommon headers in separate insertion-ordered vectors. Iteration stays sorted.
 
 The `body-content-type` fixture compares constructors, `blob()`, Bun.serve, fetch and
-`toJSON()` with native Bun on QuickJS, JSC and Browser.
+`toJSON()` with native Bun on the browser.
 
 [Ledger scope and pinned revisions](scope.md).

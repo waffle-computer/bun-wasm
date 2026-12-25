@@ -15,4 +15,4 @@ Bun registers a native `onWarning` listener when it creates `process`, unless `N
 
 `process.ts` keeps its own `noDeprecation: false` property, so an unflagged `process.noDeprecation` stays an ordinary writable property, as in [process no-deprecation](process-no-deprecation.md).
 
-`tests/fixtures/process-warnings` compares every case above with native Bun 1.4.4 output, through child `bun -e` runs, on QuickJS, JavaScriptCore and the browser engine (`checks/native-process-warnings.json`).
+`tests/fixtures/process-warnings` compares every case above with native Bun 1.4.4 output, through child `bun -e` runs, on the browser (`checks/native-process-warnings.json`).

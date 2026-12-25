@@ -13,14 +13,4 @@ removed. They duplicated real libssl symbols when the native TLS tests linked.
 Host parser tools now use the same real session ABI instead of unreachable
 stand-ins. The existing Cargo dependency identity is unchanged, with no second
 crypto producer or build-profile change.
-No upstream implementation changed. `scripts/test-transpiler-example.sh` and its mandatory
-invocation from `scripts/build.sh` remain unchanged.
-
-
-## Classification
-
-| Patch or source | Class | Change |
-| --- | --- | --- |
-| [`crates/bunwasm-crypto-sys/`, standalone crypto linkage](#standalone-crypto-linkage) | Host feature | Original native archive owner shared by runtime and parser/glue consumers. |
-
-[Ledger scope and pinned revisions](scope.md).
+No upstream implementation changed.
