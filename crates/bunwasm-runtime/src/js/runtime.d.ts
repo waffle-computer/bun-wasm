@@ -633,7 +633,6 @@ declare namespace BunWasm {
     "WritableStreamDefaultController" | "TransformStream" | "TransformStreamDefaultController" |
     "ByteLengthQueuingStrategy" | "CountQueuingStrategy" | "TextEncoderStream" | "TextDecoderStream" |
     "CompressionStream" | "DecompressionStream">;
-  type PortableStreams = Omit<StreamGlobals, "TextEncoderStream" | "TextDecoderStream" | "CompressionStream" | "DecompressionStream">;
   interface CompressionStreamPair {
     readonly readable: ReadableStream<Uint8Array>;
     readonly writable: WritableStream<unknown>;
@@ -647,7 +646,6 @@ declare namespace BunWasm {
     DecompressionStream: WebCompressionConstructor;
   };
   interface Internal {
-    require(name: "streams_polyfill"): PortableStreams;
     require(name: "compression_streams"): {
       create(Transform: typeof TransformStream, Readable?: typeof ReadableStream, Writable?: typeof WritableStream): CompressionAdapters;
       decode(body: ReadableStream<Uint8Array>, encoding: string | null | undefined): ReadableStream<Uint8Array>;

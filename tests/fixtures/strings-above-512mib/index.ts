@@ -1,6 +1,3 @@
-// MEM02 stage 1: Bun's strings must work at addresses above the old 512 MiB boundary, where
-// wasm32 pointer tags used to corrupt them. Blocking on QuickJS (native checks) and JSC
-// (scripts/jsc-embedding.ts). The guest's linear memory maximum is 1 GiB.
 import { createHash } from "node:crypto";
 import { bunStringRoundTrip, linearMemoryBytes } from "bun:internal-for-testing";
 

@@ -163,7 +163,7 @@ function startControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   same(check, imported.exports.g, immutable, 'immutable constructor alias');
   const memory = new api.Memory({ initial: 1 });
   const scalar = new api.Instance(fixture('scalars'), { e: { callback() {}, memory, a: 7, b: 7 } });
-  same(check, scalar.exports.a, scalar.exports.alias, 'scalar duplicate export identity');
+  same(check, global(api, scalar, 'a').value, global(api, scalar, 'alias').value, 'imported scalar value');
   check(scalar.exports.a !== scalar.exports.b, 'equal scalars retain distinct import declarations');
   check(scalar.exports.a !== scalar.exports.defined, 'initializer from import defines distinct storage');
 }

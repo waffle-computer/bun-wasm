@@ -3,7 +3,7 @@ import { fork } from "node:child_process";
 import { Worker } from "node:worker_threads";
 
 assert.ok(process.execPath.startsWith("/"), `execPath is not absolute: ${process.execPath}`);
-const environments = [{ PATH: "/no-bun-here" }, { PATH: process.execPath.includes("/jsc/") ? "/opt/bun/quickjs/bin" : "/opt/bun/jsc/bin" }];
+const environments = [{ PATH: "/no-bun-here" }, { PATH: "/usr/bin" }];
 for (const env of environments) {
   const child = Bun.spawn([process.execPath, "-e", "console.log(process.execPath)"], { env, stdout: "pipe", stderr: "pipe" });
   const output = new Response(child.stdout).text();

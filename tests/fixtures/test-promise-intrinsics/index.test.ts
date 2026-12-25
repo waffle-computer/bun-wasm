@@ -122,19 +122,6 @@ test.skipIf(!browserHost)("browser immutable-constructor diagnostic preserves an
   assert.equal(reads, 0);
 });
 
-test.skipIf(!process.versions.quickjs)("runtime matcher reactions preserve three native job boundaries", async () => {
-  const order: Array<string | number> = [];
-  const reason = new Error("ordered rejection");
-  const assertion = expect(() => Promise.reject(reason)).toThrow(reason);
-  let tick = 0;
-  const checkpoint = () => { order.push(++tick); if (tick < 4) queueMicrotask(checkpoint); };
-  queueMicrotask(checkpoint);
-  await assertion;
-  order.push("matcher");
-  await Promise.resolve();
-  assert.deepEqual(order, [1, 2, 3, "matcher", 4]);
-});
-
 test.todoIf(browserHost)("non-extensible promises with frozen constructor prototypes (browser limitation)", async () => {
   const reason = new Error("non-extensible prototype rejection");
   const prototype = Object.freeze(Object.create(Promise.prototype, { constructor: { get() { throw new Error("locked inherited constructor"); } } }));

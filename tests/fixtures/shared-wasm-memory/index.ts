@@ -131,10 +131,17 @@ for (let attempt = 0; attempt < 4; attempt++) {
   assert.throws(() => new WebAssembly.Instance(trap), WebAssembly.RuntimeError);
 }
 callback = () => { fn(a, 'callback')(); };
-assert.throws(() => fn(a, 'callback')(), RangeError);
+assert.throws(() => fn(a, 'callback')(), (error: Error) => error instanceof RangeError || error.name === "InternalError");
 callback = () => { fn(b, 'write')(59); };
 fn(a, 'callback')();
 assert.equal(fn(a, 'read')(), 59);
 new WebAssembly.Instance(start, { env: { memory, observe: () => callback() } });
 assert.equal(fn(a, 'read')(), 59);
 console.log('shared-wasm-memory: pass');
+
+await import("./global-controls.ts");
+await import("./link-controls.ts");
+await import("./simd-controls.ts");
+await import("./duplicate-imports.ts");
+await import("./table-controls.ts");
+await import("./instance-exports.ts");

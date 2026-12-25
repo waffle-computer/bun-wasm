@@ -1,3 +1,4 @@
+import { bootstrapFailure } from "./bootstrap-failure.ts";
 import { installNativeWasmLifetime } from "./native-wasm-lifetime.ts";
 import { createScriptEvaluation } from "./script-evaluation.ts";
 import { createStackPrograms } from "./stack-programs.ts";
@@ -533,7 +534,7 @@ class EngineHost {
       internal = factory(native);
     } catch (err) {
       if (this.transfer(err)) return;
-      this.writeErr(`bun-wasm: bootstrap failed: ${err && err.stack ? err.stack : err}\n`);
+      this.writeErr(`bun-wasm: bootstrap failed: ${bootstrapFailure(err)}\n`);
       return this.exit(70);
     }
     this.internal = internal;

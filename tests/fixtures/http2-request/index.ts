@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http2, { Http2ServerRequest, constants } from "node:http2";
 import { PassThrough, Readable } from "node:stream";
+assert.equal(constants, http2.constants);
 
 assert.equal(typeof Http2ServerRequest, "function");
 assert.equal(typeof constants, "object");
