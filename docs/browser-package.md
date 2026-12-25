@@ -10,7 +10,7 @@ It is a Git dependency. For a browser and for Bun the exports are TypeScript sou
 | `bun-wasm/adapter` | The JavaScript that the kernel loads beside Bun. Bundle it into one file and give its address to `installBun` |
 | `bun-wasm/preview-origins` | What a site needs to show each server on an origin of its own ([Preview origins](preview-origins.md)) |
 
-The Wasm files are not in the package.
+The Wasm files are not in the package. The licenses of the code that others wrote and that is in them are, below `third_party/` and in `crates/bunwasm-runtime/generated/builtins/LICENSE.md`.
 
 ## `installBun(runtime, options)`
 

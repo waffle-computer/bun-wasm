@@ -35,6 +35,13 @@ async function pack(scratch: string): Promise<string[]> {
   return stdout.trim().split("\n");
 }
 
+const LICENSES = ["third_party/**/LICENSE*", "third_party/licenses/*", "third_party/intl/licenses/*", "crates/bunwasm-runtime/generated/builtins/LICENSE.md"];
+const licenses = (): string[] => LICENSES.flatMap(pattern => {
+  const found = Array.from(new Bun.Glob(pattern).scanSync(ROOT));
+  if (found.length === 0) throw new Error(`No license is at ${pattern}`);
+  return found;
+});
+
 /** The packed files as an installed package, beside the packages that it asks its consumer for. */
 async function installPacked(scratch: string): Promise<void> {
   const modules = join(scratch, "node_modules");
@@ -53,6 +60,8 @@ test("the packed package type-checks, bundles and resolves for its consumers, wi
     const files = await pack(scratch);
     for (const name of ["sw.js", "relay.html", "bootstrap.html", "top.html"]) expect(files).toContain(`package/dist/package/preview-origin/${name}`);
     for (const entry of ["index", "program-adapter", "preview-origins"]) expect(files).toContain(`package/dist/package/${entry}.js`);
+    // The programs have code of others in them, so its licenses come along.
+    for (const name of licenses()) expect(files).toContain(`package/${name}`);
     expect(files.filter(name => /\.js\.map$|\.wasm(?:\.gz|\.br)?$|\/web\/src\/(?:main|playground)/.test(name))).toEqual([]);
 
     await installPacked(scratch);
@@ -60,7 +69,7 @@ test("the packed package type-checks, bundles and resolves for its consumers, wi
     await writeFile(join(scratch, "adapter.ts"), 'import "bun-wasm/adapter";\n');
     // The archive itself with its peers: no aliases, no exclusions, no filters.
     await execute("node", [join(ROOT, "node_modules/typescript/bin/tsc"), "--module", "NodeNext", "--moduleResolution", "NodeNext",
-      "--target", "ES2022", "--lib", "ES2023,ES2024.SharedMemory,DOM,DOM.Iterable,WebWorker", "--types", "bun", "--strict", "--noUncheckedIndexedAccess",
+      "--target", "ES2022", "--lib", "ES2024,DOM,DOM.Iterable,WebWorker", "--types", "bun", "--strict", "--noUncheckedIndexedAccess",
       "--skipLibCheck", "--noEmit", "--allowImportingTsExtensions", "consumer.ts", "adapter.ts"], { cwd: scratch, timeout: HANG_MS });
     // A bundler that isn't Bun finds every file of the adapter in the archive.
     const output = join(scratch, "output");

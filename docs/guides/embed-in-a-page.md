@@ -21,6 +21,8 @@ bun-wasm is not on npm. Pin it to a commit, and take the version of the runtime 
 
 bun-wasm names the runtime `waffle`. Both names have to lead to one copy, so use the same version.
 
+Both packages give TypeScript their sources. `tsc` needs `ES2024`, `DOM`, `DOM.Iterable` and `WebWorker` in `lib` for them, and `allowImportingTsExtensions`.
+
 ## Serve the files
 
 Your site serves three kinds of files:
