@@ -20,6 +20,6 @@ Class **Port**. [The patch](../../yarr/webkit-wasi.patch) applies to Bun's WebKi
 
 ## Original adapters
 
-`scripts/build-yarr.sh` builds [ICU](icu.md), configures the WebKit project, then asks Ninja for WTF, bmalloc, the Yarr Unicode data, regex tables and the headers that the linter includes. The shared toolchain is `scripts/wasi.cmake`.
+`scripts/build-yarr.sh` builds [ICU](icu.md), configures the WebKit project, then asks Ninja for WTF, bmalloc and the generated preferences header. WebKit attaches bytecode generation to the private headers as an order-only dependency. The linter uses Ninja's `-t commands -s` to run just the pinned generators for the three Yarr tables and the six header links. The prebuild stamp covers all nine outputs. The shared toolchain is `scripts/wasi.cmake`.
 
 `crates/bunwasm-lint-native/build.rs` compiles the interpreter sources with the compilation database's Yarr flags and reads option defaults from the same source tree. It extracts the bindings from Bun's `src/jsc/bindings/RegularExpression.cpp` and `NumberConversions.cpp` at `a7733435cf40429e3b35c36072769df2052b80f1`. The bindings need only regex operations, numeric conversion and library initialization. The tools never evaluate a script through WebKit.

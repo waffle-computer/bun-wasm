@@ -239,3 +239,30 @@ test("fixture variants reuse detected compilers while regenerating real sysroot 
     expect(output).not.toContain("compiler ABI info");
   }
 });
+
+test("Yarr builds its own tables and headers without generating VM bytecode", () => {
+  const yarr = join(suite, "standalone-yarr");
+  const build = join(yarr, "build/yarr");
+  mkdirSync(join(build, "JavaScriptCore/DerivedSources"), { recursive: true });
+  const preferences = "JavaScriptCore/DerivedSources/JSCWebPreferenceOptions.h";
+  const tables = ["YarrCanonicalizeUnicode.cpp", "UnicodePatternTables.h", "RegExpJitTables.h"]
+    .map(name => "JavaScriptCore/DerivedSources/yarr/" + name);
+  const headers = ["GCLogging", "JSCWebPreferenceOptions", "JSExportMacros", "OSCheck", "Options", "YarrInterpreter"]
+    .map(name => "JavaScriptCore/PrivateHeaders/JavaScriptCore/" + name + ".h");
+  const outputs = tables.concat(headers);
+  writeFileSync(join(build, "build.ninja"), `rule generate
+  command = cd "${build}" && touch "$out"
+rule forbidden
+  command = exit 1
+build bytecode: forbidden
+build WTF: generate
+build bmalloc: generate
+build ${preferences}: generate
+${outputs.map(output => `build ${output}: generate || bytecode`).join("\n")}
+`);
+  const result = Bun.spawnSync(["bash", join(import.meta.dir, "../yarr/build.sh")], {
+    env: { ...process.env, YARR_BUILD_DIR: yarr, BUN_WASM_SYSROOT: root, CAGE: "" },
+  });
+  expect(result.exitCode, result.stderr.toString() + result.stdout.toString()).toBe(0);
+  for (const path of outputs.concat(["WTF", "bmalloc", preferences])) expect(existsSync(join(build, path)), path).toBe(true);
+});
