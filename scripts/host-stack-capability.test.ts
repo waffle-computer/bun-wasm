@@ -15,12 +15,12 @@ function factory(name: string) {
     .replace(/^(function[^{]*\{)/, '$1"use strict";');
 }
 const factories = { received_value: factory("received_value.ts"), stack_trace: factory("stack_trace.ts"), stack_capability: factory("stack_capability.ts"), host_call_sites: factory("host_call_sites.ts"), inspect: read("inspect.js") };
-const initialize = (engine: string) => `
+const initialize = () => `
 const nativeError = Error;
 const nativeCapture = Error.captureStackTrace;
 const nativeStack = Object.getOwnPropertyDescriptor(Error.prototype, "stack");
 const factories = Object.fromEntries(Object.entries(${JSON.stringify(factories)}).map(([name, source]) => [name, (0, eval)("(" + source + ")")]));
-const runtime = (${bootstrap})({ engine: ${JSON.stringify(engine)}, loadPolyfill: name => factories[name], mapPosition: () => undefined, preparedSourceName: () => undefined });
+const runtime = (${bootstrap})({ loadPolyfill: name => factories[name], mapPosition: () => undefined, preparedSourceName: () => undefined });
 function restorePrepare(descriptor, prepare) {
   if (descriptor.set) descriptor.set.call(Error, prepare);
   Object.defineProperty(Error, "prepareStackTrace", descriptor);
@@ -125,7 +125,7 @@ test("native V8 CallSites preserve anonymous awaiters and distinguish program fr
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.addScriptTag({ content: initialize("host") });
+    await page.addScriptTag({ content: initialize() });
     await page.addScriptTag({ content: `globalThis.predicateResult = (async () => {${predicateContracts}})()` });
     const result = await page.evaluate(() => Reflect.get(globalThis, "predicateResult"));
     expect(result.sloppy).toBe(false);
@@ -155,7 +155,7 @@ test("Chromium preserves a renamed anonymous awaiting function at 1:1", async ()
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.addScriptTag({ content: initialize("host") });
+    await page.addScriptTag({ content: initialize() });
     await page.addScriptTag({ content: `async function awaiter() { return await leaf(); }
       Object.defineProperty(awaiter, "name", { value: "" });
 //# sourceURL=anonymous-script.js` });
@@ -176,7 +176,7 @@ test("only the loader-registered module hash identifies a suspended program", as
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.addScriptTag({ content: initialize("host") });
+    await page.addScriptTag({ content: initialize() });
     await page.addScriptTag({ content: `stackTest.runtime.isProgramScriptHash = hash => hash === ${JSON.stringify(hash)};
       Error.prepareStackTrace = (_, sites) => sites;
       globalThis.leaf = async function leaf() { await 0; return new Error().stack; };` });
@@ -195,49 +195,8 @@ test("only the loader-registered module hash identifies a suspended program", as
   } finally { await browser.close(); }
 }, 30_000);
 
-// Firefox is SpiderMonkey. Under the guest's engine name it runs the adapter against the
-// native text capture the SpiderMonkey guest has, which ignores the formatter.
-const engines = [["webkit", webkit, "host"], ["chromium", chromium, "host"], ["firefox", firefox, "host"], ["firefox", firefox, "spidermonkey"]] as const;
-test("SpiderMonkey ordinary errors format lazily and preserve the native accessor contract", async () => {
-  const browser = await firefox.launch({ headless: true });
-  try {
-    const page = await browser.newPage();
-    await page.addScriptTag({ content: initialize("spidermonkey") });
-    const result = await page.evaluate(`(() => {
-      const { nativeError, nativeStack } = stackTest;
-      const descriptor = Object.getOwnPropertyDescriptor(Error.prototype, "stack");
-      const error = new Error("ordinary");
-      const raw = nativeStack.get.call(error);
-      let calls = 0;
-      let identity = false;
-      let receiver = false;
-      Error.prepareStackTrace = function (target, sites) { calls++; identity = target === error; receiver = this === Error; return sites; };
-      const lazy = calls === 0;
-      const sites = error.stack;
-      const memoized = error.stack === sites && descriptor.get.call(error) === sites && calls === 1;
-      const ordinary = {};
-      const empty = descriptor.get.call(ordinary) === nativeStack.get.call(ordinary) && calls === 1;
-      let invalid = false;
-      try { descriptor.get.call(null); } catch (error) { invalid = error instanceof TypeError; }
-      descriptor.set.call(ordinary, "assigned");
-      const assigned = Object.getOwnPropertyDescriptor(ordinary, "stack");
-      Error.prepareStackTrace = undefined;
-      const fallback = new Error("default");
-      const defaultStack = fallback.stack === nativeStack.get.call(fallback);
-      return { constructor: Error === nativeError, lazy, identity, receiver, memoized, empty, invalid,
-        structured: Array.isArray(sites) && sites.every(site => typeof site.isAsync === "function"),
-        raw: typeof raw === "string", defaultStack, setter: descriptor.set === nativeStack.set,
-        attributes: descriptor.configurable === nativeStack.configurable && descriptor.enumerable === nativeStack.enumerable,
-        assigned };
-    })()`);
-    expect(result).toEqual({ constructor: true, lazy: true, identity: true, receiver: true, memoized: true,
-      empty: true, invalid: true, structured: true, raw: true, defaultStack: true, setter: true, attributes: true,
-      assigned: { value: "assigned", writable: true, enumerable: true, configurable: true } });
-  } finally { await browser.close(); }
-}, 30_000);
-
-for (const [name, launcher, engine] of engines) {
-  test(`${name} ${engine} supports the depd capture and structured formatter contract`, async () => {
+for (const [name, launcher] of Object.entries({ webkit, chromium, firefox })) {
+  test(`${name} supports the depd capture and structured formatter contract`, async () => {
     const browser = await launcher.launch({ headless: true });
     try {
       const page = await browser.newPage();
@@ -246,7 +205,7 @@ for (const [name, launcher, engine] of engines) {
       await page.addScriptTag({ content: `globalThis.probeContracts = (function () {${probeContracts}\n})()` });
       const probes = await page.evaluate(() => Reflect.get(globalThis, "probeContracts"));
       expect(probes).toEqual(Array.from({ length: 3 }, () => ({ supported: name === "chromium", restored: true, hook: true })));
-      await page.addScriptTag({ content: initialize(engine) });
+      await page.addScriptTag({ content: initialize() });
       await page.route("http://stack.test/depd-capture.js", route => route.fulfill({ contentType: "text/javascript", body: `globalThis.stackResult = (function () {${depd}\n})()` }));
       await page.addScriptTag({ url: "http://stack.test/depd-capture.js" });
       const result = await page.evaluate(() => Reflect.get(globalThis, "stackResult"));

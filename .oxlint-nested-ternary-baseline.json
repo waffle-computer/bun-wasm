@@ -158,9 +158,6 @@
       "6f8e004a24c626ad",
       "ff965c820bb47679"
     ],
-    "crates/bunwasm-runtime/src/js/webassembly.ts": [
-      "21e9e41ed495b46a"
-    ],
     "crates/bunwasm-runtime/src/js/websocket.ts": [
       "2888da2968b2a271",
       "3c965eee5260f7bb",
@@ -213,14 +210,6 @@
     "scripts/generate-crypto-vectors.mjs": [
       "f94341d0108d5b1d"
     ],
-    "scripts/guest-core-receipt.ts": [
-      "0fd3d37d1869659d"
-    ],
-    "scripts/guest-source-manifest.ts": [
-      "3587f77a8877cf08",
-      "9be01e86ea23bbf5",
-      "e19e7b399b1f2007"
-    ],
     "scripts/package-scripts.test.ts": [
       "750d9d5a424d20f2"
     ],
@@ -251,28 +240,12 @@
       "e9db286aaf3936c8",
       "ec863940b11fb14f"
     ],
-    "scripts/spidermonkey-side-core-receipt.ts": [
-      "43b184eb7238d826"
-    ],
-    "scripts/stream-polyfill-node-hooks.ts": [
-      "1201084ad13e1338"
-    ],
     "scripts/test-checks.test.ts": [
       "260ac28a5802e0e7"
     ],
     "scripts/wasm-size-breakdown.ts": [
       "6f61427427b0678b",
       "b20bc8a0ec88863d"
-    ],
-    "spidermonkey/native-profile.ts": [
-      "1204c0e37032f373"
-    ],
-    "tests/package/quickjs-plan-fixture.ts": [
-      "e6aee9d654dde59b"
-    ],
-    "tests/wasm-tables/client.ts": [
-      "7e3a73bde10bec06",
-      "8784aeef9dc618fc"
     ],
     "web/serve.ts": [
       "98f311ea91a878a8"

@@ -214,18 +214,7 @@ test("lint fails when oxlint silently skips a lintable file", () => {
   );
 });
 
-const grandfatheredBody = [
-  "  const module: Cursor = { bytes, at: 8 };",
-  "  while (module.at < bytes.length) {",
-  "    const id = bytes[module.at++];",
-  "    const size = readUnsigned(module);",
-  "    const section: Cursor = { bytes: bytes.subarray(module.at, module.at + size), at: 0 };",
-  "    module.at += size;",
-  "    const limits = id === 2 ? memoryImport(section) : id === 5 && readUnsigned(section) > 0 ? readLimits(section) : undefined;",
-  "    if (limits) return limits.maximum === undefined ? undefined : limits.maximum * 65536;",
-  "  }",
-  "  return undefined;",
-].join("\n");
+const grandfatheredBody = 'fd === 1 ? tty.stdout : fd === 2 ? tty.stderr : false';
 
 function lintEdit(file: string, edit: (original: string) => string, diagnostic?: string): void {
   const path = resolve(root, file);
@@ -241,38 +230,38 @@ function lintEdit(file: string, edit: (original: string) => string, diagnostic?:
   }
 }
 
-const engineFile = "scripts/engine-kind.ts";
-function editEngine(edit: (original: string) => string, diagnostic?: string): void {
-  lintEdit(engineFile, original => {
+const baselineFile = "scripts/pretty-output.test.ts";
+function editBaseline(edit: (original: string) => string, diagnostic?: string): void {
+  lintEdit(baselineFile, original => {
     expect(original).toContain(grandfatheredBody);
     return edit(original);
   }, diagnostic);
 }
 
 test("lint rejects a new ternary alongside a grandfathered one", () => {
-  editEngine(original => `${original}\nexport const qualityAddedTernary = (n: number) => n === 1 ? "a" : n === 2 ? "b" : "c";\n`, "no-nested-ternary");
+  editBaseline(original => `${original}\nexport const qualityAddedTernary = (n: number) => n === 1 ? "a" : n === 2 ? "b" : "c";\n`, "no-nested-ternary");
 });
 test("lint rejects a grandfathered ternary moved to another function", () => {
-  editEngine(original => original.replace(grandfatheredBody, "  return qualityExtractedMemoryMax(bytes);")
-    + `\nfunction qualityExtractedMemoryMax(bytes: Uint8Array): number | undefined {\n${grandfatheredBody}\n}\n`, "no-nested-ternary");
+  editBaseline(original => original.replace(grandfatheredBody, "qualityTty(fd, tty)")
+    + `\nfunction qualityTty(fd: number, tty: {stdout: boolean; stderr: boolean}) { return ${grandfatheredBody}; }\n`, "no-nested-ternary");
 });
 test("lint rejects a grandfathered ternary wrapped in an anonymous function", () => {
-  editEngine(original => original.replace(
+  editBaseline(original => original.replace(
     grandfatheredBody,
-    `    const limits = (() => {\n${grandfatheredBody}\n      return limits;\n    })();`,
+    `(() => ${grandfatheredBody})()`,
   ), "no-nested-ternary");
 });
 test("lint rejects stale entries when a grandfathered ternary is removed", () => {
-  editEngine(original => original.replace(grandfatheredBody, "    let limits = undefined;\n    if (flags & 1) { limits = readVarUint(bytes, offset); }"),
-    `stale nested-ternary baseline entry ${engineFile}:`);
+  editBaseline(original => original.replace(grandfatheredBody, "false"),
+    `stale nested-ternary baseline entry ${baselineFile}:`);
 });
 test("lint allows UTF-8 and an adjacent statement before an unchanged ternary", () => {
-  editEngine(original => `// Café 🚀 non-ASCII comment\n${original.replace("    const limits =", "    void size;\n    const limits =")}`);
+  editBaseline(original => `// Café 🚀 non-ASCII comment\n${original.replace("  return factory(", "  void tty;\n  return factory(")}`);
 });
 test("lint rejects nested ternary baseline growth", () => {
   lintEdit(".oxlint-nested-ternary-baseline.json", original => {
     const mutated = JSON.parse(original) as { reason: string; files: Record<string, string[]> };
-    mutated.files[engineFile] = mutated.files[engineFile]!.concat(["0123456789abcdef"]);
+    mutated.files[baselineFile] = mutated.files[baselineFile]!.concat(["0123456789abcdef"]);
     return `${JSON.stringify(mutated, null, 2)}\n`;
   }, "nested-ternary baseline adds allowance");
 });

@@ -39,6 +39,7 @@
     "src/published-programs.generated.ts",
     "src/preview-origins.ts",
     "web/src/program-adapter.ts",
+    "web/src/bootstrap-failure.ts",
     "web/src/buffer-transfer.ts",
     "web/src/content-modules.ts",
     "web/src/engine-codec.ts",

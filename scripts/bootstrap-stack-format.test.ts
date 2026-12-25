@@ -59,13 +59,12 @@ function callSite(position: Partial<Position> = {}) {
   };
 }
 
-function bootstrap(engine = "hermes", generated = false, mapped: [number, number] | null = [30, 7], structured = engine === "host") {
+function bootstrap(generated = false, mapped: [number, number] | null = [30, 7], structured = false) {
   const context = createContext({});
   const mappings: Mapping[] = [];
   const lookups: [string, number][] = [];
   const factory: (native: object) => BootstrapRuntime = runInContext(bootstrapSource, context, { filename: "bun-wasm:bootstrap" });
   const runtime = factory({
-    engine,
     // Match natives.rs: filename is a string; numeric arguments 1 and 2 never coerce null.
     mapPosition(file: unknown, line: unknown, column: unknown) {
       if (typeof file !== "string") throw new TypeError("expected a string argument");
@@ -97,14 +96,12 @@ test("complete positions retain mapping offsets and function names", () => {
   expect(state.mappings).toEqual([["/source.ts", 12, 7]]);
 });
 
-for (const engine of ["hermes", "quickjs", "jsc", "host"]) {
-  test(`${engine} formatter retains a known line without mapping a missing column`, () => {
-    const state = bootstrap(engine);
-    expect(state.runtime.formatCallSite(callSite({ column: null }))).toBe("run (/source.ts:12)");
-    expect(state.mappings).toEqual([]);
-    expect(state.lookups).toEqual([]);
-  });
-}
+test(`formatter retains a known line without mapping a missing column`, () => {
+  const state = bootstrap();
+  expect(state.runtime.formatCallSite(callSite({ column: null }))).toBe("run (/source.ts:12)");
+  expect(state.mappings).toEqual([]);
+  expect(state.lookups).toEqual([]);
+});
 
 for (const column of [null, 7]) {
   test(`missing line keeps the filename and does not map column ${column}`, () => {
@@ -116,7 +113,7 @@ for (const column of [null, 7]) {
 
 for (const generated of [false, true]) {
   test(`complete host ${generated ? "prepared" : "ordinary"} positions retain filename and constructor mapping`, () => {
-    const state = bootstrap("host", generated);
+    const state = bootstrap(generated, [30, 7], true);
     state.runtime.displayName = () => "/source.ts";
     expect(state.runtime.formatCallSite(callSite({ file: "/prepared/module.js" }))).toBe(`run (/source.ts:30:${generated ? 7 : 11})`);
     expect(state.mappings).toEqual([[generated ? "/prepared/module.js" : "/source.ts", 12, 7]]);
@@ -125,7 +122,7 @@ for (const generated of [false, true]) {
 }
 
 test("already-mapped frames do not apply source offsets twice", () => {
-  const state = bootstrap("host");
+  const state = bootstrap(false, [30, 7], true);
   const site = callSite();
   state.runtime.mappedCallSites.add(site);
   expect(state.runtime.formatCallSite(site)).toBe("run (/source.ts:12:7)");
@@ -134,7 +131,7 @@ test("already-mapped frames do not apply source offsets twice", () => {
 });
 
 test("a missing source map keeps complete positions unchanged", () => {
-  const state = bootstrap("hermes", false, null);
+  const state = bootstrap(false, null);
   expect(state.runtime.formatCallSite(callSite())).toBe("run (/source.ts:12:7)");
   expect(state.mappings).toEqual([["/source.ts", 12, 7]]);
 });
@@ -147,15 +144,13 @@ test("native and eval frames retain their labels and eval creation filename", ()
   expect(state.mappings).toEqual([]);
 });
 
-for (const engine of ["hermes", "host"]) {
-  test(`${engine} top-level locations omit unknown coordinates`, () => {
-    const state = bootstrap(engine);
-    const top = { name: null, functionValue: undefined, enclosingLine: 1, enclosingColumn: 1 };
-    expect(state.runtime.formatCallSite(callSite({ ...top, column: null }))).toBe("/source.ts:12");
-    expect(state.runtime.formatCallSite(callSite({ ...top, line: null, column: null }))).toBe(engine === "host" ? "<anonymous> (/source.ts)" : "/source.ts");
-    expect(state.mappings).toEqual([]);
-  });
-}
+test(`top-level locations omit unknown coordinates`, () => {
+  const state = bootstrap();
+  const top = { name: null, functionValue: undefined, enclosingLine: 1, enclosingColumn: 1 };
+  expect(state.runtime.formatCallSite(callSite({ ...top, column: null }))).toBe("/source.ts:12");
+  expect(state.runtime.formatCallSite(callSite({ ...top, line: null, column: null }))).toBe("/source.ts");
+  expect(state.mappings).toEqual([]);
+});
 
 test("the default formatter preserves the original exception and mixed frame positions", () => {
   const state = bootstrap();
@@ -230,32 +225,30 @@ test("an incomplete user frame stays opaque instead of borrowing a later caller 
 });
 
 
-test("a text-capturing host uses JSC formatting instead of V8 constructor offsets", () => {
-  const state = bootstrap("host", false, [30, 7], false);
+test("a text-capturing host uses text formatting instead of V8 constructor offsets", () => {
+  const state = bootstrap();
   expect(state.runtime.formatCallSite(callSite())).toBe("run (/source.ts:30:7)");
   expect(state.lookups).toEqual([]);
   expect(state.runtime.formatCallSite(callSite({ name: null, functionValue: undefined, line: null, column: null }))).toBe("/source.ts");
 });
 
-for (const engine of ["host", "quickjs"]) {
-  test(`${engine} caller origin reads structured filenames without formatting source positions`, () => {
-    const state = bootstrap(engine, false, [30, 7], true);
-    const prepared = installFunctionCaller(state, [
-      callSite({ file: "bun-wasm:caller_origin", name: "callerSourceOrigin" }),
-      callSite({ file: "/project/webpack.js", name: "compile" }),
-      callSite({ file: "/other.ts", name: "run" }),
-    ]);
-    expect(runInContext('new Function("return 42")()', state.context)).toBe(42);
-    expect(prepared).toEqual([[["return 42"], "normal", "/project/webpack.js"]]);
-    expect(state.mappings).toEqual([]);
-    expect(state.lookups).toEqual([]);
-    expect(runInContext('Error.prepareStackTrace()', state.context)).toBe("custom formatter");
-  });
-}
+test(`caller origin reads structured filenames without formatting source positions`, () => {
+  const state = bootstrap(false, [30, 7], true);
+  const prepared = installFunctionCaller(state, [
+    callSite({ file: "bun-wasm:caller_origin", name: "callerSourceOrigin" }),
+    callSite({ file: "/project/webpack.js", name: "compile" }),
+    callSite({ file: "/other.ts", name: "run" }),
+  ]);
+  expect(runInContext('new Function("return 42")()', state.context)).toBe(42);
+  expect(prepared).toEqual([[["return 42"], "normal", "/project/webpack.js"]]);
+  expect(state.mappings).toEqual([]);
+  expect(state.lookups).toEqual([]);
+  expect(runInContext('Error.prepareStackTrace()', state.context)).toBe("custom formatter");
+});
 
 for (const file of [null, "<input>"]) {
   test(`structured caller origin stops at opaque user filename ${file}`, () => {
-    const state = bootstrap("host");
+    const state = bootstrap(false, [30, 7], true);
     const prepared = installFunctionCaller(state, [callSite({ file, eval: file === null }), callSite({ file: "/unrelated.ts" })]);
     expect(runInContext('new Function("return 42")()', state.context)).toBe(42);
     expect(prepared).toEqual([[["return 42"], "normal", undefined]]);
@@ -264,7 +257,7 @@ for (const file of [null, "<input>"]) {
 }
 
 test("structured caller origin maps a browser module URL without mapping positions", () => {
-  const state = bootstrap("host", true);
+  const state = bootstrap(true, [30, 7], true);
   state.runtime.displayName = file => file === "blob:registered" ? "/project/source.ts" : file;
   const prepared = installFunctionCaller(state, [
     callSite({ file: null, native: true }),
@@ -299,7 +292,7 @@ test("real V8 builtin callback frames preserve the calling module origin", () =>
 });
 
 test("authoritative anonymous presentation bypasses bare syntax and program shortcuts", () => {
-  const state = bootstrap("spidermonkey");
+  const state = bootstrap();
   const site = callSite({ name: null, functionValue: undefined });
   state.runtime.mappedCallSites.add(site);
   expect(state.runtime.formatCallSite(site)).toBe("/source.ts:12:7");

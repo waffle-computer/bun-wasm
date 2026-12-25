@@ -3,12 +3,11 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createReadStream, lstatSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { verifySplitSysroot } from "./src/program-profile.ts";
 
 const tlsPin = "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f";
 export const tlsWasiFlags = "-DOPENSSL_NO_THREADS_CORRUPT_MEMORY_AND_LEAK_SECRETS_IF_THREADED -DOPENSSL_NO_SOCK";
 const tlsSourcePaths = ["CMakeLists.txt", "cmake", "include", "crypto", "ssl", "gen", "third_party", "util", "decrepit/cfb/cfb.cc", "decrepit/blowfish/blowfish.cc", "decrepit/macros.h"];
-const tlsRepositoryPaths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "env.sh", "crates/bunwasm-crypto-sys", "jsc/wasi-jsc.cmake", "scripts/check-cmake-cache.cmake", "tests/native/tls-probe.cpp", "scripts/quality-command.ts", "scripts/quality-rust.ts", "scripts/quality-wasi.ts", "scripts/src/program-profile.ts"];
+const tlsRepositoryPaths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "env.sh", "crates/bunwasm-crypto-sys", "scripts/wasi.cmake", "scripts/check-cmake-cache.cmake", "tests/native/tls-probe.cpp", "scripts/quality-command.ts", "scripts/quality-rust.ts", "scripts/quality-wasi.ts"];
 
 export function object(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -61,10 +60,8 @@ export async function tlsContext(env: NodeJS.ProcessEnv = process.env) {
   const target = realpathSync(required(env, "CARGO_TARGET_DIR"));
   const sdk = realpathSync(required(env, "WASI_SDK_PATH"));
   const sysroot = realpathSync(required(env, "BUN_WASM_SYSROOT"));
-  verifySplitSysroot(sysroot);
   const source = realpathSync(env.BUNWASM_BORINGSSL_SOURCE ?? join(workspace, "vendor/boringssl"));
   assert.equal(target, join(workspace, "target"), "TLS requires the native handoff target root");
-  assert.equal(env.BUN_WASM_PROGRAM_PROFILE, undefined, "TLS probe is split only");
   for (const name of ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"]) assert.ok(!env[name], `TLS recording does not admit ambient ${name}`);
   assert.equal(git(workspace, "rev-parse", "HEAD"), required(env, "GITHUB_SHA"));
   assert.equal(git(workspace, "status", "--porcelain", "--untracked-files=no"), "", "TLS source must be clean");
@@ -85,7 +82,7 @@ export async function tlsContext(env: NodeJS.ProcessEnv = process.env) {
   const tools = Object.fromEntries(await Promise.all(Object.entries(selected).map(async ([name, path]): Promise<[string, Awaited<ReturnType<typeof fileIdentity>> & { executable: string }]> => [name, { ...await fileIdentity(realpathSync(path)), executable: path }])));
   return {
     schema: 1, rustToolchain, run: required(env, "GITHUB_RUN_ID"), attempt, head: required(env, "GITHUB_SHA"), tree: git(workspace, "rev-parse", "HEAD^{tree}"),
-    workspace, target, sdk, sysroot, source, profile: "split", pin: tlsPin,
+    workspace, target, sdk, sysroot, source, pin: tlsPin,
     hostTools: required(env, "NATIVE_HOST_TOOLS_HASH"), nativeInputs: required(env, "NATIVE_INPUTS_HASH"),
     repository: await tlsRepositoryIdentity(workspace),
     upstream: await treeIdentity(source, tlsSourcePaths),

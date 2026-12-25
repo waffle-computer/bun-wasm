@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -39,21 +39,11 @@ test("CI shares one exact Node patch across TLS handoff jobs and preserves direc
   expect(reference.stdout).toBe("17");
 });
 
-test("JavaScript quality prepares only preinstalled tiny controls without toolchain installation or heavy builds", () => {
+test("JavaScript quality runs without toolchain installation or heavy builds", () => {
   const job = workflowField(workflowField(Bun.YAML.parse(workflow), "jobs"), "quality");
   expect(workflowField(job, "timeout-minutes")).toBe(15);
-  const preparation = nativeWorkflowStep("name", "Prepare preinstalled native control compilers", "quality");
-  expect(workflowField(preparation, "run")).toBe("bun scripts/ci-native-control-compilers.ts");
-  expect(workflowField(preparation, "env")).toEqual({ TMPDIR: "${{ runner.temp }}" });
-  expect(preparation).not.toHaveProperty("if");
-  expect(preparation).not.toHaveProperty("continue-on-error");
-  expect(preparation).not.toHaveProperty("timeout-minutes");
   expect(quality).not.toMatch(/RUSTUP_HOME|CARGO_HOME|CARGO_TARGET_DIR/);
-  expect(selectChecks("quality").filter(path => path === "scripts/ci-native-control-compilers.test.ts")).toHaveLength(1);
-  expect(quality).toMatch(/run: bun scripts\/ci-native-control-compilers\.ts\n      - name: Blocking quality gates/);
-  expect(quality).not.toMatch(/rustup\s+(?:toolchain|target|component)\s+(?:install|add|update)|rustup\s+update|cargo\s+(?:build|test|check)|build-(?:bun|jsc|spidermonkey)|native-library|core-producer|side-producer/);
-  const preparationSource = readFileSync(new URL("./ci-native-control-compilers.ts", import.meta.url), "utf8");
-  expect(preparationSource).not.toMatch(/\b(?:cargo|curl|wget)\b|"(?:install|update|download)"|cache\/(?:restore|save)/);
+  expect(quality).not.toMatch(/rustup\s+(?:toolchain|target|component)\s+(?:install|add|update)|rustup\s+update|cargo\s+(?:build|test|check)|build-(?:bun|yarr)|native-library/);
   expect(quality).toContain("bun run quality --javascript");
   expect(quality).not.toContain("rust-toolchain");
   expect(quality).not.toContain("sync-bun.sh");
@@ -76,8 +66,8 @@ test("Web parser probe uses the pinned compiler and restored toolchain before it
   expect(web).toContain("rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}");
   expect(web).toContain('CARGO_HOME=$RUNNER_TEMP/cargo');
   expect(web).toContain('RUSTUP_HOME=$RUNNER_TEMP/rustup');
-  expect(web).toContain("components: rust-src, rustfmt, clippy");
-  expect(web).toContain("targets: wasm32-wasip1, wasm32-wasip1-threads, wasm32-unknown-unknown");
+  expect(web).toContain("components: rustfmt, clippy");
+  expect(web).toContain("targets: wasm32-wasip1");
   expect(web).not.toContain("Witness the image Rust toolchain");
 });
 
@@ -124,7 +114,7 @@ test("owned Rust formatting blocks before native setup and has no late duplicate
 });
 
 test("each check runs in the job that has what it needs, once", () => {
-  for (const path of ["scripts/cmake-cache.test.ts", "scripts/jsc-memory-telemetry.test.ts"]) expect(selectChecks("cmake")).toContain(path);
+  for (const path of ["scripts/cmake-cache.test.ts"]) expect(selectChecks("cmake")).toContain(path);
   expect(selectChecks("quality")).toContain("scripts/runtime-ts-small.test.ts");
   expect(selectChecks("web")).toContain("scripts/runtime-sqlite.test.ts");
   expect(selectChecks("runtime")).not.toContain("scripts/runtime-emission.test.ts");
@@ -157,13 +147,11 @@ test("type projects have one successful CI owner", () => {
   expect(quality).toContain("bun run check");
 });
 
-test("both WASI feature graphs and the failing lint control stay blocking", () => {
+test("the WASI guest checks and the failing lint control stay blocking", () => {
   const wasi = readFileSync(new URL("./quality-wasi.ts", import.meta.url), "utf8");
-  expect(wasi.match(/\brun\(command\.concat/g)).toHaveLength(1);
   expect(wasi.match(/await runCargoVerified\(/g)).toHaveLength(1);
   expect(wasi).toContain('["cargo", "clippy", "--locked", "--target", "wasm32-wasip1", "-p", "bunwasm-crypto-sys", "-j", jobs, "--no-deps", "--", "-D", "warnings"]');
   expect(wasi).toContain('"wasm32-wasip1",');
-  expect(wasi).toContain('"--no-default-features", "--features", "bunwasm-cli/engine-host,bunwasm-cli/bun-transpiler,bunwasm-cli/bun-build"');
   expect(wasi).toContain('await verifyWasiLint(["cargo", "clippy"');
 });
 
@@ -179,7 +167,7 @@ test("the full-key native fallback rejects incompatible toolchain and preflight 
   const keys = checkpoint.split("\n").filter(line => /native-v4-/.test(line));
   expect(keys).toHaveLength(3);
   for (const key of keys) {
-    for (const input of ["jsc/wasi-jsc.cmake", "scripts/check-cmake-cache.cmake", "scripts/check-wasi-cmake-cache.sh"]) {
+    for (const input of ["scripts/wasi.cmake", "scripts/check-cmake-cache.cmake", "scripts/check-wasi-cmake-cache.sh"]) {
       expect(key.slice(0, key.indexOf(" }}-", key.indexOf("hashFiles")))).toContain(`'${input}'`);
     }
   }
@@ -192,7 +180,7 @@ test("the refined Cargo cache keeps Cargo inputs", () => {
   expect(cargoKeys).toHaveLength(3);
   for (const key of cargoKeys) {
     expect(key.includes("scripts/build-wasi-sysroot.ts")).toBe(key.trim().startsWith("key:"));
-    expect(key).toContain("jsc/wasi-jsc.cmake");
+    expect(key).toContain("scripts/wasi.cmake");
     expect(key).toContain("scripts/check-cmake-cache.cmake");
     expect(key).not.toContain("scripts/check-wasi-cmake-cache.sh");
     expect(key).not.toContain("scripts/ci-binaryen.ts");
@@ -242,12 +230,10 @@ const nativeCacheFiles: CacheFiles = {
   "Cargo.toml": '[workspace.package]\nversion = "0.0.51"',
   "Cargo.lock": 'name = "bunwasm-runtime"\nversion = "0.0.51"',
   "crates/bunwasm-runtime/Cargo.toml": 'version.workspace = true',
-  "crates/bunwasm-runtime/src/engine_jsc.rs": "old Rust source",
+  "crates/bunwasm-runtime/src/engine_host.rs": "old Rust source",
   "crates/bunwasm-runtime/build.rs": "native compiler flags",
   "crates/bunwasm-cli/build.rs": "CLI Cargo build script",
-  "third_party/rquickjs-sys/quickjs/quickjs.c": "QuickJS C source",
   "crates/bunwasm-crypto-sys/c/rsa.c": "native C source",
-  "crates/bunwasm-jsc/cpp/helpers.cpp": "JSC Cargo C++ helper",
   ".cargo/config.toml": "SQLite compile flags",
   "rust-toolchain.toml": "nightly-2026-09-15",
   ".github/workflows/ci.yml": workflow,
@@ -258,7 +244,7 @@ const nativeCacheFiles: CacheFiles = {
   "scripts/sync-crypto.sh": "BoringSSL source pin",
   "patches/bun/0001.patch": "upstream patch",
   "third_party/zlib-ng/zlib.h.in": "native header",
-  "jsc/wasi-jsc.cmake": "WASI C++ toolchain",
+  "scripts/wasi.cmake": "WASI C++ toolchain",
   "scripts/check-cmake-cache.cmake": "CMake preflight",
 };
 
@@ -279,7 +265,7 @@ test("native Cargo patch releases and Rust edits restore a previously saved comp
   const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
   expect(saved).toBe(fixtureCacheKey(keys.primary, nativeCacheFiles));
   expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles))).toBe(true);
-  for (const path of ["Cargo.toml", "Cargo.lock", "crates/bunwasm-runtime/Cargo.toml", "crates/bunwasm-runtime/src/engine_jsc.rs"]) {
+  for (const path of ["Cargo.toml", "Cargo.lock", "crates/bunwasm-runtime/Cargo.toml", "crates/bunwasm-runtime/src/engine_host.rs"]) {
     const files = changedCacheFile(path, nativeCacheFiles[path]!.replaceAll("0.0.51", "0.0.52") + "\nchanged");
     expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(true);
@@ -292,7 +278,7 @@ test("native Cargo patch releases and Rust edits restore a previously saved comp
 test("native compatibility changes cannot select the prior Cargo cache", () => {
   const keys = nativeKeyTemplates(nativeCargoNamespace);
   const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
-  for (const path of Object.keys(nativeCacheFiles).filter(path => !path.includes("Cargo.") && !path.endsWith("engine_jsc.rs") && !["crates/bunwasm-cli/build.rs", "third_party/rquickjs-sys/quickjs/quickjs.c", "scripts/build-bun-tools.sh", "scripts/build-wasi-sysroot.ts", ".github/workflows/ci.yml", "env.sh", "bun.lock"].includes(path))) {
+  for (const path of Object.keys(nativeCacheFiles).filter(path => !path.includes("Cargo.") && !path.endsWith("engine_host.rs") && !["crates/bunwasm-cli/build.rs", "scripts/build-bun-tools.sh", "scripts/build-wasi-sysroot.ts", ".github/workflows/ci.yml", "env.sh", "bun.lock"].includes(path))) {
     const files = changedCacheFile(path);
     expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(false);
@@ -312,7 +298,7 @@ for (const namespace of ["native-v4", nativeCargoNamespace]) {
     const pinOnly = changedCacheFile("bun.lock", historicalWaffleLock);
     expect(fixtureCacheKey(keys.primary, pinOnly)).toBe(saved);
     expect(fixtureCacheKey(keys.save, pinOnly)).toBe(saved);
-    for (const path of ["Cargo.lock", "crates/bunwasm-runtime/src/engine_jsc.rs", "third_party/rquickjs-sys/quickjs/quickjs.c"]) {
+    for (const path of ["Cargo.lock", "crates/bunwasm-runtime/src/engine_host.rs"]) {
       expect(fixtureCacheKey(keys.primary, changedCacheFile(path))).not.toBe(saved);
     }
   });
@@ -321,13 +307,13 @@ for (const namespace of ["native-v4", nativeCargoNamespace]) {
 test("the Cargo cache restores compatible dependencies but changes exact identity for audited Cargo source", () => {
   const keys = nativeKeyTemplates(nativeCargoNamespace);
   const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
-  for (const path of ["crates/bunwasm-cli/build.rs", "crates/bunwasm-cli/entry-split.c", "third_party/rquickjs-sys/quickjs/quickjs.c"]) {
+  for (const path of ["crates/bunwasm-cli/build.rs"]) {
     const files = changedCacheFile(path);
     expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(true);
     expect(fixtureCacheKey(keys.save, files)).toBe(fixtureCacheKey(keys.primary, files));
   }
-  for (const path of [".cargo/config.toml", "rust-toolchain.toml", "patches/bun/0001.patch", "third_party/zlib-ng/zlib.h.in", "third_party/rquickjs-sys/build.rs", "third_party/rquickjs-sys/quickjs/quickjs.h", "crates/bunwasm-runtime/build.rs", "crates/bunwasm-crypto-sys/c/rsa.c", "scripts/check-cmake-cache.cmake"]) {
+  for (const path of [".cargo/config.toml", "rust-toolchain.toml", "patches/bun/0001.patch", "third_party/zlib-ng/zlib.h.in", "crates/bunwasm-runtime/build.rs", "crates/bunwasm-crypto-sys/c/rsa.c", "scripts/check-cmake-cache.cmake"]) {
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, changedCacheFile(path)))).toBe(false);
   }
   expect(saved).toContain("effective-native-inputs");
@@ -354,13 +340,13 @@ test("old Cargo-first keys cannot use the new compatibility prefix, and fallback
 
 test("crypto declares the toolchain and CMake preflight as Cargo build inputs", () => {
   const build = readFileSync(new URL("../crates/bunwasm-crypto-sys/build.rs", import.meta.url), "utf8");
-  expect(build).toContain('println!("cargo:rerun-if-changed=../../jsc/wasi-jsc.cmake")');
+  expect(build).toContain('println!("cargo:rerun-if-changed=../../scripts/wasi.cmake")');
   expect(build).toContain('println!("cargo:rerun-if-changed={}", guard.display())');
   const cargoKey = rust.split("\n").find(line => /native-cargo-v2-/.test(line))!;
-  expect(cargoKey).toContain("jsc/wasi-jsc.cmake");
+  expect(cargoKey).toContain("scripts/wasi.cmake");
   expect(cargoKey).toContain("scripts/check-cmake-cache.cmake");
   const times = readFileSync(new URL("./quality-input-times.ts", import.meta.url), "utf8");
-  expect(times).toContain('"jsc/wasi-jsc.cmake"');
+  expect(times).toContain('"scripts/wasi.cmake"');
   expect(times).toContain('"tests/fixtures/runtime-proc-spawn-requests.json"');
 });
 
@@ -726,9 +712,6 @@ test("split producer wasm-tools setup is pinned, cached and unconditional before
   expect(script.indexOf("sha256sum --check")).toBeLessThan(script.indexOf("tar -xzf"));
   expect(script.indexOf("--version")).toBeLessThan(script.indexOf('>> "$GITHUB_PATH"'));
   expect(producer.indexOf(`name: ${wasmToolsSetupName}`)).toBeLessThan(producer.indexOf("name: Build patched WASI sysroot"));
-  for (const path of ["build-bun-core.sh", "build-engine-quickjs.sh"]) {
-    expect(readFileSync(join(import.meta.dir, path), "utf8")).toContain("wasm-tools validate");
-  }
 });
 
 function runPinnedCliSetup(archiveName: string, script: string, contents?: string) {
@@ -850,7 +833,7 @@ test("native Cargo snapshots reuse a compatible seed across source identities", 
     "steps.native-cargo-cache.outputs.cache-hit": "false",
     "steps.native-cargo-cache.outputs.cache-matched-key": saved,
   };
-  for (const path of ["crates/bunwasm-runtime/src/engine_jsc.rs", "scripts/build-bun-tools.sh", ".github/workflows/ci.yml"]) {
+  for (const path of ["crates/bunwasm-runtime/src/engine_host.rs", "scripts/build-bun-tools.sh", ".github/workflows/ci.yml"]) {
     const changed = changedCacheFile(path);
     expect(fixtureCacheKey(keys.primary, changed)).not.toBe(saved);
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, changed))).toBe(true);
@@ -953,22 +936,11 @@ function assertProducerMutation(contract: ReturnType<typeof nativeCacheContract>
   expect(saved.startsWith(expandNativeKey(contract.prefix, changed))).toBe(compatible);
 }
 
-test("program profile source refines native keys while retaining compatible targets", () => {
-  const before = changedCacheFile("scripts/src/program-profile.ts", "profile-before");
-  const after = changedCacheFile("scripts/src/program-profile.ts", "profile-after");
-  for (const namespace of [nativeCargoNamespace, "native-v4"]) {
-    const keys = nativeKeyTemplates(namespace);
-    expect(fixtureCacheKey(keys.primary, before)).not.toBe(fixtureCacheKey(keys.primary, after));
-    expect(fixtureCacheKey(keys.save, before)).not.toBe(fixtureCacheKey(keys.save, after));
-    expect(fixtureCacheKey(keys.prefix, before)).toBe(fixtureCacheKey(keys.prefix, after));
-  }
-});
-
-test("common-core preparation and release inputs refine native cache identity without discarding compatible Cargo work", () => {
+test("guest preparation and release inputs refine native cache identity without discarding compatible Cargo work", () => {
   const contract = nativeCacheContract("native-cargo-cache", "Save the refined native Cargo cache once per input revision");
   const inputs = nativeCacheInputs(contract.primary);
   const saved = expandNativeKey(contract.save, inputs);
-  for (const path of ["scripts/build-bun-core.sh", "scripts/guest-core-receipt.ts", "scripts/guest-source-manifest.ts", "scripts/waffle-release-inputs.json", "scripts/waffle-release-inputs.ts"]) {
+  for (const path of ["scripts/guest-source-manifest.ts", "scripts/waffle-release-inputs.json", "scripts/waffle-release-inputs.ts"]) {
     const changed = new Map(inputs);
     changed.set(path, Buffer.concat([readFileSync(new URL(`../${path}`, import.meta.url)), Buffer.from("\nchanged core input\n")]));
     const requested = expandNativeKey(contract.primary, changed);
@@ -996,25 +968,12 @@ for (const namespace of [nativeCargoNamespace, "native-v4"]) {
     const patch = Array.from(inputs.keys()).find(path => path.startsWith("patches/bun/") && path.endsWith(".patch"));
     if (!patch) throw new Error("Missing native Bun patch input");
     const saved = expandNativeKey(keys.save, inputs);
-    for (const path of [patch, ".cargo/config.toml", "rust-toolchain.toml", "jsc/wasi-jsc.cmake"]) {
+    for (const path of [patch, ".cargo/config.toml", "rust-toolchain.toml", "scripts/wasi.cmake"]) {
       const changed = new Map(inputs);
       changed.set(path, Buffer.concat([readFileSync(new URL(`../${path}`, import.meta.url)), Buffer.from("\nnative compatibility mutation\n")]));
       expect(expandNativeKey(keys.primary, changed), path).not.toBe(saved);
       expect(expandNativeKey(keys.save, changed), path).toBe(expandNativeKey(keys.primary, changed));
       expect(saved.startsWith(expandNativeKey(keys.prefix, changed)), path).toBe(false);
-    }
-  });
-
-  test(`${namespace} keeps shared-only libc patches out of ordinary native identities`, () => {
-    const keys = nativeKeyTemplates(namespace);
-    const inputs = nativeCacheInputs(keys.primary);
-    const saved = expandNativeKey(keys.save, inputs);
-    for (const path of ["patches/wasi-libc/group-grow.patch", "patches/wasi-libc/.gitattributes"]) {
-      const changed = new Map(inputs);
-      changed.set(path, Buffer.concat([readFileSync(new URL(`../${path}`, import.meta.url)), Buffer.from("\nshared-only mutation\n")]));
-      expect(expandNativeKey(keys.primary, changed), path).toBe(saved);
-      expect(expandNativeKey(keys.save, changed), path).toBe(saved);
-      expect(saved.startsWith(expandNativeKey(keys.prefix, changed)), path).toBe(true);
     }
   });
 

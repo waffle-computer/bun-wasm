@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { maxMemoryBytes } from "./src/program-profile.ts";
+import { maxMemoryBytes } from "./max-memory.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const vendor = resolve(process.argv[2] ?? join(root, "vendor/bun"));

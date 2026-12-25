@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -121,7 +121,7 @@ test("CI bootstraps tools, ICU and every install through the authenticated adapt
   expect(updater).toContain("GITHUB_TOKEN: ${{ github.token }}");
   expect(updater.includes("setup-node@")).toBe(false);
   expect(await Bun.file(new URL("../.github/scripts/update-owned-dependencies.sh", import.meta.url)).text()).toContain("bun scripts/ci-update-lock.ts web");
-  expect(await Bun.file(new URL("../jsc/build-icu.sh", import.meta.url)).text()).toContain("scripts/ci-release-download.ts");
+  expect(await Bun.file(new URL("../yarr/build-icu.sh", import.meta.url)).text()).toContain("scripts/ci-release-download.ts");
 });
 
 

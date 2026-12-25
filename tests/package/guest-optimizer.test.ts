@@ -1,4 +1,3 @@
-import { quickjsPair } from "./quickjs-plan-fixture";
 import { expect, test } from "bun:test";
 import { mkdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,7 +18,7 @@ async function withoutOptimizer(fixture: Parameters<typeof receiptCli>[0]) {
   expect(Bun.spawnSync(["/bin/sh", "-c", "command -v wasm-opt"], { env: fixture.env }).exitCode).not.toBe(0);
 }
 
-for (const build of ["browser", "jsc", "tools"] as const) test(`${build} needs the optimizer, and its receipt names it`, async () => {
+for (const build of ["browser", "pm", "tools"] as const) test(`${build} needs the optimizer, and its receipt names it`, async () => {
   await withCliReceiptFixture(async fixture => {
     await withoutOptimizer(fixture);
     const started = receiptCli(fixture, "inputs", build);
@@ -27,23 +26,10 @@ for (const build of ["browser", "jsc", "tools"] as const) test(`${build} needs t
     expect(started.stderr.toString()).toContain("Missing guest tool: wasm-opt");
     expect(await Bun.file(`${fixture.artifact}.build.json`).exists()).toBe(false);
   });
-  const bytes = build === "jsc" ? quickjsPair("jsc").core : wasm;
+  const bytes = wasm;
   const receipt = fixtureReceipt(bytes, build);
   verifyGuestBuildReceipt(bytes, receipt);
   const sourceManifest = { ...receipt.sourceManifest, tools: receipt.sourceManifest.tools.filter(tool => tool.name !== "wasm-opt") };
   const missingOptimizer = { ...receipt, sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) };
   expect(() => verifyGuestBuildReceipt(bytes, missingOptimizer)).toThrow("Missing guest optimizer identity");
-});
-
-for (const build of ["quickjs", "quickjs-minimal"] as const) test(`${build} needs the optimizer of the common core`, async () => {
-  await withCliReceiptFixture(async fixture => {
-    const available = receiptCli(fixture, "inputs", build);
-    expect(available.stderr.toString()).toBe("");
-    expect(available.exitCode).toBe(0);
-    expect(JSON.parse(available.stdout.toString()).sourceManifest.tools.some((tool: { name: string }) => tool.name === "wasm-opt")).toBe(true);
-    await withoutOptimizer(fixture);
-    const absent = receiptCli(fixture, "inputs", build);
-    expect(absent.exitCode).not.toBe(0);
-    expect(absent.stderr.toString()).toContain("Missing guest tool: wasm-opt");
-  });
 });

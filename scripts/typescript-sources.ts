@@ -15,7 +15,6 @@ const generatedFiles = new Set([
   "crates/bunwasm-runtime/src/js/zone_ids.js",
   "crates/bunwasm-runtime/src/js/zone_names.js",
   "third_party/node-streams/entry.cjs",
-  "third_party/streams/entry.js",
   "third_party/temporal/entry.js",
 ]);
 

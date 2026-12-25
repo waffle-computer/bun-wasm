@@ -61,15 +61,12 @@ test("embeds minified TypeScript and JavaScript factories and excludes declarati
   writeFileSync(join(source, "leaf.ts"), '(function (this: unknown, value: number): number {\n  "use strict";\n  // Comment text is dropped.\n  if (this !== undefined) throw new Error("lost strict mode");\n  return value + 1;\n})\n');
   writeFileSync(join(source, "ambient.d.ts"), "declare const ignored: number;\n");
   writeFileSync(join(source, "old.js"), "(function () {\n  return 7;\n})\n");
-  // The Intl data modules are embedded exactly as written.
-  writeFileSync(join(source, "intl.js"), "(function () {\n  return 1;\n})\n");
   const result = await runBuild();
   expect(result.exitCode, result.diagnostic).toBe(0);
   expect(result.reason, result.diagnostic).toBe("exit");
   const table = readFileSync(join(out, "polyfills.rs"), "utf8");
   expect(table).toContain('("leaf", include_str!(');
   expect(table).toContain(join(out, "runtime-js/old.js"));
-  expect(table).toContain(join(source, "intl.js"));
   expect(table).not.toContain("ambient");
   const generated = readFileSync(join(out, "runtime-js/leaf.js"), "utf8");
   // oxlint-disable-next-line no-eval -- Exercise the runtime classic-script factory or engine evaluator.
@@ -80,33 +77,6 @@ test("embeds minified TypeScript and JavaScript factories and excludes declarati
   expect(generated.trim().split("\n")).toHaveLength(1);
   // oxlint-disable-next-line no-eval -- Exercise the runtime classic-script factory or engine evaluator.
   expect((0, eval)(readFileSync(join(out, "runtime-js/old.js"), "utf8"))()).toBe(7);
-  expect(readFileSync(join(source, "intl.js"), "utf8")).toContain("\n  return 1;\n");
-  rmSync(join(source, "intl.js"));
-});
-
-test("excludes split-only polyfills when building engine-host without engine-split", async () => {
-  for (const name of ["intl.js", "tz_data.js", "streams_polyfill.js", "webassembly.ts", "zone_names.js", "worker_lane.ts", "time_zone.ts", "zone_ids.js"]) {
-    writeFileSync(join(source, name), "(function () { return 1; })\n");
-  }
-  try {
-    const hostOut = join(scratch, "out-host-only");
-    mkdirSync(hostOut, { recursive: true });
-    const env: NodeJS.ProcessEnv = { ...process.env, CARGO_MANIFEST_DIR: manifest, OUT_DIR: hostOut, BUNWASM_JS_OVERRIDE_DIR: "", BUNWASM_JS_PRESERVE_POSITIONS: "", CARGO_FEATURE_ENGINE_HOST: "1" };
-    delete env.CARGO_FEATURE_ENGINE_SPLIT;
-    const hostResult = await commands.run(builder, [], { phase: "embed-host-only-unset", timeout: 4_000, env });
-    expect(hostResult.exitCode, hostResult.diagnostic).toBe(0);
-    expect(hostResult.stdout.toString()).toContain("cargo:rerun-if-env-changed=CARGO_FEATURE_ENGINE_HOST");
-    expect(hostResult.stdout.toString()).toContain("cargo:rerun-if-env-changed=CARGO_FEATURE_ENGINE_SPLIT");
-    const table = readFileSync(join(hostOut, "polyfills.rs"), "utf8");
-    expect(table).toContain('("leaf", include_str!(');
-    for (const stem of ["intl", "tz_data", "streams_polyfill", "webassembly", "zone_names", "worker_lane", "time_zone", "zone_ids"]) {
-      expect(table).not.toContain(`("${stem}",`);
-    }
-  } finally {
-    for (const name of ["intl.js", "tz_data.js", "streams_polyfill.js", "webassembly.ts", "zone_names.js", "worker_lane.ts", "time_zone.ts", "zone_ids.js"]) {
-      rmSync(join(source, name), { force: true });
-    }
-  }
 });
 
 test("keeps token positions when BUNWASM_JS_PRESERVE_POSITIONS is set", async () => {
@@ -149,10 +119,8 @@ test("embeds the converted runtime factories under their original names", async 
   expect(result.reason, result.diagnostic).toBe("exit");
   const table = readFileSync(join(directory, "polyfills.rs"), "utf8");
   expect(table).not.toContain(source);
-  // One batch minifies every module; the Intl data modules are left out of it.
   expect(result.stderr.match(/runtime-js launch phase=strip /g)).toBeNull();
   expect(result.stderr.match(/runtime-js launch phase=compact /g)).toHaveLength(1);
-  expect(result.stderr).not.toContain("phase=compact source=" + join(root, "crates/bunwasm-runtime/src/js/intl.js"));
   expect(result.stderr.match(/runtime-js phase=bun_wrap /g)).toHaveLength(1);
   expect(result.stderr.match(/runtime-js phase=direct_stream /g)).toHaveLength(1);
   expect(table).toContain('("direct_stream", include_str!(');

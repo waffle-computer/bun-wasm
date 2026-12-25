@@ -1,1 +1,0 @@
-module.exports = "nonempty text";

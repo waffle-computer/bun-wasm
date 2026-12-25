@@ -33,7 +33,7 @@ export function expandNativeActions(source: string): string {
     (step, action: string) => expandedSteps(action, step))
     .replaceAll("steps.native-setup.outputs.host-tools", "steps.host-tools.outputs.hash")
     .replaceAll("steps.native-setup.outputs.native-inputs", "steps.native-inputs.outputs.hash")
-    .replaceAll("steps.native-setup.outputs.jsc-inputs", "steps.jsc-inputs.outputs.hash")
+    .replaceAll("steps.native-setup.outputs.yarr-inputs", "steps.yarr-inputs.outputs.hash")
     .replaceAll("steps.native-setup.outputs.object-key", "steps.rust-objects.outputs.cache-primary-key")
     .replaceAll("steps.native-seed.outputs.cargo-hit", "steps.native-cargo-cache.outputs.cache-hit")
     .replaceAll("steps.native-seed.outputs.cargo-matched", "steps.native-cargo-cache.outputs.cache-matched-key")

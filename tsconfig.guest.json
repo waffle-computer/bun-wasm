@@ -2,9 +2,6 @@
   "extends": "./tsconfig.scripts.json",
   "include": [
     "tests/async-context-runtime/**/*",
-    "tests/hermes/**/*",
-    "tests/jsc-embedding/**/*",
-    "hermes/*.ts",
     ".internal/reproducers/**/*",
     "sandbox/template/**/*",
     "sandbox/template-angular/preview.ts",

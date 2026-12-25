@@ -7,7 +7,6 @@
     "tests/browser/**/*.ts",
     "tests/esbuild/**/*",
     "tests/language-server/typescript/lsp-client.ts",
-    "tests/linker/**/*",
     "tests/real-oxc-consumer/**/*",
     "tests/servers/**/*",
     "tests/transpiler-hooks/input.mjs",
@@ -19,9 +18,7 @@
     "sandbox/template-files.ts",
     "web/navigation-server-log.ts",
     "web/preview-build.ts",
-    "web/preview-origin-build.ts",
-    "spidermonkey/*.ts",
-    "tests/linker/quickjs/smoke.ts"
+    "web/preview-origin-build.ts"
   ],
   "exclude": [
     "**/node_modules/**",

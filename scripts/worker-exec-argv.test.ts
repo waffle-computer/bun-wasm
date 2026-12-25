@@ -80,7 +80,7 @@ test("file workers pass conditions before the -- file operand and leave applicat
 
 // A process started as `node` reads every operand as a file, so `run` would name a module there.
 test("file workers of a node-started process mark the file with -- rather than run", () => {
-  const node = "/opt/bun/quickjs/bin/node";
+  const node = "/usr/bin/node";
   const parent = workerModule({}, [], node);
   const launch = parent.launch({ eval: false, execArgv: [] }, "./worker.cjs");
   expect(launch.argv).toEqual([node, "--", "/worker.cjs"]);

@@ -8,12 +8,9 @@ export type RuntimeJobs = 1 | 2 | 3 | 4;
 
 // Start the slowest manifest-isolated files first so long tails overlap the serial batch.
 const isolatedDispatchPriority = [
-  "scripts/wasm-tables.test.ts",
   "scripts/runtime-assert-util.test.ts",
   "scripts/rust-native-cache.test.ts",
-  "scripts/spidermonkey-module-evaluation-info.test.ts",
   "scripts/package-port-typed.test.ts",
-  "scripts/wasm-validation.test.ts",
 ];
 
 export function runtimeJobs(value: string): RuntimeJobs {

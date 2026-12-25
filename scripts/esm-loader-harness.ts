@@ -1,9 +1,9 @@
-// Runs the ES module loader for engines without native modules
+// Runs the ES module loader in the Worker
 // (crates/bunwasm-runtime/src/js/esm_loader.ts) over the fixtures in
 // tests/fixtures/esm-loader: each case's modules, already turned into
 // registration records by bunwasm-transpiler (records.json), become one plain
 // script with tiny resolve/load/import.meta natives. Any engine that runs a
-// script can run it: Bun or Node here, a Hermes build for the prototype.
+// script can run it: Bun or Node here.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -28,7 +28,7 @@ export function withImportRequests(loader: string): string {
   const prefix = "globalThis.factory = ";
   const code = new Bun.Transpiler({ loader: "ts" }).transformSync(`${prefix}${source}`);
   const factory = code.slice(code.indexOf(prefix) + prefix.length).trim().replace(/;$/, "");
-  return `(() => { (${factory})({ native: { engine: "host" }, defineGlobal(name, value) {
+  return `(() => { (${factory})({ native: {}, defineGlobal(name, value) {
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   }}); return (${loader}); })()`;
 }
@@ -40,7 +40,7 @@ export function loaderSource(): string {
   return withImportRequests(out.slice(out.indexOf(prefix) + prefix.length).trim().replace(/;$/, ""));
 }
 
-// Shells with a global \`print\` (the Hermes CLI) print through it, and
+// Shells with a global \`print\` print through it, and
 // their setTimeout ignores the delay: order timers by due time on a virtual
 // clock, one shell timer per due callback.
 const prelude = `

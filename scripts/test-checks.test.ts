@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,7 +81,7 @@ test("testJobs validates bounds and shardTestFiles distributes every path once a
     expect(shards.flat().toSorted()).toEqual(expected.toSorted());
     expect(new Set(shards.flat()).size).toBe(expected.length);
   }
-  const heavyPrefix = ["scripts/ci-changes.test.ts", "scripts/quality-probes.test.ts", "scripts/spidermonkey-filenames.test.ts", "scripts/update-waffle-records.test.ts"];
+  const heavyPrefix = ["scripts/ci-changes.test.ts", "scripts/quality-probes.test.ts", "scripts/update-waffle-records.test.ts"];
   for (const [index, file] of heavyPrefix.entries()) {
     expect(relativeShards[index]?.[0]).toBe(file);
     expect(absoluteShards[index]?.[0]).toBe(join(root, file));
@@ -204,22 +204,11 @@ test("a run can name one batch of an owner", () => {
   expect(selectCheckBatch("web", first!.name)).toEqual(first!.paths);
   expect(() => selectCheckBatch("web", "missing")).toThrow("Unknown check batch");
   expect(checkArguments(["web", "--batch", "10-web", "--list"])).toEqual({ owner: "web", batch: "10-web", list: true, batches: false });
-  for (const args of [["--batch"], ["--batch", "--list"], ["--batch", "10-web", "--batches"], ["--batches", "--list"], ["--profile", "split"]]) {
+  for (const args of [["--batch"], ["--batch", "--list"], ["--batch", "10-web", "--batches"], ["--batches", "--list"], ["--unknown", "value"]]) {
     expect(() => checkArguments(["web"].concat(args))).toThrow();
   }
 });
 
-test("dormant Hermes proof controls stay outside explicit and automatic CI discovery", () => {
-  const path = "tests/hermes/promise-ownership.test.ts";
-  expect(testFiles("tests/hermes")).toContain(path);
-  const paths = discoverChecks().map(check => check.path).concat(automaticChecks().map(check => check.path));
-  expect(paths.filter(path => /^scripts\/hermes-|^tests\/hermes\//.test(path))).toEqual([]);
-  const route = readFileSync(join(root, "tests/hermes/run.sh"), "utf8");
-  const command = "bun test ./tests/hermes/promise-ownership.test.ts";
-  expect(route.split(command)).toHaveLength(2);
-  expect(route.indexOf(command)).toBeLessThan(route.indexOf('expect eval "2"'));
-  expect(route).toContain("set -euo pipefail");
-});
 
 test("selected tests cannot import hidden test barrels that give a fixture a second owner", () => {
   const paths = discoverChecks().map(check => check.path).concat(automaticChecks().map(check => check.path));
@@ -229,7 +218,7 @@ test("selected tests cannot import hidden test barrels that give a fixture a sec
 test("native-probe inputs are typed and the source utility retains its lightweight owner", () => {
   const checks = discoverChecks();
   expect(selectChecks("cmake", checks)).toContain("scripts/tls-probe.test.ts");
-  expect(selectChecks("native-probe", checks)).toEqual(["scripts/quickjs-regexp-test.test.ts", "scripts/tls-probe-live.test.ts"]);
+  expect(selectChecks("native-probe", checks)).toEqual(["scripts/tls-probe-live.test.ts"]);
   const directory = fixture();
   writeFileSync(join(directory, "scripts/probe.test.ts"), "");
   const invalid = [undefined, [], ["../secret"], ["source.ts", "source.ts"], "source.ts"];

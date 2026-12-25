@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportBrowserProgram } from "../../scripts/ci-browser-program.ts";
 import { expectedFixtureJobs, PROGRAM_JOBS } from "../../scripts/ci-result.ts";
-import { appendCustomSection } from "../../scripts/engine-kind.ts";
+import { appendCustomSection } from "./wasm-section.ts";
 import { deliveryFixtureSource, writeBrowserDeliveryFixture } from "../../scripts/fixtures/ordinary-web-delivery.ts";
 import { ARTIFACT, takeRelease, type CiRun, type CiRuns } from "../../scripts/program-release.ts";
 import { wasm } from "./guest-receipt-fixture.ts";

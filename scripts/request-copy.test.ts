@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { requestCopyContract } from "../tests/fixtures/runtime-request-copy/contract.ts";
 import { requestCopyFactory } from "./request-copy-factory";
 
-test.each(["polyfill", "native"] as const)("Request copying matches Bun's copy contract with %s streams", async kind => {
-  expect(await requestCopyContract(requestCopyFactory(kind).web)).toBe("request copy contract");
+test("Request copying matches Bun's copy contract with browser streams", async () => {
+  expect(await requestCopyContract(requestCopyFactory().web)).toBe("request copy contract");
 });
 
-test.each(["polyfill", "native"] as const)("fetch(request, headers) with %s streams uses the unchanged net factory", async kind => {
-  const { web, net, internal, sent, closed } = requestCopyFactory(kind);
+test("fetch(request, headers) with browser streams uses the unchanged net factory", async () => {
+  const { web, net, internal, sent, closed } = requestCopyFactory();
   const source = new web.Request("https://example.test/", {
     method: "POST", redirect: "manual",
     body: new web.ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("fetch payload")); controller.close(); } }),

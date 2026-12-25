@@ -48,7 +48,7 @@ else process.exit(Number(process.env.FIXTURE_EXIT ?? "0"));\n`);
   }
   const context: TlsContext = {
     rustToolchain: "nightly-fixture-x86_64-unknown-linux-gnu", schema: 1, run: "77", attempt: "2", head: "a".repeat(40), tree: "b".repeat(40), workspace: root, target, source, sdk, sysroot,
-    profile: "split", pin: "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f", hostTools: "c".repeat(64), nativeInputs: "d".repeat(64),
+    pin: "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f", hostTools: "c".repeat(64), nativeInputs: "d".repeat(64),
     repository: "e".repeat(64), upstream: "f".repeat(64), sysrootInputs: "1".repeat(64), sdkInputs: "2".repeat(64), tools, nativeFlags: { c: "", cxx: "" },
   };
   return { root, context, cargo, remove: () => rmSync(root, { recursive: true, force: true }) };
@@ -59,15 +59,14 @@ export async function fixtureCrypto(context: TlsContext, abi: "host" | "wasm32-w
   const wasi = abi === "wasm32-wasip1";
   const cc = context.tools[wasi ? "clang" : "cc"]!.path;
   const cxx = context.tools[wasi ? "cxx" : "hostCxx"]!.path;
-  fixturePut(join(context.workspace, "jsc/wasi-jsc.cmake"), "synthetic toolchain input");
-  const cache = { CMAKE_TOOLCHAIN_FILE: wasi ? join(context.workspace, "jsc/wasi-jsc.cmake") : "", CMAKE_HOME_DIRECTORY: context.source, CMAKE_BUILD_TYPE: "MinSizeRel", OPENSSL_NO_ASM: "1", BUILD_TESTING: "OFF", CMAKE_SYSROOT: wasi ? context.sysroot : "", CMAKE_C_COMPILER: cc, CMAKE_CXX_COMPILER: cxx, CMAKE_C_FLAGS: wasi ? tlsWasiFlags : "", CMAKE_CXX_FLAGS: wasi ? `${tlsWasiFlags} -fno-exceptions -fno-rtti` : "" };
+  fixturePut(join(context.workspace, "scripts/wasi.cmake"), "synthetic toolchain input");
+  const cache = { CMAKE_TOOLCHAIN_FILE: wasi ? join(context.workspace, "scripts/wasi.cmake") : "", CMAKE_HOME_DIRECTORY: context.source, CMAKE_BUILD_TYPE: "MinSizeRel", OPENSSL_NO_ASM: "1", BUILD_TESTING: "OFF", CMAKE_SYSROOT: wasi ? context.sysroot : "", CMAKE_C_COMPILER: cc, CMAKE_CXX_COMPILER: cxx, CMAKE_C_FLAGS: wasi ? tlsWasiFlags : "", CMAKE_CXX_FLAGS: wasi ? `${tlsWasiFlags} -fno-exceptions -fno-rtti` : "" };
   fixturePut(join(directory, "CMakeCache.txt"), Object.entries(cache).filter(([key]) => !wasi || !["CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER"].includes(key)).map(([key, value]) => `${key}:STRING=${value}\n`).join(""));
   fixturePut(join(directory, "build.ninja"), "include CMakeFiles/rules.ninja\n");
   const target = wasi ? " --target=wasm32-wasip1" : "";
   const rules = [["C", cc], ["CXX", cxx]].map(([language, compiler]) =>
     `rule ${language}_COMPILER__crypto_unscanned_MinSizeRel\n  depfile = $DEP_FILE\n  deps = gcc\n  command = ${compiler}${target} $DEFINES $INCLUDES $FLAGS -MD -MT $out -MF $DEP_FILE -o $out -c $in\n  description = Building ${language} object $out\n`);
   fixturePut(join(directory, "CMakeFiles/rules.ninja"), rules.join("\n"));
-  fixturePut(join(directory, "bunwasm-program-profile"), "split");
   fixturePut(join(directory, "CMakeFiles/4.4.4/CMakeSystem.cmake"), `set(CMAKE_SYSTEM_NAME "${wasi ? "WASI" : "Linux"}")\n`);
   for (const [language, compiler] of [["C", cc], ["CXX", cxx]]) fixturePut(join(directory, `CMakeFiles/4.4.4/CMake${language}Compiler.cmake`), `set(CMAKE_${language}_COMPILER "${compiler}")\n`);
   for (const lib of ["ssl", "crypto"]) fixturePut(join(directory, `lib${lib}.a`), syntheticArchive(syntheticObject(abi)));

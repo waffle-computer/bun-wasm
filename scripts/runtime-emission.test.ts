@@ -476,7 +476,7 @@ test("converted Function adapter preserves construction and module origins", asy
   const internal = {
     primordials: { Boolean },
     native: {
-      engine: "quickjs",
+      preparedColumns: new Map(), preparedSourceName: () => undefined,
       prepareFunction: (strings: string[]) => JSON.stringify(strings.map(source => ({
         version: 6, alreadyPrepared: false, edits: source.includes("import") ? [source.indexOf("import"), 6, 16] : [],
         columns: [], fallback: null, spreadEval: 0, unhookedAwaitUsing: 0,
