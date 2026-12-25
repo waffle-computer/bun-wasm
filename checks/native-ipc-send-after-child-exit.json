@@ -1,0 +1,5 @@
+{
+  "owner": "native",
+  "path": "tests/fixtures/ipc-send-after-child-exit",
+  "engines": ["browser"]
+}

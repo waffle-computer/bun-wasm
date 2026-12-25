@@ -125,4 +125,5 @@ try {
 }
 console.log(`\n${counts.passed} passed, ${counts.failed.length} failed, ${counts.skipped} skipped`);
 if (counts.failed.length) console.log(`failed: ${counts.failed.join(" ")}`);
-process.exit(counts.failed.length ? 1 : 0);
+if (chosen.length === 0) console.log("nothing has run");
+process.exit(counts.failed.length || chosen.length === 0 ? 1 : 0);

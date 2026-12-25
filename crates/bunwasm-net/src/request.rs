@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::address::{fits_name_server, is_this_computer};
-use crate::body::{Body, Dry, Head, Input, Malformed};
+use crate::body::{Body, Dry, Head, Input, MOST_HEAD, Malformed};
 use crate::failure::Failure;
+use crate::place::{Place, Places};
 use crate::socket::Stream;
-use crate::{AGAIN, BADF, ERROR};
+use crate::{AGAIN, BADF, ERROR, LATER};
 
 /// The socket of the page's service.
 pub const SERVICE: &str = "/run/bun/fetch.sock";
@@ -35,6 +36,9 @@ mod service {
 const MOST_REDIRECTS: usize = 20;
 /// A caller has to wait while so much of the body is not sent.
 const MOST_UNSENT: usize = 256 * 1024;
+/// How much of a body [`Request::take_in`] takes in one call: so many pieces.
+const PIECES: usize = 4;
+const PIECE_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 struct Meta {
@@ -135,20 +139,33 @@ pub struct Request {
     redirect: Redirect,
     credentials: Option<String>,
     redirects: usize,
+    places: Places,
+    /// From the first connection until nothing more goes out or comes in.
+    place: Option<Place>,
     stream: Stream,
+    /// Whether `stream` is a connection for this URL, or was one.
+    is_dialled: bool,
     service: String,
     /// Whether the page's service answers instead of the server itself.
     is_relayed: bool,
     unsent: Vec<u8>,
     sent: usize,
     input: Input,
+    /// What came in before the answer.
+    before: usize,
     response: Option<Response>,
+    /// The part of the body that was taken in before anybody asked for it.
+    kept: Input,
+    /// Whether somebody waits for the body and will read it.
+    is_awaited: bool,
     failure: Option<Failure>,
 }
 
 /// Why a step does not go on.
 enum Stop {
     Again,
+    /// Nothing tells when it can go on.
+    Later,
     Failed(Failure),
 }
 
@@ -162,8 +179,14 @@ fn closed(code: &str) -> Stop {
 }
 
 impl Request {
-    /// Checks what can be checked and sets out. Other failures show with the answer.
-    pub fn start(meta: &[u8], upload: Upload, service: &str) -> Result<Request, Failure> {
+    /// Checks what can be checked. It sets out when there is a place for it and somebody asks for the
+    /// answer, and other failures show with that.
+    pub fn new(
+        meta: &[u8],
+        upload: Upload,
+        service: &str,
+        places: &Places,
+    ) -> Result<Request, Failure> {
         let meta: Meta = serde_json::from_slice(meta).map_err(|error| {
             let message = format!("invalid fetch request: {error}");
             Failure::type_error(message, "ERR_INVALID_ARG_TYPE")
@@ -208,16 +231,22 @@ impl Request {
             redirect: meta.redirect,
             credentials: meta.credentials,
             redirects: 0,
+            places: places.clone(),
+            place: None,
             stream: Stream::closed(),
+            is_dialled: false,
             service: service.to_owned(),
             is_relayed: false,
             unsent: Vec::new(),
             sent: 0,
             input: Input::default(),
+            before: 0,
             response: None,
+            kept: Input::default(),
+            is_awaited: false,
             failure: None,
         };
-        request.set_out();
+        request.prepare();
         Ok(request)
     }
 
@@ -225,21 +254,28 @@ impl Request {
         self.credentials.as_deref() == Some("package")
     }
 
-    fn set_out(&mut self) {
+    /// Everything for a new connection to where the URL leads.
+    fn prepare(&mut self) {
         let host = self.url.host_str().unwrap_or_default();
         self.is_relayed = self.url.scheme() != "http" || !is_this_computer(host);
-        // The page can't tell why a name leads nowhere. The lookup can when nobody could ask for it.
-        self.stream = if self.is_relayed && fits_name_server(host) {
-            Stream::connect_path(&self.service)
-        } else {
-            Stream::connect(host, self.url.port().unwrap_or(80))
-        };
+        self.stream = Stream::closed();
+        self.is_dialled = false;
         self.input = Input::default();
+        self.before = 0;
         self.unsent = self.head();
         self.sent = 0;
         if let Content::Whole(bytes) = &self.content {
             self.unsent.extend_from_slice(bytes);
         }
+    }
+
+    fn dial(&self) -> Stream {
+        let host = self.url.host_str().unwrap_or_default();
+        // The page can't tell why a name leads nowhere. The lookup can when nobody could ask for it.
+        if self.is_relayed && fits_name_server(host) {
+            return Stream::connect_path(&self.service);
+        }
+        Stream::connect(host, self.url.port().unwrap_or(80))
     }
 
     fn head(&self) -> Vec<u8> {
@@ -290,18 +326,20 @@ impl Request {
         format!("{}{}", self.url.path(), query.unwrap_or_default())
     }
 
-    /// Goes on as far as it can without waiting.
-    fn advance(&mut self) {
+    /// Goes on as far as it can without waiting, and answers what to say while there is no answer.
+    fn advance(&mut self) -> i32 {
         while self.response.is_none() && self.failure.is_none() {
             match self.step() {
                 Ok(()) => {}
-                Err(Stop::Again) => return,
+                Err(Stop::Again) => return AGAIN,
+                Err(Stop::Later) => return LATER,
                 Err(Stop::Failed(failure)) => self.fail(failure),
             }
         }
         if self.failure.is_none() {
             self.send();
         }
+        AGAIN
     }
 
     fn fail(&mut self, failure: Failure) {
@@ -313,20 +351,33 @@ impl Request {
     fn stop(&mut self) {
         self.take_no_more();
         self.stream.close();
+        self.is_dialled = true;
+        self.place = None;
         self.unsent = Vec::new();
         self.sent = 0;
     }
 
     fn step(&mut self) -> Result<(), Stop> {
+        if self.place.is_none() {
+            self.place = Some(self.places.take().ok_or(Stop::Again)?);
+        }
+        if !self.is_dialled {
+            self.stream = self.dial();
+            self.is_dialled = true;
+        }
         match self.stream.open() {
             Ok(_) => {}
             Err(AGAIN) => return Err(Stop::Again),
+            Err(_) if self.stream.is_crowded() => {
+                self.is_dialled = false;
+                return Err(Stop::Later);
+            }
             Err(_) => return Err(Stop::Failed(self.unreachable())),
         }
         self.send();
         match self.input.fill(&mut self.stream) {
             Ok(0) => return Err(closed("ConnectionClosed")),
-            Ok(_) => {}
+            Ok(count) => self.before += count,
             Err(AGAIN) => return Err(Stop::Again),
             Err(_) => return Err(closed("ECONNRESET")),
         }
@@ -337,7 +388,13 @@ impl Request {
             }
             return self.answered(head);
         }
-        Ok(())
+        if self.before > MOST_HEAD {
+            return Err(Stop::Failed(
+                self.failed_to_fetch("ResponseHeadersTooLarge"),
+            ));
+        }
+        // If more is there already, the next wait ends at once, and others have had a turn before.
+        Err(Stop::Again)
     }
 
     /// Bun's words for a connection that did not come about.
@@ -371,6 +428,9 @@ impl Request {
 
     /// Sends what fits. When the server takes no more, its answer says why.
     fn send(&mut self) {
+        if !self.is_dialled {
+            return;
+        }
         while self.sent < self.unsent.len() {
             match self.stream.write(&self.unsent[self.sent..]) {
                 Ok(count) => self.sent += count,
@@ -468,7 +528,7 @@ impl Request {
         }
         self.redirects += 1;
         self.url = next;
-        self.set_out();
+        self.prepare();
     }
 
     fn respond(&mut self, mut head: Head) -> Result<(), Stop> {
@@ -507,28 +567,83 @@ impl Request {
 
     /// The answer's head as JSON.
     pub fn answer(&mut self) -> Result<Vec<u8>, i32> {
-        self.advance();
+        let not_yet = self.advance();
         match (&self.response, &self.failure) {
             (Some(response), _) => Ok(response.head.clone()),
             (None, Some(_)) => Err(ERROR),
-            (None, None) => Err(AGAIN),
+            (None, None) => Err(not_yet),
         }
+    }
+
+    /// Whether it needs a place to go on.
+    pub fn is_waiting(&self) -> bool {
+        self.place.is_none() && self.response.is_none() && self.failure.is_none()
+    }
+
+    /// Whether a part of the answer's body is missing that nobody waits for.
+    fn is_left_alone(&self) -> bool {
+        let is_open = |response: &Response| !response.body.is_over();
+        !self.is_awaited && self.place.is_some() && self.response.as_ref().is_some_and(is_open)
+    }
+
+    /// Takes in what has come of a body that nobody waits for. At its end the place is free. Answers whether
+    /// there may be more at once.
+    pub fn take_in(&mut self) -> bool {
+        if !self.is_left_alone() {
+            return false;
+        }
+        let mut piece = vec![0; PIECE_BYTES];
+        for _ in 0..PIECES {
+            match self.read_on(&mut piece) {
+                Ok(count) => self.kept.add(&piece[..count]),
+                Err(Dry::Again) => return false,
+                // The next call of `read` says it, behind what came before.
+                Err(Dry::Broken) => self.stop(),
+            }
+            if self.place.is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// What brings more for [`Request::take_in`].
+    pub fn left_alone(&self) -> Option<Watch> {
+        let stream = self.is_left_alone().then_some(&self.stream);
+        stream.and_then(|stream| stream.wait_for(false))
+    }
+
+    /// The next bytes of the body from the connection.
+    fn read_on(&mut self, into: &mut [u8]) -> Result<usize, Dry> {
+        let response = self.response.as_mut().ok_or(Dry::Again)?;
+        let read = response.body.read(&mut self.input, &mut self.stream, into);
+        if response.body.is_over() {
+            self.stop();
+        }
+        read
     }
 
     /// Bytes of the answer's body, and none at its end.
     pub fn read(&mut self, into: &mut [u8]) -> Result<usize, i32> {
+        let read = self.read_now(into);
+        self.is_awaited = read == Err(AGAIN);
+        read
+    }
+
+    fn read_now(&mut self, into: &mut [u8]) -> Result<usize, i32> {
         self.advance();
         if self.failure.is_some() {
             return Err(ERROR);
         }
-        let response = self.response.as_mut().ok_or(AGAIN)?;
-        let read = response.body.read(&mut self.input, &mut self.stream, into);
+        let kept = self.kept.take(into);
+        if kept > 0 {
+            return Ok(kept);
+        }
+        let read = self.read_on(into);
         if read == Err(Dry::Broken)
             && let Stop::Failed(failure) = closed("ECONNRESET")
         {
             self.fail(failure);
-        } else if response.body.is_over() {
-            self.stop();
         }
         Ok(read?)
     }

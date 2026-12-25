@@ -35,8 +35,7 @@
     "sandbox/tests/**/*.mjs",
     "spidermonkey/*.ts",
     "tests/wasm-tables/client.ts",
-    "tests/linker/quickjs/smoke.ts",
-    "tests/test-directory-descriptors.ts"
+    "tests/linker/quickjs/smoke.ts"
   ],
   "exclude": [
     "**/node_modules/**",

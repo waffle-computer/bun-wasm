@@ -37,6 +37,7 @@ above 0. A negative number is a code:
 | -1 | `ERROR` | `hostError(handle)` says why, as JSON with `name`, `message`, `code`, `errno`, `syscall` and `hostname`. `hostError(0)` is for calls that gave no handle |
 | -2 | `AGAIN` | Not yet. `hostWants` says what to wait for |
 | -3 | `BADF` | No such handle, or one of another kind |
+| -4 | `LATER` | Not yet, and nothing tells when. Ask again a little later |
 
 | Native | Answers |
 | --- | --- |
@@ -54,6 +55,15 @@ above 0. A negative number is a code:
 A request moves only when somebody asks for its head, reads it or writes to it. `net.js` registers a
 waiter for each one, and the event loop steps the waiters when the kernel has news for one of their
 descriptors.
+
+As in Bun, 256 requests are under way at once, or as many as `BUN_CONFIG_MAX_HTTP_REQUESTS` says, and the
+others wait for their turn. A request is under way until all of its answer has come. Bun takes in every
+body for that. Here a body stays with the server until somebody reads it, and only when another request
+waits are the bodies taken in that nobody reads.
+
+What comes before a body may be 1 MiB long, as in Bun. A longer one ends the request with
+`ResponseHeadersTooLarge`. One call of `hostFetchHead` or `hostRead` takes in at most 64 KiB, so that the
+event loop has a turn between two of them.
 
 A body from `hostFetchStream` has `Content-Length` framing when `headers` has a length, and chunks
 otherwise. `hostWrite` answers `AGAIN` while 256 KiB wait to be sent. Of the redirects, only a 303 is
@@ -89,7 +99,8 @@ x-fetch-redirect: follow
 - Servers can't use the `x-fetch-` names: the service removes them from answers and requests.
 - `user-agent`, `accept-encoding` and the headers of the connection itself are left to the browser.
 - A browser doesn't stream a request's body over HTTP/1.1, so the service sends it when it has all
-  of it.
+  of it. All bodies that wait like that share 256 MiB of the page's memory. A request with more fails
+  with the code `ERR_FETCH_BODY_TOO_LARGE`.
 - A browser doesn't say where a redirect leads. With `manual` such an answer is a failure with the
   code `ERR_REDIRECT_HIDDEN`, and with `error` it is Bun's `UnexpectedRedirect`.
 

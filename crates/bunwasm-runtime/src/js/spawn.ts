@@ -22,12 +22,13 @@
     SIGPWR: 30, SIGSYS: 31,
   };
   const errnoNames: Record<number, string> = {
-    1: "E2BIG", 2: "EACCES", 6: "EAGAIN", 8: "EBADF", 12: "ECHILD", 21: "EFAULT", 27: "EINTR", 28: "EINVAL", 29: "EIO",
-    33: "EMFILE", 44: "ENOENT", 45: "ENOEXEC", 48: "ENOMEM", 52: "ENOSYS", 54: "ENOTDIR", 58: "ENOTSUP", 63: "EPERM", 64: "EPIPE", 71: "ESRCH", 76: "ENOTCAPABLE",
+    1: "E2BIG", 2: "EACCES", 6: "EAGAIN", 8: "EBADF", 12: "ECHILD", 21: "EFAULT", 27: "EINTR", 28: "EINVAL", 29: "EIO", 32: "ELOOP",
+    33: "EMFILE", 37: "ENAMETOOLONG", 44: "ENOENT", 45: "ENOEXEC", 48: "ENOMEM", 52: "ENOSYS", 54: "ENOTDIR", 58: "ENOTSUP", 63: "EPERM", 64: "EPIPE", 71: "ESRCH", 74: "ETXTBSY", 76: "ENOTCAPABLE",
   };
   const nodeErrnos: Record<string, number> = {
     EPERM: -1, ENOENT: -2, ESRCH: -3, EINTR: -4, EIO: -5, E2BIG: -7, ENOEXEC: -8, EBADF: -9, ECHILD: -10, EAGAIN: -11,
     ENOMEM: -12, EACCES: -13, EFAULT: -14, EINVAL: -22, EMFILE: -24, EPIPE: -32, ENOSYS: -38, ENOTDIR: -20, ENOTSUP: -95,
+    ETXTBSY: -26, ENAMETOOLONG: -36, ELOOP: -40,
   };
   const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
   const DEFAULT_PATH = "/bin:/usr/bin";
@@ -330,12 +331,14 @@
       native.procClose(fd);
       closed = true;
     }
+    /** Answers whether it has told anybody that something is written. */
     function flush() {
-      if (closed) return true;
+      if (closed) return false;
+      let told = false;
       while (queue.length) {
         const item = queue[0]!;
         const count = native.procWrite(fd, item.data);
-        if (count === AGAIN || count === 0) return false;
+        if (count === AGAIN || count === 0) return told;
         if (count < 0) {
           // A write to a pipe nobody reads fails like Node's stream write.
           const error = -count === 64
@@ -348,9 +351,10 @@
         if (count === item.data.length) {
           queue.shift();
           complete(item.callback);
+          told = true;
         } else {
           item.data = item.data.subarray(count);
-          return false;
+          return told;
         }
       }
       if (closing) {
@@ -358,8 +362,9 @@
         const callback = endCallback;
         endCallback = undefined;
         complete(callback);
+        told = true;
       }
-      return closed || !queue.length;
+      return told;
     }
     const sink: Sink = {
       write(chunk, callback) {
@@ -620,14 +625,18 @@
         if (status) {
           sink.destroy(Object.assign(new Error("stdin closed before drain"), { code: "EPIPE", errno: -32, syscall: "write" }));
           finish(status);
+          progress = true;
         }
       }
       if (!settled) {
-        try { sink.flush(); } catch (error) {
+        try {
+          if (sink.flush()) progress = true;
+        } catch (error) {
           // The child closed its stdin with input still queued: drop the input, but the child
           // keeps running. Only that EPIPE is tolerated; anything else fails the child.
           if ((error as { code?: string }).code !== "EPIPE") throw error;
           sink.destroy();
+          progress = true;
         }
       }
       if (settled && states.every((state) => state.fd < 0)) {

@@ -57,7 +57,7 @@ impl Raw {
 const PATH_AT: usize = offset_of!(libc::sockaddr_un, sun_path);
 
 /// # Safety
-/// `at` is an address of `family` with `length` bytes.
+/// `at` leads to the whole record of `family`, and an address of `length` bytes is in it.
 unsafe fn address_at(at: *const libc::sockaddr, family: i32, length: usize) -> Option<Address> {
     match family {
         libc::AF_INET => {

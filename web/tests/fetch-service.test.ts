@@ -185,6 +185,40 @@ test("a program that goes away in the middle of an answer cancels its body", asy
   await cancelled.promise;
 });
 
+const MIB = 1024 * 1024;
+
+for (const [framing, head] of [
+  ["a length", `content-length: ${257 * MIB}`],
+  ["chunks", `transfer-encoding: chunked\r\n\r\n${(257 * MIB).toString(16)}`],
+]) test(`a body with ${framing} that the page has no room for is refused before it comes`, async () => {
+  const { connect, calls } = startWith(() => new Response());
+  const program = connect();
+  program.send(`POST https://example.test/ HTTP/1.1\r\n${head}\r\n\r\n`);
+  const { code, message } = failureOf(await program.receiveAll());
+  expect(code).toBe("ERR_FETCH_BODY_TOO_LARGE");
+  expect(message).toBe("The page holds at most 256 MiB of request bodies at once");
+  expect(calls).toHaveLength(0);
+});
+
+test("all requests share the room for bodies, and one that ends gives its part back", async () => {
+  const { connect } = startWith(() => new Response("ok"));
+  const post = (bytes: number, body = "") => {
+    const program = connect();
+    program.send(`POST https://example.test/ HTTP/1.1\r\ncontent-length: ${bytes}\r\n\r\n${body}`);
+    return program;
+  };
+  const first = post(200 * MIB);
+  // The second one is refused only when the service has seen the first.
+  expect(failureOf(await post(100 * MIB).receiveAll()).code).toBe("ERR_FETCH_BODY_TOO_LARGE");
+  expect(parse(await post(2, "hi").receiveAll()).first).toStartWith("HTTP/1.1 200");
+  first.close();
+  expect(failureOf(await first.receiveAll().then(() => post(300 * MIB).receiveAll())).code).toBe("ERR_FETCH_BODY_TOO_LARGE");
+  const again = post(100 * MIB);
+  const isRefused = await Promise.race([again.receive().then(() => true), Bun.sleep(100).then(() => false)]);
+  expect(isRefused).toBe(false);
+  again.close();
+});
+
 test("many programs are answered at the same time", async () => {
   const last = Promise.withResolvers<void>();
   const { connect, calls } = startWith(async ({ url }) => {

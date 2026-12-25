@@ -13,6 +13,9 @@ const LocalOp = {
   Reply: "reply",
 } as const;
 
+/** What a question gets once nobody answers any more: the connection isn't there. */
+const GONE = 8;
+
 /** The most bytes in one question. */
 export const MOST_BYTES = 64 * 1024;
 
@@ -49,13 +52,15 @@ class LocalConnectionError extends Error {
   }
 }
 
-/** Calls `accept` for each program that connects, until the returned function is called. */
+/** Calls `accept` for each program that connects, until the returned function is called. That ends all connections. */
 export function acceptLocal(port: MessagePort, accept: (connection: LocalConnection) => void): () => void {
   const waiting = new Map<number, (reply: Reply) => void>();
   let last = 0;
+  let isOver = false;
 
   const ask = (question: Question, transfer: Transferable[] = []): Promise<Reply> => {
     const id = ++last;
+    if (isOver) return Promise.resolve({ op: LocalOp.Reply, id, errno: GONE });
     return new Promise(resolve => {
       waiting.set(id, resolve);
       port.postMessage({ ...question, id }, transfer);
@@ -91,7 +96,10 @@ export function acceptLocal(port: MessagePort, accept: (connection: LocalConnect
     waiting.delete(event.id);
   };
   return () => {
+    isOver = true;
     port.onmessage = null;
     port.close();
+    for (const [id, answer] of waiting) answer({ op: LocalOp.Reply, id, errno: GONE });
+    waiting.clear();
   };
 }

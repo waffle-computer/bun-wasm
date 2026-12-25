@@ -117,7 +117,7 @@ test("a long write is offered bit by bit, and other natives get what they are ca
   assert.ok(typeof buildNative === "function");
   const calls: unknown[][] = [];
   const natives = ["hostWrite", "procWriteOnce", "writeFile"];
-  const engine = { wasm: { call: (index: number, args: unknown[]) => calls.push([natives[index]].concat(args)) }, valueNatives: () => ({}) };
+  const engine = { wasm: { call: (index: number, args: unknown[]) => calls.push(Array.of<unknown>(natives[index]).concat(args)) }, valueNatives: () => ({}) };
   const native = Reflect.apply(buildNative, engine, [{ natives, constants: {} }]);
   const bytes = new Uint8Array(100_000);
   for (const name of natives) method(native, name)(3, bytes);

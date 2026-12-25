@@ -22,7 +22,11 @@
     close(): void;
     add(waiter: Waiter): unknown;
     remove(waiter: Waiter): unknown;
+    /** Has every waiter step again a little later. */
+    lookLater(): void;
   };
+  /** What a native answers when there is no head yet (docs/network.md). */
+  const NotYet = { AGAIN: -2, LATER: -4 } as const;
 
   async function readAll(reader: ReadableStreamDefaultReader<unknown>): Promise<Uint8Array> {
     const chunks: Uint8Array[] = [];
@@ -163,7 +167,8 @@
     }
     function step(): boolean {
       const head = options.read();
-      if (head === -2) return false;
+      if (head === NotYet.AGAIN) return false;
+      if (head === NotYet.LATER) { options.lookLater(); return false; }
       if (typeof head === "number") { fail(options.error()); return true; }
       const parsed: Head = JSON.parse(head);
       cleanup();

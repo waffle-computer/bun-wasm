@@ -1114,11 +1114,14 @@ class EngineHost {
       if (handledWhileReporting.has(promise)) return;
       if (this.transfer(reason)) return;
       if (!runRejection(() => this.guard(() => report(reason, promise)))) this.exit(1);
+      this.schedule(0); // A listener ran outside any turn.
     };
     // The host reports a late handler on a promise it reported; the runtime emits
     // 'rejectionHandled' when that report reached an 'unhandledRejection' listener.
     const onHandled = (promise) => {
-      if (!this.exited) runRejection(() => this.guard(() => this.internal.handleRejectionHandled(promise)));
+      if (this.exited) return;
+      runRejection(() => this.guard(() => this.internal.handleRejectionHandled(promise)));
+      this.schedule(0);
     };
     if (nativeProcess) {
       nativeProcess.on("unhandledRejection", onRejection);
@@ -1259,14 +1262,16 @@ class EngineHost {
   }
 
   // One turn: run one due timer/immediate (microtasks then run natively),
-  // then decide when to come back.
+  // then decide when to come back. The promise jobs of this turn run after that decision, and may
+  // unreference a server or give a child more to read. So the loop waits only after a turn in which
+  // nothing of the program ran, and whatever runs any of it has to say so.
   pump() {
     if (this.exited) return;
     this.enterRoot();
     const step = fn => (this.ticks ? this.ticks.runTask(fn) : fn());
     // Read before anything looks at the kernel, so that news in between ends the next wait.
     const seenNews = this.o.news ? nativeAtomicsLoad(this.o.news, 0) : 0;
-    step(() => this.guard(() => this.internal.pumpSignals(), false));
+    const signalled = step(() => this.guard(() => this.internal.pumpSignals(), true));
     if (this.exited) return;
     // Drain ticks queued during the previous turn's host microtask checkpoint (including
     // native `await` chains) after V8's microtask queue has emptied and ahead of the next
@@ -1295,7 +1300,7 @@ class EngineHost {
     if (!isAlive) return this.finish();
     this.idleWait = false;
     this.beforeExitRan = false;
-    if (next === 0) return this.schedule(0);
+    if (next === 0 || signalled) return this.schedule(0);
     this.newsListener?.listen(seenNews);
     if (next > 0) this.schedule(next);
     return undefined;
@@ -1372,6 +1377,7 @@ class EngineHost {
       this.writeErr(`error: ${inner}\n`);
     }
     if (!handled) this.exit(1);
+    this.schedule(0);
   }
 
   transfer(error) {

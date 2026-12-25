@@ -1,0 +1,5 @@
+{
+  "owner": "native",
+  "path": "tests/fixtures/signal-writes-to-child",
+  "engines": ["browser"]
+}

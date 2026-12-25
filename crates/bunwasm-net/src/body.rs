@@ -11,6 +11,9 @@ pub enum Malformed {
     ContentLength,
 }
 
+/// Bun gives up when what comes before a body is longer. The lines between chunks may not be longer either.
+pub const MOST_HEAD: usize = 1024 * 1024;
+
 /// What has come and nobody has read yet.
 #[derive(Default)]
 pub struct Input {
@@ -33,6 +36,10 @@ impl Input {
         }
     }
 
+    pub fn add(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+    }
+
     /// Adds what `stream` has now. 0 at its end.
     pub fn fill(&mut self, stream: &mut Stream) -> Result<usize, i32> {
         self.bytes.drain(..self.from);
@@ -45,7 +52,7 @@ impl Input {
     }
 
     /// Moves what fits into `into`.
-    fn take(&mut self, into: &mut [u8]) -> usize {
+    pub fn take(&mut self, into: &mut [u8]) -> usize {
         let unread = self.unread();
         let count = unread.len().min(into.len());
         into[..count].copy_from_slice(&unread[..count]);
@@ -140,8 +147,8 @@ pub enum Chunk {
     Data(u64),
     /// The line end behind a chunk.
     Behind,
-    /// Lines behind the last chunk, until an empty one.
-    Trailers,
+    /// Lines behind the last chunk, until an empty one. They have had so many bytes.
+    Trailers(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,7 +197,7 @@ impl Body {
         while count < into.len() && !self.is_over() {
             match self.step(input, stream, &mut into[count..]) {
                 Ok(more) => count += more,
-                // Whatever is wrong shows again when these bytes are read.
+                // Whatever is wrong shows again in the next call.
                 Err(_) if count > 0 => break,
                 Err(dry) => return Err(dry),
             }
@@ -211,7 +218,11 @@ impl Body {
                 Ok(count)
             }
             Body::UntilTheEnd => {
-                let count = some(input, stream, into)?;
+                // Nobody can tell a connection that broke from one that ended, and Bun doesn't try.
+                let count = match some(input, stream, into) {
+                    Err(Dry::Broken) => 0,
+                    other => other?,
+                };
                 if count == 0 {
                     *self = Body::EMPTY;
                 }
@@ -226,13 +237,11 @@ impl Body {
                 Ok(count)
             }
             Body::Chunks(line) => {
-                let Some(next) = between(line, input)? else {
-                    return match input.fill(stream)? {
-                        0 => Err(Dry::Broken),
-                        _ => Ok(0),
-                    };
-                };
-                *self = next;
+                if let Some(next) = between(line, input)? {
+                    *self = next;
+                } else if input.unread().len() > MOST_HEAD || input.fill(stream)? == 0 {
+                    return Err(Dry::Broken);
+                }
                 Ok(0)
             }
         }
@@ -256,7 +265,7 @@ fn data(left: u64, input: &mut Input, stream: &mut Stream, into: &mut [u8]) -> R
     }
 }
 
-/// Reads one line between two chunks. Nothing while a part of it is missing.
+/// Reads one line between two chunks. Nothing while a part of it is missing, and one that is wrong stays.
 fn between(line: Chunk, input: &mut Input) -> Result<Option<Body>, Dry> {
     let unread = input.unread();
     if line == Chunk::Size {
@@ -268,7 +277,7 @@ fn between(line: Chunk, input: &mut Input) -> Result<Option<Body>, Dry> {
         };
         input.consume(length);
         let next = if size == 0 {
-            Chunk::Trailers
+            Chunk::Trailers(0)
         } else {
             Chunk::Data(size)
         };
@@ -277,13 +286,16 @@ fn between(line: Chunk, input: &mut Input) -> Result<Option<Body>, Dry> {
     let Some(end) = unread.windows(2).position(|pair| pair == LINE_END) else {
         return Ok(None);
     };
+    let next = match (line, end) {
+        (Chunk::Trailers(_), 0) => Body::EMPTY,
+        (Chunk::Trailers(bytes), _) if bytes + end <= MOST_HEAD => {
+            Body::Chunks(Chunk::Trailers(bytes + end))
+        }
+        (Chunk::Behind, 0) => Body::Chunks(Chunk::Size),
+        _ => return Err(Dry::Broken),
+    };
     input.consume(end + LINE_END.len());
-    match (line, end) {
-        (Chunk::Behind, 0) => Ok(Some(Body::Chunks(Chunk::Size))),
-        (Chunk::Behind, _) => Err(Dry::Broken),
-        (_, 0) => Ok(Some(Body::EMPTY)),
-        _ => Ok(Some(Body::Chunks(Chunk::Trailers))),
-    }
+    Ok(Some(next))
 }
 
 /// [`ERROR`] or [`AGAIN`], for those who ask with numbers.

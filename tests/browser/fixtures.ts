@@ -18,8 +18,6 @@ const LIMIT_MS = 60_000;
 const ROOT_FOLDER = "/";
 /** `bun test` looks through all folders below its own, and `/proc` below `/` has no end: it links to `/` itself. */
 const PROJECT = "/project";
-/** These have drivers of their own, for hosts that aren't a page. */
-const DRIVEN = new Set(["http-response-lifecycle", "io-resource-context", "worker-review", "fs-empty-read", "stdout-busy-loop", "fs-writev-partial", "pipe-closed-output"]);
 
 export const folderOf = (name: string): string => {
   const path = join(CASES, name);
@@ -31,10 +29,10 @@ const read = (name: string, file: string, encoding: BufferEncoding = "utf8"): st
 };
 const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").filter((line, _, all) => all.length > 1 || line !== "");
 
-/** Without the folders that other tests use. */
-export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES))
-  .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).toSorted();
-interface Check { readonly path?: string; readonly engines?: readonly string[]; readonly profile?: string }
+const foldersIn = (path: string): string[] =>
+  readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => name);
+export const allFixtures = (): string[] => foldersIn(CASES).concat(foldersIn(FIXTURES)).toSorted();
+interface Check { readonly path?: string; readonly engines?: readonly string[] }
 /** By the folder that each is about. */
 let checks: Map<string | undefined, Check> | undefined;
 function readChecks(): Map<string | undefined, Check> {
@@ -49,8 +47,7 @@ const checkOf = (name: string): Check => (checks ??= readChecks()).get(`tests/fi
 export function reasonToSkip(name: string): string | undefined {
   const [reason] = linesOf(read(name, "skip-browser"));
   if (reason) return reason;
-  const { engines, profile } = checkOf(name);
-  if (profile) return `for the profile ${profile}`;
+  const { engines } = checkOf(name);
   return engines && !engines.includes(ENGINE) ? `for ${engines.join(", ")}` : undefined;
 }
 /** Whether the browser has to be started with `gc()`. */
@@ -69,6 +66,7 @@ const folderFor = (command: readonly string[]): string =>
   command[0] === "test" && !command.some(argument => argument.startsWith("/")) ? PROJECT : ROOT_FOLDER;
 
 export function planOf(name: string): FixturePlan {
+  if (!existsSync(join(folderOf(name), WANTED))) throw new Error(`${name} has no ${WANTED}, and no skip-browser that says why`);
   const env = linesOf(read(name, "env")).map((line): [string, string] => {
     const at = line.indexOf("=");
     return [line.slice(0, at), line.slice(at + 1)];
