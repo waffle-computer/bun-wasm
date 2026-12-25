@@ -80,7 +80,9 @@ async function serveLocally(site: string, engine: Engine): Promise<Served> {
 async function servePublicly(site: string): Promise<Served> {
   const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-certificate-"));
   const [TLS_CERT, TLS_KEY] = ["certificate.pem", "key.pem"].map(name => join(scratch, name)) as [string, string];
-  await Bun.$`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -keyout ${TLS_KEY} -out ${TLS_CERT} -subj /CN=${PUBLIC_DOMAIN} -addext subjectAltName=DNS:*.${PUBLIC_DOMAIN}`.quiet();
+  // Written into the command, the star would be a pattern for the shell.
+  const names = `subjectAltName=DNS:*.${PUBLIC_DOMAIN}`;
+  await Bun.$`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -keyout ${TLS_KEY} -out ${TLS_CERT} -subj /CN=${PUBLIC_DOMAIN} -addext ${names}`.quiet();
   const { url, stop } = await serve(site, { TLS_CERT, TLS_KEY, PREVIEW_ORIGIN_HOST: PUBLIC_DOMAIN, PREVIEW_IDE_HOSTS: `bun.${PUBLIC_DOMAIN}`, PREVIEW_PUBLIC_PORT: HTTPS_PORT });
   const { args = [] } = PARTITIONED.chromium;
   return {
