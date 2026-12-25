@@ -6,7 +6,7 @@ import { artifactIdentity, verifyGuestBuildReceipt, verifyGuestCompanions } from
 
 const root = resolve(import.meta.dir, "..");
 const hash = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-export const jscEmbeddingArchives = ["build/jsc/lib/libJavaScriptCore.a", "build/jsc/lib/libWTF.a", "build/jsc/lib/libbmalloc.a", "icu/prefix/lib/libicuuc.a", "icu/prefix/lib/libicui18n.a", "icu/prefix/lib/libicudata.a", "shim/libwasi-compat.a"];
+export const jscEmbeddingArchives = ["build/jsc/lib/libJavaScriptCore.a", "build/jsc/lib/libWTF.a", "build/jsc/lib/libbmalloc.a", "icu/prefix/lib/libicuuc.a", "icu/prefix/lib/libicui18n.a", "icu/prefix/lib/libicudata.a"];
 
 function git(...args: string[]): string {
   return execFileSync("git", ["-C", root].concat(args), { encoding: "utf8" }).trim();

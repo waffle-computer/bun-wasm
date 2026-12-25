@@ -179,7 +179,6 @@ fn link(out: &Path, obj: &Path, jsc: &Path, sysroot: &Path) {
         out.to_path_buf(),
         obj.join("lib"),
         jsc.join("icu/prefix/lib"),
-        jsc.join("shim"),
         sysroot.join("lib/wasm32-wasip1/noeh"),
         sysroot.join("lib/wasm32-wasip1"),
     ] {
@@ -192,7 +191,6 @@ fn link(out: &Path, obj: &Path, jsc: &Path, sysroot: &Path) {
         "icui18n",
         "icuuc",
         "icudata",
-        "wasi-compat",
         "c++",
         "c++abi",
         "wasi-emulated-process-clocks",
