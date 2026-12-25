@@ -1,5 +1,5 @@
 {
   "owner": "native",
   "path": "tests/fixtures/suppressed-error-order",
-  "engines": ["spidermonkey"]
+  "engines": ["spidermonkey", "browser"]
 }

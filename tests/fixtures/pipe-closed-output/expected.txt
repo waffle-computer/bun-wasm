@@ -1,0 +1,16 @@
+index.js 1 stream: wrote x, status 1
+index.js 1 console: wrote x, status 1
+index.js 1 fs: wrote x, status 1
+index.js 1 writev: wrote x, status 1
+index.js 1 stream handled: wrote x, status 42
+callback.ts 1 callback handled: wrote x, status 42
+index.js 2 stream: wrote x, status 1
+index.js 2 console: wrote x, status 1
+index.js 2 fs: wrote x, status 1
+index.js 2 writev: wrote x, status 1
+index.js 2 stream handled: wrote x, status 42
+callback.ts 2 callback handled: wrote x, status 42
+[["initial0",true,false,null],["returned",false],["write0.0",false,false,null],["returned",false],["write0.1",false,false,null],["returned",false],["write0.2",false,false,null],["error","EPIPE",-32,"write",true],["callback0.0",false,false,true],["callback0.1",false,false,true],["callback0.2",false,false,true],["tick0.0",true,false,null],["tick0.1",true,false,null],["tick0.2",true,false,null],["event0",true,false,true],["survived0",true,false,null],["initial1",true,false,null],["returned",false],["write1.0",false,false,null],["returned",false],["write1.1",false,false,null],["returned",false],["write1.2",false,false,null],["error","EPIPE",-32,"write",true],["callback1.0",false,false,true],["callback1.1",false,false,true],["callback1.2",false,false,true],["tick1.0",true,false,null],["tick1.1",true,false,null],["tick1.2",true,false,null],["event1",true,false,true],["survived1",true,false,null]]
+[["initial0",true,false,null],["returned",false],["write0.0",false,false,null],["returned",false],["write0.1",false,false,null],["returned",false],["write0.2",false,false,null],["error","EPIPE",-32,"write",true],["callback0.0",false,false,true],["callback0.1",false,false,true],["callback0.2",false,false,true],["tick0.0",true,false,null],["tick0.1",true,false,null],["tick0.2",true,false,null],["event0",true,false,true],["survived0",true,false,null],["initial1",true,false,null],["returned",false],["write1.0",false,false,null],["returned",false],["write1.1",false,false,null],["returned",false],["write1.2",false,false,null],["error","EPIPE",-32,"write",true],["callback1.0",false,false,true],["callback1.1",false,false,true],["callback1.2",false,false,true],["tick1.0",true,false,null],["tick1.1",true,false,null],["tick1.2",true,false,null],["event1",true,false,true],["survived1",true,false,null]]
+3674594298 8388608
+3674594298 8388608
