@@ -73,25 +73,22 @@ fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&byte| char::from(byte)).collect()
 }
 
-const HEADERS_AT_FIRST: usize = 64;
+/// Bun refuses an answer with more.
+const MOST_HEADERS: usize = 256;
 
 impl Head {
     /// Takes a head from the front of `input`, or nothing while a part of it is missing.
     pub fn take(input: &mut Input) -> Result<Option<Head>, Malformed> {
-        let mut room = HEADERS_AT_FIRST;
-        let (head, length) = loop {
-            let mut headers = vec![httparse::EMPTY_HEADER; room];
-            let mut response = httparse::Response::new(&mut headers);
-            match response.parse(input.unread()) {
-                Ok(httparse::Status::Complete(length)) => break (Head::of(&response), length),
-                Ok(httparse::Status::Partial) => return Ok(None),
-                Err(httparse::Error::TooManyHeaders) => room *= 4,
-                Err(httparse::Error::HeaderName | httparse::Error::HeaderValue) => {
-                    return Err(Malformed::Header);
-                }
-                Err(_) => return Err(Malformed::Protocol),
-            }
+        use httparse::Error::{HeaderName, HeaderValue, TooManyHeaders};
+        let mut headers = [httparse::EMPTY_HEADER; MOST_HEADERS];
+        let mut response = httparse::Response::new(&mut headers);
+        let length = match response.parse(input.unread()) {
+            Ok(httparse::Status::Complete(length)) => length,
+            Ok(httparse::Status::Partial) => return Ok(None),
+            Err(HeaderName | HeaderValue | TooManyHeaders) => return Err(Malformed::Header),
+            Err(_) => return Err(Malformed::Protocol),
         };
+        let head = Head::of(&response);
         input.consume(length);
         Ok(Some(head))
     }

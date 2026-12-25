@@ -389,7 +389,7 @@ impl Attributes {
     fn new(detached: bool) -> Result<Attributes, Errno> {
         let mut attributes = Box::new(MaybeUninit::uninit());
         let session = if detached { SETSID } else { 0 };
-        let flags = libc::POSIX_SPAWN_SETSIGMASK as i32 | libc::POSIX_SPAWN_SETSIGDEF as i32;
+        let flags = libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF;
         // SAFETY: the first call initializes the record that the others change.
         unsafe {
             succeeded(libc::posix_spawnattr_init(attributes.as_mut_ptr()))?;
@@ -698,7 +698,7 @@ impl Inbox {
             if count <= 0 {
                 return;
             }
-            for record in records[..count as usize].chunks_exact(RECORD_BYTES) {
+            for record in records[..count as usize].as_chunks::<RECORD_BYTES>().0 {
                 self.keep(u32::from_ne_bytes([record[0], record[1], record[2], record[3]]) as i32);
             }
         }

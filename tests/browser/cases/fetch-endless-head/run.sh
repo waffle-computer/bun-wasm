@@ -1,4 +1,4 @@
 bun server.ts &
-while ! [ -s port ]; do sleep 0.02; done
+while ! [ -s ports ]; do sleep 0.02; done
 bun client.ts
 kill $!

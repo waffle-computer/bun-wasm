@@ -36,23 +36,47 @@ fn send_without_end(mut client: TcpStream, first: &str, again: &str) {
 
 #[test]
 fn a_server_that_never_comes_to_its_answer_is_a_failure() {
-    let servers: [fn(TcpStream); 3] = [
-        |client| send_without_end(client, "HTTP/1.1 200 OK\r\n", "x-a: a\r\n"),
-        |client| send_without_end(client, "HTTP/1.1 200 OK\r\nx-a: ", "aaaaaaaa"),
-        |client| send_without_end(client, "", "HTTP/1.1 103 Early Hints\r\n\r\n"),
+    let servers: [(fn(TcpStream), &str); 3] = [
+        (
+            |client| send_without_end(client, "HTTP/1.1 200 OK\r\n", "x-a: a\r\n"),
+            "Malformed_HTTP_Response",
+        ),
+        (
+            |client| send_without_end(client, "HTTP/1.1 200 OK\r\nx-a: ", "aaaaaaaa"),
+            "ResponseHeadersTooLarge",
+        ),
+        (
+            |client| send_without_end(client, "", "HTTP/1.1 103 Early Hints\r\n\r\n"),
+            "ResponseHeadersTooLarge",
+        ),
     ];
     let mut net = Net::default();
-    for serve in servers {
+    for (serve, code) in servers {
         let handle = get(&mut net, server(serve));
         let error = answer(&mut net, handle).unwrap_err();
-        assert_eq!(error["code"], "ResponseHeadersTooLarge");
+        assert_eq!(error["code"], code);
     }
+}
+
+#[test]
+fn an_answer_has_at_most_256_headers() {
+    fn answer_with(mut client: TcpStream, count: usize) {
+        let more = "x-a: a\r\n".repeat(count - 1);
+        let head = format!("HTTP/1.1 200 OK\r\n{more}content-length: 0\r\n\r\n");
+        client.write_all(head.as_bytes()).unwrap();
+    }
+    let mut net = Net::default();
+    let most = get(&mut net, server(|client| answer_with(client, 256)));
+    assert_eq!(answer(&mut net, most).unwrap()["status"], 200);
+    let more = get(&mut net, server(|client| answer_with(client, 257)));
+    let error = answer(&mut net, more).unwrap_err();
+    assert_eq!(error["code"], "Malformed_HTTP_Response");
 }
 
 /// A timer or an abort can come between two calls.
 #[test]
 fn an_answer_that_takes_long_gives_the_turn_back() {
-    let port = server(|client| send_without_end(client, "HTTP/1.1 200 OK\r\n", "x-a: a\r\n"));
+    let port = server(|client| send_without_end(client, "HTTP/1.1 200 OK\r\nx-a: ", "aaaaaaaa"));
     let mut net = Net::default();
     let handle = get(&mut net, port);
     let mut turns = 0;
