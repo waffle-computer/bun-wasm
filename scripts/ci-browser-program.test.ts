@@ -88,7 +88,7 @@ test("one job builds Bun's programs, and the pages of every browser run those by
   const uploaded = steps.findIndex(step => record(step.with) && step.with.name === "browser-program");
   for (const part of ["browser", "pm", "tools"]) expect(steps[build]?.run).toContain(`bash scripts/build-bun-${part}.sh`);
   expect(steps[exported]?.run).toBe('source env.sh\nbun scripts/ci-browser-program.ts export "$RUNNER_TEMP/browser-program"\n');
-  expect(steps[uploaded]).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": 1 } });
+  expect(steps[uploaded]).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": "${{ github.event_name == 'push' && 30 || 1 }}" } });
   expect([build, exported, uploaded]).toEqual([build, exported, uploaded].toSorted((a, b) => a - b));
 
   expect(pages.needs).toEqual(["selection", "guests"]);

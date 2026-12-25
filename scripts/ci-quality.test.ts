@@ -579,11 +579,8 @@ test("the WASI lint probe cannot dirty release build timestamps", () => {
   expect(restore).toBeLessThan(checkpoint.indexOf("cargo test --locked --release", gates));
 });
 
-test("the process fixtures are bundled once, and every browser runs the programs of one build", () => {
-  const webBrowser = workflowJob("web-browser");
-  expect(webBrowser).toContain("bun scripts/ci-process-bundles.ts");
-  expect(webBrowser).toContain("BUN_WASM_PROCESS_BUNDLES:");
-  expect(webBrowser).toContain("--frozen-lockfile --linker=isolated");
+test("every browser runs the programs of one build", () => {
+  expect(workflowJob("web-browser")).toContain("--frozen-lockfile --linker=isolated");
   expect(workflow.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
   const fixtures = workflowJob("fixtures");
   expect(fixtures).toContain("needs: [selection, guests]");

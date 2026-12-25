@@ -2,13 +2,13 @@ import { join, resolve } from "node:path";
 import { installedRuntime, oneRuntime } from "./runtime-files";
 
 /** How a page is bundled. Names change with what is in them, so a browser may keep the files. */
-export const pageBuild = (entry: string, runtime: string) => ({
+export const pageBuild = (entry: string, runtime: string): Bun.BuildConfig => ({
   entrypoints: [entry],
   target: "browser", format: "esm", splitting: true, minify: true,
   naming: { entry: "entry-[name]-[hash].[ext]", chunk: "chunks/[name]-[hash].[ext]", asset: "[name]-[hash].[ext]" },
   jsx: { runtime: "automatic", importSource: "@remix-run/component" },
   plugins: [oneRuntime({ runtime })],
-} as const satisfies Omit<Bun.BuildConfig, "entrypoints" | "plugins"> & { entrypoints: readonly string[]; plugins: readonly Bun.BunPlugin[] });
+});
 
 export type PageOutputs = NonNullable<Bun.BuildOutput["metafile"]>["outputs"];
 
