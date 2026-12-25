@@ -1,0 +1,1 @@
+console.log('boot'); try { const m = await import('./dep.mjs'); console.log('loaded',m.value); try { m.change(); } catch(e) { console.log('call-error',e.constructor.name); } } catch(e) { console.log('import-error',e.constructor.name); }
