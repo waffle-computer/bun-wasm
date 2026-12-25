@@ -16,7 +16,7 @@ export interface Context {
   count(site: string): number;
   /** Resolves once `count` records for `site` exist, or after the row's wait limit. */
   until(site: string, count?: number): Promise<void>;
-  /** Prints a stdin gate marker line for the orchestrator. */
+  /** Prints a marker line, after which index.ts writes to stdin. */
   mark(marker: "READY" | "GATE"): void;
   arm(armed: boolean): void;
 }

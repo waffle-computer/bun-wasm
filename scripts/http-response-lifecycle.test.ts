@@ -11,7 +11,7 @@ setDefaultTimeout(120_000);
 
 // Real Node is the reference; the runtime side runs the actual net.js server over the modeled host ABI.
 function nodeReference(): Record<string, unknown> {
-  const script = fileURLToPath(new URL("../tests/fixtures/http-response-lifecycle/node-reference.ts", import.meta.url));
+  const script = fileURLToPath(new URL("../tests/fixtures/http-response-lifecycle/index.ts", import.meta.url));
   const result = spawnSync("node", ["--no-warnings", script], { encoding: "utf8", timeout: 30_000 });
   if (result.status !== 0) throw new Error(`Node reference failed: ${result.stderr}`);
   return JSON.parse(result.stdout);

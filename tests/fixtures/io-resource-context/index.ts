@@ -1,28 +1,20 @@
-// Runs every row (or those named on the command line) in its own fresh guest process, gates stdin
-// bytes on the row's markers, and writes io-resource-context.result.json beside this file.
-// scripts/io-resource-context.ts evaluates the result; this file asserts nothing about frames.
-import { writeFileSync } from "node:fs";
+// Runs every row, or those named as arguments, in a fresh process of its own and compares the frames that its
+// callbacks saw with rows.ts. The bytes for a row's stdin wait for the row's markers.
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { isRowId, RESULT_FILE, rowIds, rows, STDIN_MARKERS, type Row, type RowId, type StdinGate } from "./rows.ts";
-import { parseRowOutput } from "./protocol.ts";
+import { isDeepStrictEqual } from "node:util";
+import { isRowId, type Observation, type Order, Printed, type Report, rowIds, rows, type RowId, STDIN_MARKERS, type StdinGate } from "./rows.ts";
 
-const ROW_TIMEOUT_MS = Number(process.env.IORC_ROW_TIMEOUT_MS ?? 30_000);
+const ROW_TIMEOUT_MS = 30_000;
 const directory = dirname(fileURLToPath(import.meta.url));
 const rowScript = join(directory, "row.ts");
 type Child = Bun.Subprocess<"pipe", "pipe", "pipe">;
 
-function markerSeen(output: string, index: number): boolean {
-  return output.split("\n").includes(STDIN_MARKERS[index] ?? "");
-}
+const markerSeen = (output: string, index: number): boolean => output.split("\n").includes(STDIN_MARKERS[index] ?? "");
 
-async function closeStdin(child: Child): Promise<string | null> {
-  try {
-    await child.stdin.end();
-    return null;
-  } catch (error) {
-    return String(error);
-  }
+/** A row may have ended before. */
+async function closeStdin(child: Child): Promise<void> {
+  await Promise.resolve(child.stdin.end()).catch(() => undefined);
 }
 
 async function feed(child: Child, gate: StdinGate, output: string, next: number): Promise<number> {
@@ -36,49 +28,76 @@ async function feed(child: Child, gate: StdinGate, output: string, next: number)
 }
 
 async function readOutput(child: Child, gate: StdinGate | undefined): Promise<string> {
-  const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
   let output = "";
   let next = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) return output + decoder.decode();
-    output += decoder.decode(chunk.value, { stream: true });
+  for await (const chunk of child.stdout) {
+    output += decoder.decode(chunk, { stream: true });
     if (gate) next = await feed(child, gate, output, next);
   }
+  return output + decoder.decode();
 }
 
-async function runRow(id: RowId) {
-  const row: Row = rows[id];
-  const gate = row.stdin;
-  const started = Date.now();
+const sameRecords = (expected: readonly Observation[], actual: readonly Observation[]): boolean => isDeepStrictEqual(Array.from(expected), actual);
+
+function outOfOrder(order: Order & { kind: "sites" }, actual: readonly Observation[]): string[] {
+  const firsts = order.sequence.map(site => actual.findIndex(record => record[0] === site));
+  const reasons = firsts.some((index, position) => index < 0 || (position > 0 && index < firsts[position - 1]!))
+    ? [`first callbacks not in order ${order.sequence.join(" < ")}`] : [];
+  if (!order.drainedBefore) return reasons;
+  const [before, after] = order.drainedBefore;
+  const drained = actual.findLastIndex(record => record[0] === before) < actual.findIndex(record => record[0] === after);
+  return reasons.concat(drained ? [] : [`not every ${before} preceded ${after}`]);
+}
+
+function differences(id: RowId, actual: readonly Observation[]): string[] {
+  const expect: readonly Observation[] = rows[id].expect;
+  const order: Order = rows[id].order;
+  if (order.kind === "exact") return sameRecords(expect, actual) ? [] : [`expected ${JSON.stringify(expect)}, saw ${JSON.stringify(actual)}`];
+  const sites = new Set(expect.map(record => record[0]));
+  const unknown = actual.filter(record => !sites.has(record[0])).map(record => `unexpected callback ${JSON.stringify(record)}`);
+  const wrong = Array.from(sites).flatMap(site => {
+    const wanted = expect.filter(record => record[0] === site), seen = actual.filter(record => record[0] === site);
+    return sameRecords(wanted, seen) ? [] : [`expected ${JSON.stringify(wanted)}, saw ${JSON.stringify(seen)}`];
+  });
+  return unknown.concat(wrong, outOfOrder(order, actual));
+}
+
+function linesAfter(output: string, prefix: string): string[] {
+  return output.split("\n").filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
+}
+
+function judge(id: RowId, exitCode: number, output: string, stderr: string): string[] {
+  const text = linesAfter(output, Printed.Report)[0];
+  if (!text) return [`no report, exit code ${exitCode}`, stderr];
+  const { settled, armed, error } = JSON.parse(text) as Report;
+  if (error !== null || exitCode !== 0) return [`exit code ${exitCode}`, error ?? stderr];
+  if ("armed" in rows[id] && !armed) return ["the blocked operation had ended before its checkpoint"];
+  const records = linesAfter(output, Printed.Event).map(line => JSON.parse(line) as Observation);
+  if (records.length > settled) return [`callbacks after the row's end: ${JSON.stringify(records.slice(settled))}`];
+  return differences(id, records);
+}
+
+/** A resource that is still referenced keeps the row's process alive. */
+async function runRow(id: RowId): Promise<string[]> {
+  const gate: StdinGate | undefined = "stdin" in rows[id] ? rows[id].stdin : undefined;
   const child: Child = Bun.spawn([process.execPath, rowScript, id], { cwd: directory, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  let timedOut = false;
+  let late = false;
   const timer = setTimeout(() => {
-    timedOut = true;
+    late = true;
     child.kill("SIGKILL");
   }, ROW_TIMEOUT_MS);
   if (!gate) await closeStdin(child);
   const [output, stderr] = await Promise.all([readOutput(child, gate), new Response(child.stderr).text()]);
   const exitCode = await child.exited;
   clearTimeout(timer);
-  const stdinCloseError = gate?.close === "after-exit" ? await closeStdin(child) : null;
-  try {
-    return { id, exitCode, signal: child.signalCode, timedOut, elapsedMs: Date.now() - started, report: parseRowOutput(output, id), stdinCloseError, stderr: stderr.slice(-4000) };
-  } catch (error) {
-    return { id, exitCode, timedOut, report: null, stderr: `${stderr.slice(-4000)}\n${String(error)}` };
-  }
+  await closeStdin(child);
+  return late ? ["has not ended by itself", output, stderr] : judge(id, exitCode, output, stderr);
 }
 
 const requested = process.argv.slice(2);
-for (const name of requested) if (!isRowId(name)) throw new Error(`unknown io-resource-context row: ${name}`);
-if (new Set(requested).size !== requested.length) throw new Error("duplicate requested row");
-const selected = requested.length ? requested.filter(isRowId) : rowIds;
-const results = [];
-for (const id of selected) {
-  const result = await runRow(id);
-  console.log(`IORC ${JSON.stringify(result)}`);
-  results.push(result);
+for (const name of requested) if (!isRowId(name)) throw new Error(`unknown row: ${name}`);
+for (const id of requested.length ? requested.filter(isRowId) : rowIds) {
+  const reasons = await runRow(id);
+  console.log([`${id}: ${reasons.length ? "wrong" : "ok"}`].concat(reasons).join("\n  "));
 }
-writeFileSync(join(directory, RESULT_FILE), JSON.stringify({ execPath: process.execPath, rows: results }, null, 2));
-console.log(`IORC_DONE ${results.length}`);

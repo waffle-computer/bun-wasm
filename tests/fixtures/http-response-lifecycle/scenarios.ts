@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 
-// Response lifecycle cases shared by the Node reference server and the runtime source test.
+// The exchanges of index.ts, which scripts/http-response-lifecycle.test.ts also runs on our server alone.
 export type Trace = { events: string[]; calls: string[] };
 type Scenario = (response: ServerResponse, trace: Trace) => void;
 

@@ -1,47 +1,55 @@
-import { createServer, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import { exchanges, normalizeWire, observe, request, type Trace } from "./scenarios.ts";
 
-const closed: { path: string; finished: boolean; destroyed: boolean }[] = [];
-const errors: { message: string; code: string | null }[] = [];
-let producers = 0;
-
-function recordClose(path: string, response: ServerResponse): void {
-  response.once("close", () => closed.push({ path, finished: response.writableFinished, destroyed: response.destroyed }));
-}
-
-function streamUntilCancelled(response: ServerResponse): void {
-  producers++;
-  response.write("first\n");
-  const timer = setInterval(() => response.write("more\n"), 20);
-  response.once("close", () => { clearInterval(timer); producers--; });
-}
-
-const server = createServer((request, response) => {
-  const path = request.url ?? "/";
-  if (path === "/events") {
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ closed, errors, producers }));
-    return;
-  }
-  recordClose(path, response);
-  if (path === "/half-close-promise") { void Promise.resolve().then(() => response.end("complete")); return; }
-  if (path === "/half-close-timer") {
-    const timer = setTimeout(() => response.end("complete"), 30);
-    response.once("close", () => clearTimeout(timer));
-    return;
-  }
-  if (path === "/ok") { response.end("alive"); return; }
-  if (path === "/before") { response.destroy(); return; }
-  if (path === "/late-end") { response.destroy(); response.end("late"); return; }
-  if (path === "/headers") { response.flushHeaders(); response.destroy(); return; }
-  if (path === "/twice") { response.destroy(); response.destroy(new Error("ignored")); return; }
-  if (path === "/cancel") { streamUntilCancelled(response); return; }
-  if (path === "/output-error") {
-    response.write("first\n");
-    setTimeout(() => response.destroy(new Error("deliberate output error")), 30);
-    return;
-  }
-  response.statusCode = 404;
-  response.end("missing");
+// Prints what the client and the server of every exchange saw, as JSON.
+const traces = new Map<string, Trace>();
+const closed = new Map<string, Promise<void>>();
+const clientErrors: string[] = [];
+const server = createServer((incoming, response) => {
+  const path = (incoming.url ?? "/").slice(1);
+  traces.set(path, observe(path, response));
+  closed.set(path, new Promise(resolve => response.once("close", () => setImmediate(resolve))));
 });
-server.on("clientError", error => errors.push({ message: error.message, code: "code" in error && typeof error.code === "string" ? error.code : null }));
-server.listen(Number(process.env.PORT), "127.0.0.1", () => console.log("HTTP_LIFECYCLE_READY"));
+server.on("clientError", error => clientErrors.push(error.message));
+await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+const address = server.address();
+if (!address || typeof address === "string") throw new Error("Expected a listening TCP address");
+const port = address.port;
+
+type ExchangeResult = { wire: string; end: string };
+
+function exchangeSocket(paths: string[], cancelAfter: string | undefined, resolve: (result: ExchangeResult) => void): void {
+  let bytes = "";
+  let index = 0;
+  const socket = connect({ host: "127.0.0.1", port });
+  const send = () => socket.write(request(paths[index]!, index === paths.length - 1));
+  socket.once("connect", send);
+  socket.on("data", chunk => {
+    bytes += String(chunk);
+    if (cancelAfter && bytes.includes(cancelAfter)) {
+      socket.destroy();
+      resolve({ wire: normalizeWire(bytes), end: "client-cancelled" });
+      return;
+    }
+    if (index >= paths.length - 1 || !bytes.endsWith("alive")) return;
+    index++;
+    send();
+  });
+  socket.on("error", error => resolve({ wire: normalizeWire(bytes), end: `error ${"code" in error ? error.code : error.message}` }));
+  socket.on("close", () => resolve({ wire: normalizeWire(bytes), end: "server-closed" }));
+}
+
+function exchange(paths: string[], cancelAfter?: string): Promise<ExchangeResult> {
+  return new Promise(resolve => exchangeSocket(paths, cancelAfter, resolve));
+}
+
+const results: Record<string, unknown> = {};
+for (const { name, paths, cancelAfter } of exchanges) {
+  const client = await exchange(paths, cancelAfter);
+  await closed.get(name);
+  results[name] = { client, server: traces.get(name) ?? null };
+}
+results.clientErrors = clientErrors;
+server.close();
+console.log(JSON.stringify(results, null, 1));
