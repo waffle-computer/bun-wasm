@@ -100,7 +100,7 @@ test("native job budgets and names match the consolidated blocking graph", () =>
   const budgets = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, workflowField(job, "timeout-minutes")]));
   expect(budgets).toEqual({
     selection: 5, quality: 15, "web-unit": 10, "web-browser": 15,
-    "native-quality": 35, guests: 90, runtime: 30, fixtures: 30,
+    "native-quality": 35, guests: 90, runtime: 30, fixtures: 60,
     "ci-result": 5, "update-status": 5,
   });
   const names = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, workflowField(job, "name")]));

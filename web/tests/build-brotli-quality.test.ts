@@ -39,11 +39,11 @@ test("app builds write to BUN_WASM_APP_OUT only when it names a directory", () =
   expect(appOutput(app, { BUN_WASM_APP_OUT: " relative/out " })).not.toBe(resolve("relative/out"));
 });
 
-test.each(["web/build.ts", "sandbox/build.ts"])("%s takes its output directory from appOutput before removing anything", async path => {
-  const source = await Bun.file(join(root, path)).text();
-  const output = source.indexOf("const out = appOutput(here);");
+test("an app build takes its output directory from appOutput before removing anything", async () => {
+  const source = await Bun.file(join(root, "scripts/build-app.ts")).text();
+  const output = source.indexOf("const out = appOutput(folder);");
   expect(output).toBeGreaterThan(0);
-  expect(output).toBeLessThan(source.indexOf("rmSync(out"));
+  expect(output).toBeLessThan(source.indexOf("await rm(out"));
 });
 
 test("the site build pins BUN_WASM_APP_OUT empty, so an app .env file cannot redirect a deploy", async () => {

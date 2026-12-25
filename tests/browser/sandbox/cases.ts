@@ -13,6 +13,17 @@ async function count(tab: Tab): Promise<void> {
   await tab.app.locator("body").getByText(/\b1\b/).first().waitFor();
 }
 
+const NOTHING = { cookie: "", stored: null };
+const LEFT = { cookie: "left=here", stored: "here" };
+/** What the app of the frame has left with the browser. */
+const leftBy = (tab: Tab) => tab.app.locator("body").evaluate(() => ({ cookie: document.cookie, stored: localStorage.getItem("left") }));
+const leave = (tab: Tab) => tab.app.locator("body").evaluate(async () => {
+  localStorage.setItem("left", "here");
+  document.cookie = "left=here; max-age=1000";
+  // The server sees the cookie, so the page has it.
+  await fetch(location.href);
+});
+
 function worksWith(id: string): Case {
   return async visit => {
     const tab = await visit.open(id);
@@ -44,6 +55,24 @@ const others: Readonly<Record<string, Case>> = {
     assert.equal(new URL(tab.page.url()).searchParams.get("template"), "vanilla");
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText(EDITED).waitFor();
+  },
+
+  async "keeps the cookies and storage of an app for its own project"(visit) {
+    const tab = await visit.open();
+    await leave(tab);
+    await tab.page.reload();
+    await tab.ready();
+    assert.deepEqual(await leftBy(tab), LEFT);
+    await tab.page.locator("#template").selectOption("vanilla");
+    await tab.heading.getByText("Hello from vanilla TypeScript").waitFor();
+    assert.deepEqual(await leftBy(tab), NOTHING);
+    await tab.page.locator("#template:enabled").selectOption("hono");
+    await tab.heading.getByText("Hello from hono").waitFor();
+    assert.deepEqual(await leftBy(tab), LEFT);
+    await tab.page.locator("#reset:enabled").click();
+    await tab.page.locator('#server-dot[data-state="starting"]').waitFor();
+    await tab.ready();
+    assert.deepEqual(await leftBy(tab), NOTHING);
   },
 
   async "puts the template back"(visit) {
