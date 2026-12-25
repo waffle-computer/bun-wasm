@@ -107,7 +107,11 @@ function brandControls(api: GlobalAPI, check: Check) {
 function aliasControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   const source = new api.Instance(fixture('provider'));
   const g = global(api, source, 'g');
-  same(check, g, source.exports.alias, 'duplicate defined export');
+  // Native WebAssembly can create a separate wrapper for each export of a global.
+  const alias = global(api, source, 'alias');
+  alias.value = 9;
+  same(check, g.value, 9, 'duplicate defined export writes the same global');
+  same(check, global(api, source, 'equal').value, 7, 'other storage is unchanged');
   check(g !== source.exports.equal, 'distinct equal-valued global declarations');
   const other = new api.Instance(fixture('provider'));
   check(g !== other.exports.g, 'distinct instances');
@@ -116,12 +120,12 @@ function aliasControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   const first = new api.Instance(fixture('consumer'), { e: env });
   const second = new api.Instance(fixture('consumer'), { e: env });
   const third = new api.Instance(fixture('consumer'), { e: { ...env, g: first.exports.alias } });
+  call(first, 'set', 11);
   for (const instance of [first, second, third]) {
-    same(check, instance.exports.g, g, 'import originating handle');
-    same(check, instance.exports.alias, g, 'global ordinal with interleaved imports');
+    same(check, global(api, instance, 'g').value, 11, 'imported storage');
+    same(check, global(api, instance, 'alias').value, 11, 'global ordinal with interleaved imports');
     check(instance.exports.defined !== g, 'defined after imported globals');
   }
-  call(first, 'set', 11);
   same(check, g.value, 11, 'Wasm to JS');
   same(check, call(second, 'get'), 11, 'Wasm to second consumer');
   g.value = 17;
@@ -143,7 +147,7 @@ function aliasControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   same(check, call(reentrant, 'reenter', 29), 32, 'resumed Wasm observes reentrant write');
   Object.setPrototypeOf(fresh, null);
   const changed = new api.Instance(fixture('consumer'), { e: { ...env, g: fresh } });
-  same(check, changed.exports.g, fresh, 'changed-prototype import retains brand');
+  same(check, call(changed, 'get'), 32, 'changed-prototype import retains brand');
   for (const input of [3, {}, new Proxy(g, {}), new api.Global({ value: 'i64', mutable: true }), new api.Global({ value: 'i32' })]) {
     rejects(check, () => Reflect.construct(api.Instance, [fixture('consumer'), { e: { ...env, g: input } }]), 'LinkError');
   }
@@ -151,7 +155,7 @@ function aliasControls(api: GlobalAPI, fixture: Fixture, check: Check) {
 function startControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   const item = new api.Global({ value: 'i32', mutable: true }, 0);
   const start = new api.Instance(fixture('start'), { e: { g: item } });
-  same(check, start.exports.g, item, 'start export identity');
+  same(check, global(api, start, 'g').value, 23, 'start export sees write');
   same(check, item.value, 23, 'start writes');
   let trapped = false;
   try { new api.Instance(fixture('trap'), { e: { g: item } }); }
@@ -160,7 +164,7 @@ function startControls(api: GlobalAPI, fixture: Fixture, check: Check) {
   same(check, item.value, 31, 'writes before start trap persist');
   const immutable = new api.Global({ value: 'i32' }, 7);
   const imported = new api.Instance(fixture('immutable'), { e: { g: immutable } });
-  same(check, imported.exports.g, immutable, 'immutable constructor alias');
+  same(check, global(api, imported, 'g').value, immutable.value, 'immutable constructor alias');
   const memory = new api.Memory({ initial: 1 });
   const scalar = new api.Instance(fixture('scalars'), { e: { callback() {}, memory, a: 7, b: 7 } });
   same(check, global(api, scalar, 'a').value, global(api, scalar, 'alias').value, 'imported scalar value');
