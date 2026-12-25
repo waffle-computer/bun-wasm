@@ -11,7 +11,7 @@ import { named, runInPage } from "./script-cases.ts"
 const PROGRAM = "process-tests"
 const TESTS = process.env.BUN_PROCESS_TESTS ?? ""
 /** All but the one that forks, which only the native build has. */
-const TESTS_IN_GUEST = 15
+const TESTS_IN_GUEST = 16
 /** With a kernel in the program's Worker, and behind a lane as Bun is. */
 const PARTS: Readonly<Record<string, object>> = { alone: {}, lane: { lanes: [PROGRAM] } }
 
