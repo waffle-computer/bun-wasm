@@ -1,4 +1,4 @@
-import { isSupportedPairedEngine, programKindForBuild, programProfile } from "../../src/engine-kind";
+import { isSupportedPairedEngine, programKindForBuild, programProfile } from "../../scripts/engine-kind";
 import { quickjsPair } from "./quickjs-plan-fixture.ts";
 import { expect, test } from "bun:test";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";

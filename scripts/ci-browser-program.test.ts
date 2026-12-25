@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureReceipt, wasm } from "../tests/package/guest-receipt-fixture.ts";
-import { appendCustomSection } from "../src/engine-kind.ts";
+import { appendCustomSection } from "./engine-kind.ts";
 import { exportBrowserProgram, verifyBrowserProgram } from "./ci-browser-program.ts";
 import { needsPrograms } from "./ci-changes.ts";
 import { record } from "./guest-core-receipt.ts";

@@ -89,10 +89,6 @@ update_bash_web_npm_pins() {
       > "$record_stage"
     mv -fT -- "$record_stage" scripts/bash-web-release-inputs.json
   fi
-
-  if [[ -f scripts/build-bash-web-shell.sh ]]; then
-    sed -E -i "s/^commit=[0-9a-f]{40}$/commit=${revision}/" scripts/build-bash-web-shell.sh
-  fi
 }
 
 update_waffle_npm_pins() {

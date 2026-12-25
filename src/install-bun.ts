@@ -1,8 +1,7 @@
 /** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch`. */
 import { startFetchService, type FetchServiceRuntime, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
-import type { BunWasmAsset } from "./assets.js";
-import { BUN_WASM_ASSET } from "./guest-asset.generated.js";
-import { BunWasmAssetError, loadFile, type BunWasmFile, type PreparedReceipt } from "./program-files.js";
+import { BunWasmAssetError, loadFile, type BunWasmFile, type PreparedReceipt, type PublishedPrograms } from "./program-files.js";
+import { PUBLISHED_PROGRAMS } from "./published-programs.generated.js";
 
 export interface BunProgram {
   readonly source: BunWasmFile | (() => Promise<Uint8Array>);
@@ -41,7 +40,7 @@ export interface BunRuntime extends FetchServiceRuntime {
 export interface InstallBunOptions extends StartFetchServiceOptions {
   /** Where the page serves `bun-wasm/adapter` as one file. */
   readonly adapter: string | URL;
-  /** Without them Bun is what was published with this version of the package. It has no tools. */
+  /** Without them Bun is what was published with this version of the package. */
   readonly programs?: BunPrograms;
 }
 
@@ -71,9 +70,10 @@ function definitionOf({ source, prepared }: BunProgram): ProgramDefinition {
   return { source: () => loadFile(source, url => globalThis.fetch(url)), prepared: prepared ?? source.prepared };
 }
 
-export function programsOf(asset: BunWasmAsset | null): BunPrograms {
-  if (asset?.kind !== "single" || !asset.pm) throw new BunWasmAssetError("No programs were published with this version. Give them in `programs`");
-  return { bun: { source: asset.core }, packageManager: { source: asset.pm } };
+export function programsOf(published: PublishedPrograms | null): BunPrograms {
+  if (!published) throw new BunWasmAssetError("No programs were published with this version. Give them in `programs`");
+  const { bun, packageManager, tools } = published;
+  return { bun: { source: bun }, packageManager: { source: packageManager }, tools: { source: tools } };
 }
 
 const isOurs = async (folder: Folder, name: string): Promise<boolean> =>
@@ -103,7 +103,7 @@ const unlinkName = (runtime: BunRuntime, name: string): Promise<void> => inFolde
 });
 
 /** Resolves when programs can be started. Bun itself is loaded when somebody first runs it. */
-export async function installBun(runtime: BunRuntime, { adapter, programs = programsOf(BUN_WASM_ASSET), ...service }: InstallBunOptions): Promise<BunInstallation> {
+export async function installBun(runtime: BunRuntime, { adapter, programs = programsOf(PUBLISHED_PROGRAMS), ...service }: InstallBunOptions): Promise<BunInstallation> {
   const undo: (() => unknown)[] = [];
   const installation: BunInstallation = {
     async remove() {

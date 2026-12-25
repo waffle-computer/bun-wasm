@@ -32,12 +32,6 @@ while IFS= read -r -d '' file; do
   fi
 done < <(git diff --name-only -z HEAD)
 
-if ! git diff --quiet -- scripts/build-bash-web-shell.sh; then
-  git show HEAD:scripts/build-bash-web-shell.sh | sed -E 's/^commit=[0-9a-f]{40}$/commit=<pin>/' > "$scratch/before"
-  sed -E 's/^commit=[0-9a-f]{40}$/commit=<pin>/' scripts/build-bash-web-shell.sh > "$scratch/after"
-  cmp "$scratch/before" "$scratch/after"
-fi
-
 if [[ -f scripts/bash-web-release-inputs.json ]] && ! git diff --quiet -- scripts/bash-web-release-inputs.json; then
   if ! jq -e '
     (keys | sort == ["bytes", "sha256", "sourceCommit", "url", "version"])

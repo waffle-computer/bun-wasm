@@ -1,6 +1,6 @@
 /** Downloads the WebAssembly files of Bun and checks that they are the ones that were published. */
 
-/** Immutable guest metadata. The SHA-256 and byte count cover decompressed Wasm bytes. */
+/** The SHA-256 and the size are of the Wasm file, not of its compressed copy. */
 export interface BunWasmFile {
   readonly url: string;
   readonly sha256: string;
@@ -39,6 +39,14 @@ export class BunWasmAssetError extends Error {
   readonly code = "BUN_WASM_ASSET_INVALID";
   constructor(message: string) { super(message); this.name = "BunWasmAssetError"; }
 }
+
+/** What was published with a version of this package. The sizes and hashes are of the files before they were compressed. */
+export interface PublishedPrograms {
+  readonly bun: PublishedFile;
+  readonly packageManager: PublishedFile;
+  readonly tools: PublishedFile;
+}
+export type PublishedFile = Required<BunWasmFile>;
 
 const COMPRESSED_SIZE_MARGIN = 64 * 1024;
 

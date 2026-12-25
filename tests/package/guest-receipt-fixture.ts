@@ -1,5 +1,5 @@
 import { quickjsPair } from "./quickjs-plan-fixture";
-import { isSupportedPairedEngine, programKindForBuild, programProfile, type SupportedPairedEngine } from "../../src/engine-kind";
+import { isSupportedPairedEngine, programKindForBuild, programProfile, type SupportedPairedEngine } from "../../scripts/engine-kind";
 import { captureProgramInputs } from "../../scripts/guest-core-receipt";
 import { artifactIdentity } from "../../scripts/guest-build-receipt";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -123,12 +123,11 @@ export async function withCliReceiptFixture<T>(action: (fixture: CliFixture) => 
     await mkdir(join(root, "scripts/src"), { recursive: true });
     for (const name of receiptCliSources) await copyFile(new URL(`../../scripts/${name}`, import.meta.url), join(root, "scripts", name));
     await writeFile(join(root, ".gitignore"), (await readFile(join(root, ".gitignore"), "utf8")) + "node_modules/\nnative-tools/\n");
-    await mkdir(join(root, "src"));
-    await copyFile(new URL("../../src/engine-kind.ts", import.meta.url), join(root, "src/engine-kind.ts"));
+    await copyFile(new URL("../../scripts/engine-kind.ts", import.meta.url), join(root, "scripts/engine-kind.ts"));
     // A shared-group side's recorded link reads both memory authorities.
     await mkdir(join(root, "crates/bunwasm-cli"), { recursive: true });
     for (const name of ["max-memory.txt", "group-address-space.txt"]) await copyFile(new URL(`../../crates/bunwasm-cli/${name}`, import.meta.url), join(root, "crates/bunwasm-cli", name));
-    fixtureGit(root, "add", "scripts", "src", "crates", ".gitignore");
+    fixtureGit(root, "add", "scripts", "crates", ".gitignore");
     fixtureGit(root, "commit", "-m", "synthetic CLI probes, no compilation");
     const bin = join(options.sdk, "bin");
     const rustc = join(root, "private/toolchain/bin/rustc");

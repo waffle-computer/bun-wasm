@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendCustomSection, ENGINE_SECTION, parseProgramFiles, programKind, programKindForBuild, tagProgramCore, verifyProgramSide } from "../../src/engine-kind";
+import { appendCustomSection, ENGINE_SECTION, parseProgramFiles, programKind, programKindForBuild, tagProgramCore, verifyProgramSide } from "../../scripts/engine-kind";
 import { quickjsPair } from "./quickjs-plan-fixture";
 
 const single = Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0]);

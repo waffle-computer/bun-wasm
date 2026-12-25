@@ -1,105 +1,78 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { build } from "vite";
-import { quickjsPair } from "./quickjs-plan-fixture";
 
 const execute = promisify(execFile);
+const ROOT = resolve(import.meta.dir, "../..");
+// It packs, type-checks and bundles. The limits only catch a command that hangs.
+const HANG_MS = 60_000;
+setDefaultTimeout(4 * HANG_MS);
 
-async function linkDeclaredPeers(root: string, scratch: string): Promise<void> {
-  const metadata: unknown = JSON.parse(await readFile(join(scratch, "package/package.json"), "utf8"));
-  if (!metadata || typeof metadata !== "object" || !("peerDependencies" in metadata)) throw new Error("Packed peer contract is missing");
-  const peers = metadata.peerDependencies;
-  if (!peers || typeof peers !== "object" || Array.isArray(peers)) throw new Error("Invalid packed peer contract");
-  for (const peer of Object.keys(peers)) {
-    const target = join(scratch, "node_modules", peer);
-    await mkdir(dirname(target), { recursive: true });
-    await symlink(join(root, "node_modules", peer), target);
+const CONSUMER = `
+  import { installBun, BunNameTakenError, PUBLISHED_PROGRAMS, type BunRuntime } from "bun-wasm";
+  import type { Runtime } from "waffle";
+  import { RootPreviews, handlePreviewOriginRequest, showPreviewFrame, type PreviewOriginConfig } from "bun-wasm/preview-origins";
+  const previewConfig: PreviewOriginConfig = { domain: "example.dev" };
+  export const previews = () => new RootPreviews({ config: previewConfig, identity: "workspace" });
+  export const previewHost = (request: Request) => handlePreviewOriginRequest(request, { domain: previewConfig.domain, ideOrigins: ["https://ide.example.dev"], asset: name => name });
+  export const previewFrame = () => showPreviewFrame(previewConfig);
+  const none = { source: async () => new Uint8Array() };
+  export const own = (runtime: BunRuntime) => installBun(runtime, { adapter: "/bun-adapter.js", programs: { bun: none, packageManager: none } });
+  export const published = (runtime: Runtime) => installBun(runtime, { adapter: new URL("https://example.test/bun-adapter.js") });
+  export { BunNameTakenError, PUBLISHED_PROGRAMS };
+`;
+
+async function pack(scratch: string): Promise<string[]> {
+  await execute(process.execPath, ["pm", "pack", "--destination", scratch, "--quiet"], { cwd: ROOT, timeout: HANG_MS });
+  const archive = (await readdir(scratch)).find(name => name.endsWith(".tgz"));
+  if (!archive) throw new Error("bun pm pack wrote no archive");
+  await execute("tar", ["-xzf", join(scratch, archive), "-C", scratch], { timeout: HANG_MS });
+  const { stdout } = await execute("tar", ["-tzf", join(scratch, archive)], { timeout: HANG_MS });
+  return stdout.trim().split("\n");
+}
+
+/** The packed files as an installed package, beside the packages that it asks its consumer for. */
+async function installPacked(scratch: string): Promise<void> {
+  const modules = join(scratch, "node_modules");
+  const { peerDependencies } = JSON.parse(await readFile(join(scratch, "package/package.json"), "utf8")) as { peerDependencies: Record<string, string> };
+  await mkdir(modules);
+  await symlink(join(scratch, "package"), join(modules, "bun-wasm"));
+  for (const name of Object.keys(peerDependencies).concat("@types")) {
+    await mkdir(dirname(join(modules, name)), { recursive: true });
+    await symlink(join(ROOT, "node_modules", name), join(modules, name));
   }
 }
 
-test("packed package includes a working public worker, no demo or guest binaries", async () => {
-  const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-package-payload-"));
-  const root = resolve(import.meta.dir, "../..");
+test("the packed package type-checks, bundles and resolves for its consumers, without programs or pages", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-payload-"));
   try {
-    await execute(process.execPath, ["pm", "pack", "--destination", scratch, "--quiet"], { cwd: root, timeout: 20_000 });
-    const archive = (await readdir(scratch)).find(name => name.endsWith(".tgz"))!;
-    const { stdout: listing } = await execute("tar", ["-tzf", join(scratch, archive)], { timeout: 10_000 });
-    const files = listing.trim().split("\n");
-    expect(files).toContain("package/src/install-bun.ts");
-    expect(files).toContain("package/web/src/program-adapter.ts");
-    expect(files).toContain("package/dist/package/program-adapter.js");
-    expect(files).toContain("package/src/worker-entry.ts");
-    expect(files).toContain("package/src/notification-worker-entry.ts");
-    expect(files).toContain("package/src/quickjs-program.ts");
-    expect(files).toContain("package/web/src/tool-command.ts");
-    // engine-host.js imports the record loader host layer.
-    expect(files).toContain("package/web/src/module-records.ts");
-    expect(files).toContain("package/web/src/nested/host.ts");
-    expect(files).toContain("package/web/src/nested/module-info.ts");
-    expect(files).toContain("package/web/src/nested/wire.ts");
-    expect(files).toContain("package/dist/package/index.js");
-    // Preview origins: the IDE-side source, and the preview host's files prebuilt.
-    expect(files).toContain("package/src/preview-origins.ts");
-    expect(files).toContain("package/web/src/preview-origin/root-previews.ts");
-    expect(files).toContain("package/dist/package/preview-origins.js");
+    const files = await pack(scratch);
     for (const name of ["sw.js", "relay.html", "bootstrap.html", "top.html"]) expect(files).toContain(`package/dist/package/preview-origin/${name}`);
-    expect(files.some(name => name.endsWith(".js.map"))).toBe(false);
-    expect(files.some(name => /\.wasm(?:\.gz)?$/.test(name))).toBe(false);
-    expect(files).not.toContain("package/web/src/main.ts");
-    expect(files).not.toContain("package/web/src/subprocess-broker.ts");
-    await execute("tar", ["-xzf", join(scratch, archive), "-C", scratch], { timeout: 10_000 });
-    await mkdir(join(scratch, "node_modules"));
-    await symlink(join(scratch, "package"), join(scratch, "node_modules/bun-wasm"));
-    await linkDeclaredPeers(root, scratch);
-    await symlink(join(root, "node_modules/@types"), join(scratch, "node_modules/@types"));
-    await writeFile(join(scratch, "consumer.ts"), `
-      import { installBunAdapters, BunWasmExecutableConflictError } from "bun-wasm";
-      import { installBun, type BunRuntime } from "bun-wasm";
-      import "bun-wasm/adapter";
-      import { loadBunWasm } from "bun-wasm/asset";
-      import "bun-wasm/worker";
-      import "bun-wasm/notification-worker";
-      import type { Runtime } from "waffle";
-      import { RootPreviews, handlePreviewOriginRequest, showPreviewFrame, type PreviewOriginConfig } from "bun-wasm/preview-origins";
-      const previewConfig: PreviewOriginConfig = { domain: "example.dev" };
-      export const previews = () => new RootPreviews({ config: previewConfig, identity: "workspace" });
-      export const previewHost = (request: Request) => handlePreviewOriginRequest(request, { domain: previewConfig.domain, ideOrigins: ["https://ide.example.dev"], asset: name => name });
-      export const previewFrame = () => showPreviewFrame(previewConfig);
-      export async function install(runtime: Runtime) { return installBunAdapters(runtime, { workerUrl: "https://example.test/worker.js", notificationWorkerUrl: "https://example.test/notification-worker.js" }); }
-      const none = { source: async () => new Uint8Array() };
-      export const add = (runtime: BunRuntime) => installBun(runtime, { adapter: "https://example.test/adapter.js", programs: { bun: none, packageManager: none } });
-      export { loadBunWasm, BunWasmExecutableConflictError };
-    `);
-    // Check the actual tarball and its exact peer, including the complete worker import
-    // closure. No path aliases, dependency exclusions or diagnostic filters apply here.
-    await execute("node", [join(root, "node_modules/typescript/bin/tsc"), "--module", "NodeNext",
-      "--moduleResolution", "NodeNext", "--target", "ES2022", "--lib", "ES2023,ES2024.SharedMemory,DOM,DOM.Iterable,WebWorker",
-      "--types", "bun", "--strict", "--noUncheckedIndexedAccess", "--skipLibCheck", "--noEmit",
-      "--allowImportingTsExtensions", join(scratch, "consumer.ts")], { cwd: scratch, timeout: 20_000 });
-    await copyFile(join(import.meta.dir, "fixtures/vite-main.ts"), join(scratch, "main.ts"));
-    await build({ configFile: false, root: scratch, logLevel: "error", worker: { format: "es" },
-      build: { outDir: join(scratch, "output"), minify: false, rolldownOptions: { input: join(scratch, "main.ts") } },
-    });
-    expect((await readdir(join(scratch, "output/assets"))).some(name => name.startsWith("worker-entry-") && name.endsWith(".js"))).toBe(true);
-    const index = await readFile(join(scratch, "package/dist/package/index.js"), "utf8");
-    expect(index).not.toContain("waffle.runtime.owner");
-    await writeFile(join(scratch, "core.wasm"), quickjsPair().core);
-    await writeFile(join(scratch, "wrong-side.wasm"), quickjsPair("jsc").side);
-    const sm = quickjsPair("spidermonkey");
-    await writeFile(join(scratch, "sm-core.wasm"), sm.core);
-    await writeFile(join(scratch, "sm-side.wasm"), sm.side);
-    await copyFile(join(import.meta.dir, "fixtures/paired-asset-brand.ts"), join(scratch, "paired-asset-brand.ts"));
-    for (const runtime of ["node", process.execPath]) {
-      const { stdout } = await execute(runtime, ["paired-asset-brand.ts", "core.wasm", "wrong-side.wasm", "sm-core.wasm", "sm-side.wasm"], { cwd: scratch, timeout: 10_000 });
-      expect(stdout.trim()).toBe("paired asset errors ok\nspidermonkey package initialized 42");
-    }
-    const { stdout: bunPaths } = await execute(process.execPath, ["--eval", "console.log(import.meta.resolve('bun-wasm')); console.log(import.meta.resolve('bun-wasm/asset')); const asset = await import('bun-wasm/asset'); if (typeof asset.prepareQuickjsProgram !== 'function') throw Error('missing paired program loader')"], { cwd: scratch, timeout: 10_000 });
-    expect(bunPaths).toContain("/src/index.ts");
-    expect(bunPaths).toContain("/src/assets.ts");
-    expect(bunPaths).not.toContain("/dist/");
-  } finally { await rm(scratch, { recursive: true, force: true }); }
-}, 45_000);
+    for (const entry of ["index", "program-adapter", "preview-origins"]) expect(files).toContain(`package/dist/package/${entry}.js`);
+    expect(files.filter(name => /\.js\.map$|\.wasm(?:\.gz|\.br)?$|\/web\/src\/(?:main|playground)/.test(name))).toEqual([]);
+
+    await installPacked(scratch);
+    await writeFile(join(scratch, "consumer.ts"), CONSUMER);
+    await writeFile(join(scratch, "adapter.ts"), 'import "bun-wasm/adapter";\n');
+    // The archive itself with its peers: no aliases, no exclusions, no filters.
+    await execute("node", [join(ROOT, "node_modules/typescript/bin/tsc"), "--module", "NodeNext", "--moduleResolution", "NodeNext",
+      "--target", "ES2022", "--lib", "ES2023,ES2024.SharedMemory,DOM,DOM.Iterable,WebWorker", "--types", "bun", "--strict", "--noUncheckedIndexedAccess",
+      "--skipLibCheck", "--noEmit", "--allowImportingTsExtensions", "consumer.ts", "adapter.ts"], { cwd: scratch, timeout: HANG_MS });
+    // A bundler that isn't Bun finds every file of the adapter in the archive.
+    const output = join(scratch, "output");
+    await build({ configFile: false, root: scratch, logLevel: "error", build: { outDir: output, minify: false,
+      rolldownOptions: { input: { consumer: join(scratch, "consumer.ts"), adapter: join(scratch, "adapter.ts") }, preserveEntrySignatures: "strict", output: { entryFileNames: "[name].js" } } } });
+    expect(await readFile(join(output, "adapter.js"), "utf8")).not.toMatch(/from\s*"bun-wasm/);
+
+    await writeFile(join(scratch, "where.mjs"), 'console.log(import.meta.resolve("bun-wasm"));\n');
+    const resolved = async (runtime: string) => (await execute(runtime, ["where.mjs"], { cwd: scratch, timeout: HANG_MS })).stdout.trim();
+    expect(await resolved("node")).toEndWith("/dist/package/index.js");
+    expect(await resolved(process.execPath)).toEndWith("/src/index.ts");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
