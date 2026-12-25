@@ -694,6 +694,18 @@ diff --git a/Source/JavaScriptCore/heap/Heap.cpp b/Source/JavaScriptCore/heap/He
 +    RELEASE_ASSERT_WITH_MESSAGE(!m_collector->hasOutstandingRequestWithLock(), "WASI single-agent GC cannot relinquish a pending conn");
 +#endif
      if (m_collector->hasOutstandingRequestWithLock()) {
+diff --git a/Source/WTF/wtf/posix/CPUTimePOSIX.cpp b/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
+--- a/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
++++ b/Source/WTF/wtf/posix/CPUTimePOSIX.cpp
+@@ -49,3 +49,8 @@
+     struct timespec ts { };
++#if OS(WASI)
++    // The C library has no clock for the time of one thread.
++    int ret = clock_gettime(CLOCK_MONOTONIC, &ts);
++#else
+     int ret = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
++#endif
+     RELEASE_ASSERT(!ret);
 diff --git a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
 --- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
 +++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
@@ -731,6 +743,26 @@ diff --git a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp b/Source/WTF/wtf/posix/Thre
          didBecomeDetached();
 +#endif
  }
+@@ -639,4 +655,9 @@
+         return false;
++#if OS(WASI)
++    UNUSED_PARAM(signalNumber);
++    return false;
++#else
+     int errNo = pthread_kill(m_handle, signalNumber);
+     return !errNo; // A 0 errNo means success.
++#endif
+ }
+@@ -653,2 +674,4 @@
+     return { };
++#elif OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
+ #else
+@@ -682,2 +705,4 @@
+     thread_resume(m_platformThread);
++#elif OS(WASI)
++    RELEASE_ASSERT_WITH_MESSAGE(false, "WASI single-agent engine has no thread lifecycle");
+ #else
 diff --git a/Source/JavaScriptCore/runtime/WASIMemoryTelemetry.h b/Source/JavaScriptCore/runtime/WASIMemoryTelemetry.h
 new file mode 100644
 --- /dev/null
