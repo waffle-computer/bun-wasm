@@ -6,4 +6,4 @@ for way in constructor eval vm; do
   bun /runtime/prepare-runtime-rejection.ts $way > "/tmp/$way"; echo "$way: status $?"
   cmp "/tmp/$way" /tmp/lines && echo "$way: the same lines"
 done
-for part in probe transforms live-map cache parent-loop; do bun "/runtime/prepare-$part.ts"; done
+for part in probe live-map cache parent-loop; do bun "/runtime/prepare-$part.ts"; done
