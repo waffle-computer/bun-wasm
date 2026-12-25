@@ -35,6 +35,17 @@ export const isPreparedReceipt = (value: unknown): value is PreparedReceipt =>
   isObject(value) && Number.isSafeInteger(value.revision) && isIdentity(value.source) && isIdentity(value.output)
   && typeof value.profile === "string" && Array.isArray(value.functions);
 
+/** What a descriptor says about one file, or what is wrong with it. */
+export function readFileDescriptor(file: unknown): BunWasmFile | string {
+  if (!isObject(file) || typeof file.url !== "string" || typeof file.sha256 !== "string" || !SHA256.test(file.sha256)
+    || typeof file.bytes !== "number" || !Number.isSafeInteger(file.bytes) || file.bytes < 8) {
+    return "Guest descriptor requires a URL, SHA-256 hash and a valid byte count";
+  }
+  const parsed = { url: file.url, sha256: file.sha256, bytes: file.bytes };
+  if (file.prepared === undefined) return parsed;
+  return isPreparedReceipt(file.prepared) ? { ...parsed, prepared: file.prepared } : "Guest descriptor has a receipt that can't be read";
+}
+
 export class BunWasmAssetError extends Error {
   readonly code = "BUN_WASM_ASSET_INVALID";
   constructor(message: string) { super(message); this.name = "BunWasmAssetError"; }

@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, Page } from "playwright";
-import { allFixtures, needsGc, planOf, reasonToSkip, wrongWith } from "./fixtures.ts";
+import { allFixtures, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
 import type { FixturePage } from "./page.ts";
 import type { FixtureOutcome, FixturePlan } from "./plan.ts";
 import { serveSite } from "./site.ts";
@@ -39,6 +39,8 @@ const SHOWN_LINES = 60;
 const engine = values.browser;
 if (!isEngine(engine)) throw new Error(`--browser is one of ${Object.keys(ENGINES).join(", ")}`);
 if (!values.programs) throw new Error("--programs is missing");
+const gone = unknownDifferences();
+if (gone.length) throw new Error(`differences.ts names cases that don't exist: ${gone.join(", ")}`);
 
 declare const fixtures: FixturePage;
 

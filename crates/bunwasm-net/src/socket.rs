@@ -258,8 +258,17 @@ impl Stream {
 
     /// Whether somebody listens, but has as many clients waiting as may wait there. Nothing tells when that changes.
     pub fn is_crowded(&self) -> bool {
+        self.has_failed_with("EAGAIN")
+    }
+
+    /// Whether the system has as many connections as it can have. One that has ended counts until both sides know it.
+    pub fn has_no_room(&self) -> bool {
+        self.has_failed_with("ENFILE")
+    }
+
+    fn has_failed_with(&self, code: &str) -> bool {
         let failure = self.failure.as_ref();
-        failure.is_some_and(|failure| failure.code.as_deref() == Some("EAGAIN"))
+        failure.is_some_and(|failure| failure.code.as_deref() == Some(code))
     }
 
     pub fn failure(&self) -> Option<&Failure> {
