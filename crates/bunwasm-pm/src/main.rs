@@ -1,4 +1,3 @@
-#![cfg_attr(target_os = "wasi", feature(wasi_ext))]
 #![feature(sync_unsafe_cell)]
 
 #[cfg(target_os = "wasi")]
