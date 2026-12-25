@@ -2,7 +2,14 @@
 
 What runs, what fails, and how each number was measured. Every figure on this page comes from a recorded run with its date and revision.
 
-The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run.
+The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run. Five of the 15 templates are skipped there, each with its reason:
+
+| Template | Why |
+| --- | --- |
+| `vite-react`, `vanilla` | Vite 8 doesn't start, because workers can't share memory ([Limits](limits.md#threads)). Vite 7 works, for example in `vite-vue` |
+| `angular` | Its build shares memory with its workers too. `bun install` works |
+| `solidstart` | Its updates come from a second port of the server, which its preview can't reach |
+| `qwik` | Its page is empty after a click, with Bun on Linux too |
 
 The three records below are older. They ran before Bun was a program of the kernel, partly on the native launcher and the engines inside Wasm, and their tools are gone:
 

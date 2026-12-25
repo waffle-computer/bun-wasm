@@ -2,7 +2,7 @@
 
 bun-wasm compiles Bun v1.4.5's Rust toolchain to `wasm32-wasip1` and pairs it with a Bun-compatible runtime, so Bun runs inside a browser tab. Open the [sandbox](https://bun.waffleos.dev/) to install and run real framework starters in your tab, or the [playground](https://bun.waffleos.dev/playground/) for an editor, a terminal with Bun-style colored test and error output, and one-click demos of `Bun.serve`, `bun:sqlite`, `bun test`, `Bun.build`, `bun check`, `Bun.$` and `Bun.file` with a docked server preview.
 
-![The bun.wasm sandbox: a file tree and src/App.tsx on the left, a running React page with a counter on the right, and Bun's dev server output in the terminal below](assets/sandbox.png)
+![The sandbox: the project's files and src/App.vue on the left, the running Vue page with a counter on the right, and Vite's output in the terminal below](assets/sandbox.png)
 
 This project is for playgrounds, tutorials, online editors and browser sandboxes that need Bun and Node code running without a server. It is pre-1.0 and does not replace Bun on your machine.
 
@@ -87,7 +87,7 @@ Pre-1.0. The package is `bun-wasm`, marked private, installed as a Git dependenc
 
 - Each program caps its linear memory at 1 GiB.
 - Each program is single-threaded. `worker_threads` workers run as processes with memory of their own; see [Worker threads](worker-threads.md).
-- In a browser, `fetch` calls the page's `fetch` so CORS applies, and guest servers answer through preview URLs. Outbound raw TCP fails with `ENOTSUP` because browsers expose no raw TCP API. Unix stream sockets work through `node:net` and `node:http`. Client TLS works over an available bun-wasm TCP socket, while TLS servers, TLS over Unix sockets, arbitrary `Duplex` wrapping and `tls.rootCertificates` are not supported.
+- In a browser, `fetch` calls the page's `fetch` so CORS applies, and guest servers answer through preview URLs. Raw TCP to other computers fails with `ENETUNREACH`, because browsers have no API for it. Unix stream sockets work through `node:net` and `node:http`. Client TLS works over an available bun-wasm TCP socket, while TLS servers, TLS over Unix sockets, arbitrary `Duplex` wrapping and `tls.rootCertificates` are not supported.
 - Native addons do not load, nothing starts a native executable in the browser, and `bun install` skips lifecycle scripts.
 - No engine is a security boundary. The `browser` engine runs user code in the host worker's global scope.
 
@@ -99,4 +99,4 @@ Pre-1.0. The package is `bun-wasm`, marked private, installed as a Git dependenc
 
 ## License and contributing
 
-[MIT](../LICENSE). Upstream and third-party notices live in `crates/bunwasm-runtime/generated/builtins/LICENSE.md`. Read [Development](development.md) before changing code, and [AGENTS.md](../AGENTS.md) if you are an agent. The project takes no GitHub issues. Report security issues through [SECURITY.md](../SECURITY.md).
+[MIT](../LICENSE). Upstream and third-party notices live in `crates/bunwasm-runtime/generated/builtins/LICENSE.md` and below `third_party/`, and the package has them all. Read [Development](development.md) before changing code, and [AGENTS.md](../AGENTS.md) if you are an agent. The project takes no GitHub issues. Report security issues through [SECURITY.md](../SECURITY.md).
