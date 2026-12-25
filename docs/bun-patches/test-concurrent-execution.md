@@ -28,15 +28,9 @@ reading the callback's promise, so a callback that awaited only settled values
 has finished and never counts as waiting. Here tests run in lanes that take
 tests in order, and a new lane starts whenever a running callback really waits,
 up to `--max-concurrency` lanes at once (default 20; 0 removes the limit). So
-tests that never wait run one after another, and tests that wait overlap. They drain it
-  fully after the call and then check whether the callback settled, as Bun
-  does.
-- The Browser host can neither run its native promise jobs synchronously nor
-  see an async function's promise state. There, a callback still unsettled
-  three microtask turns after it returns counts as waiting. A finished callback
-  settles within two turns, and no timer can have run yet. A test that awaits
-  several already-resolved promises before its first real wait can therefore
-  print a line earlier than in Bun on that engine.
+tests that never wait run one after another, and tests that wait overlap.
+
+The browser controls its promise queue and hides promise state. The runner treats a callback as waiting if it is still unsettled after three microtask turns. A test that awaits several resolved promises before its first real wait can therefore overlap the next test sooner than it would in Bun.
 
 `test.concurrent`, `test.failing` and the other modifier variants are each made
 on first use and then kept, so `it.failing === test.failing` as in Bun. Every
@@ -68,14 +62,6 @@ without an async-context provider), the adapter falls back to that same
 unknown-test behavior. Code outside every test of a group, such as a timer the
 group did not start, reports errors between tests.
 
-Two known differences remain:
-- An uncaught error inside a concurrent group differs by engine. On Browser without an async-context provider, the
-  error fails the test.
-- `expect.assertions`, `expect.hasAssertions` and `onTestFinished` work inside
-  concurrent tests here. Bun throws for them there.
+Without an async-context provider, an uncaught error in a concurrent group fails the test. The runner supports `expect.assertions`, `expect.hasAssertions` and `onTestFinished` inside concurrent tests. Bun throws for them there.
 
-The `test-concurrent-groups`, `test-concurrent-flags` and
-`test-concurrent-stores` fixtures cover these rules in the browser, and on the
-Browser engine also with `--context hooks`. `test-concurrent-stores` has
-hand-written expectations because of the Bun timeout bug above. `test-concurrent-settled` covers callbacks that await only settled values. `test-concurrent-uncaught` skips Browser only without `--context hooks`. Both
-skips are for the differences described above.
+The browser fixtures cover concurrent groups, flags, stores and uncaught errors. The `test-concurrent-settled` fixture records the native scheduler's ordering and is skipped in the browser for the reason above.
