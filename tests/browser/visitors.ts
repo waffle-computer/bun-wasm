@@ -21,6 +21,8 @@ export interface VisitorCases<V> {
   readonly cases: Readonly<Record<string, (visit: V) => Promise<void>>>;
   /** Longer than any case takes, so that only a hang meets it. */
   readonly caseMs: number;
+  /** What to say after the results. */
+  readonly after?: string;
 }
 interface Reporting { report(): Promise<string> }
 const ENGINES = { chromium: playwright.chromium, firefox: playwright.firefox, webkit: playwright.webkit } as const;
@@ -92,7 +94,7 @@ async function servePublicly(site: string): Promise<Served> {
   };
 }
 
-export async function runCases<V extends Reporting>({ site, visit, cases, caseMs }: VisitorCases<V>): Promise<void> {
+export async function runCases<V extends Reporting>({ site, visit, cases, caseMs, after }: VisitorCases<V>): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -144,5 +146,6 @@ export async function runCases<V extends Reporting>({ site, visit, cases, caseMs
     await server.stop();
   }
   console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} passed, ${failed.length} failed`);
+  if (after !== undefined) console.log(`\n${after}`);
   process.exit(failed.length > 0 ? 1 : 0);
 }
