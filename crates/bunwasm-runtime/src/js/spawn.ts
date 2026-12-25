@@ -331,12 +331,14 @@
       native.procClose(fd);
       closed = true;
     }
+    /** Answers whether it has told anybody that something is written. */
     function flush() {
-      if (closed) return true;
+      if (closed) return false;
+      let told = false;
       while (queue.length) {
         const item = queue[0]!;
         const count = native.procWrite(fd, item.data);
-        if (count === AGAIN || count === 0) return false;
+        if (count === AGAIN || count === 0) return told;
         if (count < 0) {
           // A write to a pipe nobody reads fails like Node's stream write.
           const error = -count === 64
@@ -349,9 +351,10 @@
         if (count === item.data.length) {
           queue.shift();
           complete(item.callback);
+          told = true;
         } else {
           item.data = item.data.subarray(count);
-          return false;
+          return told;
         }
       }
       if (closing) {
@@ -359,8 +362,9 @@
         const callback = endCallback;
         endCallback = undefined;
         complete(callback);
+        told = true;
       }
-      return closed || !queue.length;
+      return told;
     }
     const sink: Sink = {
       write(chunk, callback) {
@@ -621,14 +625,18 @@
         if (status) {
           sink.destroy(Object.assign(new Error("stdin closed before drain"), { code: "EPIPE", errno: -32, syscall: "write" }));
           finish(status);
+          progress = true;
         }
       }
       if (!settled) {
-        try { sink.flush(); } catch (error) {
+        try {
+          if (sink.flush()) progress = true;
+        } catch (error) {
           // The child closed its stdin with input still queued: drop the input, but the child
           // keeps running. Only that EPIPE is tolerated; anything else fails the child.
           if ((error as { code?: string }).code !== "EPIPE") throw error;
           sink.destroy();
+          progress = true;
         }
       }
       if (settled && states.every((state) => state.fd < 0)) {

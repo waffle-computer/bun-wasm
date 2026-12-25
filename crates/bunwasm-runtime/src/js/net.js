@@ -16,7 +16,9 @@
 
   // --- I/O core -------------------------------------------------------------
 
-  // Waiters: { step(): boolean (true = done), ref: boolean, fail(err), subscriptions?(), permanent?: boolean }.
+  // Waiters: { step(), ref: boolean, fail(err), subscriptions?(), permanent?: boolean }. A step answers true when
+  // the waiter is done, and "progress" whenever anything of the program may have run or can go on, such as a
+  // callback or an `await`. Otherwise the loop may wait before it has seen what that has changed.
   // Filesystem watches are stepped before the others (see pumpIo).
   const waiters = new Set();
   const watchWaiters = new Set();
@@ -454,8 +456,9 @@
     }
     pumpWrite() {
       if (this.closed) return true;
+      const waiting = this.queue.length;
       const done = this.flush();
-      if (!done && !this.closed) return false;
+      if (!done && !this.closed) return this.queue.length < waiting ? "progress" : false;
       this.writer = null;
       if (!this.closed && this.onDrain) this.onDrain();
       return true;
