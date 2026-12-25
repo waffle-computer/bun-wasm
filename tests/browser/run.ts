@@ -104,8 +104,10 @@ async function runAll(plans: FixturePlan[], url: string, scratch: string, launch
 
 const counts: Counts = { passed: 0, skipped: 0, failed: [] };
 const chosen: FixturePlan[] = [];
+const reasonHere = (name: string): string | undefined =>
+  reasonToSkip(name) ?? (engine !== "chromium" && needsGc(name) ? "only Chromium can force a garbage collection" : undefined);
 for (const name of positionals.length ? positionals : allFixtures()) {
-  const reason = reasonToSkip(name);
+  const reason = reasonHere(name);
   if (reason === undefined) {
     chosen.push(planOf(name));
     continue;
