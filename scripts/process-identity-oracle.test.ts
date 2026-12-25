@@ -21,9 +21,10 @@ test("nonroot tree cannot pass with the root's constant identity", () => {
   expect(() => assertNonrootTree(9, { pid: 1, ppid: 0 }, snapshot())).toThrow("nonroot leader");
 });
 
-test("parent-exit oracle rejects reparenting or changed survivor identity", () => {
-  expect(() => assertParentExit({ pid: 9, ppid: 1 }, 10, { pid: 10, ppid: 9 }, { pid: 10, ppid: 9 })).not.toThrow();
-  expect(() => assertParentExit({ pid: 9, ppid: 1 }, 10, { pid: 10, ppid: 9 }, { pid: 10, ppid: 1 })).toThrow("parent collection");
+test("parent-exit oracle rejects a survivor that still names its old parent, or changed its own number", () => {
+  expect(() => assertParentExit({ pid: 9, ppid: 1 }, 10, { pid: 10, ppid: 9 }, { pid: 10, ppid: 1 })).not.toThrow();
+  expect(() => assertParentExit({ pid: 9, ppid: 1 }, 10, { pid: 10, ppid: 9 }, { pid: 10, ppid: 9 })).toThrow("the parent that it has now");
+  expect(() => assertParentExit({ pid: 9, ppid: 1 }, 10, { pid: 10, ppid: 9 }, { pid: 11, ppid: 1 })).toThrow("its own number");
 });
 
 test("nonroot worker and nested worker keep the leader's nonconstant process pair", () => {

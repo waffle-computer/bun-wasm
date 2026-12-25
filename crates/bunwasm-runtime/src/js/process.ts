@@ -432,9 +432,9 @@
   let finalization: ReturnType<typeof createFinalization> | undefined;
 
   // A Worker is a child process, but it shows the numbers of the program that it is a thread of.
-  const thread = envTarget.BUNWASM_WORKER_CONTROL as string | undefined;
-  internal.programIdentity = thread ? (JSON.parse(thread) as { program: [number, number] }).program : native.processIdentity();
-  const [pid, ppid] = internal.programIdentity;
+  const control = envTarget.BUNWASM_WORKER_CONTROL as string | undefined;
+  const thread = control ? JSON.parse(control) as { program: [number, number] } : undefined;
+  internal.programIdentity = () => thread?.program ?? native.processIdentity();
   const props = {
     title: "bun",
     version: `v${NODE_VERSION}`,
@@ -457,8 +457,7 @@
     execPath: native.execPath(),
     env,
     loadEnvFile,
-    pid,
-    ppid,
+    pid: internal.programIdentity()[0],
     noDeprecation: false,
     isBun: true,
     browser: false,
@@ -603,6 +602,8 @@
     stdout: { get: () => stdout || (guardedStdio() ? (stdout = makeWriter(1)) : undefined), configurable: true, enumerable: true },
     stderr: { get: () => stderr || (guardedStdio() ? (stderr = makeWriter(2)) : undefined), configurable: true, enumerable: true },
     stdin: { get: () => stdin || (guardedStdio() ? (stdin = makeReader()) : undefined), configurable: true, enumerable: true },
+    // Another program becomes the parent when the first one ends.
+    ppid: { get: () => internal.programIdentity()[1], configurable: true, enumerable: true },
     mainModule: lazyData("mainModule", () => internal.getMainModule()),
     exitCode: { get: () => exitByte, set: setExitCode, configurable: true, enumerable: true },
     finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: false },

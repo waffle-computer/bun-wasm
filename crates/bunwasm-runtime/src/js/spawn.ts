@@ -257,7 +257,7 @@
         if (fd === 0) stdinFd = write;
         else outputFds[fd - 1] = read;
       }
-      const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL", { program: internal.programIdentity }) : null;
+      const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL", { program: internal.programIdentity() }) : null;
       const ipc = spec.options._ipc || spec.options.ipc ? channel("BUNWASM_IPC_CHANNEL") : null;
       const detached = Boolean(spec.options.detached);
       const pid = native.procSpawn(argv[0], spec.meta.env.PATH, argv, env, cwd, descriptors, detached);

@@ -70,15 +70,18 @@ async function parentExit() {
 
 async function exitParticipant(): Promise<boolean> {
   const gate = process.argv.at(-1);
+  const ready = `${gate}.ready`;
   if (process.argv.includes("--orphan-parent")) {
     const child = Bun.spawn([process.execPath, "run", import.meta.filename, "--orphan", String(gate)], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     child.unref();
+    while (!existsSync(ready)) await Bun.sleep(1);
     console.log(JSON.stringify({ kind: "creator", identity: identity(), child: child.pid }));
     return true;
   }
   if (!process.argv.includes("--orphan")) return false;
   assert.ok(gate);
   const before = identity();
+  writeFileSync(ready, "");
   while (!existsSync(gate)) await Bun.sleep(1);
   console.log(JSON.stringify({ kind: "survivor", before, after: identity() }));
   return true;

@@ -21,7 +21,8 @@ export function decodeExitObservation(value: unknown): ExitObservation {
 export function assertParentExit(creator: Identity, handle: number, before: Identity, after: Identity): void {
   assert.equal(before.pid, handle, "survivor must report its subprocess handle");
   assert.equal(before.ppid, creator.pid, "survivor must name its creation parent");
-  assert.deepEqual(after, before, "parent collection must preserve immutable process ancestry");
+  assert.equal(after.pid, before.pid, "survivor must keep its own number");
+  assert.notEqual(after.ppid, creator.pid, "survivor must name the parent that it has now");
 }
 
 export function decodeIdentity(value: unknown): Identity {

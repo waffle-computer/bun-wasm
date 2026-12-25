@@ -47,5 +47,6 @@ release its frame in a `finally`; a destroyed stream's retained waiter holds non
 
 ## Logical process identity
 
-`process.pid` and `process.ppid` are what `getpid` and `getppid` answer. A worker thread is a child process
-and shows its creator's pair, as Node's worker threads do.
+`process.pid` and `process.ppid` are what `getpid` and `getppid` answer, and `ppid` asks at each read, as in
+Bun: when the parent ends, another program takes its place. A worker thread is a child process and shows the
+pair that its creator had when it started it.
