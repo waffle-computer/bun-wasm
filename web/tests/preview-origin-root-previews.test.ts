@@ -398,12 +398,12 @@ test("an answer counts only for the navigation that asked, and only from the rel
 const answering = (): PreviewServer => ({
   request: () => false,
   connect: (_port, sink) => ({
-    write(request) {
+    async write(request) {
       const away = new TextDecoder().decode(request).startsWith("GET /old ");
       const response = away
         ? "HTTP/1.1 302 Found\r\nlocation: https://example.com/landing\r\ncontent-length: 0\r\n\r\n"
         : "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-security-policy: sandbox\r\ncontent-length: 2\r\n\r\nok";
-      void sink.data(new TextEncoder().encode(response));
+      await sink.data(new TextEncoder().encode(response));
     },
     close() {},
   }),
