@@ -31,7 +31,7 @@ fn stack_bounds() -> (usize, usize) {
 }
 
 /// The stack every host carves for a group member: the split core's linker stack size, ending
-/// on a page boundary (`STACK_BYTES` in `crates/bunwasm-host/src/linked_group.rs`).
+/// on a page boundary.
 #[cfg(bun_wasm_shared_group)]
 const MEMBER_STACK_BYTES: usize = 8 << 20;
 #[cfg(bun_wasm_shared_group)]
