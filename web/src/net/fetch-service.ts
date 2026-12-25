@@ -11,7 +11,7 @@ import { packageFetch, type PackageRequestKind, type PackageUrlRewriter } from "
 /** Where programs look for the service. */
 export const FETCH_SOCKET = { directory: "/run/bun", name: "fetch.sock" } as const;
 
-export type PageFetch = (url: string, options: RequestInit) => Promise<Response>;
+type PageFetch = (url: string, options: RequestInit) => Promise<Response>;
 
 export interface FetchServiceOptions {
   /** Used instead of the page's own `fetch`. */

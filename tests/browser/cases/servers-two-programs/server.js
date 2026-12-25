@@ -11,7 +11,7 @@ const server = Bun.serve({
       return Response.json({ slow: searchParams.get("q") });
     }
     if (pathname === "/off") {
-      setTimeout(() => server.stop(true), 10);
+      setTimeout(() => void server.stop(true), 10);
       return new Response("off");
     }
     return new Response(`hello ${request.method}`, { status: 201, headers: { "x-from": "bun" } });

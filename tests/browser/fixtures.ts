@@ -33,7 +33,7 @@ const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").fil
 
 /** Without the folders that other tests use. */
 export const allFixtures = (): string[] => readdirSync(CASES).concat(readdirSync(FIXTURES))
-  .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).sort();
+  .filter(name => !DRIVEN.has(name) && existsSync(join(folderOf(name), WANTED))).toSorted();
 interface Check { readonly path?: string; readonly engines?: readonly string[]; readonly profile?: string }
 /** By the folder that each is about. */
 let checks: Map<string | undefined, Check> | undefined;

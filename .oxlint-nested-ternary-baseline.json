@@ -137,7 +137,6 @@
       "c34377015c4275c1"
     ],
     "crates/bunwasm-runtime/src/js/spawn.ts": [
-      "06d8651c351de6b2",
       "9a30bbf4354b14b2",
       "b17f28c3c003014a"
     ],
@@ -301,9 +300,6 @@
     "scripts/fs-options.test.ts": [
       "a2e92c76774b7a67"
     ],
-    "scripts/fs-promises-watch.test.ts": [
-      "471335f5ca127ff7"
-    ],
     "scripts/generate-crypto-vectors.mjs": [
       "f94341d0108d5b1d"
     ],
@@ -385,9 +381,6 @@
     "scripts/mode-memory-allowlist.test.ts": [
       "a7e4429d28d780b5"
     ],
-    "scripts/net-listener.test.ts": [
-      "17b8fafdb8e7a28b"
-    ],
     "scripts/next-acceptance-http.test.ts": [
       "6b95ab3efc028d34",
       "6c869873ed3c280d"
@@ -436,9 +429,6 @@
       "6d541c283e70075c",
       "e9db286aaf3936c8",
       "ec863940b11fb14f"
-    ],
-    "scripts/spawn-runtime-proc-fixture.ts": [
-      "44e8671f16caf546"
     ],
     "scripts/spawn-runtime-proc.test.ts": [
       "fbc6f19014da7c23"
@@ -632,9 +622,6 @@
     "web/tests/bun-runtime-proc-fixtures.test.ts": [
       "2e568f8373d7c661",
       "327e4826da190ff5"
-    ],
-    "web/tests/dns-lookup-lifecycle.test.ts": [
-      "322410140559b497"
     ],
     "web/tests/engine-interruption-probe.ts": [
       "f87c79fcb17b0382"

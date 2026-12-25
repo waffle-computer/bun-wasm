@@ -42,7 +42,7 @@ export interface LocalConnection {
   close(): void;
 }
 
-export class LocalConnectionError extends Error {
+class LocalConnectionError extends Error {
   constructor(operation: string, readonly errno: number) {
     super(`A local connection could not ${operation} (error ${errno})`);
     this.name = "LocalConnectionError";
