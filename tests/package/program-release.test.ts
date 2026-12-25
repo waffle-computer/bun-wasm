@@ -13,14 +13,15 @@ const { head: commit, tree } = deliveryFixtureSource;
 const jobs = ["CI selection", "Source quality"].concat(PROGRAM_JOBS, expectedFixtureJobs).map(name => ({ name, status: "completed", conclusion: "success" }));
 const green: CiRun = { workflow: ".github/workflows/ci.yml", event: "push", branch: "main", status: "completed", conclusion: "success", commit, tree, jobs };
 
-interface Setting { readonly run?: Partial<CiRun>; readonly onMain?: boolean; change?(directory: string): Promise<unknown> }
+interface Setting { readonly run?: Partial<CiRun>; readonly before?: Readonly<Record<string, Partial<CiRun>>>; readonly onMain?: boolean; change?(directory: string): Promise<unknown> }
 /** Answers the folder's files after the release was taken from it. */
-async function take({ run, onMain = true, change }: Setting = {}): Promise<{ names: string[]; asked: string[]; downloads: number }> {
+async function take({ run, before = {}, onMain = true, change }: Setting = {}): Promise<{ names: string[]; asked: string[]; downloads: number }> {
   const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-release-"));
   const asked: string[] = [];
   let downloads = 0;
   const runs: CiRuns = {
-    read: async () => ({ ...green, ...run }),
+    read: async id => ({ ...green, ...(id === "123" ? run : before[id]) }),
+    before: async () => Object.keys(before).toReversed(),
     async isOnMain(sha) { asked.push(sha); return onMain; },
     async download(id, artifact, directory) {
       expect([id, artifact]).toEqual(["123", ARTIFACT]);
@@ -66,6 +67,15 @@ test.each<[string, Partial<CiRun>, string]>([
   await expect(take({ run })).rejects.toMatchObject({ message: expect.stringContaining(message), downloads: 0 });
 });
 
+const short: Partial<CiRun> = { jobs: PROGRAM_JOBS.reduce((left, name) => left.filter(job => job.name !== name), jobs) };
+test.each<[string, Setting["before"], string]>([
+  ["names the run that tested the same programs", { 120: {}, 121: {}, 122: short }, "Take run 121, which tested the same programs"],
+  ["doesn't go past a run that failed", { 120: {}, 121: { conclusion: "cancelled" }, 122: short }, "Run 121 before it has not succeeded either"],
+  ["says when there is no full run", { 122: short }, "No earlier run has tested these programs"],
+])("refuses a short run, and %s", async (_, before, message) => {
+  await expect(take({ run: short, before })).rejects.toMatchObject({ message: expect.stringContaining(message), downloads: 0 });
+});
+
 test("refuses a commit that is not on main", async () => {
   await expect(take({ onMain: false })).rejects.toMatchObject({ message: expect.stringContaining("is not on main"), downloads: 0 });
 });
@@ -87,5 +97,5 @@ test("refuses files without the receipt of their preparation, or with another li
 
 test("refuses what is not the number of a run", async () => {
   const never = () => { throw new Error("asked GitHub"); };
-  await expect(takeRelease({ read: never, isOnMain: never, download: never }, "latest", "/nowhere")).rejects.toThrow("latest is not the number");
+  await expect(takeRelease({ read: never, before: never, isOnMain: never, download: never }, "latest", "/nowhere")).rejects.toThrow("latest is not the number");
 });
