@@ -4,6 +4,8 @@
 //! a browser reaches other computers only with its own `fetch`. The service takes the same HTTP
 //! with a whole URL as its target, as a proxy does, and has followed redirects and unpacked the
 //! body when it answers.
+use std::time::{Duration, Instant};
+
 use bunwasm_process::Watch;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -42,6 +44,8 @@ mod service {
 const MOST_REDIRECTS: usize = 20;
 /// A caller has to wait while so much of the body is not sent.
 const MOST_UNSENT: usize = 256 * 1024;
+/// How long a request waits for other connections to go when the system has no room for its own.
+const LONGEST_WAIT_FOR_ROOM: Duration = Duration::from_secs(5);
 /// How much of a body [`Request::take_in`] takes in one call: so many pieces.
 const PIECES: usize = 4;
 const PIECE_BYTES: usize = 64 * 1024;
@@ -151,6 +155,8 @@ pub struct Request {
     stream: Stream,
     /// Whether `stream` is a connection for this URL, or was one.
     is_dialled: bool,
+    /// Since when the system has no room for the connection.
+    without_room: Option<Instant>,
     service: String,
     /// Whether the page's service answers instead of the server itself.
     is_relayed: bool,
@@ -241,6 +247,7 @@ impl Request {
             place: None,
             stream: Stream::closed(),
             is_dialled: false,
+            without_room: None,
             service: service.to_owned(),
             is_relayed: false,
             unsent: Vec::new(),
@@ -266,6 +273,7 @@ impl Request {
         self.is_relayed = self.url.scheme() != "http" || !is_this_computer(host);
         self.stream = Stream::closed();
         self.is_dialled = false;
+        self.without_room = None;
         self.input = Input::default();
         self.before = 0;
         self.unsent = self.head();
@@ -375,7 +383,7 @@ impl Request {
         match self.stream.open().map(|_| ()) {
             Ok(()) => {}
             Err(AGAIN) => return Err(Stop::Again),
-            Err(_) if self.stream.is_crowded() => {
+            Err(_) if self.stream.is_crowded() || self.may_wait_for_room() => {
                 self.is_dialled = false;
                 return Err(Stop::Later);
             }
@@ -402,6 +410,11 @@ impl Request {
         }
         // If more is there already, the next wait ends at once, and others have had a turn before.
         Err(Stop::Again)
+    }
+
+    fn may_wait_for_room(&mut self) -> bool {
+        self.stream.has_no_room()
+            && self.without_room.get_or_insert_with(Instant::now).elapsed() < LONGEST_WAIT_FOR_ROOM
     }
 
     /// Bun's words for a connection that did not come about.

@@ -16,5 +16,5 @@ mkdir -p /ws/packages/lib; cp bunfig.toml /ws; cd /ws
 echo '{"name":"ws","workspaces":["packages/*"],"dependencies":{"lib":"workspace:*","two":"^2.0.0"}}' > package.json
 echo '{"name":"lib","version":"1.0.0","main":"lib.js"}' > packages/lib/package.json
 echo 'module.exports = "the member"' > packages/lib/lib.js; echo 'console.log(require("lib"))' > index.js
-bun install > log 2>&1; echo "status $?"; readlink node_modules/lib node_modules/.bin/say-two; bun index.js; bun run say-two
+bun install > log 2>&1; echo "status $?"; for link in lib .bin/say-two; do ls -l node_modules/$link | sed "s/.* //"; done; bun index.js; bun run say-two
 kill $server; wait $server; echo "status $?"
