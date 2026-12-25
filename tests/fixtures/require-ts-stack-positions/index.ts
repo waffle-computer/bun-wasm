@@ -3,6 +3,7 @@
 // and throws inside a function or at its top level. The last error is never caught, so its
 // printed location and source excerpt are checked too. Frames are read from the inspected
 // error. For TSX only the throwing frame has a stable column.
+// Keep the entry point at the line recorded in expected_stderr.txt.
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
