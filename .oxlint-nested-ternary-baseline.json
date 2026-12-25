@@ -236,38 +236,9 @@
     "scripts/ci-cache-policy.test.ts": [
       "33c78fb265d4bd01"
     ],
-    "scripts/ci-jsc-artifact.ts": [
-      "1e3a60bc67360600",
-      "81902ff170308fef"
-    ],
-    "scripts/ci-jsc-cache.test.ts": [
-      "3f75952698878af7"
-    ],
-    "scripts/ci-jsc-prebuild.test.ts": [
-      "eb8218b343e33b36"
-    ],
-    "scripts/ci-ordinary-jsc-program.test.ts": [
-      "53b3997e0d600f95"
-    ],
-    "scripts/ci-ordinary-web-workflow.test.ts": [
-      "8896dcd45bc577e4",
-      "97bbd6c41232ce4a",
-      "cffcdbdfb2cde41e"
-    ],
-    "scripts/ci-production-separation.test.ts": [
-      "443059de23638eef",
-      "52afb8cb9cea1959",
-      "70d5c6767831cbd1"
-    ],
-    "scripts/ci-quality.test.ts": [
-      "34a5a4b116cbcc88"
-    ],
     "scripts/ci-release-coverage.test.ts": [
       "0dedbf83c63abc22",
       "8bb81b36a18de1c5"
-    ],
-    "scripts/ci-shared-jsc-cache.test.ts": [
-      "d222a326a7525055"
     ],
     "scripts/dns-lookup.test.ts": [
       "00e2c9f4488795fc"

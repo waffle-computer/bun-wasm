@@ -25,9 +25,7 @@ The proof instantiates the same PIE image in two concurrent Node workers on one 
 
 ## Blocking proof and scheduling control
 
-The path-filtered `Shared PIC sysroot proof` CI job owns the real-libc proof on Node 26 and Wasmtime 49.0.3. It builds or verifies `--shared-pic` with a separate `wasi-shared-pic-v1` input key and reuses the existing pinned SDK and Wasmtime/wasm-tools cache keys. It invokes no engine or Rust build. The normal quality owner runs `shared-sysroot-inputs.test.ts`, which verifies distinct profile keys, unchanged common/default inputs, matching receipt reuse, and rejection of cross-profile or changed growth-import receipts.
-
-The change selector exposes the separate `shared` flag. Existing Rust/JSC classifications stay intact, including the QuickJS telemetry producer and fixture entries. The workflow and registered selector tests keep the complete path list reviewable.
+The real-libc proof runs on Node 26 and Wasmtime 49.0.3. No job in CI runs it now, because nothing on the current kernel uses this sysroot. It builds or verifies `--shared-pic` with a separate `wasi-shared-pic-v1` input key and reuses the existing pinned SDK and Wasmtime/wasm-tools cache keys. It invokes no engine or Rust build. The normal quality owner runs `shared-sysroot-inputs.test.ts`, which verifies distinct profile keys, unchanged common/default inputs, matching receipt reuse, and rejection of cross-profile or changed growth-import receipts.
 
 Both hosts force a 250 ms delay after the waiter announces its intent. The notifier retries until a notification wakes a real waiter while the expected gate word stays zero. The waiter acknowledges that wake before the notifier adds to a separate data word. Normal not-equal and timeout results are tested after the acknowledgement. Retries and control waits are bounded; a missed notification before the waiter parks is valid and does not fail the allocator check. The counterproof C image, sysroot recipe, archive and receipt remain unchanged by this protocol correction.
 

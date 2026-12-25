@@ -1,5 +1,6 @@
 {
   "owner": "runtime",
   "isolation": "process",
-  "path": "scripts/install-commands.test.ts"
+  "path": "scripts/install-commands.test.ts",
+  "waiting": "It drives Bun's package manager through the native launcher, which doesn't run on this kernel. It needs a driver in a page."
 }

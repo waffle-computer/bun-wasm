@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectReport, compareSamples, githubRequest, parseSample, parseTimingLog, readBounded, summary, trustedRun, type Transport } from "./timing-report.ts";
 import { TIMING_PREFIX, timingWorkloads, type TimingSample } from "./timing-observation.ts";
-import { needsJsc, needsRust, needsSharedNative, needsSharedSysroot } from "./ci-changes.ts";
 import { fetchInputUrl } from "../tests/helpers/fetch-input.ts";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -208,12 +207,4 @@ test("report workflow is hosted, read-only and limited to successful trusted mai
   expect(workflow.jobs.report.if).toContain("workflow_run.conclusion == 'success'");
   expect(workflow.jobs.report.steps[0]?.with).toEqual({ ref: "${{ github.event.workflow_run.head_sha }}", "persist-credentials": false });
   expect(workflow.jobs.report.steps.filter(step => step.run).map(step => step.run)).toEqual(["node scripts/timing-report.ts"]);
-});
-
-test("timing sources and workflow select no unrelated native producer", () => {
-  const paths = [".github/workflows/timing-report.yml", "scripts/timing-report.ts", "scripts/timing-observation.ts", "scripts/timing-report.test.ts", "checks/quality-timing-report.json", "web/tests/node-startup-diagnostic.test.ts", "web/tests/fake-timers-host.test.ts", "scripts/next-acceptance-http.test.ts"];
-  expect(needsRust(paths)).toBe(false);
-  expect(needsJsc(paths)).toBe(false);
-  expect(needsSharedNative(paths)).toBe(false);
-  expect(needsSharedSysroot(paths)).toBe(false);
 });

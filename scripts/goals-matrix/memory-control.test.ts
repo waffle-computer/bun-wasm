@@ -8,7 +8,6 @@ import { frameworks } from "./catalog";
 import type { Transport } from "./transport";
 import type { MemoryProcessEnvelope, MemoryProcessRow } from "../../web/src/memory-telemetry";
 import { discoverChecks, selectChecks } from "../test-checks";
-import { checkInputPaths } from "../ci-check-inputs";
 import { launchFailureFixture } from "../fixtures/launch-failure";
 
 // Some tests here take seconds on a busy machine. The limit only catches a hang.
@@ -171,8 +170,8 @@ test("manifests select the real split browser producer once with precise product
   expect(live?.owner).toBe("browser-guest");
   expect(selectChecks("browser-guest", checks, "split")).toContain(live?.path ?? "missing");
   expect(selectChecks("browser-guest", checks, "shared-group")).not.toContain(live?.path ?? "missing");
-  if (!live) throw Error("missing live manifest");
-  for (const file of ["web/src/memory-telemetry.ts", "web/src/bun-launcher.ts", "scripts/goals-matrix/browser-memory.ts", "scripts/goals-matrix/execute.ts", "scripts/goals-matrix/memory-control.ts"]) expect(checkInputPaths(live)).toContain(file);
+  if (live?.owner !== "browser-guest") throw Error("missing live manifest");
+  for (const file of ["web/src/memory-telemetry.ts", "web/src/bun-launcher.ts", "scripts/goals-matrix/browser-memory.ts", "scripts/goals-matrix/execute.ts", "scripts/goals-matrix/memory-control.ts"]) expect(live.inputs).toContain(file);
   expect(checks.filter(check => check.path === "scripts/goals-matrix/memory-control.test.ts")).toHaveLength(1);
   expect(checks.filter(check => check.path === "scripts/engine-memory-hook.test.ts")).toHaveLength(1);
   const source = readFileSync(new URL("../spidermonkey-memory-browser.test.ts", import.meta.url), "utf8");

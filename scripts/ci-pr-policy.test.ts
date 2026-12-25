@@ -86,14 +86,12 @@ test("artifact transport failures release the runner within five minutes and sta
       const step = record(entry);
       if (!/^actions\/(?:upload|download)-artifact@/.test(String(step.uses))) continue;
       const artifact = record(step.with);
-      const producerDiagnostics = jobId === "shared-sysroot" && artifact.name === "shared-spidermonkey-producer-diagnostics";
-      expect(step["timeout-minutes"]).toBe(producerDiagnostics ? 2 : 5);
+      expect(step["timeout-minutes"]).toBe(5);
       expect(step["continue-on-error"]).toBeUndefined();
-      const retainWeek = (jobId === "web-unit" && step.name === "Retain first C1 WebKit admission failure")
-        || (jobId === "ordinary-build" && artifact.name === "ordinary-spidermonkey-program");
+      const retainWeek = jobId === "web-unit" && step.name === "Retain first C1 WebKit admission failure";
       if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(retainWeek ? 7 : 1);
       transfers++;
     }
   }
-  expect(transfers).toBeGreaterThan(15);
+  expect(transfers).toBeGreaterThan(3);
 });

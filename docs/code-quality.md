@@ -54,95 +54,34 @@ print stdout as well as stderr, so compiler-probe progress is not lost.
 This removes redundant compiler probes from the cache-guard tests. A hosted run once timed out in a static C ABI archive probe, with `ar` in state D. The cause of that stall is not established.
 The initial real compiler detection remains subject to host failures.
 
-The existing Rust job runs `bun run quality --native` only when native inputs
-change. `scripts/ci-changes.ts` examines the entire Git diff, including deleted
-and renamed files, with no API path-count limit. It uses the PR merge base or
-both endpoints of a main push. Invalid or unavailable comparisons fail the
-quality job instead of skipping Rust. Native inputs include crates, upstream
-sources/patches, Cargo config/manifests/lock, pinned toolchains, build/source-sync
-scripts, the quality drivers, this workflow, and the root dependency lock.
-The WASI crypto toolchain, its CMake cache preflight dependencies, and the shared
-process-request JSON compiled into host tests also select native checks.
-Browser-only and documentation changes install no Rust toolchain or SDK.
+`scripts/ci-changes.ts` decides whether a pull request can change what Bun's programs
+do. It examines the entire Git diff, including deleted and renamed files, with no API
+path-count limit, against the PR merge base. Everything counts except documents,
+examples, the sites and the tests that have jobs of their own. Invalid or unavailable
+comparisons fail the job instead of skipping Rust. A push to `main` always counts.
+Then these jobs run:
 
-The JSC C/C++ prebuild runs in its own job, `JSC C/C++ prebuild`, selected exactly
-when the native job is: the tools fixture links JSC even when no JSC engine gate
-runs. It owns the run's one patched sysroot and one prebuild, and their caches. It
-restores or builds the sysroot, then builds the prebuild or verifies a restored one
-in its own process group. Cancellation kills and reaps only that group. On main it
-saves the prebuild cache before packaging. It then packs both trees into one
-`jsc-prebuild` artifact. A manifest binds the artifact to the run ID, the commit,
-both absolute paths and both archive hashes, and the job reports the manifest hash
-as an output.
+- **`Native quality checkpoint`** runs Clippy, the host tests, the WASI feature graphs
+  and the TLS probe.
+- **`Bun's programs`** builds `bun-browser.wasm`, `bun-pm.wasm` and `bun-tools.wasm`,
+  prepares them for the kernel and hands them on with their receipts.
+- **`Programs in a page`** runs every fixture and case with these programs in Chromium,
+  Firefox and WebKit (`tests/browser/run.ts`). The programs of the base system come from
+  the release that `scripts/base-programs.json` names, and are checked against its digest.
+- **`Runtime`** runs the checks that need Rust or the WASI SDK, see
+  [Feature-owned check discovery](check-discovery.md).
 
-The native job needs the prebuild job but does not skip when it fails or is
-skipped. Its first step fails unless the prebuild job succeeded, so a missing
-prebuild turns the native check red instead of grey. Only the change filter, a
-failed quality job or a cancelled run skip it. Before any native check, it
-downloads the artifact. It checks the reported manifest hash, the run, commit and
-paths, and both archive hashes, and refuses to overlay an existing tree. Then it
-extracts both trees at the same absolute paths and runs `check_jsc_inputs_stamp` in
-its own environment. That check covers the toolchain, sysroot receipt, WebKit tree,
-archives and CMake state. `bun scripts/build-wasi-sysroot.ts` then verifies the
-imported sysroot against the native job's own tools. The prebuild log joins the
-always-run guest diagnostic upload.
+`Bun's programs` restores or builds [JavaScriptCore's libraries](ci-jsc-cache.md), because
+the linter in the tools uses its regular expressions. The hosts of QuickJS, JavaScriptCore
+and SpiderMonkey don't run on this kernel, so no job builds or tests Bun with them.
 
-The `Native quality checkpoint` job has a 45-minute guard. It runs the complete
-native quality step and the existing main-only quality cache checkpoint. It alone
-restores native Cargo state. It packs that target, Cargo registry/git sources,
-dependency checker, and prepared Bun/BoringSSL sources into a one-day run artifact.
-The existing native job keeps its name and 60-minute guard, imports this state,
-and runs all the remaining producers, compiler-backed runtime probes and fixtures.
-The JSC prebuild keeps its 45-minute guard. Individual timeouts do not change.
-
-The native handoff binds a closed three-archive list and digests to the run,
-producer attempt, source SHA/tree, absolute paths, effective tool/flag fingerprint,
-sysroot receipt and original JSC artifact digest. The consumer rejects foreign,
-missing or corrupt state and existing destination roots before importing. It
-reconstructs minimal Git configuration without credentials, verifies the restored
-Bun Git identity and clean tracked source, then runs the real `sync-bun.sh --check`.
-The archives preserve file modes, symlinks and mtimes. Source timestamp repair and
-all existing receipt, memory and toolchain guards still run. No import failure
-falls back to rebuilding or an older cache. No checkout `.git`, Git configuration,
-Cargo credentials, hooks, logs, environment dump or untracked dependency installs are transferred.
-Git-tracked dependency fixtures remain public source, even under `node_modules`;
-their untracked siblings stay excluded.
-Only the Git objects, refs, HEAD, index and shallow metadata needed by public
-source verification cross the boundary. External Git object alternates and linked
-worktree metadata are rejected rather than followed.
-
-On a failed-jobs-only retry, a successful quality job can remain from an earlier
-attempt. The consumer selects the artifact and expected attempt from that actual
-producer's outputs, not its own current attempt. The manifest still requires the
-same run, source and toolchain. A rerun of the quality producer creates an
-attempt-specific artifact and publishes its new digest only after packaging.
-A needed failed, cancelled or skipped quality producer explicitly fails the
-existing native check. Documentation-only selection and downstream Processes conditions are unchanged.
 The owner withdrew Hermes publication on November 1, 2026. Its native VM, side,
 embedding, and app gates are retired rather than recorded as passing. The
 `quality-no-hermes-publication.json` check rejects its return to shipped selectors
-or publication contracts. All remaining native, JSC, Browser, and source-cache
-gates stay blocking. Generic formatting and source-integrity scans still cover
+or publication contracts. Generic formatting and source-integrity scans still cover
 retained source, but normal Clippy and workspace tests exclude the two dormant
 Hermes crates. Their old synthetic probes now live under `hermes/`, outside
 normal check discovery.
-
-Cold-run evidence reached Web checks at 59m50s, including 24m59s of native quality.
-The partition leaves 34m51s of that observed work in the consumer, before transfer
-cost and unfinished Web checks. These are partitions, not measured after timings.
-Actual archive bytes, transfer cost, Cargo freshness and cold compliance must be
-recorded from the first real handoff. A warm run is not cold proof.
-
-One Cargo build overlaps others. Right after the native quality checkpoint,
-`Start the JSC Cargo guest build` runs `build-bun-jsc.sh` in its own session at
-`nice -n 19`. It writes only the private JSC Cargo target, `dist/bun-jsc.wasm*`
-and its own temporary files. Meanwhile the foreground builds the host launcher,
-the QuickJS core and the host-engine guest, which read none of those. `Build the
-JSC Cargo guest` then waits for it, prints its log and fails with its exit status,
-or fails if the process died without one. Its cache save and the embedding checks
-follow. Timed checks (native fixtures, tools, Web guests) start only afterwards:
-some subprocess limits are 4 s for work that takes 2.8 s on an idle runner, and a
-concurrent build pushed them over it.
 
 Host Clippy covers all test/example targets once. Host tests run once, in release
 mode, including integration and documentation tests. Both WASI feature graphs
@@ -173,14 +112,10 @@ builder/dependency inputs; its existing receipt still verifies every tool and
 archive. The refined Cargo cache keeps upstream patches, third-party inputs, the
 WASI crypto toolchain, its CMake toolchain and guard, and Rust gate/build inputs.
 Cargo explicitly watches the crypto toolchain and CMake guard, and the timestamp
-receipt fingerprints those source files too. JSC-only CMake checks and Binaryen
-stay in a separate JSC prebuild cache. Its private Cargo target has its own cache
-identity, with the same C++/sysroot/toolchain inputs plus the Rust and Cargo inputs
-that can affect that target. A Rust-only edit therefore keeps the validated prebuild
-candidate while rebuilding the affected Cargo artifacts. The old full native key
-remains as a fallback while the refined layer proves reuse. A source hash refreshes each cache
-after crate or compiled process-request fixture edits, with a same-toolchain/input
-restore prefix for reuse.
+receipt fingerprints those source files too. JavaScriptCore's libraries stay in a cache
+of their own. The old full native key remains as a fallback while the refined layer proves
+reuse. A source hash refreshes each cache after crate or compiled process-request fixture
+edits, with a same-toolchain/input restore prefix for reuse.
 Cache logs show restored paths,
 keys, sizes and hits. A hit alone is not proof that Cargo reused build output.
 
@@ -336,15 +271,10 @@ Apply Rust formatting with `bun scripts/quality-rust.ts --write`.
 
 The package job's locked install runs `prepare` and builds the package once.
 Quality and native installs use `--ignore-scripts`; their checks consume source,
-not the generated package. The process-bundle job builds the supervisor,
-interruption and process-pipe fixtures once, then all three browser jobs download
-that run's artifact. Browser tests still run separately in each engine, including
-isolated dependency installation. Missing artifacts fail, rather than rebuilding.
-
-Native selection ignores root version-only bumps. Root dependency or command
-changes still select native checks, as do `scripts/test.sh` and the node-misc
-fixtures. The second input-timestamp restore, after the required failing WASI
-lint probe, prevents unchanged release inputs from appearing newly edited.
+not the generated package. `Web browser` builds the supervisor, interruption and
+process-pipe fixtures once and runs them in all three browsers. The three jobs of
+`Programs in a page` download the programs that `Bun's programs` built in the same
+run. Missing artifacts fail, rather than rebuilding.
 
 Native tool setup first checks the runner's existing commands and libclang.
 Only missing tools require apt; that fallback removes the known slow HTTP mirror.
@@ -371,9 +301,9 @@ This namespace change cannot match old `native-cargo-v1` or `native-v4` entries.
 The first eligible run needs a new v2 snapshot unless the narrower `native-v4` fallback matches. Its compatibility prefix is
 unchanged; its primary and save keys now also identify the tools builder and
 workflow producer. That fallback runs only when v2 restored nothing,
-so it cannot overlay a v2 prefix hit. All four final saves follow the tools producer, both blocking Web guest gates,
-selected JSC checks and host output production, and exact hits do not save again. Later compatible
-main-run logs must show the actual restored key and compile counts before any
+so it cannot overlay a v2 prefix hit. The v2 save follows the build and the check of
+the programs, the v4 save the native quality gates and the linked TLS probe. Exact hits do
+not save again. Later compatible main-run logs must show the actual restored key and compile counts before any
 savings claim. Historical cold and warm timings do not measure this change.
 
 To compare completed runs and keep timestamped cache/build evidence:
@@ -387,9 +317,9 @@ job start through its last job finish, excluding queue time and pauses between a
 
 Inspect `gh api --paginate repos/waffle-computer/bun-wasm/actions/caches` before
 changing cache policy. Closed PR caches are isolated from later PRs but still
-consume the shared quota. Pull requests save the native and JSC Cargo
-snapshots only when they restored nothing compatible: re-saving a compatible
-restore added 1.4 GB per push and evicted main's entries, including the 2 GB JSC
-prebuild. Remove only identified obsolete entries, not live
-branches or the main-branch toolchain/build caches. Process bundles are short-lived
-run artifacts, not more entries in the repository's cache quota.
+consume the shared quota. Pull requests don't save native Cargo snapshots:
+re-saving a compatible restore added 1.4 GB per push and evicted main's entries,
+including the 2 GB of JavaScriptCore's libraries. Remove only identified obsolete
+entries, not live branches or the main-branch toolchain/build caches. Process bundles
+and the programs are short-lived run artifacts, not more entries in the repository's
+cache quota.

@@ -2,25 +2,18 @@ import { quickjsPair } from "./quickjs-plan-fixture";
 import { expect, test } from "bun:test";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { needsRust } from "../../scripts/ci-changes.ts";
 import { verifyGuestBuildReceipt } from "../../scripts/guest-build-receipt.ts";
 import { guestBuilds, hash } from "../../scripts/guest-source-manifest.ts";
 import { fixtureReceipt, receiptCli, wasm, withCliReceiptFixture } from "./guest-receipt-fixture.ts";
 import { expandedCiWorkflow } from "../../scripts/fixtures/ci-jsc-workflow";
-import { nativePipeline } from "../../scripts/ci-native-pipeline";
 
 const workflow = expandedCiWorkflow();
-const native = nativePipeline(workflow).consumer;
-const producer = native.split("      - name: Build the standard Browser guest once\n")[1]?.split("      - name: Build the JSC Cargo guest\n")[0];
 
 test("CI uses one standard Browser recipe while C1 retains its distinct source-cache recipe", () => {
-  expect(needsRust(["scripts/guest-source-manifest.ts"])).toBe(true);
   expect(guestBuilds["source-cache-browser"]).toEqual({ artifact: "bun-browser.wasm", package: "bunwasm-cli", features: ["engine-host", "bun-build"], optimizer: "unused" });
   expect(guestBuilds.browser.features).toEqual(["engine-host", "bun-transpiler", "bun-build"]);
-  expect(producer).toContain('source env.sh\n          BROWSER_CARGO_TARGET_DIR="$CARGO_TARGET_DIR" JOBS=3 bash scripts/build-bun-browser.sh');
-  expect(workflow).not.toContain("source-cache-browser-guest");
-  expect(workflow).not.toContain("dist/source-cache-browser");
-  expect(native.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
+  expect(workflow.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
+  expect(workflow).not.toContain("source-cache-browser");
 });
 
 test("source-cache CLI receipts bind synthetic artifact identity without claiming a final Wasm size", async () => {

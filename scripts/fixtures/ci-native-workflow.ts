@@ -29,7 +29,7 @@ function foldCondition(step: string): string {
 }
 
 export function expandNativeActions(source: string): string {
-  return source.replace(/^      - uses: \.\/\.github\/actions\/(native-setup|native-seed|native-production)\n(?: {8,}.+\n)*/gm,
+  return source.replace(/^      - uses: \.\/\.github\/actions\/(native-setup|native-seed)\n(?: {8,}.+\n)*/gm,
     (step, action: string) => expandedSteps(action, step))
     .replaceAll("steps.native-setup.outputs.host-tools", "steps.host-tools.outputs.hash")
     .replaceAll("steps.native-setup.outputs.native-inputs", "steps.native-inputs.outputs.hash")

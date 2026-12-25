@@ -9,7 +9,6 @@ import webkitProtocol from "./fixtures/storage-ci/webkit.json";
 import webkitReactProtocols from "./fixtures/storage-ci/webkit-react.json";
 import webkitRestorationProtocol from "./fixtures/storage-ci/webkit-restoration.json";
 import { discoverChecks } from "./test-checks";
-import { needsJsc, needsRust } from "./ci-changes";
 
 type Report = StoragePreservationFailure["report"];
 type HistoricalFailure = { label: string; browser: string; report: Report };
@@ -109,7 +108,5 @@ test("reporting and every historical fixture retain the blocking storage and qua
     "scripts/fixtures/storage-ci/webkit-react.json", "scripts/fixtures/storage-ci/webkit-restoration.json"];
   for (const input of inputs) {
     expect(storage?.inputs).toContain(input);
-    expect(needsRust([input])).toBe(true);
-    expect(needsJsc([input])).toBe(false);
   }
 });

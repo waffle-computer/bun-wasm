@@ -10,7 +10,8 @@ export type NativeProfile = "split" | "shared-group";
 const nativeEngines = ["quickjs", "jsc", "browser", "spidermonkey"] as const;
 export type NativeEngine = typeof nativeEngines[number];
 type NativeSelection = { profile: "shared-group"; engines?: never } | { profile?: never; engines?: readonly NativeEngine[] };
-type Check = { path: string; localRuntime: boolean; batch: string; entry?: string; isolation?: "process" } & (
+/** `waiting` says why no job runs a check for now. It stays registered, and a run of its owner counts and names it. */
+type Check = { path: string; localRuntime: boolean; batch: string; entry?: string; isolation?: "process"; waiting?: string } & (
   | { owner: "native-probe"; inputs: string[] }
   | ({ owner: "native"; inputs?: never } & NativeSelection)
   | { owner: "browser-guest"; profile?: "shared-group"; inputs: string[] }
@@ -91,10 +92,20 @@ function runtimeIsolation(value: object, owner: Owner, file: string): Pick<Check
   return { isolation: "process" };
 }
 
+function waitingReason(value: unknown, file: string): Pick<Check, "waiting"> {
+  if (!value || typeof value !== "object" || !("waiting" in value)) return {};
+  if (typeof value.waiting !== "string" || value.waiting.trim() === "") throw new Error(`A waiting check says why: ${file}`);
+  return { waiting: value.waiting };
+}
+
 export function parseCheck(value: unknown, file: string): Check {
+  return { ...parseFields(value, file), ...waitingReason(value, file) };
+}
+
+function parseFields(value: unknown, file: string): Check {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid check: ${file}`);
   if (!("owner" in value) || !("path" in value)) throw new Error(`Missing check fields: ${file}`);
-  if (Object.keys(value).some(key => !["owner", "path", "localRuntime", "batch", "inputs", "profile", "entry", "engines", "isolation"].includes(key))) throw new Error(`Unknown check fields: ${file}`);
+  if (Object.keys(value).some(key => !["owner", "path", "localRuntime", "batch", "inputs", "profile", "entry", "engines", "isolation", "waiting"].includes(key))) throw new Error(`Unknown check fields: ${file}`);
   const owner = parseOwner(value.owner);
   const isolation = runtimeIsolation(value, owner, file);
   if ("engines" in value && owner !== "native") throw new Error(`Only split native checks select engines: ${file}`);
@@ -173,10 +184,30 @@ export function nativeProfile(value: unknown): NativeProfile {
   throw new Error(`Invalid native profile: ${String(value)}`);
 }
 
+/** Owners that no job runs for now, with the reason. */
+const waitingOwners: Partial<Record<Owner, string>> = {
+  native: "tests/browser/run.ts runs the fixtures in a page. The native launcher and the engines it hosts don't run on this kernel.",
+  "browser-guest": "They open the playground and the sandbox, which still have to move to this kernel.",
+};
+
+export function waitingChecks(owner: string, checks: readonly Check[] = discoverChecks()): { id: string; reason: string }[] {
+  return checks.filter(check => check.owner === owner).flatMap(check => {
+    const reason = check.waiting ?? waitingOwners[check.owner];
+    return reason === undefined ? [] : [{ id: checkId(check), reason }];
+  });
+}
+
+function reportWaiting(owner: string): void {
+  const waiting = waitingChecks(owner);
+  if (waiting.length === 0) return;
+  console.log(`${waiting.length} checks of ${owner} wait and don't run:`);
+  for (const { id, reason } of waiting) console.log(`  ${id}: ${reason}`);
+}
+
 export function selectChecks(owner: string, checks: readonly Check[] = discoverChecks(), profile: NativeProfile = "split"): string[] {
-  if (owner === "local-runtime") return checks.filter(check => check.localRuntime).map(check => check.path);
+  if (owner === "local-runtime") return checks.filter(check => check.localRuntime && check.waiting === undefined).map(check => check.path);
   const selected = parseOwner(owner);
-  const ids = checks.filter(check => check.owner === selected && (check.owner === "native" || check.owner === "browser-guest" ? check.profile ?? "split" : profile) === profile).map(checkId);
+  const ids = checks.filter(check => check.owner === selected && check.waiting === undefined && (check.owner === "native" || check.owner === "browser-guest" ? check.profile ?? "split" : profile) === profile).map(checkId);
   if (ids.length === 0) throw new Error(`Missing checks for ${owner}`);
   return ids;
 }
@@ -283,7 +314,6 @@ export function testJobs(value: string | undefined): number {
 
 const heavyTestFiles = [
   "scripts/ci-changes.test.ts",
-  "scripts/ci-check-inputs.test.ts",
   "scripts/goals-matrix/playground.test.ts",
   "scripts/quality-probes.test.ts",
   "scripts/runtime-js-controls.test.ts",
@@ -387,6 +417,7 @@ async function runNative(paths: readonly string[], profile: NativeProfile, only?
 }
 
 async function runOwner(owner: string, profile: NativeProfile, selectedBatch?: string, only?: NativePhase): Promise<void> {
+  reportWaiting(owner);
   if (owner === "runtime" && process.env.BUN_WASM_RUNTIME_JOBS !== undefined) {
     const { runtimeJobs, runRuntimeChecks } = await import("./runtime-file-checks.ts");
     const jobs = runtimeJobs(process.env.BUN_WASM_RUNTIME_JOBS);
@@ -440,7 +471,8 @@ export function checkArguments(args: readonly string[]) {
 
 if (import.meta.main) {
   const { owner, profile, batch, only, list, batches } = checkArguments(process.argv.slice(2));
-  if (batches) console.log(JSON.stringify(namedCheckBatches(owner, undefined, profile).map(batch => batch.name)));
+  if (owner === "waiting") for (const each of owners) reportWaiting(each);
+  else if (batches) console.log(JSON.stringify(namedCheckBatches(owner, undefined, profile).map(batch => batch.name)));
   else if (list) console.log((batch === undefined ? selectChecks(owner, undefined, profile) : selectCheckBatch(owner, batch, undefined, profile)).join("\n"));
   else await runOwner(owner, profile, batch, only);
 }

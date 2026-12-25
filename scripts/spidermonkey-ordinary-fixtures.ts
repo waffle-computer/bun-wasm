@@ -3,7 +3,7 @@ import { accessSync, constants } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { runCheck } from "./test-checks.ts";
 
-export const ordinaryFixtures: readonly string[] = [
+const ordinaryFixtures: readonly string[] = [
   "cli-eval", "engine-modules", "esm-async-dependency-reimport", "cjs-interop",
   "net-serve", "self-spawn", "async-local-storage", "errors-rejection",
   "promise-rejection-identity", "host-gc-capture", "array-buffer-sink-detached", "stack-overflow", "stack-statement-nesting",
@@ -19,7 +19,7 @@ export const ordinaryFixtures: readonly string[] = [
 // test.sh owns each 60s TERM / 5s KILL deadline and every output/exit assertion.
 export const ordinaryFixtureTimeout = ordinaryFixtures.length * 65_000 + 30_000;
 
-export function ordinaryFixtureCommand(repository: string, env: NodeJS.ProcessEnv, tier: "interp" | "pbl"): string[] {
+function ordinaryFixtureCommand(repository: string, env: NodeJS.ProcessEnv, tier: "interp" | "pbl"): string[] {
   for (const name of ["SPIDERMONKEY_WASM", "BUN_WASM_LAUNCHER", "BUN_WASM_SHELL", "BUN_WASM_ENV_UTILITY"]) {
     const path = env[name];
     assert(path && isAbsolute(path), `Ordinary SpiderMonkey requires absolute ${name}`);

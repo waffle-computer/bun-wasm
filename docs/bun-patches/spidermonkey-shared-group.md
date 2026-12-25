@@ -4,7 +4,8 @@ Classification: Port of upstream source, plus original build and engine adapters
 
 This is an opt-in experimental engine profile, not a supported producer or release engine. It
 covers the native launcher and an experimental Browser loader path. Browser admission checks
-the actual stack carve, but admission alone does not qualify a selected tier.
+the actual stack carve, but admission alone does not qualify a selected tier. No job in CI
+builds or runs it, because the hosts of the engines do not run on the current kernel.
 
 ## Upstream
 
@@ -55,20 +56,11 @@ split patch, recipe files and admitted split archive are not changed.
   not export it. It links with `--max-memory` at the group address space
   (`crates/bunwasm-cli/group-address-space.txt`), and the conversion requires that exact declared
   maximum on the decoded import.
-- `.github/workflows/ci.yml`: original CI environment adapter. The shared library producer runs
-  from a fresh pip-free Python virtual environment. Mozilla's pinned `python/mach/mach/site.py`
-  still uses `MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=system` and runs its real package checks
-  against the invoking environment and vendored packages. Unrelated runner tools stay outside
-  that environment. No upstream Python source or dependency requirement changes.
 - `scripts/build-native-profile.ts`, `scripts/producer-diagnostics.ts`: original producer
   diagnostics. Elapsed start/end markers cover input capture, Cargo, side compilation/link,
   conversion/validation and final composition, with the selected private target path.
   The existing timeout supervisor wraps the SpiderMonkey invocation and private cache lifecycle,
-  retaining phase history, status and the last 64 KiB of output in an always-uploaded diagnostic
-  artifact. Its deadline is 27 minutes after the job's first step, leaving cleanup and upload
-  time inside the unchanged 30-minute job limit. Deadline expiry returns failure. Hard runner
-  cancellation can still prevent final status or artifact upload; absent evidence proves no phase.
-  Receipt checks, commands, flags, cache namespaces and consumer deadlines are unchanged.
+  retaining phase history, status and the last 64 KiB of output. Deadline expiry returns failure.
 - `crates/bunwasm-spidermonkey/cpp/engine.cpp`, `engine.h`, `build.rs`, `src/lib.rs`: the region
   view, the storage lookup that lets the core name a buffer's region, and wait permission.
 - `crates/bunwasm-engine-spidermonkey/`: the shared region view, nested execution and stack base.
@@ -93,18 +85,9 @@ split patch, recipe files and admitted split archive are not changed.
   compares these host facts with the side's traced bounds and `register_depth=16`, checks
   actual interpreter or portable-baseline counters, then tests catchable recursion, callback
   reentry refusal and recovery before the unchanged shared-memory and retained-debt assertions.
-- `scripts/shared-wasm-memory-browser.test.ts`: the discovered Browser check uses the selected
-  shared program for separate interpreter and portable-baseline tests. Each retains the original
-  test and Browser-driver deadline. The existing shared CI producer supplies both tests; no
-  additional common core, library or side is built.
-- `scripts/ci-spidermonkey-prebuild.ts`: an original CI transfer adapter. The library recipe
-  runs in a separate 30-minute prebuild job after the existing shared sysroot producer. It
-  retains the recipe's Python isolation and upstream, command, object and header checks.
-  Only `native/`, `receipt/` and a file manifest reach the existing SharedPIC owner. The
-  manifest binds the run, checkout, recipe bytes, native tools, sysroot and transferred bytes.
-  SharedPIC requires producer success, verifies the manifest, then links the side against its
-  existing common core and atomics libc++. Every native and Browser consumer keeps its clock.
-  The exact native cache has no prefix restore and saves only on successful main pushes.
+- `scripts/shared-wasm-memory-browser.test.ts`: the Browser check uses the selected shared
+  program for separate interpreter and portable-baseline tests. Each retains the original test
+  and Browser-driver deadline.
 
 ## Limits
 

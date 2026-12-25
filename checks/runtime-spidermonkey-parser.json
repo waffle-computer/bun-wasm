@@ -1,4 +1,5 @@
 {
   "owner": "runtime",
-  "path": "scripts/spidermonkey-parser.test.ts"
+  "path": "scripts/spidermonkey-parser.test.ts",
+  "waiting": "It needs the build for SpiderMonkey, whose host doesn't run on this kernel."
 }

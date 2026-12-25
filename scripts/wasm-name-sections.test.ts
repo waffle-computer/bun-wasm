@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { needsJsc, needsRust, needsSharedNative } from "./ci-changes.ts";
 import { assertNamedCopyMatches, assertNoNameSection, assertShippedGuestHasNoNames, hasNameSection, nameFreeGuests, stripNameSection } from "./wasm-name-sections.ts";
 
 const header = [0, 97, 115, 109, 1, 0, 0, 0];
@@ -114,18 +113,9 @@ test("a named copy matches only the exact stripped module it came from", () => {
 
 test("CI export and publication check every shipped module, sides included", () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  expect(source("./ci-browser-program.ts")).toContain('assertShippedGuestHasNoNames("quickjs.wasm", side)');
-  expect(source("./ci-ordinary-jsc-program.ts")).toContain('assertShippedGuestHasNoNames("bun-jsc.wasm", core)');
-  expect(source("./ci-ordinary-jsc-program.ts")).toContain('assertShippedGuestHasNoNames("jsc-engine.wasm", side)');
+  expect(source("./ci-browser-program.ts")).toContain("assertShippedGuestHasNoNames(name, bytes)");
   expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(name, side)");
   // Publication input verification (also C1 matrix admission) checks each guest and its sides.
   expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(name, candidate)");
   expect(source("./guest-acceptance.ts")).toContain("assertShippedGuestHasNoNames(companion.name,");
-});
-
-test("a change to the stripper selects the guest build and browser coverage", () => {
-  expect(needsRust(["scripts/wasm-name-sections.ts"])).toBe(true);
-  expect(needsJsc(["scripts/wasm-name-sections.ts"])).toBe(true);
-  expect(needsSharedNative(["scripts/wasm-name-sections.ts"])).toBe(true);
-  expect(readFileSync(new URL("./browser-guest-selection.ts", import.meta.url), "utf8")).toContain('"scripts/wasm-name-sections.ts"');
 });
