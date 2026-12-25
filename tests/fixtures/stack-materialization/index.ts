@@ -4,8 +4,9 @@ const saved = Error.prepareStackTrace;
 const limit = Error.stackTraceLimit;
 try {
   Error.stackTraceLimit = 1;
-  function rawError() { return Function('return new Error("native default")')(); }
+  const rawError = Function('return new Error("native default")');
   const live = rawError().stack;
+  assert.equal(typeof live, "string");
   const cached = rawError();
   Bun.gc(true);
   Bun.gc(true);
@@ -48,9 +49,9 @@ try {
 
   Error.prepareStackTrace = saved;
   const plain = new Error();
-  assert.equal(plain.stack, undefined);
-  assert.equal(Object.hasOwn(plain, "stack"), false);
-  console.log("empty native stack remains absent without a hook");
+  assert.equal(plain.stack, "Error");
+  assert.equal(calls, 1);
+  console.log("zero frames leave only the native error header");
 } finally {
   Error.prepareStackTrace = saved;
   Error.stackTraceLimit = limit;

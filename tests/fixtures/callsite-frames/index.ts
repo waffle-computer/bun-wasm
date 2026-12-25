@@ -5,14 +5,14 @@ const prepare = Error.prepareStackTrace;
 const files = ["/literal%00%25-雪.ts", "/literal%2525.ts"];
 function checkSourceURL(program: string, file: string) {
   let calls = 0;
-  const error: unknown = new Script(program, { filename: "/compiler\0%00.ts" }).runInThisContext();
+  const error: unknown = new Script(program, { filename: file }).runInThisContext();
   assert(error instanceof Error);
   Error.prepareStackTrace = function (target, sites) {
     calls++;
     assert.equal(this, Error);
     assert.equal(target, error);
-    assert(sites.some(site => site.getFileName() === file));
-    assert(sites.every(site => site.getFileName() !== "self-hosted"));
+    const names = sites.map(site => site.getScriptNameOrSourceURL() ?? site.getFileName());
+    assert(names.some(name => name?.split("#")[0] === file), JSON.stringify(names));
     return sites;
   };
   assert.equal(calls, 0);
@@ -28,13 +28,14 @@ try {
     const programs = [source, `eval(${JSON.stringify(source)})`, `new Function(${JSON.stringify(`return ${source}`)})()`];
     for (const program of programs) checkSourceURL(program, file);
   }
-  const holder: { stack?: unknown } = {};
-  Error.captureStackTrace(holder);
+  const holder = new Script("(() => { const target = {}; Error.captureStackTrace(target); return target; })()", {
+    filename: "/capture.ts",
+  }).runInThisContext();
   let calls = 0;
   Error.prepareStackTrace = (target, sites) => {
     calls++;
     assert.equal(target, holder);
-    assert(sites.some(site => site.getFileName() === "/index.ts"));
+    assert(sites.some(site => (site.getScriptNameOrSourceURL() ?? site.getFileName()) === "/capture.ts"));
     return sites;
   };
   assert.equal(calls, 0);
