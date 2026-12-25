@@ -1,0 +1,6 @@
+# yarn lockfile v1
+
+"full-git-url@git+https://github.com/isaacs/abbrev-js.git":
+  version "3.0.1"
+  resolved "git+https://github.com/isaacs/abbrev-js.git#3f9802e56ff878761a338e43ecacbfed39d2181d"
+

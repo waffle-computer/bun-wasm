@@ -1,0 +1,212 @@
+{
+  "a-dep-b": {
+    "1.0.0": {
+      "dependencies": {
+        "b-dep-a": "1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-PW1l4ruYaxcIw4rMkOVzb9zcR2srZhTPv2H2aH7QFc7vVxkD7EEMGHg1GPT8ycLFb8vriydUXEPwOy1FcbodaQ=="
+      }
+    }
+  },
+  "b-dep-a": {
+    "1.0.0": {
+      "dependencies": {
+        "a-dep-b": "1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-1owp4Wy5QE893BGgjDQGZm9Oayk38MA++fXmPTQA1WY/NFQv7CcCVpK2Ht/4mU4KejDeHOxaAj7qbzv1dSQA2w=="
+      }
+    }
+  },
+  "no-deps": {
+    "1.0.0": {
+      "dist": {
+        "integrity": "sha512-v4w12JRjUGvfHDUP8vFDwu0gUWu04j0cv9hLb1Abf9VdaXu4XcrddYFTMVBVvmldKViGWH7jrb6xPJRF0wq6gw=="
+      }
+    },
+    "1.0.1": {
+      "dist": {
+        "integrity": "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="
+      }
+    },
+    "1.1.0": {
+      "dist": {
+        "integrity": "sha512-ebG2pipYAKINcNI3YxdsiAgFvNGp2gdRwxAKN2LYBm9+YxuH/lHH2sl+GKQTuGiNfCfNZRMHUyyLPEJD6HWm7w=="
+      }
+    },
+    "2.0.0": {
+      "dist": {
+        "integrity": "sha512-W3duJKZPcMIG5rA1io5cSK/bhW9rWFz+jFxZsKS/3suK4qHDkQNxUTEXee9/hTaAoDCeHWQqogukWYKzfr6X4g=="
+      }
+    }
+  },
+  "a-dep": {
+    "1.0.1": {
+      "dist": {
+        "integrity": "sha512-6nmTaPgO2U/uOODqOhbjbnaB4xHuZ+UB7AjKUA3g2dT4WRWeNxgp0dC8Db4swXSnO5/uLLUdFmUJKINNBO/3wg=="
+      }
+    },
+    "1.0.2": {
+      "dist": {
+        "integrity": "sha512-786lp/Wqdz6jY9NOPFnU2OZAl/7wW/CWCHNn4I+0Or9NtA0F9I1TXtisuy8hMFw/6u6CYXwlzdwySiOdpJ94oQ=="
+      }
+    },
+    "1.0.3": {
+      "dist": {
+        "integrity": "sha512-QfPrBvyIAUQ2gOsFIKqLmWkuu3tzzxNrETSWWsGB9hrjX4VPcjcESAw/VWWtEhzFxJ9O0rXrLnOuuViltkZNUQ=="
+      }
+    },
+    "1.0.4": {
+      "dist": {
+        "integrity": "sha512-MsvSrNlDpIt/5S0CzdruUf6Z82i8x4kVIUHbQUZ3eA/NvZOJ2hA0jgzcvskLbFixkfJI/wa8DpF77bf1yJ+rtg=="
+      }
+    },
+    "1.0.5": {
+      "dist": {
+        "integrity": "sha512-eKtFd4hOTiMNvOOCpwRCkRvkUB6DU6HmDF/AFCUw28s6nhNLzX62xh/ETLWMhOmeEH8JnKx3/3IY/QMhdju1jw=="
+      }
+    },
+    "1.0.6": {
+      "dist": {
+        "integrity": "sha512-z1rF5ViBIWuLTqatRhPm1fFzzBf1UeJxhNiEubonVby9Z6Qj1Hq824x55xZXy3zeJyHRQcRjba0TvTpYSDhPzA=="
+      }
+    },
+    "1.0.7": {
+      "dist": {
+        "integrity": "sha512-ZulZYNAU2vy6904od8YqrzykBW+OMhoCL0zp918tAm32EWwrpf19a5Oq3Cg07hv47Ooz0IXVTq3qM0+8Ke6WVg=="
+      }
+    },
+    "1.0.8": {
+      "dist": {
+        "integrity": "sha512-UNSDOM0TqyBMbOAKLpfIX6pwvi9E5S43KsWz0nyXp0SwhzL2iOR07hgeUPcNd8RgD92U6pU5Ck48aZqYKpgemg=="
+      }
+    },
+    "1.0.9": {
+      "dist": {
+        "integrity": "sha512-egROgndeFzcsRhMMFP/0eMq3Zi3T0lHQO8tN5a6oxBe7CsmMQkgiEeUf4rkIz4vTCsF/d5HLlMSJnJD3SSbJAg=="
+      }
+    },
+    "1.0.10": {
+      "dist": {
+        "integrity": "sha512-NeQ6Ql9jRW8V+VOiVb+PSQAYOvVoSimW+tXaR0CoJk4kM9RIk/XlAUGCsNtn5XqjlDO4hcH8NcyaL507InevEg=="
+      }
+    }
+  },
+  "one-dep": {
+    "1.0.0": {
+      "dependencies": {
+        "no-deps": "1.0.1"
+      },
+      "dist": {
+        "integrity": "sha512-qG6lZjwM1vFmRCHwP+XpOKu6FkrBmwr20+54+qaHGdjZlw/wz8aJrhFqX4dZksqmBLZtj2mzL77Yf04WKs1+Kg=="
+      }
+    }
+  },
+  "@types/no-deps": {
+    "1.0.0": {
+      "dist": {
+        "integrity": "sha512-quthzD2O04AlTaZLJGf4a6/6aD7lf4Qa4HS7ViRWnTFdSbRbof20GFoq9YRCD3YQxd/HKI83YBAAiZ4ewoy+0Q=="
+      }
+    },
+    "2.0.0": {
+      "dist": {
+        "integrity": "sha512-Zue3tPSS7wGh0k4QA1JyRHZSW9RJWTJxWllThag+zGm+3Ny3UNiOG6xt0OcX8yKaaRymhf9G1qGGOFLQdyEOpA=="
+      }
+    }
+  },
+  "@types/is-number": {
+    "1.0.0": {
+      "dist": {
+        "integrity": "sha512-v7Teha9FjTcou+/dtF3KLYGcrEl3j5gbY7kIEF1LrwP4fjiiWUOh5qJbPc4tK2nB5pJ0O9cexMAZZ1ushh3GGQ=="
+      }
+    },
+    "2.0.0": {
+      "dist": {
+        "integrity": "sha512-GEeIxCB+NpM1NrDBqmkYPeU8bI//i+xPzdOY4E1YHet51IcFmz4js6k57m69fLl/cbn7sOR7wj9RNNw53X8AiA=="
+      }
+    }
+  },
+  "provides-peer-deps-1-0-0": {
+    "1.0.0": {
+      "dependencies": {
+        "peer-deps": "1.0.0",
+        "no-deps": "1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-DSOgqUXTkw06FqE/14D5KvaGbl3e3Rri71F9UeSRGV1CtQE84mO69ZXE1QhSed5zM0EQy1n/zkwDdtwsmOaFsA=="
+      }
+    }
+  },
+  "peer-deps": {
+    "1.0.0": {
+      "peerDependencies": {
+        "no-deps": "*"
+      },
+      "dist": {
+        "integrity": "sha512-CHQ5sQXwUo38G++dkzJ/rJ9Ge98MeMTQjjC9UK2t0frp8Lrhm3zNooOLakFyHW4UcyD3vuTS3Qv324Bj6B5Tjw=="
+      }
+    }
+  },
+  "peer-deps-fixed": {
+    "1.0.0": {
+      "peerDependencies": {
+        "no-deps": "^1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-gVs9cSdy6TAQIEWu1tVEK1mAspCQxYziTGQlv4a2XQpzOBZvoQ/y6lOeu3tqNNrNQnLwdvwAQTlvazV5+HfV7g=="
+      }
+    }
+  },
+  "what-bin": {
+    "1.0.0": {
+      "bin": {
+        "what-bin": "what-bin.js"
+      },
+      "dist": {
+        "integrity": "sha512-sa99On1k5aDqCvpni/TQ6rLzYprUWBlb8fNwWOzbjDlM24fRr7FKDOuaBO/Y9WEIcZuzoPkCW5EkBCpflj8REQ=="
+      }
+    },
+    "1.5.0": {
+      "bin": {
+        "what-bin": "what-bin.js"
+      },
+      "dist": {
+        "integrity": "sha512-mbvEObM9mSliIzNJ4lJHfx8Zzdcf3v8PCIanJyIbXv6AFuuipK5tirQuM9Oi1yFXgO/YxI1W5zt4AwwLGxmaPA=="
+      }
+    }
+  },
+  "one-range-dep": {
+    "1.0.0": {
+      "dependencies": {
+        "no-deps": "^1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-vHHfVxmeKiXLeOtrPjoDbzSGJVrwfqy8HHC50miwrQTabA1eFkRUWfIQ1E5pOloPpti7HSTocPg809DBNV6x0Q=="
+      }
+    }
+  },
+  "two-range-deps": {
+    "1.0.0": {
+      "dependencies": {
+        "no-deps": "^1.0.0",
+        "@types/is-number": ">=1.0.0"
+      },
+      "dist": {
+        "integrity": "sha512-N+6kPy/GxuMncNz/EKuIrwdoYbh1qmvHDnw1UbM3sQE184kBn+6qAQgtf1wgT9dJnt6X+tWcTzSmfDvtJikVBA=="
+      }
+    }
+  },
+  "mkdirp": {
+    "0.5.1": {
+      "bin": {
+        "mkdirp": "bin/cmd.js"
+      }
+    },
+    "1.0.4": {
+      "bin": {
+        "mkdirp": "bin/cmd.js"
+      }
+    }
+  }
+}

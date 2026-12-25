@@ -1,0 +1,495 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`berry 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "berry-basic",
+      "dependencies": {
+        "a-dep": "~1.0.1",
+        "no-deps": "^1.0.0",
+        "one-range-dep": "^1.0.0",
+        "peer-deps-fixed": "1.0.0",
+      },
+      "devDependencies": {
+        "@types/is-number": "^1.0.0",
+      },
+      "optionalDependencies": {
+        "what-bin": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@types/is-number": ["@types/is-number@1.0.0", "REGISTRY/@types/is-number/-/is-number-1.0.0.tgz", {}, "sha512-v7Teha9FjTcou+/dtF3KLYGcrEl3j5gbY7kIEF1LrwP4fjiiWUOh5qJbPc4tK2nB5pJ0O9cexMAZZ1ushh3GGQ=="],
+
+    "a-dep": ["a-dep@1.0.3", "REGISTRY/a-dep/-/a-dep-1.0.3.tgz", {}, "sha512-QfPrBvyIAUQ2gOsFIKqLmWkuu3tzzxNrETSWWsGB9hrjX4VPcjcESAw/VWWtEhzFxJ9O0rXrLnOuuViltkZNUQ=="],
+
+    "no-deps": ["no-deps@1.0.0", "REGISTRY/no-deps/-/no-deps-1.0.0.tgz", {}, "sha512-v4w12JRjUGvfHDUP8vFDwu0gUWu04j0cv9hLb1Abf9VdaXu4XcrddYFTMVBVvmldKViGWH7jrb6xPJRF0wq6gw=="],
+
+    "one-range-dep": ["one-range-dep@1.0.0", "REGISTRY/one-range-dep/-/one-range-dep-1.0.0.tgz", { "dependencies": { "no-deps": "^1.0.0" } }, "sha512-vHHfVxmeKiXLeOtrPjoDbzSGJVrwfqy8HHC50miwrQTabA1eFkRUWfIQ1E5pOloPpti7HSTocPg809DBNV6x0Q=="],
+
+    "peer-deps-fixed": ["peer-deps-fixed@1.0.0", "REGISTRY/peer-deps-fixed/-/peer-deps-fixed-1.0.0.tgz", { "peerDependencies": { "no-deps": "^1.0.0" } }, "sha512-gVs9cSdy6TAQIEWu1tVEK1mAspCQxYziTGQlv4a2XQpzOBZvoQ/y6lOeu3tqNNrNQnLwdvwAQTlvazV5+HfV7g=="],
+
+    "what-bin": ["what-bin@1.0.0", "REGISTRY/what-bin/-/what-bin-1.0.0.tgz", { "bin": { "what-bin": "what-bin.js" } }, "sha512-sa99On1k5aDqCvpni/TQ6rLzYprUWBlb8fNwWOzbjDlM24fRr7FKDOuaBO/Y9WEIcZuzoPkCW5EkBCpflj8REQ=="],
+  }
+}
+"
+`;
+
+exports[`berry-workspace 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "berry-workspaces",
+      "dependencies": {
+        "pkg-a": "workspace:*",
+      },
+      "devDependencies": {
+        "two-range-deps": "^1.0.0",
+      },
+    },
+    "packages/pkg-a": {
+      "name": "pkg-a",
+      "version": "1.2.3",
+      "bin": {
+        "pkg-a": "./bin.js",
+      },
+      "dependencies": {
+        "no-deps": "^1.0.0",
+        "pkg-b": "workspace:^",
+      },
+    },
+    "packages/pkg-b": {
+      "name": "pkg-b",
+      "version": "2.0.0",
+      "dependencies": {
+        "a-dep": "^1.0.1",
+      },
+      "devDependencies": {
+        "pkg-a": "workspace:*",
+      },
+      "peerDependencies": {
+        "no-deps": "*",
+      },
+    },
+  },
+  "packages": {
+    "@types/is-number": ["@types/is-number@1.0.0", "REGISTRY/@types/is-number/-/is-number-1.0.0.tgz", {}, "sha512-v7Teha9FjTcou+/dtF3KLYGcrEl3j5gbY7kIEF1LrwP4fjiiWUOh5qJbPc4tK2nB5pJ0O9cexMAZZ1ushh3GGQ=="],
+
+    "a-dep": ["a-dep@1.0.2", "REGISTRY/a-dep/-/a-dep-1.0.2.tgz", {}, "sha512-786lp/Wqdz6jY9NOPFnU2OZAl/7wW/CWCHNn4I+0Or9NtA0F9I1TXtisuy8hMFw/6u6CYXwlzdwySiOdpJ94oQ=="],
+
+    "no-deps": ["no-deps@1.0.0", "REGISTRY/no-deps/-/no-deps-1.0.0.tgz", {}, "sha512-v4w12JRjUGvfHDUP8vFDwu0gUWu04j0cv9hLb1Abf9VdaXu4XcrddYFTMVBVvmldKViGWH7jrb6xPJRF0wq6gw=="],
+
+    "pkg-a": ["pkg-a@workspace:packages/pkg-a"],
+
+    "pkg-b": ["pkg-b@workspace:packages/pkg-b"],
+
+    "two-range-deps": ["two-range-deps@1.0.0", "REGISTRY/two-range-deps/-/two-range-deps-1.0.0.tgz", { "dependencies": { "@types/is-number": ">=1.0.0", "no-deps": "^1.0.0" } }, "sha512-N+6kPy/GxuMncNz/EKuIrwdoYbh1qmvHDnw1UbM3sQE184kBn+6qAQgtf1wgT9dJnt6X+tWcTzSmfDvtJikVBA=="],
+  }
+}
+"
+`;
+
+exports[`classic 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "mkdirp": "^1.0.2",
+      },
+    },
+  },
+  "packages": {
+    "mkdirp": ["mkdirp@1.0.4", "", { "bin": { "mkdirp": "bin/cmd.js" } }, "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw=="],
+  }
+}
+"
+`;
+
+exports[`classic-sha1 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "dependencies": {
+        "mkdirp": "^1.0.2",
+      },
+    },
+  },
+  "packages": {
+    "mkdirp": ["mkdirp@1.0.4", "", { "bin": { "mkdirp": "bin/cmd.js" } }, "sha1-PrXtYmInVteaXw4qIh3+utdcL34="],
+  }
+}
+"
+`;
+
+exports[`classic-workspace-only 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "root",
+    },
+    "packages/member": {
+      "name": "member",
+      "version": "1.0.0",
+      "dependencies": {
+        "mkdirp": "^1.0.2",
+      },
+    },
+  },
+  "packages": {
+    "member": ["member@workspace:packages/member"],
+
+    "mkdirp": ["mkdirp@1.0.4", "", { "bin": { "mkdirp": "bin/cmd.js" } }, "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw=="],
+  }
+}
+"
+`;
+
+exports[`git 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "source-protocol",
+      "dependencies": {
+        "full-git-url": "git+https://github.com/isaacs/abbrev-js.git",
+      },
+    },
+  },
+  "packages": {
+    "full-git-url": ["abbrev-js@github:isaacs/abbrev-js#3f9802e", {}, "isaacs-abbrev-js-3f9802e"],
+  }
+}
+"
+`;
+
+exports[`http-tarball 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "source-protocol",
+      "dependencies": {
+        "remote": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+      },
+    },
+  },
+  "packages": {
+    "remote": ["abbrev@https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz", {}, "sha1-+PLIh60Qv2f2NPAFtph/7TF5qsg="],
+  }
+}
+"
+`;
+
+exports[`npm 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "@isaacs/dep-installed-without-bin-link",
+      "dependencies": {
+        "mkdirp": "^1.0.4",
+        "semver": "^7.3.2",
+      },
+    },
+  },
+  "packages": {
+    "mkdirp": ["mkdirp@1.0.4", "", { "bin": "bin/cmd.js" }, "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw=="],
+
+    "semver": ["semver@7.3.2", "", { "bin": "bin/semver.js" }, "sha512-OrOb32TeeambH6UrhtShmF7CRDqhL6/5XpPNp2DuRH6+9QLw/orhp72j87v8Qa1ScDkvrrBNpZcDejAirJmfXQ=="],
+  }
+}
+"
+`;
+
+exports[`npm-workspace-nested 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 0,
+  "workspaces": {
+    "": {
+      "name": "workspaces-conflicting-deps",
+      "dependencies": {
+        "abbrev": "^1.1.1",
+      },
+    },
+    "packages/a": {
+      "name": "a",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.0.4",
+      },
+    },
+    "packages/b": {
+      "name": "b",
+      "version": "1.0.0",
+      "dependencies": {
+        "abbrev": "=1.1.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+
+    "abbrev": ["abbrev@1.1.1", "", {}, "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q=="],
+
+    "b": ["b@workspace:packages/b"],
+
+    "a/abbrev": ["abbrev@1.0.4", "", {}, "sha1-vVWuXkE7oXIu5Mq6H26hBBSlns0="],
+
+    "b/abbrev": ["abbrev@1.1.0", "", {}, "sha1-0FVMIlZjbi9W58LlrRg/hZQo2B8="],
+  }
+}
+"
+`;
+
+exports[`pnpm 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "worky3",
+      "dependencies": {
+        "no-deps": "~1.0.0",
+      },
+      "devDependencies": {
+        "a-dep-b": "1.0.0",
+      },
+      "optionalDependencies": {
+        "b-dep-a": "1.0.0",
+      },
+      "peerDependencies": {
+        "a-dep": "1.0.1",
+      },
+    },
+  },
+  "packages": {
+    "a-dep": ["a-dep@1.0.1", "REGISTRY/a-dep/-/a-dep-1.0.1.tgz", {}, "sha512-6nmTaPgO2U/uOODqOhbjbnaB4xHuZ+UB7AjKUA3g2dT4WRWeNxgp0dC8Db4swXSnO5/uLLUdFmUJKINNBO/3wg=="],
+
+    "a-dep-b": ["a-dep-b@1.0.0", "REGISTRY/a-dep-b/-/a-dep-b-1.0.0.tgz", { "dependencies": { "b-dep-a": "1.0.0" } }, "sha512-PW1l4ruYaxcIw4rMkOVzb9zcR2srZhTPv2H2aH7QFc7vVxkD7EEMGHg1GPT8ycLFb8vriydUXEPwOy1FcbodaQ=="],
+
+    "b-dep-a": ["b-dep-a@1.0.0", "REGISTRY/b-dep-a/-/b-dep-a-1.0.0.tgz", { "dependencies": { "a-dep-b": "1.0.0" } }, "sha512-1owp4Wy5QE893BGgjDQGZm9Oayk38MA++fXmPTQA1WY/NFQv7CcCVpK2Ht/4mU4KejDeHOxaAj7qbzv1dSQA2w=="],
+
+    "no-deps": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-alias 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "v9-alias-in-optional-dependencies",
+      "dependencies": {
+        "one-dep": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "aliased-no-deps": ["no-deps@2.0.0", "REGISTRY/no-deps/-/no-deps-2.0.0.tgz", {}, "sha512-W3duJKZPcMIG5rA1io5cSK/bhW9rWFz+jFxZsKS/3suK4qHDkQNxUTEXee9/hTaAoDCeHWQqogukWYKzfr6X4g=="],
+
+    "no-deps": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "one-dep": ["one-dep@1.0.0", "REGISTRY/one-dep/-/one-dep-1.0.0.tgz", { "dependencies": { "no-deps": "1.0.1" }, "optionalDependencies": { "aliased-no-deps": "npm:no-deps@2.0.0" } }, "sha512-qG6lZjwM1vFmRCHwP+XpOKu6FkrBmwr20+54+qaHGdjZlw/wz8aJrhFqX4dZksqmBLZtj2mzL77Yf04WKs1+Kg=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-empty 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "empty-migration",
+    },
+  },
+  "packages": {}
+}
+"
+`;
+
+exports[`pnpm-multiple-contexts 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "snapshot-reference-regression",
+      "dependencies": {
+        "first": "npm:parent@1.0.0",
+        "second": "npm:parent@1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "child": ["child@1.0.0", "REGISTRY/child/-/child-1.0.0.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "first": ["parent@1.0.0", "REGISTRY/parent/-/parent-1.0.0.tgz", { "dependencies": { "child": "1.0.0" }, "peerDependencies": { "peer": "*" } }, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "peer": ["peer@3.0.0", "REGISTRY/peer/-/peer-3.0.0.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "second": ["parent@1.0.0", "REGISTRY/parent/-/parent-1.0.0.tgz", { "dependencies": { "child": "1.0.0" }, "peerDependencies": { "peer": "*" } }, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-peer-context 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "v9-peer-range-dedupe",
+      "dependencies": {
+        "one-dep": "1.0.0",
+        "provides-peer-deps-1-0-0": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "no-deps": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "one-dep": ["one-dep@1.0.0", "REGISTRY/one-dep/-/one-dep-1.0.0.tgz", { "dependencies": { "no-deps": "1.0.1" } }, "sha512-qG6lZjwM1vFmRCHwP+XpOKu6FkrBmwr20+54+qaHGdjZlw/wz8aJrhFqX4dZksqmBLZtj2mzL77Yf04WKs1+Kg=="],
+
+    "peer-deps": ["peer-deps@1.0.0", "REGISTRY/peer-deps/-/peer-deps-1.0.0.tgz", { "peerDependencies": { "no-deps": "*" } }, "sha512-CHQ5sQXwUo38G++dkzJ/rJ9Ge98MeMTQjjC9UK2t0frp8Lrhm3zNooOLakFyHW4UcyD3vuTS3Qv324Bj6B5Tjw=="],
+
+    "provides-peer-deps-1-0-0": ["provides-peer-deps-1-0-0@1.0.0", "REGISTRY/provides-peer-deps-1-0-0/-/provides-peer-deps-1-0-0-1.0.0.tgz", { "dependencies": { "no-deps": "1.0.0", "peer-deps": "1.0.0" } }, "sha512-DSOgqUXTkw06FqE/14D5KvaGbl3e3Rri71F9UeSRGV1CtQE84mO69ZXE1QhSed5zM0EQy1n/zkwDdtwsmOaFsA=="],
+
+    "provides-peer-deps-1-0-0/no-deps": ["no-deps@1.0.0", "REGISTRY/no-deps/-/no-deps-1.0.0.tgz", {}, "sha512-v4w12JRjUGvfHDUP8vFDwu0gUWu04j0cv9hLb1Abf9VdaXu4XcrddYFTMVBVvmldKViGWH7jrb6xPJRF0wq6gw=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-scoped-alias 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "v9-reference-shapes",
+      "dependencies": {
+        "@types/no-deps": "^1.0.0",
+        "nd": "npm:no-deps@1.0.1",
+        "tnd": "npm:@types/no-deps@2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@types/is-number": ["@types/is-number@1.0.0", "REGISTRY/@types/is-number/-/is-number-1.0.0.tgz", {}, "sha512-v7Teha9FjTcou+/dtF3KLYGcrEl3j5gbY7kIEF1LrwP4fjiiWUOh5qJbPc4tK2nB5pJ0O9cexMAZZ1ushh3GGQ=="],
+
+    "@types/no-deps": ["@types/no-deps@1.0.0", "REGISTRY/@types/no-deps/-/no-deps-1.0.0.tgz", { "peerDependencies": { "@types/is-number": "*" } }, "sha512-quthzD2O04AlTaZLJGf4a6/6aD7lf4Qa4HS7ViRWnTFdSbRbof20GFoq9YRCD3YQxd/HKI83YBAAiZ4ewoy+0Q=="],
+
+    "nd": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "tnd": ["@types/no-deps@2.0.0", "REGISTRY/@types/no-deps/-/no-deps-2.0.0.tgz", {}, "sha512-Zue3tPSS7wGh0k4QA1JyRHZSW9RJWTJxWllThag+zGm+3Ny3UNiOG6xt0OcX8yKaaRymhf9G1qGGOFLQdyEOpA=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-snapshot-edges 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "snapshot-reference-regression",
+      "dependencies": {
+        "first": "npm:parent@1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "child": ["child@1.0.0", "REGISTRY/child/-/child-1.0.0.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "first": ["parent@1.0.0", "REGISTRY/parent/-/parent-1.0.0.tgz", { "dependencies": { "child": "1.0.0" }, "peerDependencies": { "peer": "*" } }, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "peer": ["peer@2.0.0", "REGISTRY/peer/-/peer-2.0.0.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-workspace 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "v9-importer-peers",
+      "dependencies": {
+        "no-deps": "^1.0.0",
+      },
+      "peerDependencies": {
+        "@types/is-number": "*",
+        "@types/no-deps": "*",
+        "no-deps": "^1.0.0",
+        "peer-deps-fixed": "^1.0.0",
+      },
+      "optionalPeers": [
+        "@types/is-number",
+        "@types/no-deps",
+      ],
+    },
+    "packages/a": {
+      "name": "a",
+      "peerDependencies": {
+        "no-deps": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+
+    "no-deps": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+
+    "peer-deps-fixed": ["peer-deps-fixed@1.0.0", "REGISTRY/peer-deps-fixed/-/peer-deps-fixed-1.0.0.tgz", { "peerDependencies": { "no-deps": "^1.0.0" } }, "sha512-gVs9cSdy6TAQIEWu1tVEK1mAspCQxYziTGQlv4a2XQpzOBZvoQ/y6lOeu3tqNNrNQnLwdvwAQTlvazV5+HfV7g=="],
+  }
+}
+"
+`;
+
+exports[`pnpm-workspace-only 1`] = `
+"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "v9-importer-peers",
+    },
+    "packages/a": {
+      "name": "a",
+      "peerDependencies": {
+        "no-deps": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "a": ["a@workspace:packages/a"],
+
+    "no-deps": ["no-deps@1.0.1", "REGISTRY/no-deps/-/no-deps-1.0.1.tgz", {}, "sha512-3X6cn4+UJdXJuLPu11v8i/fGLe2PdI6v1yKTELam04lY5esCAFdG/qQts6N6rLrL6g1YRq+MKBAwxbmUQk355A=="],
+  }
+}
+"
+`;
