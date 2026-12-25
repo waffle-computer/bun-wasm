@@ -222,7 +222,7 @@ The host engine exposes neither, so the browser engine reconstructs both:
 
 `bun tests/browser/run.ts` runs every fixture, and the cases of `tests/browser/cases`, in a page on Waffle's kernel. A case is a shell script that starts Bun together with other programs.
 
-A fixture that can't pass has a file with the reason in one line: `skip-browser` for every browser, or `skip-chromium`, `skip-firefox` or `skip-webkit` for one. The run counts them. `--with-skipped` runs them too and names those that pass, so that a reason which no longer holds is found.
+A fixture that can't pass in any browser has a file `skip-browser` with the reason in one line. What only Firefox or Safari does otherwise is in `tests/browser/differences.ts`, by reason. The run counts and names both. `--with-skipped` runs them too and names those that pass, so that a reason which no longer holds is found.
 
 `scripts/test-host-profile.sh` builds the exact `--no-default-features --features engine-host,bun-build` profile and runs eval plus TypeScript static and dynamic imports. Run it through the build slot wrapper.
 

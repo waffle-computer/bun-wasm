@@ -24,7 +24,6 @@ export function start(ctx: DedicatedWorkerGlobalScope, early: readonly MessageEv
   const host = Object.freeze({
     crossOriginIsolated: ctx.crossOriginIsolated,
     location: { href: ctx.location.href },
-    fetch: ctx.fetch.bind(ctx),
     postMessage: ctx.postMessage.bind(ctx),
     addEventListener: ctx.addEventListener.bind(ctx),
     removeEventListener: ctx.removeEventListener.bind(ctx),
