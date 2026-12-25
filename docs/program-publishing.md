@@ -19,7 +19,7 @@ The script asks GitHub through `gh`. It reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUD
 It publishes nothing when
 
 - the run is not CI for a push to `main`, or hasn't succeeded as a whole;
-- the run left out a job that builds or tests the programs. Such a run says nothing about them, so take the one that tested them;
+- the run left out a job that builds or tests the programs, because its change can't have touched them. The refusal then names the run that tested the same programs, or says that there is none;
 - its commit is not on `main`;
 - a receipt names another commit than the run, or a file has another hash than its receipt says;
 - a program has no `.prepared.json`. Each page would have to prepare it first.
