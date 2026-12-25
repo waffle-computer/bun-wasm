@@ -95,13 +95,14 @@ export function sourceLanes(wasm: object): BunWasm.GroupLanes {
 }
 /** One guest's worker_channel module: every channel it opens shares the module's state, as in a real guest. */
 export function sourceChannels(host: object): { open(input: number, output: number): Channel } {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays), require: requirePoll });
+  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays), require: requireOwn });
 }
 export function sourceChannel(host: object): Channel {
   return sourceChannels(host).open(3, 4);
 }
-function requirePoll(name: string) {
-  if (name === "poll") return factory(name)();
+/** The modules that need nothing of a guest. */
+function requireOwn(name: string) {
+  if (name === "poll" || name === "message_lines") return factory(name)();
   throw new Error(`Unexpected module ${name}`);
 }
 function childOverlay(source: string) {

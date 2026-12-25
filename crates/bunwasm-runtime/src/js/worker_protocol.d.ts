@@ -306,9 +306,20 @@ declare namespace BunWasm {
     readonly pending: boolean;
     readonly ended: boolean;
   }
+  /** message_lines.ts */
+  interface MessageLines {
+    open(): {
+      add(bytes: Uint8Array): void;
+      /** The next whole line without its end, or null until more arrives. */
+      next(): string | null;
+      clear(): void;
+      /** How many characters no `next` has answered yet. */
+      readonly waiting: number;
+    };
+  }
   interface Internal {
-    /** `process.pid` and `process.ppid`. A Worker has those of the program that it is a thread of. */
-    programIdentity: [pid: number, parentPid: number];
+    /** `process.pid` and `process.ppid` of now. A Worker has those of the program that it is a thread of. */
+    programIdentity(): [pid: number, parentPid: number];
     require(name: "process"): GuestProcess;
     require(name: "worker_codec"): { create(hooks: WorkerCodecHooks): WorkerCodec };
     require(name: "worker_channel"): { open(input: number, output: number): WorkerChannel };
@@ -317,6 +328,7 @@ declare namespace BunWasm {
     require(name: "net"): NetWaiterModule;
     require(name: "io_pump"): { stepAll(waiters: Set<IoWaiter>): boolean };
     require(name: "poll"): Poll;
+    require(name: "message_lines"): MessageLines;
     markIoDirty?(): void;
     ioBeginPump?(force?: boolean): boolean;
     ioEndPump?(progressed: boolean): void;

@@ -18,8 +18,11 @@ interface Poll {
   readonly nothing: Uint8Array;
   readonly FOREVER: number;
 }
+interface Lines { add(bytes: Uint8Array): void; next(): string | null; clear(): void; readonly waiting: number }
 /** poll.ts itself, for fakes of the runtime's `require`. */
 export const poll: Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
+/** message_lines.ts itself. */
+export const messageLines: { open(): Lines } = runInNewContext(factoryOf("message_lines"), { TextDecoder })();
 /** The kind and the descriptor or process of each subscription. */
 export function decode(subscriptions: Uint8Array): [kind: number, id: number][] {
   const words = new Int32Array(subscriptions.slice().buffer);
@@ -222,9 +225,10 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
     ReadableStream, Response, URL, TextEncoder, TextDecoder, Promise, process,
     ...(options.Error ? { Error: options.Error } : {}),
   });
-  const modules: Record<string, unknown> = { poll, buffer: { Buffer }, path: nodePath, net: {}, events: EventEmitter, process, package_scripts: { spawnArguments: options.spawnArguments ?? ((argv: string[]) => argv) }, resource_frame: resourceFrames(options.contexts) };
+  const modules: Record<string, unknown> = { poll, message_lines: messageLines, buffer: { Buffer }, path: nodePath, net: {}, events: EventEmitter, process, package_scripts: { spawnArguments: options.spawnArguments ?? ((argv: string[]) => argv) }, resource_frame: resourceFrames(options.contexts) };
   const internal = {
     primordials: { Boolean },
+    programIdentity: () => [41, 1],
     native: fake.native,
     web: { ReadableStream, Response },
     realTimers: options.timers ?? { setTimeout, clearTimeout, setImmediate },
@@ -238,7 +242,7 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
       return modules[name];
     },
   };
-  modules.child_ipc = runInNewContext(factoryOf("child_ipc"), { TextEncoder, TextDecoder })(internal);
+  modules.child_ipc = runInNewContext(factoryOf("child_ipc"), { TextEncoder })(internal);
   const module = factory(internal);
   /** Match pumpIo: remove a throwing waiter before handing the error to its fail handler. */
   const pumpTurn = () => {

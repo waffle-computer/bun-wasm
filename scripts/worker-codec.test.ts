@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { poll } from "./spawn-runtime-proc-fixture";
+import { messageLines, poll } from "./spawn-runtime-proc-fixture";
 
 // These tests run the runtime transpiler. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -152,6 +152,17 @@ test("a non-detachable buffer cannot partially commit a transfer", () => {
   expect(b.byteLength).toBe(65536);
 });
 
+test("the bytes of a buffer arrive as canonical base64, or not at all", () => {
+  const { implementation } = codec();
+  const decode = (text: string) => implementation.decode({ root: 0, nodes: [["buffer", text, 0]] });
+  for (const text of ["", "AAAA", "AA==", "AAA=", "+/+/AQ==", "AAAAAAAA"]) {
+    expect(Buffer.from(decode(text)).toString("base64")).toBe(text);
+  }
+  for (const text of ["A", "AAA", "AB==", "AAB=", "A===", "====", "AA=A", "AA==AAAA", "AAA=AAAA", "AA-A", "AA-AAAAA", "AAAA\n"]) {
+    expect(() => decode(text)).toThrow("Invalid worker message graph");
+  }
+});
+
 test("malformed queued port graphs fail before creating receiver endpoints", () => {
   const { implementation, restored } = codec();
   const snapshot = { id: "a", peer: "b", version: 1, sent: 0, received: 0, closing: null, closed: false };
@@ -170,6 +181,7 @@ function channelFactory(Encoder: new() => { encode(text: string): Uint8Array } =
   return (internal: object) => factory({
     require(name: string) {
       if (name === "poll") return poll;
+      if (name === "message_lines") return messageLines;
       throw new Error(`Unexpected module ${name}`);
     },
     ...internal,

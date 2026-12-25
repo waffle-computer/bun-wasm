@@ -37,17 +37,17 @@
     if (attempt) finish(attempt, native.procWriteResult(attempt.output, Math.floor(attempt.token / WORD), attempt.token % WORD));
   }
   const poll = internal.require("poll");
+  const lines = internal.require("message_lines");
 
   function open(input: number, output: number): BunWasm.WorkerChannel {
-    const decoder = new TextDecoder();
     /** Frames not yet written: text until its first write is tried, then bytes. */
     const outgoing: (Uint8Array | string)[] = [];
     let offset = 0;
-    let incoming = "";
+    const incoming = lines.open();
     let ended = false;
     let writeClosed = false;
     function fail(message: string): never {
-      incoming = "";
+      incoming.clear();
       ended = true;
       throw new Error(message);
     }
@@ -121,21 +121,15 @@
           if (bytes === AGAIN) break;
           if (typeof bytes === "number") { ended = true; break; }
           progress = true;
-          incoming += decoder.decode(bytes, { stream: true });
-          if (incoming.length > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
-          let end = incoming.indexOf("\n");
-          while (end >= 0) {
-            const line = incoming.slice(0, end);
-            incoming = incoming.slice(end + 1);
-            receive(JSON.parse(line));
-            end = incoming.indexOf("\n");
-          }
+          incoming.add(bytes);
+          if (incoming.waiting > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
+          for (let line = incoming.next(); line !== null; line = incoming.next()) receive(JSON.parse(line));
         }
-        if (ended && incoming.length) fail("Incomplete worker message");
+        if (ended && incoming.waiting) fail("Incomplete worker message");
         return flush() || progress;
       },
       close() {
-        native.procClose(input); native.procClose(output); ended = true; incoming = ""; outgoing.length = 0;
+        native.procClose(input); native.procClose(output); ended = true; incoming.clear(); outgoing.length = 0;
         // A write to a pipe that is now closed has nothing left to count.
         if (unsettled?.output === output) unsettled = null;
       },
