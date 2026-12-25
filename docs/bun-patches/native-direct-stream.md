@@ -54,7 +54,7 @@ portable `directSource` implementation are unchanged. This is the original
 dictionary adapter correction described in [Native browser stream completion](native-browser-stream-completion.md#lazy-readable-source-dictionaries),
 not a copied or patched WebKit implementation.
 
-On Node.js 24+ hosts (`web/scripts/node-host.ts`), `native-stream-state.ts` leaves
+On Node.js 24+ hosts, `native-stream-state.ts` leaves
 the native `ReadableStream` constructor unwrapped so native stream reflection checks
 keep the original global constructor, while browser hosts mark their installed
 `ReadableStream` adapter with `Symbol.for("bunwasm.nativeDirectStreamAdapter")`

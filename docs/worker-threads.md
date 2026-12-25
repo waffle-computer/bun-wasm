@@ -49,40 +49,7 @@ native Bun 1.4.2. Node 26.7.0 instead returns the queued broadcast message. Refe
 counts keep a listening port or open broadcast channel alive until it is closed or
 unreferenced. Broadcast channels communicate across guests through the root broker.
 
-With browser shared objects, a channel whose ends live in different guests gets its
-own shared lane (`web/src/shared-objects/lane.ts`): two single-writer rings of 1 MiB,
-one per direction, moved with the port when it is transferred.
-
-- Frame visibility: when `postMessage` returns, the complete packet is in the ring that
-  the peer's current owner reads, in order. A reply posted before `Atomics.notify` is
-  therefore seen by a caller woken from `Atomics.wait`, as esbuild's `transformSync`
-  needs.
-- Decoding: a packet decodes once every SharedArrayBuffer it names is attached on the
-  receiving side. One the receiver already holds is immediate. One published with this
-  packet attaches through the receiver's event loop, a platform limit for a receiver
-  blocked in `Atomics.wait`. Until then that packet, and those after it, stay queued in
-  order. They are delivered once, with the shared identity preserved. esbuild's fresh
-  request SharedArrayBuffer attaches this way on its service worker, which isn't blocked.
-- Fresh buffers for a blocked receiver: the Browser engine pre-attaches 672 native fixed
-  buffers at exact lengths and 32 lanes to every process before its guest starts, so a
-  program that posts a fresh buffer of one of those lengths and then notifies a blocked
-  peer works without an event-loop turn. The lengths are every multiple of 4 up to 64,
-  then powers of two up to 65,536. Each is a lifetime quota for the runtime, handed out
-  once and never reused. Any other shared value (another length, a requested-growable
-  buffer, a `WebAssembly.Memory` or `Module`, or a buffer past its quota) still attaches
-  through the receiver's event loop.
-- Named failure: when `receiveMessageOnPort` reaches a message it cannot decode in that
-  turn, it throws an error with code `ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED` instead of
-  returning `undefined`. The message stays queued, whole, including any ports it carried,
-  and a later event-loop turn delivers it. This does not make arbitrary fresh objects
-  deliverable to a receiver that never yields. See
-  `docs/bun-patches/original-adapter-shared-buffer-pool.md`.
-- Rejection: a message is rejected with `DataCloneError` before anything detaches when
-  the ring is full (the receiver hasn't read 1 MiB of earlier messages), the frame is
-  larger than a ring, or the peer has closed or been retired.
-- Custody: ports carried over a lane stay in the custody of the lane's destination port
-  until restored. The sender exiting first doesn't retire them, and closing that port
-  releases them.
+A message can hold at most 64 MiB, encoded. ArrayBuffers count as base64.
 
 `setEnvironmentData` stores values by key identity within a guest. Workers inherit
 a cloned snapshot at construction. A value of `undefined` deletes an entry.
@@ -103,28 +70,23 @@ worker starts has the worker's own process as its parent, and finds that number 
 worker's recursion budget. The kernel has no limit for the memory of one program, and a page cannot
 enforce V8's limits for heap generations and code.
 
-A SharedArrayBuffer, `WebAssembly.Memory` or `WebAssembly.Module` crosses guests as a
-shared reference, never a byte copy: the Browser engine through its shared-objects
-service (above), the shared-group engines through their group's directory. Both sides
-then see the same bytes and the same Module. Engines without either, such as the split
-profile, throw `DataCloneError` for these values. `SHARE_ENV` propagates ordered updates before message and exit
+A `SharedArrayBuffer`, `WebAssembly.Memory` or `WebAssembly.Module` can't go to another worker:
+workers are processes with memory of their own, and `postMessage` throws `DataCloneError` for these
+values. Programs that wait for a worker with `Atomics.wait`, such as esbuild's `transformSync` with
+its worker, therefore don't run that way. `SHARE_ENV` propagates ordered updates before message and exit
 events. It does not support synchronous polling loops across guests. The control
 channel bounds an incoming frame at 64 MiB. VM contexts remain unsupported, so
 `moveMessagePortToContext` validates its arguments and then throws.
 
 Bun's upstream module needs its C++ `createNodeWorkerThreadsBinding` and native
 web-worker constructor during initialization. These hooks are unavailable through
-the builtin loader. This implementation uses original TypeScript adapters and the
-existing subprocess hosts. It copies no upstream implementation.
+the builtin loader. This implementation uses original TypeScript adapters and starts
+workers as processes. It copies no upstream implementation.
 
 ## Verify
 
 ```sh
-source env.sh
-scripts/test.sh --no-build worker-threads worker-execution worker-port-closure worker-review
-scripts/test.sh --no-build --engine jsc worker-threads worker-execution worker-port-closure worker-review
-scripts/test.sh --no-build --engine browser worker-threads worker-execution worker-port-closure worker-review
-scripts/test-web.sh
+bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-review
 ```
 
 The fixture checks the main-thread exports, environment key identity, cyclic
@@ -186,16 +148,12 @@ Inside a web worker, `self` is the global object. `postMessage`, `onmessage`,
 `Bun.isMainThread` is false in both web and Node workers.
 
 The adapter uses original TypeScript because Bun's implementation requires
-JavaScriptCore C++ bindings. The existing four-child host budget and shared
-memory limitations apply. Object URL registries are local to a guest. Creating
+JavaScriptCore C++ bindings. Shared memory doesn't cross workers here either. Object URL registries are local to a guest. Creating
 a worker captures the blob's contents, so immediate revocation does not cancel
 that startup. This differs from Bun's deferred blob lookup. Cross-worker object URLs and shared buffers need separate lifetime and sharing
 support.
 
-The focused fixture runs with `scripts/test.sh --no-build web-worker`, repeated
-with `--engine jsc` and `--engine browser`. The full web gate also runs
-`web/tests/browser-web-workers.ts` in
-Chromium and WebKit on all engines.
+The focused fixture is `web-worker`.
 
 ## Measurements
 
@@ -204,85 +162,4 @@ These counts come from the upstream Bun suite at revision `5e0baa66516f3af00b008
 - `node:worker_threads` execution: of the 120 tracked files in Node's parallel suite that construct a `Worker`, 64 pass on each engine. The browser engine has one known timeout, a 10,000-round-trip test at the 15-second file deadline. The official esbuild synchronous worker check fails 0/3 because shared buffers cannot cross guest boundaries. Reproduce with `scripts/measure-worker-execution.sh <engine> <result.json>`.
 - Main-thread import: the first 160 files of `test/js/node/test/parallel` pass 61 (QuickJS), 61 (JSC) and 60 (browser), up from 0 before `worker_threads` existed. Reproduce with `scripts/measure-worker-threads.sh <engine> <result.json>`.
 - Global `Worker`: the eleven `web-worker` cause files pass 3/11 on every engine, with 60 (QuickJS), 58 (JSC) and 61 (browser) observed assertions. `worker.test.ts` completes with 31 passes and 11 failures on each engine. Reproduce with `scripts/measure-web-workers.sh <engine> <result.json>`.
-- Open gaps: the four-child budget, cross-guest `SharedArrayBuffer`, environment-proxy cloning, unsupported execution flags and VM APIs, loader-error diagnostics, `BroadcastChannel` close and inspection behavior, and shared object-URL lifetime.
-
-## Large Browser-engine lane messages
-
-Pooled channel lanes keep their 1 MiB inline rings. On a host with native growable
-SharedArrayBuffer support, a larger complete UTF-8 packet can use a private
-pre-attached slot, up to 64 MiB encoded. ArrayBuffer base64, graph metadata and
-JSON escaping count toward that cap. Total committed overflow capacity is limited
-to 128 MiB per runtime. This is not a total JavaScript heap or resident-memory bound.
-
-Every slot is a range of one growable backing whose maximum is that 128 MiB, so
-the runtime reserves 128 MiB of address space for large frames and no more. WebKit
-takes a growable buffer's whole maximum from a fixed address-space cage that Wasm
-memories also use, 16 GiB on iPhone builds, so the reservation is kept this small.
-
-Only one unread large frame fits each lifetime direction. A second rejects with
-`DataCloneError` before its ArrayBuffers detach or ports move. Small following
-frames still fit the inline ring. Once the receiver copies the complete large
-frame, that direction can reuse its capacity without another charge. A direction
-whose frames outgrow its range gets a new one of at least twice the size, unless
-its range is the last one handed out and can lengthen in place. Every range stays
-charged until runtime disposal, including outgrown ones and those of failed sends,
-closed lanes and exited senders.
-
-Full rings, allocation failure, budget exhaustion, unavailable native GSAB support
-and unpooled lanes also reject large sends synchronously before detachment. Hosts
-without GSAB keep their existing small-message path. Native public backing
-identity, fixed-length stock quotas and fresh-backing attachment limits do not
-change. Private slots are never application-visible shared objects. This bounded
-policy does not promise native burst parity or qualify framework memory usage.
-
-## Shared-group lanes
-
-On the shared-group engines (QuickJS, JSC and SpiderMonkey built with the shared-group
-profile), every channel whose two ends are in different guests of one memory group carries
-its messages in group memory instead of on the worker control pipe. The runtime core owns
-the format (`crates/bunwasm-runtime/src/wasm/lane.rs`); `worker_lane.ts` wraps its natives.
-
-- Visibility: once `postMessage` returns, the whole message is in the destination's lane.
-  The destination's next `receiveMessageOnPort` reads it with no further work by the sender,
-  the root or the page thread, including when the sender then blocks, exits or is killed.
-  This holds for small and large messages, for channels between sibling or nested workers,
-  and for messages that carry ports. Decoding plain values, ordinary ArrayBuffers, carried
-  ports and shared objects the receiver already holds needs no host call. A
-  SharedArrayBuffer, `WebAssembly.Memory` or `Module` the receiver has never attached still
-  attaches through the group directory, synchronously, as before.
-- Storage: a lane is one 128 KiB region with a 65,472-byte ring per direction. A frame over
-  16 KiB, or one sent while the ring is full, goes to a chain of spill segments, each at
-  least one page and up to 16 pages unless the frame needs more. A flood is limited by the
-  group's backing budget and region table, not by the ring. Read segments return to a
-  reuse pool and the pool keeps at most 1 MiB; the rest goes back to the host at the next
-  event-loop step.
-- Lifetime: lanes, segments and the group's ledger are pinned by the group
-  (`runtime_shm.shm_route_group`), so they outlive whichever guest created them, including
-  the root. Which guest owns each end, and where a port in flight waits, is recorded in the
-  ledger. A worker reported exited has its ends closed at once; its storage is reclaimed
-  only after the host has released that worker.
-- Waking: an idle receiver's event loop is woken by a small `port-wake` hint through the
-  existing broker. The hint only affects how soon a `message` listener runs, and the sender
-  sends it when it next enters the runtime or takes a loop step, not inside `postMessage`. A
-  receiver's own idle loop looks at its lanes at least every 25 ms it asks to wait.
-  `Atomics.wait` and the wait provider are unchanged.
-- Failure: a `postMessage` that throws has moved nothing, and one that returns has published
-  the whole message. The last thing `postMessage` does is one native call that checks
-  everything once more, then detaches the buffers, moves the carried ports and publishes the
-  frame, and nothing runs between its first detach and its return. A receive that fails while
-  returning frames gets the same frames at the next receive, and the event loop reports that
-  failure as the thread's uncaught error and keeps pumping.
-  [The lane's record](bun-patches/original-adapter-group-lane.md) describes that path.
-
-Observable changes on these engines:
-
-1. A frame over 64 MiB is refused at the sender with `DataCloneError` before anything
-   detaches. The bound counts UTF-8 bytes of the encoded message (base64 ArrayBuffers and
-   JSON included), where the pipe counted UTF-16 code units at the receiver.
-2. When the group's backing budget, region table or ledger is full, `postMessage` throws
-   `DataCloneError`, also before anything detaches.
-3. Port messages no longer appear on the control pipe. Lifecycle frames, environment
-   updates and `BroadcastChannel` still do.
-
-Engines without a shared group keep the pipe. The Browser engine keeps its own lanes,
-described above.
+- Open gaps: `SharedArrayBuffer` between workers, environment-proxy cloning, unsupported execution flags and VM APIs, loader-error diagnostics, `BroadcastChannel` close and inspection behavior, and shared object-URL lifetime.

@@ -20,7 +20,7 @@ In the 2026-11-23 [compatibility matrix](docs/compatibility.md) on Bun 1.4.4 gue
 
 ## Embed it
 
-bun-wasm registers `bun`, `node` and `nodejs` on a [Waffle](https://github.com/waffle-computer/kernel) runtime that your page owns, downloading the verified default browser guest on first spawn. See [Embed bun-wasm in a page](docs/guides/embed-in-a-page.md).
+bun-wasm registers `bun`, `bunx`, `node` and `nodejs` on a [Waffle](https://github.com/waffle-computer/kernel) runtime that your page owns, and downloads Bun when a program first needs it. Scripts run on the browser's own JavaScript engine: V8 in Chrome, SpiderMonkey in Firefox and JavaScriptCore in Safari. See [Embed bun-wasm in a page](docs/guides/embed-in-a-page.md).
 
 ## Links
 

@@ -5,8 +5,8 @@ Class **Host feature**, original adapters.
 Descriptors have the kind that `fstat` reports: pipes, sockets, terminals, files and directories differ, also
 after `dup` and in a child. Nothing guesses.
 
-The pages choose `fast`, `safe` or `memory` storage ([storage modes](../storage-modes.md)). They keep the
-names of their workspaces, show why a start failed, and never change the store by themselves.
+The pages keep their files in the browser, or in memory with `?mode=memory` ([playground](../playground.md#in-the-address)).
+They show why a start failed, and never change the store by themselves.
 
 ## Classification
 

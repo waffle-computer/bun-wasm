@@ -25,4 +25,4 @@ The old Bun-specific child slots and the signal slot were removed from the `bun_
 
 A plain `wasmtime run dist/bun.wasm` fails to link, because the namespace is a hard requirement. The native launcher exists to provide it. Every host that instantiates the guest must implement the imports, with no fallback for an older host.
 
-The page needs cross-origin isolation, because the supervisor and the guests share process state through shared memory. Bun processes can interoperate with a Waffle shell, and the package tests check that composition. See the [Host ABI](../host-abi.md#process-imports).
+The page needs cross-origin isolation, because the supervisor and the guests share process state through shared memory. Bun processes can interoperate with a Waffle shell, and the package tests check that composition. See the [What Bun needs from the system](../host-abi.md#processes).

@@ -28,7 +28,7 @@ Three test sets measure compatibility:
 
 ## Engines
 
-One runtime runs on four JavaScript engines behind the `Engine` trait. QuickJS, JavaScriptCore and SpiderMonkey ship as a Bun core module plus an engine side module that links into the core's memory at load time. The `browser` engine ships as a single Wasm module and runs JavaScript on the worker's own engine outside Wasm.
+A page runs Bun on the `browser` engine: one Wasm module, with JavaScript on the engine that the browser already has. The runtime reaches it through the `Engine` trait, which has three more implementations inside Wasm: QuickJS, JavaScriptCore and SpiderMonkey. Each of those is a Bun core module and an engine module that link into one memory. They wait until the kernel can load such a program, so no page and no launcher runs them at present.
 
 The sizes below are uncompressed split-profile totals for core plus engine module, as the playground reported them in Chrome on 2026-11-23.
 
@@ -41,7 +41,7 @@ The sizes below are uncompressed split-profile totals for core plus engine modul
 
 Shared-group profile builds in that same Chrome run measured 19.1 MiB for QuickJS, 48.0 MiB for JSC, and 28.0 MiB for SpiderMonkey. Over the wire with Brotli compression at `3b84f36a3`, the split-profile downloads are 4.6 MiB for `browser`, 5.3 MiB for `quickjs`, 11.9 MiB for `jsc`, and 6.9 MiB for `spidermonkey`.
 
-The native Wasmtime launcher runs only the in-Wasm engines. The `browser` engine needs a host with its own JavaScript engine, either a browser worker or the headless Node host. The package registers SpiderMonkey only when you ask for it; see [SpiderMonkey host integration](spidermonkey-host-plumbing.md).
+The rows for the engines inside Wasm, here and in the matrices below, are records of when they ran.
 
 Because the `browser` engine runs on a standard JS engine without engine internals hooks, it differs from the in-Wasm engines in these ways; see [The browser engine](engine-browser.md#what-is-inherently-different):
 

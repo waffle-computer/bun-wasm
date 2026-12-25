@@ -2,18 +2,16 @@
 
 Each entry gives the symptom, the cause, and the fix. Limits that no fix removes are in [Limits](limits.md).
 
-## Network APIs say "not supported", or `Bun.serve` prints no preview link
+## The page says that it is not isolated, or no program starts
 
-The page is not cross-origin isolated. Without it the wasm engines have no shared memory for the network bridge, and the `browser` engine falls back to the worker's own `fetch` with no servers.
-
-Serve the page with both headers:
+The kernel shares memory between its Workers, and a browser allows that only in a page that is isolated from other origins. Serve the page and its files with both headers:
 
 ```
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-`bun run preview` in `web/` and `sandbox/` sends them already. `ISOLATE=0 bun run preview` in `web/` turns them off. In the browser console, `crossOriginIsolated` must be `true`.
+In the browser console, `crossOriginIsolated` must be `true`. `bun run preview` in `web/` and `sandbox/` sends them already.
 
 ## `fetch` fails with "Failed to fetch" or "Load failed"
 
@@ -31,13 +29,9 @@ The `browser` engine creates a `blob:` URL for each module. If the page sets a C
 "$CARGO_TARGET_DIR/release/bun-wasm" --wasm "$PWD/dist/bun.wasm" --dir "$PWD::/" --env PWD=/ -- run /index.ts
 ```
 
-## Startup fails with `UNSUPPORTED_VFS`
+## "This workspace is open in another tab"
 
-The URL has `?mode=safe`, or a mode name that does not exist. Use `?mode=fast` or `?mode=memory`. `safe` is not implemented and the pages never fall back to another mode. See [Browser storage modes](storage-modes.md).
-
-## "This workspace was opened in another tab" or "Waiting for this workspace to close in another tab"
-
-A workspace has one owner tab. In the default `fast` mode the newest tab takes the workspace, and the older tab stops with a Reload button, and its unsaved changes are not kept. The page shows "Waiting for this workspace to close in another tab" instead when a storage backend refuses to take ownership. It then opens the workspace on its own when the other tab closes.
+A workspace belongs to one tab at a time. The second tab waits and opens it when the first one closes. With `?mode=memory` a tab has files of its own, which are gone after a reload.
 
 ## `error: bun upgrade is not supported in bun-wasm`
 
@@ -51,18 +45,16 @@ The playground terminal runs a small shell, not bash. It supports `;`, `&&`, `>`
 
 The playground build gzips each wasm it finds in `dist/` and succeeds without the others. That engine then reports its guest as missing. Build it with the script in the [engine table](playground.md#engines), or set its override variable (`BUN_WASM`, `JSC_WASM`, `BUN_BROWSER_WASM`) when you run `bun run build` in `web/`.
 
-## `installBunAdapters` rejects
+## `installBun` rejects
 
 | Error | Cause | Fix |
 | --- | --- | --- |
-| `BunWasmExecutableConflictError`, code `BUN_WASM_EXECUTABLE_CONFLICT` | A different file or directory already exists at `/bin/bun` or `/bin/node`. The installer never overwrites it. | Remove the file, or pass `executables` with other absolute paths. |
-| `bun-wasm adapters are already installed on this Runtime` | A second install on the same `Runtime`. | Call `dispose()` on the first installation. |
-| `workerUrl is required` | The option is missing. | Pass the URL a bundler emitted for `bun-wasm/worker`. |
-| `<engine> requires its matching guest module or asset descriptor` | `engine` is `quickjs` or `jsc` without a `module` or `asset`. | Supply the matching guest. The default browser descriptor does not fit them. |
+| `BunNameTakenError`, code `BUN_NAME_TAKEN` | `/usr/bin/bunx`, `node` or `nodejs` is another program already. `path` says which. The installer never overwrites it. | Remove that program, or don't install Bun beside it. |
+| `BunWasmAssetError`, "No programs were published with this version" | `programs` is missing, and this version of the package has no published files. | [Build them](guides/embed-in-a-page.md#host-bun-yourself) and give them in `programs`. |
 
-## The page requests a path named `bun-wasm/worker`
+## `bun` ends at once, or its first start says that a file is missing
 
-`new Worker(new URL("bun-wasm/worker", import.meta.url))` is bundler input, not a browser URL. If the bundler does not transform it, the browser requests that literal path. With Vite, import `bun-wasm/worker?worker&url` and pass the result as `workerUrl`. See [Embed bun-wasm in a page](guides/embed-in-a-page.md).
+The runtime loads its Workers, `/wafflify.wasm` and the programs of the system from the root of the site, and Bun's adapter from the address that you gave to `installBun`. Look in the browser's network panel for a file that was not found. [Embed bun-wasm in a page](guides/embed-in-a-page.md#serve-the-files) lists them.
 
 ## A deep recursion ends the program with a wasm trap
 

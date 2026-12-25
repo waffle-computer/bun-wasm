@@ -1,6 +1,6 @@
 # Project overview
 
-bun-wasm compiles Bun v1.4.5's Rust toolchain to `wasm32-wasip1` and pairs it with a Bun-compatible runtime, so Bun runs inside a browser tab. The in-Wasm guests also run natively under a Wasmtime launcher. Open the [sandbox](https://bun.waffleos.dev/) to install and run real framework starters in your tab, or the [playground](https://bun.waffleos.dev/playground/) for an editor, a terminal with Bun-style colored test and error output, and one-click demos of `Bun.serve`, `bun:sqlite`, `bun test`, `Bun.build`, `bun check`, `Bun.$` and `Bun.file` with a docked server preview.
+bun-wasm compiles Bun v1.4.5's Rust toolchain to `wasm32-wasip1` and pairs it with a Bun-compatible runtime, so Bun runs inside a browser tab. Open the [sandbox](https://bun.waffleos.dev/) to install and run real framework starters in your tab, or the [playground](https://bun.waffleos.dev/playground/) for an editor, a terminal with Bun-style colored test and error output, and one-click demos of `Bun.serve`, `bun:sqlite`, `bun test`, `Bun.build`, `bun check`, `Bun.$` and `Bun.file` with a docked server preview.
 
 ![The bun.wasm sandbox: a file tree and src/App.tsx on the left, a running React page with a counter on the right, and Bun's dev server output in the terminal below](assets/sandbox.png)
 
@@ -21,49 +21,44 @@ The guests in the 2026-11-23 run reported Bun 1.4.4. Next.js on desktop Safari w
 ```mermaid
 flowchart TB
   subgraph tab["Browser tab"]
-    page["Your page: editor, terminal, preview iframe"]
-    sw["Service worker: routes preview URLs to a guest's Bun.serve"]
-    subgraph waffle["Waffle"]
-      procs["Processes, pipes, signals: one Web Worker per process"]
-      fs["Shared filesystem: in memory, saved to IndexedDB"]
-      net["Loopback network and fetch bridge"]
+    page["Your page: editor, terminal, preview"]
+    fetches["The page's fetch service"]
+    sw["Service worker: hands a preview's requests to the page"]
+    subgraph waffle["Waffle kernel"]
+      procs["Processes, pipes, signals"]
+      fs["Files"]
+      net["Sockets"]
     end
-    subgraph worker["Process Web Worker"]
-      exec["Bun executor: host slots via WASI sock_send by default"]
-      hostjs["browser engine: V8, SpiderMonkey or JSC with JIT, outside Wasm"]
-      subgraph guest["bun guest, wasm32-wasip1"]
-        cli["bunwasm-cli: CLI dispatch for run, test, build, install"]
+    subgraph worker["Web Worker of one process"]
+      hostjs["The browser's JavaScript engine, with JIT"]
+      subgraph guest["bun, wasm32-wasip1"]
+        cli["bunwasm-cli: run, test, build; package commands go to bun-pm"]
         bunrs["Bun's Rust crates: transpiler, bundler, resolver, semver, parsers"]
         rt["bunwasm-runtime: module loader, event loop, Bun APIs, node modules, web APIs"]
-        trait["Engine trait"]
-        qjs["QuickJS-ng side module"]
-        jsc["JavaScriptCore side module, interpreter only"]
-        sm["SpiderMonkey side module, experimental"]
+        libc["Waffle's C library"]
       end
     end
   end
-  native["Native host: bun-wasm launcher on Wasmtime"]
   page --> waffle
-  sw --> net
+  sw --> page
   cli --> bunrs
   cli --> rt
-  rt --> trait
-  trait --> qjs & jsc & sm
-  rt -.->|"browser-engine build"| hostjs
-  guest -->|"WASI preview1: file operations"| fs
-  guest -->|"runtime_proc imports: spawn, wait, kill"| procs
-  guest -->|"bun_wasm slots"| exec
-  exec --> net
-  native -.->|"runs in-Wasm guests only"| guest
+  rt --> hostjs
+  bunrs --> libc
+  rt --> libc
+  libc --> procs & fs & net
+  net -->|"/run/bun/fetch.sock"| fetches
 ```
 
 The guest binary comes from `crates/bunwasm-cli`. Bun's own Rust crates handle parsing, transpiling, bundling, resolution, semver and data formats. We build them from a pinned `oven-sh/bun` commit, v1.4.5, with 28 small patches that add `target_os = "wasi"` arms and a few host hooks; see [Changes to Bun](bun-patches.md). `bun lint`, `bun fmt` and `bun check` run single-threaded in a separate on-demand guest, `bun-tools.wasm`, from `crates/bunwasm-tools`. The runtime in `crates/bunwasm-runtime` is ours. It implements `Bun.*`, `node:*`, the web APIs, `bun:sqlite`, colored terminal output for `bun test` and errors, and an npm installer in Rust, reusing Bun's own `src/js` builtins wherever they run without JavaScriptCore internals.
 
-The runtime talks to JavaScript through the `Engine` trait in `crates/bunwasm-runtime/src/engine.rs`. QuickJS, JavaScriptCore and SpiderMonkey each build as a second Wasm module that links into the core guest's memory at load time. The `browser` engine build leaves the JS engine out of Wasm and runs the runtime's JavaScript on the worker's own engine with JIT. It is the fastest build and the default in browsers, and the least faithful because standard JS engines do not expose promise state or native async-context hooks; see [The browser engine](engine-browser.md).
+The runtime talks to JavaScript through the `Engine` trait in `crates/bunwasm-runtime/src/engine.rs`. In a page it runs on the `browser` engine: the JavaScript engine that the browser already has, with JIT. That is the fastest build, and the least faithful, because standard engines do not expose promise state or native async-context hooks; see [The browser engine](engine-browser.md).
 
-A guest reaches its host over three paths. WASI preview1 carries files, clocks and stdio. `runtime_proc` imports carry spawn, pipes, waits and signals. Networking goes through `bun_wasm` host slots. In the browser, [Waffle](https://github.com/waffle-computer/kernel) runs each process in its own Web Worker, shares one live filesystem across every process, and provides the loopback network and fetch bridge. Bun's worker executor installs the host slots and routes them through WASI `sock_send` imports by default, because iOS Safari rejects cross-module function-table calls at `call_indirect`. Because browsers have no listening sockets, `Bun.serve` listens on loopback pipes and a service worker forwards preview URLs to them. [Architecture](concepts/architecture.md) covers each layer and the request path.
+Bun is an ordinary program of the [Waffle](https://github.com/waffle-computer/kernel) kernel. It has no imports of its own: files, processes, pipes, signals, sockets and waiting all go through the C library, and each process runs in a Web Worker of its own. `Bun.serve` listens on a TCP port of that kernel, and a service worker gives it a URL that a preview can open. Requests to other computers go to the page over a Unix socket, because a browser reaches them only with `fetch`. [What Bun needs from the system](host-abi.md) has the details.
 
 ## Engines
+
+A page runs Bun on the `browser` engine. The three engines inside Wasm wait until the kernel can load a program made of two modules, so no page and no launcher runs them at present. Their sources and builds are kept, and the measurements below are from when they ran.
 
 | Engine | JavaScript runs on | Uncompressed split-profile total |
 | --- | --- | ---: |
@@ -90,9 +85,9 @@ This benchmark measured total job time only. Native Next loaded its native SWC a
 
 Pre-1.0. The package is `bun-wasm`, marked private, installed as a Git dependency, and not published on npm. bun-wasm has no tagged releases.
 
-- Each guest caps linear memory at 1 GiB. Shared-group guests share a 2 GiB address space with a 1 GiB cumulative member allowance.
-- Each guest is single-threaded. Under the split profile, workers run as separate guests with separate linear memory. Under the shared-group profile, `worker_threads` workers join the parent's Wasm memory group; see [Memory ceiling](memory-ceiling.md).
-- In a browser, `fetch` calls the page's `fetch` so CORS applies, and guest servers answer through preview URLs. Outbound raw TCP fails with `ENOTSUP` because browsers expose no raw TCP API. Waffle-backed Unix stream sockets work in the browser through `node:net` and `node:http`, though not in the native Wasmtime launcher. Client TLS works over an available bun-wasm TCP socket, while TLS servers, TLS over Unix sockets, arbitrary `Duplex` wrapping and `tls.rootCertificates` are not supported.
+- Each program caps its linear memory at 1 GiB.
+- Each program is single-threaded. `worker_threads` workers run as processes with memory of their own; see [Worker threads](worker-threads.md).
+- In a browser, `fetch` calls the page's `fetch` so CORS applies, and guest servers answer through preview URLs. Outbound raw TCP fails with `ENOTSUP` because browsers expose no raw TCP API. Unix stream sockets work through `node:net` and `node:http`. Client TLS works over an available bun-wasm TCP socket, while TLS servers, TLS over Unix sockets, arbitrary `Duplex` wrapping and `tls.rootCertificates` are not supported.
 - Native addons do not load, nothing starts a native executable in the browser, and `bun install` skips lifecycle scripts.
 - No engine is a security boundary. The `browser` engine runs user code in the host worker's global scope.
 

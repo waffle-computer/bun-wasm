@@ -44,14 +44,10 @@ Tarballs and packuments are cached in `$BUN_INSTALL_CACHE_DIR`, or
 `$HOME/.bun/install/cache` (`node_modules/.bun-cache` when `HOME` is absent).
 `BUN_WASM_INSTALL_CACHE=off` redirects the installer's cache to an ephemeral temporary directory that is cleaned up on
 exit (including error exits), so no cache files persist in the workspace filesystem while extraction still works
-normally. The sandbox and the playground set it, because in the browser that cache lives in the IndexedDB
-workspace, where writing and reading archives back costs more than fetching them again through the browser's caches.
+normally. A page can set it to keep the archives out of the visitor's saved files.
 `bun x` still keeps its isolated installations under the cache directory's `bunx` folder, as native Bun keeps its own;
 they are installed tools, not downloads.
-The browser persists successful unauthenticated tarballs up to its 4 MiB cache-only capture budget in Cache Storage
-under `bun-wasm-install-v2`, after the response has been consumed. Larger downloads still stream to the guest and
-remain eligible for its integrity-checked cache. Metadata uses the guest cache, where configured credentials are
-checked before persistence. These caches can be removed to reclaim space.
+In the browser the page's `fetch` gets the packages, so the browser's own HTTP cache holds them too.
 `BUN_CONFIG_HTTP_IDLE_TIMEOUT` sets the download idle timeout in seconds, with a default of 300.
 
 Root lifecycle scripts and scripts on packages listed in `trustedDependencies` run through `/bin/sh` (the native
@@ -103,12 +99,9 @@ WebAssembly capabilities.
 
 ## Workspaces and commands
 
-Native hosts create workspace and package-bin links. The page filesystem does
-not yet support symbolic links, so workspace and local-link installs fail in the browser until it does.
-For package bins, ENOTSUP or EPERM from link creation produces a warning naming
-the package and bin. Installation continues and writes its lockfile. Other
-errors remain fatal. Node's native WASI also rejects some relative links under
-non-root preopens; the bounded upstream comparison records that separate limit.
+Workspace members and package bins are symbolic links, as in Bun. If a filesystem refuses a package-bin link with
+ENOTSUP or EPERM, the installer names the package and the bin in a warning, goes on and writes its lockfile. Other
+errors end the install.
 
 The installer discovers `workspaces` arrays and object-form `packages` patterns,
 along with `catalog:` and `catalog:<name>` definitions from `workspaces.catalog`/

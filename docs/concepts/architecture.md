@@ -61,7 +61,7 @@ The runtime talks to JavaScript through the `Engine` trait in `crates/bunwasm-ru
 - `spidermonkey` runs JS on SpiderMonkey inside Wasm, using `bun-spidermonkey.wasm` and `spidermonkey-engine.wasm`. It is experimental and opt-in, so the package registers it only when requested and the playground labels it experimental. See [SpiderMonkey host integration](../spidermonkey-host-plumbing.md).
 - `browser` leaves the JS engine out of Wasm and runs JS on the worker's own engine with JIT, using `bun-browser.wasm`.
 
-All four pass the 2026-11-23 framework matrix; see [Compatibility](../compatibility.md#frameworks-in-the-browser).
+A page runs the `browser` engine. The other three wait until the kernel can load a program made of two modules. All four passed the 2026-11-23 framework matrix; see [Compatibility](../compatibility.md#frameworks-in-the-browser).
 
 Bun's engine is JavaScriptCore, so running Bun's own runtime on it is the obvious first thought. Two facts block that path. JavaScriptCore cannot JIT inside Wasm, so it runs as an interpreter, and Bun's C++ bindings depend on JavaScriptCore internals and assume a 64-bit address space. A spike showed a single-threaded port of the real runtime was feasible but huge, so we started on QuickJS instead. JavaScriptCore runs our runtime through the `Engine` trait as an interpreter and does not use Bun's C++ bindings. See [ADR 001](../adr/001-three-engines-behind-one-runtime.md).
 
@@ -84,7 +84,7 @@ Two things are not in the program:
 
 Each process runs in a Worker of its own, so the page stays responsive when a program computes. `Bun.spawn`, `node:child_process` and `node:worker_threads` all start processes this way. In the browser, nothing starts a native executable.
 
-All processes share one filesystem, and what one has written is there for every other at once. The app decides whether the browser keeps it ([Browser storage modes](../storage-modes.md)).
+All processes share one filesystem, and what one has written is there for every other at once. The app decides whether the browser keeps it ([Embed bun-wasm in a page](../guides/embed-in-a-page.md)).
 
 The package borrows the page's Waffle `Runtime` and never creates or disposes it ([ADR 004](../adr/004-guests-live-outside-the-package.md) covers where the guest comes from). [Embed bun-wasm in a page](../guides/embed-in-a-page.md) shows the call.
 

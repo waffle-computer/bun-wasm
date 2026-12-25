@@ -41,7 +41,7 @@ The host never starts a native executable. `Bun.spawn` and `node:child_process` 
 
 | Limit | Behavior | Source |
 | --- | --- | --- |
-| Cross-origin isolation | The browser page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them the wasm engines report network APIs as not supported, and the `browser` engine falls back to the worker's own `fetch` with no servers. | [Playground](playground.md#networking) |
+| Cross-origin isolation | The browser page needs `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them a page has no shared memory, and Waffle does not start. | [Playground](playground.md#networking) |
 | `fetch` | Runs as the page's `fetch`, so CORS applies. | same |
 | Servers | A guest server is reachable through the service worker's `/__preview/<port>/` route, or from inside the same worker. | same |
 | Raw outbound TCP in a browser | Fails with `ENOTSUP`. Browsers have no raw TCP API. | [TCP on the host ABI](tcp.md) |
@@ -52,15 +52,7 @@ The host never starts a native executable. `Bun.spawn` and `node:child_process` 
 
 ## Filesystem
 
-The browser hosts give each guest `/` over an in-memory filesystem with `PWD=/home/user`.
-
-| Mode (`?mode=`) | Behavior |
-| --- | --- |
-| `fast` (default) | Saves to IndexedDB. A completed `flush()` is a checkpoint, and changes after the last checkpoint can be lost. |
-| `memory` | Isolated and not persistent. Reloading discards it. |
-| `safe` | Not implemented. Startup fails with `UNSUPPORTED_VFS`. |
-
-[Browser storage modes](storage-modes.md) has the details. A workspace has one owner tab at a time. The page filesystem does not support symbolic links, so workspace and local-link installs fail in the browser ([Installing npm packages](install.md#workspaces-and-commands)).
+All programs of a page share one filesystem. The app decides whether the browser keeps it: the playground and the sandbox do, in the origin private file system, and `?mode=memory` keeps nothing. A workspace belongs to one tab at a time.
 
 ## Packages and platform
 
