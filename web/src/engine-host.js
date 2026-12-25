@@ -14,7 +14,7 @@ import { installSharedBufferRealm } from "./shared-objects/realm.ts";
 import { createTickScheduler } from "./tick-scheduler.ts";
 import { createIoPumpGate } from "./io-pump-gate.ts";
 import { createNewsListener } from "./news-listener.ts";
-import { decodeUtf8, defineField, encodeUtf8, encodeUtf8Into, IN_PLACE_ENCODE } from "./engine-codec.ts";
+import { beginning, decodeUtf8, defineField, encodeUtf8, encodeUtf8Into, IN_PLACE_ENCODE } from "./engine-codec.ts";
 
 // Captured before the program can replace the global.
 const { Boolean } = globalThis;
@@ -141,6 +141,8 @@ const I64_MIN = -(2n ** 63n);
 const I64_MAX = 2n ** 63n - 1n;
 // The reused writer keeps at most this much buffer between calls.
 const KEPT_WRITER_BYTES = 1 << 20;
+/** Natives that may write less than they are given. */
+const WRITES = new Set(["hostWrite", "procWrite", "procWriteOnce"]);
 
 class Writer {
   constructor() {
@@ -581,7 +583,7 @@ class EngineHost {
     const call = this.wasm.call;
     for (let index = 0; index < d.natives.length; index++) {
       const name = d.natives[index];
-      const fn = (...args) => call(index, args);
+      const fn = WRITES.has(name) ? (to, bytes, ...rest) => call(index, [to, beginning(bytes), ...rest]) : (...args) => call(index, args);
       const dot = name.indexOf(".");
       if (dot < 0) {
         native[name] = fn;

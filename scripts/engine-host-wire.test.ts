@@ -111,6 +111,20 @@ for (const count of [1, 2]) {
   });
 }
 
+test("a long write is offered bit by bit, and other natives get what they are called with", () => {
+  const source = host.replace(/^import .*;\n/gm, "").replace("export function startEngineHost", "function startEngineHost");
+  const buildNative = evaluate(`${source}\nEngineHost.prototype.buildNative`, { ...globals, Blob, URL, setTimeout, clearTimeout, queueMicrotask });
+  assert.ok(typeof buildNative === "function");
+  const calls: unknown[][] = [];
+  const natives = ["hostWrite", "procWriteOnce", "writeFile"];
+  const engine = { wasm: { call: (index: number, args: unknown[]) => calls.push([natives[index]].concat(args)) }, valueNatives: () => ({}) };
+  const native = Reflect.apply(buildNative, engine, [{ natives, constants: {} }]);
+  const bytes = new Uint8Array(100_000);
+  for (const name of natives) method(native, name)(3, bytes);
+  assert.deepEqual(calls.map(([name, to, given]) => [name, to, (given as Uint8Array).length]), [["hostWrite", 3, 65_536], ["procWriteOnce", 3, 65_536], ["writeFile", 3, 100_000]]);
+  assert.equal((calls[0]![2] as Uint8Array).buffer, bytes.buffer);
+});
+
 test("wire decoder preserves non-BOM Unicode, NUL, empty and nested strings across calls", () => {
   for (const text of ["", "Aé😀\0Z", "A\ufeffZ"]) assert.equal(roundTrip(text), text);
   const nested = roundTrip(["\ufefffirst", ["\ufeff\ufeffsecond", "last"]]);
