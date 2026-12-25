@@ -41,6 +41,7 @@
   "exclude": [
     "**/node_modules/**",
     "**/dist/**",
+    "tests/browser/cases/**",
     "tests/linker/quickjs/ordinary-main.ts",
     "web/tests/fixtures/**/*",
     ".internal/reproducers/**/*"
