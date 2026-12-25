@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, symlink, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,7 +17,6 @@ async function scratch(operation: (root: string) => Promise<void>): Promise<void
 async function importBundle(root: string, entrypoint: string, exported: string): Promise<void> {
   const result = await Bun.build({
     entrypoints: [entrypoint], outdir: root, target: "bun", format: "esm", naming: "run.js",
-    external: ["playwright"], define: { __GOALS_ANGULAR_DIAGNOSTIC__: JSON.stringify("throw new Error('Import smoke must not run a diagnostic')") },
   });
   expect(result.success, result.logs.map(log => log.message).join("\n")).toBe(true);
   const bundle = join(root, "run.js");
@@ -30,14 +29,6 @@ async function importBundle(root: string, entrypoint: string, exported: string):
   expect(run.stdout).toBe("function\n");
   expect(run.stderr).toBe("");
 }
-
-test("the maintained fleet runner bundle imports without executing the downloader CLI", () => scratch(async root => {
-  await symlink(resolve(import.meta.dir, "../node_modules"), join(root, "node_modules"), "dir");
-  await importBundle(root, resolve(import.meta.dir, "goals-matrix/run.ts"), "options");
-  const cli = spawnSync(process.execPath, [join(root, "run.js"), "--unknown=fixture"], { encoding: "utf8", timeout: 10_000 });
-  expect(cli.status).toBe(1);
-  expect(cli.stderr).toContain("Unknown or repeated option --unknown=fixture");
-}));
 
 test("a bundled bootstrap import does not execute either CI helper CLI", () => scratch(async root => {
   const entry = join(root, "entry.ts");

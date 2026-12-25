@@ -30,7 +30,7 @@ test.each([
 
 test.each([
   "README.md", "docs/network.md", "crates/bunwasm-net/README.md", "site/build.ts", "sandbox/src/sandbox.ts", "web/src/playground/playground.ts",
-  "web/tests/fs.test.ts", "tests/package/install-bun.test.ts", "checks/web-fs.json", "checks/web-browser-dev-html.json",
+  "web/tests/fs.test.ts", "tests/package/install-bun.test.ts", "tests/speed/run.ts", "checks/web-fs.json", "checks/web-browser-dev-html.json",
 ])("%s does not need the programs", path => expect(needsPrograms([path])).toBe(false));
 
 test("a pull request is judged by its own changes", () => {

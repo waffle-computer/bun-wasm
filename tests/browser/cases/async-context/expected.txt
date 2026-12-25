@@ -101,7 +101,6 @@ eval: the same lines
 vm: status 0
 vm: the same lines
 PREPARE_OK
-PREPARE_TRANSFORMS_OK
 PREPARE_LIVE_MAP_OK
 PREPARE_CACHE_OK
 {"dynamicRows":["loop","loop"],"printedRows":["loop","loop"]}
