@@ -558,7 +558,7 @@ async function waitUntil(done: () => boolean, ms: number): Promise<boolean> {
   return true;
 }
 
-/** Boot waterfall marks on the navigation clock, read by sandbox/tests/page-load-profile.ts. */
+/** Boot waterfall marks on the navigation clock. */
 function stage(name: string): void {
   performance.mark(`bunwasm:stage:${name}`);
 }
