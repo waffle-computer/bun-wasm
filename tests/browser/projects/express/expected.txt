@@ -1,0 +1,6 @@
+GET /: 200 express hello
+GET /items/42?tag=first: 200 express {"id":"42","tag":"first"}
+GET /items/7?tag=second: 200 express {"id":"7","tag":"second"}
+GET /items/not-a-number?tag=first: 400
+GET /items/42: 400
+GET /missing: 404

@@ -2,7 +2,7 @@
 
 What runs, what fails, and how each number was measured. Every figure on this page comes from a recorded run with its date and revision.
 
-`tests/browser/sandbox/projects.ts` lists the real projects that have to work: each step, what it has to show, what it showed the last time, and which test runs it now. The test run of the sandbox ends with the number of steps that have no test yet.
+`tests/browser/projects.ts` lists the real projects that have to work: each step, what it has to show, what it showed the last time, and which test runs it now. The test run of the sandbox ends with the number of steps that have no test yet.
 
 The three records below are older. They ran before Bun was a program of the kernel, partly on the native launcher and the engines inside Wasm, and their tools are gone:
 

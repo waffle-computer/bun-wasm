@@ -31,7 +31,7 @@ Store and all its buffers.
 JavaScript garbage collection does not reclaim individual native allocations.
 Per-memory reclamation needs a separate Store ownership or allocator design.
 These capabilities do not establish Nuxt or emnapi application acceptance.
-`tests/fixtures/webassembly` is original test code; `tests/rollup/run.mjs`
+`tests/fixtures/webassembly` is original test code; `tests/browser/projects/rollup/`
 executes the real published parser and hashes through the recorded registry.
 
 

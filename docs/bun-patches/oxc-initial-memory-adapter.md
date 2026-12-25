@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `crates/bunwasm-runtime/src/oxc_memory.rs` and its call in `modules.rs` | Host feature | Original package adapter that bounds the initial and maximum capacity of three byte-identified published Oxc loaders. |
 | `scripts/oxc-memory.test.ts` and `scripts/fixtures/oxc-memory-{adapter.rs,probe.ts}` | Host feature | Original controls that compile the adapter and exercise the real published Wasm packages. |
-| `tests/real-oxc-consumer/` and `scripts/real-oxc-consumer{,.test}.ts` | Host feature | Original table-driven consumer controls for the official parser, transform and minify packages on selected shared engine profiles. |
+| `tests/browser/projects/oxc/` | Host feature | Original checks of the official parser, transform and minify packages in a page. |
 
 ## Upstream identities
 

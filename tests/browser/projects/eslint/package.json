@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "eslint": "9.38.0",
+    "@typescript-eslint/parser": "8.46.1",
+    "typescript": "5.9.3",
+    "jiti": "2.6.1"
+  }
+}

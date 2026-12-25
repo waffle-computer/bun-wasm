@@ -34,7 +34,7 @@ Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun
 ## Docs
 
 - Public docs live in `README.md` and `docs/`. Plans, measurement dumps and working notes live in `.internal/`. Never link `.internal/` from the README or `docs/`.
-- `docs/app-matrix/` and `docs/bun-test-suite/` hold results of earlier versions. Leave them as they are: the projects that count now are in `tests/browser/sandbox/projects.ts`.
+- `docs/app-matrix/` and `docs/bun-test-suite/` hold results of earlier versions. Leave them as they are: the projects that count now are in `tests/browser/projects.ts`.
 - Source and scripts cite `docs/host-abi.md`, `docs/engine-browser.md`, `docs/stack-limits.md` and `docs/bun-patches.md` by path. Keep those paths.
 
 ## Direction (owner, 2026-10-15)

@@ -59,7 +59,8 @@ A repeatable program is a fixture, below.
 | --- | --- |
 | `bun tests/browser/run.ts --programs dist/programs [NAME…]` | Programs that Bun runs in a page, on the kernel: `tests/fixtures/` and `tests/browser/cases/` |
 | `bun tests/browser/playground/run.ts` | The built playground, driven like a visitor |
-| `bun tests/browser/sandbox/run.ts` | Real projects from npm in the built sandbox |
+| `bun tests/browser/run.ts --programs dist/programs --projects [NAME…]` | Servers and tools with their packages from npm, in a page: `tests/browser/projects/` |
+| `bun tests/browser/sandbox/run.ts` | Real projects from npm in the built sandbox: every template, and those in `tests/browser/sandbox/apps/` |
 | `bun tests/speed/run.ts [--against CHECKOUT]` | No test: how long a start, 600 modules, an install and a server's answers take, also in turns with another checkout |
 | `scripts/test-web-host.sh --unit` | Types and unit tests of the page's side |
 | `bun run quality` | Lint, types, unused code, duplicates and Rust checks ([Code quality](code-quality.md)) |

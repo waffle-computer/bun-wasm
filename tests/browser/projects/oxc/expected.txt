@@ -1,0 +1,18 @@
+parser package evaluated
+parser package API passed
+transform package evaluated
+transform package API passed
+minify package evaluated
+minify package API passed
+index: 0
+parser official Wasm binding evaluated
+parser official Wasm API passed
+transform official Wasm binding evaluated
+transform official Wasm API passed
+minify official Wasm binding evaluated
+minify official Wasm API passed
+shared memory created
+direct: 0
+parser package async API passed
+transform package async API passed
+async: 0

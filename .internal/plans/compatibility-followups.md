@@ -480,7 +480,7 @@ the exact selection and full gate results. Raw records are retained under
 Status: JSC constructor fixed. Cross-guest sharing is blocked on an engine and
 process-model decision for the owner.
 
-`tests/esbuild/run.mjs`, with `ESBUILD_CHECKS=sync.cjs`, still has no fully passing
+`sync.cjs` of `tests/browser/projects/esbuild` still has no fully passing
 engine run. Its four synchronous APIs need a shared buffer between the caller and
 worker. QuickJS and the browser engine stop in `worker_codec.ts` with
 `DataCloneError`. JSC stopped earlier, at esbuild's `lib/main.js:1941` with

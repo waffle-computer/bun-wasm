@@ -19,6 +19,8 @@ export interface VisitorCases<V> {
   /** `url` is where the page is, and can have a query. */
   readonly visit: (context: BrowserContext, url: string) => V;
   readonly cases: Readonly<Record<string, (visit: V) => Promise<void>>>;
+  /** What stops the cases that are known to fail. */
+  readonly known?: ReadonlyMap<string, string>;
   /** Longer than any case takes, so that only a hang meets it. */
   readonly caseMs: number;
   /** What to say after the results. */
@@ -94,7 +96,7 @@ async function servePublicly(site: string): Promise<Served> {
   };
 }
 
-export async function runCases<V extends Reporting>({ site, visit, cases, caseMs, after }: VisitorCases<V>): Promise<void> {
+export async function runCases<V extends Reporting>({ site, visit, cases, known = new Map(), caseMs, after }: VisitorCases<V>): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -135,17 +137,21 @@ export async function runCases<V extends Reporting>({ site, visit, cases, caseMs
     await Promise.all(Array.from({ length: Number(values.tabs) }, async () => {
       for (const [name, run] of waiting) {
         const start = performance.now();
-        const failure = await failureOf(browser, server.url, run);
-        const ms = Math.round(performance.now() - start);
-        console.log(`${failure === undefined ? "PASS" : "FAIL"} ${name} (${ms} ms)${failure === undefined ? "" : `\n${failure}`}`);
-        if (failure !== undefined) failed.push(name);
+        const failure = await failureOf(browser, server.url, run), reason = known.get(name);
+        const time = `${name} (${Math.round(performance.now() - start)} ms)`;
+        if ((failure === undefined) === (reason === undefined)) {
+          console.log(reason === undefined ? `PASS ${time}` : `KNOWN ${time}: ${reason}\n${failure}`);
+          continue;
+        }
+        console.log(`FAIL ${time}\n${failure ?? "It works now, so projects.ts must not say what stops it."}`);
+        failed.push(name);
       }
     }));
   } finally {
     await browser.close();
     await server.stop();
   }
-  console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} passed, ${failed.length} failed`);
+  console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} as expected, ${failed.length} not`);
   if (after !== undefined) console.log(`\n${after}`);
   process.exit(failed.length > 0 ? 1 : 0);
 }

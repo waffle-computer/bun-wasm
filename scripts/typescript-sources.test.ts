@@ -82,7 +82,7 @@ test("stale runtime-input inventory entries fail", () => {
 
 test("the programs of the esbuild package check are runtime inputs", () => {
   const runtimeInputs = parseRuntimeInputInventory(readFileSync(resolve(root, "scripts/typescript-source-runtime-inputs.txt"), "utf8"));
-  for (const path of ["tests/esbuild/check.cjs", "tests/esbuild/sync.cjs", "tests/esbuild/watch.cjs"]) expect(runtimeInputs).toContain(path);
+  for (const path of ["tests/browser/projects/esbuild/check.cjs", "tests/browser/projects/esbuild/sync.cjs", "tests/browser/projects/esbuild/watch.cjs"]) expect(runtimeInputs).toContain(path);
 });
 
 test("legacy inventory is sorted, unique JavaScript paths", () => {

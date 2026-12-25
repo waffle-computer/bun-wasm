@@ -1,9 +1,10 @@
 /**
  * Runs `tests/fixtures` with the engine that uses the browser's own JavaScript, and `tests/browser/cases`, in a page.
  *
- *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [--with-skipped] [NAME…]
+ *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [--projects] [--with-skipped] [NAME…]
  *
  * --runtime is the package `@waffle-os/runtime`, and --programs has the programs of the base system with their manifest.
+ * --projects runs `tests/browser/projects` instead, which install their packages from npm. A NAME is `project-hono` there.
  * --with-skipped also runs what a browser is known to do otherwise, to find what passes by now.
  */
 import { mkdtemp, rm } from "node:fs/promises";
@@ -12,9 +13,10 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, Page } from "playwright";
-import { allFixtures, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
+import { allFixtures, allProjects, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
 import type { FixturePage } from "./page.ts";
 import type { FixtureOutcome, FixturePlan } from "./plan.ts";
+import { knownFailures } from "./projects.ts";
 import { serveSite } from "./site.ts";
 
 const { values, positionals } = parseArgs({
@@ -25,6 +27,7 @@ const { values, positionals } = parseArgs({
     guests: { type: "string", default: "dist" },
     browser: { type: "string", default: "chromium" },
     pages: { type: "string", default: "4" },
+    projects: { type: "boolean", default: false },
     "with-skipped": { type: "boolean", default: false },
   },
 });
@@ -35,6 +38,7 @@ const isEngine = (name: string): name is EngineName => name in ENGINES;
 const PAGE_MS = 60_000;
 const OPEN_MS = 60_000;
 const SHOWN_LINES = 60;
+const WORKS_NOW = "It works now, so projects.ts must not say what stops it.";
 
 const engine = values.browser;
 if (!isEngine(engine)) throw new Error(`--browser is one of ${Object.keys(ENGINES).join(", ")}`);
@@ -79,7 +83,23 @@ class Tab {
   }
 }
 
-interface Counts { passed: number; skipped: number; readonly failed: string[] }
+interface Counts { passed: number; skipped: number; known: number; readonly failed: string[] }
+const firstLines = (text: string): string => text.split("\n").slice(0, SHOWN_LINES).join("\n");
+
+/** Counts the result, and answers what to print of it. */
+function judge(name: string, ms: number, wrong: string | undefined, counts: Counts): string {
+  const time = `${name} (${Math.round(ms)} ms)`, reason = knownFailures.get(name);
+  if (reason !== undefined && wrong !== undefined) {
+    counts.known++;
+    return `KNOWN ${time}: ${reason}\n${firstLines(wrong)}`;
+  }
+  if (reason === undefined && wrong === undefined) {
+    counts.passed++;
+    return `PASS ${time}`;
+  }
+  counts.failed.push(name);
+  return `FAIL ${time}\n${firstLines(wrong ?? WORKS_NOW)}`;
+}
 
 async function runAll(plans: FixturePlan[], url: string, scratch: string, launchArguments: string[], counts: Counts): Promise<void> {
   if (plans.length === 0) return;
@@ -89,13 +109,8 @@ async function runAll(plans: FixturePlan[], url: string, scratch: string, launch
   const work = async (): Promise<void> => {
     const tab = new Tab(browser, url);
     for (const plan of left) {
-      const { name } = plan;
       const outcome = await tab.run(plan);
-      const wrong = await wrongWith(name, outcome, scratch);
-      if (wrong === undefined) counts.passed++;
-      else counts.failed.push(name);
-      const time = `${Math.round(outcome.ms)} ms`;
-      console.log(wrong === undefined ? `PASS ${name} (${time})` : `FAIL ${name} (${time})\n${wrong.split("\n").slice(0, SHOWN_LINES).join("\n")}`);
+      console.log(judge(plan.name, outcome.ms, await wrongWith(plan.name, outcome, scratch), counts));
     }
     await tab.close();
   };
@@ -106,11 +121,12 @@ async function runAll(plans: FixturePlan[], url: string, scratch: string, launch
   }
 }
 
-const counts: Counts = { passed: 0, skipped: 0, failed: [] };
+const counts: Counts = { passed: 0, skipped: 0, known: 0, failed: [] };
 const chosen: FixturePlan[] = [];
 const reasonHere = (name: string): string | undefined =>
   reasonToSkip(name, engine) ?? (engine !== "chromium" && needsGc(name) ? "only Chromium can force a garbage collection" : undefined);
-for (const name of positionals.length ? positionals : allFixtures()) {
+const names = values.projects ? allProjects() : allFixtures();
+for (const name of positionals.length ? positionals : names) {
   const reason = values["with-skipped"] ? undefined : reasonHere(name);
   if (reason === undefined) {
     chosen.push(planOf(name));
@@ -127,7 +143,8 @@ try {
 } finally {
   await rm(scratch, { recursive: true });
 }
-console.log(`\n${counts.passed} passed, ${counts.failed.length} failed, ${counts.skipped} skipped`);
+const known = counts.known ? `, ${counts.known} known to fail` : "";
+console.log(`\n${counts.passed} passed, ${counts.failed.length} failed, ${counts.skipped} skipped${known}`);
 if (counts.failed.length) console.log(`failed: ${counts.failed.join(" ")}`);
 if (chosen.length === 0) console.log("nothing has run");
 process.exit(counts.failed.length || chosen.length === 0 ? 1 : 0);

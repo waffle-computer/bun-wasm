@@ -11,17 +11,25 @@ const CHECKS = join(ROOT, "checks");
 const ENGINE = "browser";
 /** Several programs of a system together, in a shell script. */
 const CASES = join(import.meta.dir, "cases");
+/** Programs of others with their packages from npm, which `--projects` runs. */
+const PROJECTS = join(import.meta.dir, "projects");
 const RULES = join(ROOT, "tests/normalize.sed");
 const SCRIPT = "run.sh";
 const WANTED = "expected.txt";
 const ENTRIES = ["index.js", "index.mjs", "index.cjs", "index.ts", "index.tsx", "index.jsx"];
 /** `limit_seconds` of a case is in its place. */
 const LIMIT_SECONDS = 60;
+/** A project installs its packages first. */
+const PROJECT_LIMIT_SECONDS = 300;
 const ROOT_FOLDER = "/";
 /** `bun test` looks through all folders below its own, and `/proc` below `/` has no end: it links to `/` itself. */
 const PROJECT = "/project";
+/** What the name of a project begins with, so that none is also the name of a fixture. */
+const PROJECT_NAMES = "project-";
 
+const isProject = (name: string): boolean => name.startsWith(PROJECT_NAMES);
 export const folderOf = (name: string): string => {
+  if (isProject(name)) return join(PROJECTS, name.slice(PROJECT_NAMES.length));
   const path = join(CASES, name);
   return existsSync(path) ? path : join(FIXTURES, name);
 };
@@ -34,6 +42,7 @@ const linesOf = (text = ""): string[] => text.replace(/\n$/, "").split("\n").fil
 const foldersIn = (path: string): string[] =>
   readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name }) => name);
 export const allFixtures = (): string[] => foldersIn(CASES).concat(foldersIn(FIXTURES)).toSorted();
+export const allProjects = (): string[] => foldersIn(PROJECTS).map(name => PROJECT_NAMES + name).toSorted();
 interface Check { readonly path?: string; readonly engines?: readonly string[] }
 /** By the folder that each is about. */
 let checks: Map<string | undefined, Check> | undefined;
@@ -68,8 +77,10 @@ function commandOf(name: string): string[] {
 }
 
 /** Fixtures that name a file by its whole path have to be in `/`. */
-const folderFor = (command: readonly string[]): string =>
-  command[0] === "test" && !command.some(argument => argument.startsWith("/")) ? PROJECT : ROOT_FOLDER;
+function folderFor(name: string, command: readonly string[]): string {
+  const isTest = command[0] === "test" && !command.some(argument => argument.startsWith("/"));
+  return isTest || isProject(name) ? PROJECT : ROOT_FOLDER;
+}
 
 export function planOf(name: string): FixturePlan {
   if (!existsSync(join(folderOf(name), WANTED))) throw new Error(`${name} has no ${WANTED}, and no skip-browser that says why`);
@@ -78,17 +89,17 @@ export function planOf(name: string): FixturePlan {
     return [line.slice(0, at), line.slice(at + 1)];
   });
   const isScript = existsSync(join(folderOf(name), SCRIPT));
-  const command = isScript ? [`/${SCRIPT}`] : commandOf(name).concat(linesOf(read(name, "args")));
+  const command = isScript ? [SCRIPT] : commandOf(name).concat(linesOf(read(name, "args")));
   return {
     name,
     program: isScript ? Program.Shell : Program.Bun,
     command,
-    folder: folderFor(command),
+    folder: folderFor(name, command),
     env: Object.fromEntries(env),
     input: read(name, "stdin", "latin1") ?? "",
     show: linesOf(read(name, "show")).filter(Boolean),
     needsServer: existsSync(join(folderOf(name), "host")),
-    limitMs: Number(read(name, "limit_seconds") ?? LIMIT_SECONDS) * 1000,
+    limitMs: Number(read(name, "limit_seconds") ?? (isProject(name) ? PROJECT_LIMIT_SECONDS : LIMIT_SECONDS)) * 1000,
   };
 }
 

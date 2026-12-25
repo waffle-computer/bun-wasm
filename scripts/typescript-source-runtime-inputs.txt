@@ -5,9 +5,9 @@ tests/async-context-runtime/eval-callsite.mjs
 tests/async-context-runtime/yield-callsite.mjs
 tests/browser/cases/install-migration/upstream/berry-workspace/packages/pkg-a/bin.js
 tests/browser/playground/servers/probe.js
-tests/esbuild/check.cjs
-tests/esbuild/sync.cjs
-tests/esbuild/watch.cjs
+tests/browser/projects/esbuild/check.cjs
+tests/browser/projects/esbuild/sync.cjs
+tests/browser/projects/esbuild/watch.cjs
 tests/fixtures/array-buffer-sink-detached/index.js
 tests/fixtures/array-buffer-sink-strings/index.js
 tests/fixtures/array-buffer-sink-view-slots/index.js

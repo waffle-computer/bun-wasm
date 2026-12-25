@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "elysia": "1.4.13",
+    "@sinclair/typebox": "0.34.41",
+    "file-type": "21.0.0",
+    "exact-mirror": "0.2.2",
+    "openapi-types": "12.1.3"
+  }
+}

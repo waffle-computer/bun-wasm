@@ -1,0 +1,7 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./wrong.db"
+}
+model Message {
+  value String
+}

@@ -5,12 +5,10 @@
     "tests/*.js",
     "tests/async-context-rejection/**/*",
     "tests/browser/**/*.ts",
-    "tests/esbuild/**/*",
     "tests/helpers/**/*",
     "tests/install/**/*",
     "tests/language-server/typescript/lsp-client.ts",
     "tests/linker/**/*",
-    "tests/real-oxc-consumer/**/*",
     "tests/servers/**/*",
     "tests/speed/**/*.ts",
     "tests/transpiler-hooks/input.mjs",
@@ -30,6 +28,8 @@
   "exclude": [
     "**/node_modules/**",
     "**/dist/**",
+    "tests/browser/projects/*/**",
+    "tests/browser/sandbox/apps/**",
     "web/tests/fixtures/**/*",
     ".internal/reproducers/**/*"
   ]

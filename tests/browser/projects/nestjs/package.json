@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@nestjs/common": "11.1.7",
+    "@nestjs/core": "11.1.7",
+    "@nestjs/platform-express": "11.1.7",
+    "@nestjs/cli": "11.0.10",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "typescript": "5.9.3",
+    "@types/node": "22.18.10"
+  }
+}

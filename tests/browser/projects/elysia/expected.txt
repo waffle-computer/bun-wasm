@@ -1,0 +1,6 @@
+GET /: 200 elysia hello
+GET /items/42?tag=first: 200 elysia {"id":"42","tag":"first"}
+GET /items/7?tag=second: 200 elysia {"id":"7","tag":"second"}
+GET /items/not-a-number?tag=first: 422
+GET /items/42: 422
+GET /missing: 404

@@ -1,0 +1,14 @@
+from TypeScript
+GET /: 200 nestjs hello
+GET /items/42?tag=first: 200 nestjs {"id":"42","tag":"first"}
+GET /items/7?tag=second: 200 nestjs {"id":"7","tag":"second"}
+GET /items/not-a-number?tag=first: 400
+GET /items/42: 400
+GET /missing: 404
+built
+GET /: 200 nestjs hello
+GET /items/42?tag=first: 200 nestjs {"id":"42","tag":"first"}
+GET /items/7?tag=second: 200 nestjs {"id":"7","tag":"second"}
+GET /items/not-a-number?tag=first: 400
+GET /items/42: 400
+GET /missing: 404
