@@ -113,6 +113,17 @@ test("the published files are the programs, with what the release says about the
   expect(Array.from(system.programs, ([path, { prepared }]) => [path, prepared?.revision])).toEqual([[BUN, 1], [PACKAGE_MANAGER, 1], [TOOLS, 1]]);
 });
 
+test("a program starts only from the file that was published", async () => {
+  const published = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]), changed = new Uint8Array([0, 97, 115, 109, 2, 0, 0, 0]);
+  const sha256 = new Bun.CryptoHasher("sha256").update(published).digest("hex");
+  await using host = Bun.serve({ port: 0, fetch: ({ url }) => new Response(url.endsWith("/changed") ? changed : published) });
+  const at = (path: string): BunProgram => ({ source: { url: `${host.url.origin}/${path}`, sha256, bytes: published.length } });
+  const { runtime, programs } = runtimeWith();
+  await installBun(runtime, { adapter, programs: { bun: at("bun"), packageManager: at("changed") } });
+  expect(await programs.get(BUN)?.source()).toEqual(published);
+  await expect(programs.get(PACKAGE_MANAGER)?.source()).rejects.toThrow("SHA-256 mismatch");
+});
+
 test("a version without published programs asks for them", () => {
   expect(() => publishedIn(null)).toThrow("Give them in `programs`");
 });
