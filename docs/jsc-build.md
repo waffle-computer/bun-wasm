@@ -66,13 +66,11 @@ A full build from nothing takes about 10 minutes at `-j6` on this machine (ICU ~
 | File | What |
 |---|---|
 | `webkit-wasi.patch` | The WebKit patch (19 files, +88/-15 lines), mostly `OS(WASI)` arms |
-| `shim/wasi-compat.h` | Forced into every WebKit TU: inert POSIX signal API (`sigaction` etc.), `mkostemp`, `mkdtemp`, sched params |
-| `shim/wasi-compat.c`, `shim/madvise.c` | Their implementations (`libwasi-compat.a`; `madvise` is its own member so links with bunwasm-posix don't pull a duplicate) |
 | `wasi-jsc.cmake` | CMake toolchain (wasi-sdk) |
 | `common.sh` | Paths, pinned versions, the memory cage |
 | `fetch-webkit.sh` | Sparse, blobless checkout of oven-sh/WebKit at the pin, patch applied |
 | `build-icu.sh` | ICU host build (data tools), wasm build, filtered static data |
-| `configure.sh`, `build.sh` | CMake configure and ninja build (also builds the shim, installs Ruby's `erb` gem if missing) |
+| `configure.sh`, `build.sh` | CMake configure and ninja build (installs Ruby's `erb` gem if missing) |
 | `finalize.sh` | `wasm-opt --spill-pointers -O2 --strip-debug`; every binary containing JSC needs it |
 
 The patch, by area:

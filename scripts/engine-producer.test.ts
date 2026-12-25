@@ -80,7 +80,7 @@ function fixture(run: (root: string, shell: (script: string, env?: Record<string
 }
 
 function prepare(root: string): void {
-  for (const directory of ["scripts/src", "jsc/shim", "sdk/bin", "t", "native/build/jsc/lib", "crates/bunwasm-cli"]) mkdirSync(join(root, directory), { recursive: true });
+  for (const directory of ["scripts/src", "jsc", "sdk/bin", "t", "native/build/jsc/lib", "crates/bunwasm-cli"]) mkdirSync(join(root, directory), { recursive: true });
   for (const file of ["scripts/build.sh", "scripts/build-bun-jsc.sh", "scripts/build-bun-core.sh", "scripts/build-engine-jsc.sh", "scripts/build-engine-quickjs.sh", "scripts/build-engine-spidermonkey-shared.sh", "jsc/configure.sh", "jsc/finalize.sh", "jsc/common.sh",
     "crates/bunwasm-cli/max-memory.txt", "scripts/src/program-profile.ts", "scripts/src/transfer-fault.sh"]) {
     copyFileSync(join(repository, file), join(root, file));
@@ -96,7 +96,7 @@ function prepare(root: string): void {
   for (const file of ["sync-crypto.sh", "test-transpiler-example.sh"]) writeFileSync(join(root, "scripts", file), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   writeFileSync(join(root, "scripts/check-wasi-cmake-cache.sh"), "#!/usr/bin/env bash\nexit 0\n");
   writeFileSync(join(root, "scripts/src/group-errno-wraps.sh"), "check_group_errno_wraps() { :; }\n");
-  for (const file of ["wasi-jsc.cmake", "shim/wasi-compat.h", "shim/wasi-compat.c", "shim/madvise.c"]) writeFileSync(join(root, "jsc", file), "fixture input\n");
+  writeFileSync(join(root, "jsc/wasi-jsc.cmake"), "fixture input\n");
 }
 
 function success(result: ReturnType<typeof Bun.spawnSync>): void {
@@ -363,18 +363,11 @@ test("both wrappers compose one common compilation and stage each required side 
   });
 });
 
-test("WebKit configure and each shim member request PIC without merging the shim members", () => {
-  fixture((root, shell, log) => {
-    // ar is captured independently: the recipe must preserve both named object members.
-    const ar = join(root, "sdk/bin/llvm-ar");
-    writeFileSync(ar, '#!/usr/bin/env bash\nprintf "archive|%s\\n" "$*" >> "$RECIPE_LOG"\nprintf fixture > "$2"\n', { mode: 0o755 });
+test("WebKit configure requests PIC and the guest's memory maximum", () => {
+  fixture((_root, shell, log) => {
     success(shell("jsc/configure.sh"));
     expect(log()).toContain("-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
-    const compiles = log().split("\n").filter(line => line.startsWith("clang|"));
-    expect(compiles.length).toBe(2);
-    for (const line of compiles) expect(line).toContain("-fPIC -O2 -c");
-    expect(log()).toContain("wasi-compat.o");
-    expect(log()).toContain("madvise.o");
+    expect(log()).toMatch(/-DCMAKE_CXX_FLAGS=-fPIC /);
     expect(log()).toContain(`-Wl,--max-memory=${maxMemoryBytes()}`);
   });
 });
