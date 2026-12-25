@@ -108,8 +108,6 @@ async function writeFailure(stream: TextDecoderStream | TextEncoderStream, chunk
 assert.deepEqual(await writeFailure(new TextEncoderStream(), { toString() { throw sentinel; } }), [sentinel, sentinel, sentinel]);
 const failure = await writeFailure(decoder("utf-8", { fatal: true }), new Uint8Array([0xff]));
 assert.ok(failure[0] instanceof TypeError);
-assert.equal((failure[0] as TypeError & { code?: string }).code, "ERR_ENCODING_INVALID_ENCODED_DATA");
-assert.equal(failure[0].message, "The encoded data was not valid for encoding utf-8");
 assert.equal(failure[0], failure[1]); assert.equal(failure[0], failure[2]);
 console.log("write error identity and unlock");
 
@@ -120,8 +118,6 @@ const fatalClosed = fatalWriter.closed.catch(error => error);
 await fatalWriter.write(new Uint8Array([0xc3]));
 const flushError = await fatalWriter.close().catch(error => error);
 assert.ok(flushError instanceof TypeError);
-assert.equal((flushError as TypeError & { code?: string }).code, "ERR_ENCODING_INVALID_ENCODED_DATA");
-assert.equal(flushError.message, "The encoded data was not valid for encoding utf-8");
 assert.equal(await fatalReading, flushError); assert.equal(await fatalClosed, flushError);
 fatalReader.releaseLock(); fatalWriter.releaseLock();
 console.log("flush error identity");

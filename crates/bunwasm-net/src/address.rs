@@ -282,6 +282,16 @@ pub fn is_this_computer(host: &str) -> bool {
     }
 }
 
+/// The most bytes that a name can have in a question to a name server, and each of its parts.
+const LONGEST_NAME: usize = 253;
+const LONGEST_LABEL: usize = 63;
+
+/// Whether a name server can be asked for `host`.
+pub fn fits_name_server(host: &str) -> bool {
+    let name = host.strip_suffix('.').unwrap_or(host);
+    name.len() <= LONGEST_NAME && name.split('.').all(|label| label.len() <= LONGEST_LABEL)
+}
+
 fn unknown_host(host: &str, code: i32) -> Failure {
     let name = match code {
         libc::EAI_NONAME | libc::EAI_NODATA => {

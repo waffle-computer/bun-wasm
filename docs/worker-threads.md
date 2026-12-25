@@ -96,7 +96,8 @@ files.
 
 Messages go through two pipes, which the worker gets beside its standard streams. When it ends, the
 parent still reads what is left in them, and writing to it fails with EPIPE. In the worker,
-`process.pid` and `process.ppid` are those of the program that it belongs to.
+`process.pid` and `process.ppid` are those of the program that it belongs to. A program that the
+worker starts has the worker's own process as its parent, and finds that number in `process.ppid`.
 
 `resourceLimits` reports the requested values. Only `stackSizeMb` has an effect: it bounds the
 worker's recursion budget. The kernel has no limit for the memory of one program, and a page cannot

@@ -8,7 +8,7 @@ use bunwasm_process::Watch;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::address::is_this_computer;
+use crate::address::{fits_name_server, is_this_computer};
 use crate::body::{Body, Dry, Head, Input, Malformed};
 use crate::failure::Failure;
 use crate::socket::Stream;
@@ -228,7 +228,8 @@ impl Request {
     fn set_out(&mut self) {
         let host = self.url.host_str().unwrap_or_default();
         self.is_relayed = self.url.scheme() != "http" || !is_this_computer(host);
-        self.stream = if self.is_relayed {
+        // The page can't tell why a name leads nowhere. The lookup can when nobody could ask for it.
+        self.stream = if self.is_relayed && fits_name_server(host) {
             Stream::connect_path(&self.service)
         } else {
             Stream::connect(host, self.url.port().unwrap_or(80))

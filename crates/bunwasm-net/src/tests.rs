@@ -533,6 +533,19 @@ fn a_failed_lookup_names_the_host_and_the_call() {
     assert_eq!(error["hostname"], hostname);
 }
 
+#[test]
+fn a_name_that_no_server_can_know_fails_in_the_lookup() {
+    let mut net = Net::default();
+    let hostname = format!("{}.com", "a".repeat(64));
+    let meta = format!(r#"{{"url":"https://{hostname}/"}}"#);
+    let handle = net.fetch(meta.as_bytes(), whole(b""));
+    assert_eq!(net.fetch_head(handle), Err(ERROR));
+    let error = json(net.error(handle));
+    assert_eq!(error["name"], "TypeError");
+    assert_eq!(error["code"], "ENOTFOUND");
+    assert_eq!(error["hostname"], hostname);
+}
+
 /// A server that sends each part on its own, some time after the one before it.
 fn slow_server(parts: &'static [&'static [u8]]) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { assertIdentityTree, assertNonrootTree, assertParentExit, decodeExitObservation, decodeIdentity, decodeThread, decodeTree } from "./oracle.ts";
 
 const identity = () => ({ pid: process.pid, ppid: process.ppid });
@@ -90,7 +90,7 @@ async function main() {
     if (workerData === true) { parentPort.postMessage(identity()); return; }
     const descendant = await child();
     const nested = decodeIdentity(await worker(true));
-    parentPort.postMessage({ identity: identity(), child: descendant, nested });
+    parentPort.postMessage({ identity: identity(), process: Number(readlinkSync("/proc/self")), child: descendant, nested });
     return;
   }
   if (process.argv.includes("--child")) { console.log(JSON.stringify(identity())); return; }

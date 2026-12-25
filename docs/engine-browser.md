@@ -242,7 +242,7 @@ These follow from running on a standard JS engine without engine hooks. Every fi
 | Proxy detection, Map/Set iterator entries in `console.log` | Inspection prints less, e.g. a Proxy prints as its target. |
 | `process.memoryUsage()` | `performance.memory` where available (Chromium), else zeros. `rss` equals `heapUsed`. JavaScript buffers are the page's memory, not the program's linear memory. |
 | `process.versions` | Names no engine: a page's Worker reports no engine version. |
-| State of a web stream | Streams are the page's own and don't tell their state. `console.log` prints `ReadableStream {}`, `node:stream`'s `isReadable()` answers `null` and `isDisturbed()` `false`. |
+| State of a web stream | Streams are the page's own and don't tell their state. `console.log` prints `ReadableStream {}`, `node:stream`'s `isReadable()` answers `null` and `isDisturbed()` `false`. The error of a fatal `TextDecoderStream` has the page's words and no `code`. |
 | Depth of recursion | A page's Worker has a stack of about 500 KB in Chromium. `JSON.stringify` with a replacer, a getter that calls itself or a chain of `else if` reaches its `RangeError` earlier than in Bun, somewhere below 4,000 levels. |
 | Unhandled rejections | The page reports them one at a time, and the microtasks that a listener queued run before the next report. Bun reports all of a turn first. Both do so before the next timer or immediate. |
 | `process.env.TZ` | Changes the variable only: the page's `Date` and `Intl` keep the host's zone. |
