@@ -6,3 +6,4 @@ console.log(await (await fetch(`${at}/length`, { method: "POST", body: "y".repea
 const all = await Promise.all([1, 2, 3, 4, 5].map(async q => (await (await fetch(`${at}/slow?q=${q}`)).json()).slow));
 console.log(all.join());
 console.log(await (await fetch(`${at}/off`)).text());
+export {};

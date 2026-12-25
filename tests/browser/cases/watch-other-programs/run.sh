@@ -1,6 +1,6 @@
 # What other programs do to files that Bun watches.
 mkdir watched
-bun watch.js & while ! [ -s up ]; do sleep 0.02; done
+bun watch.ts & while ! [ -s up ]; do sleep 0.02; done
 echo one > watched/a; echo two >> watched/a; mv watched/a watched/b; rm watched/b; echo x > watched/last
 wait $!; echo "status $?"
 echo 1 > one.txt; rm up

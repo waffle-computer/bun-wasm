@@ -63,8 +63,6 @@ web/tests/browser-stack.mjs
 web/tests/compare-memory.mjs
 web/tests/crypto-hash-validation.test.js
 web/tests/first-visit.mjs
-web/tests/memory-views-fallback.test.js
-web/tests/memory-views.test.js
 web/tests/phone-ui.mjs
 web/tests/playground.mjs
 web/tests/subprocess.mjs

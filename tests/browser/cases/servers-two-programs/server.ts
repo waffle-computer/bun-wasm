@@ -18,3 +18,4 @@ const server = Bun.serve({
   },
 });
 await Bun.write("port", String(server.port));
+export {};

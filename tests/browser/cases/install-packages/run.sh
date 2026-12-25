@@ -1,5 +1,5 @@
 # `bun install`, `bun add` and `bunx`, from a registry that another Bun is.
-bun registry.js & server=$!; while ! [ -s /up ]; do sleep 0.02; done
+bun registry.ts & server=$!; while ! [ -s /up ]; do sleep 0.02; done
 mkdir app; cd app
 echo '{"name":"app","version":"1.0.0","dependencies":{"one":"^1.0.0"}}' > package.json
 echo 'console.log(require("one"))' > index.js

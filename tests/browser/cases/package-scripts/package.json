@@ -2,12 +2,12 @@
   "name": "scripts",
   "scripts": {
     "prebuild": "echo before $npm_lifecycle_event",
-    "build": "bun run part one && bun part.js two | cat; echo built",
+    "build": "bun run part one && bun part.ts two | cat; echo built",
     "postbuild": "echo after",
-    "part": "bun part.js",
+    "part": "bun part.ts",
     "fails": "echo no; exit 7",
     "postfails": "echo never",
-    "both": "(bun part.js a; echo a over) & (sleep 0.3; bun part.js b); wait",
+    "both": "(bun part.ts a; echo a over) & (sleep 0.3; bun part.ts b); wait",
     "long": "echo $$ > pid; exec sleep 1000"
   }
 }

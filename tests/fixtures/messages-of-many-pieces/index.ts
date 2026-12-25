@@ -15,7 +15,7 @@ const [answer] = await once(worker, "message");
 console.log("worker", answer.size === SIZE, answer.bytes.length === SIZE, answer.bytes.every((byte: number) => byte === 7));
 await worker.terminate();
 
-const child = fork(new URL("./child.cjs", import.meta.url).pathname);
+const child = fork(new URL("./child.ts", import.meta.url).pathname);
 child.send({ text: "é".repeat(SIZE / 2) });
 const [reply] = await once(child, "message");
 console.log("child", reply.size === SIZE / 2, reply.text === "ü".repeat(SIZE / 2));

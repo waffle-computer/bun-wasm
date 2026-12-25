@@ -1,5 +1,6 @@
-const fs = require("node:fs");
-const seen = new Set();
+import fs from "node:fs";
+
+const seen = new Set<string>();
 const watcher = fs.watch("/watched", (event, name) => {
   seen.add(`${event} ${name}`);
   if (name !== "last") return;

@@ -5,8 +5,8 @@ built
 after
 status 0
 $ echo before $npm_lifecycle_event
-$ bun run part one && bun part.js two | cat; echo built
-$ bun part.js one
+$ bun run part one && bun part.ts two | cat; echo built
+$ bun part.ts one
 $ echo after
 no
 status 7

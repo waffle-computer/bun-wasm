@@ -89,6 +89,13 @@ tests/fixtures/esm-create-require/lib.cjs
 tests/fixtures/esm-cycle/even.mjs
 tests/fixtures/esm-cycle/index.mjs
 tests/fixtures/esm-cycle/odd.mjs
+tests/fixtures/esm-loader/await-using-errors/body.mjs
+tests/fixtures/esm-loader/await-using-errors/dispose.mjs
+tests/fixtures/esm-loader/await-using-errors/main.mjs
+tests/fixtures/esm-loader/await-using-errors/method.mjs
+tests/fixtures/esm-loader/await-using-errors/number.mjs
+tests/fixtures/esm-loader/await-using/dep.mjs
+tests/fixtures/esm-loader/await-using/main.mjs
 tests/fixtures/esm-loader/binding-writes/dep.mjs
 tests/fixtures/esm-loader/binding-writes/importer.mjs
 tests/fixtures/esm-loader/binding-writes/main.mjs
