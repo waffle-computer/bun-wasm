@@ -1,20 +1,24 @@
-## Migration archive fixtures
+## Lockfile migration fixtures
 
-Class **Host feature**. `tests/install/archives/abbrev-{1.0.4,1.1.0,1.1.1}.tgz`
-are unchanged npm release archives from
-`https://registry.npmjs.org/abbrev/-/abbrev-<version>.tgz`. Each is pinned by the
-integrity recorded in Bun's
-`test/cli/install/migration/npm-arborist/workspaces-conflicting-versions-virtual/package-lock.json`
-at `5e0baa66516f3af00b008cdf1521c681317741e8`. The archives retain their upstream
-license files. There are no local changes. Keeping these 6,434 bytes lets the
-workspace conflict regression extract and import all three recorded packages
-without contacting a public registry.
+Class **Host feature**. Copies from Bun at `a7733435cf40429e3b35c36072769df2052b80f1` in
+`tests/browser/cases/install-migration`:
 
+- `upstream/` has projects of `test/cli/install/migration/`: `npm-arborist/dep-installed-without-bin-link` (`npm`),
+  `npm-arborist/workspaces-conflicting-versions-virtual` (`npm-workspace-nested`), `yarn/yarn-lock-mkdirp` (`classic*`),
+  `yarn/yarn-stuff` (`git`, `http-tarball`), `pnpm/basic` (`pnpm`), `pnpm/v9-alias-in-optional-dependencies` (`pnpm-alias`),
+  `pnpm/v9-reference-shapes` (`pnpm-scoped-alias`), `pnpm/v9-peer-range-dedupe` (`pnpm-peer-context`),
+  `pnpm/v9-importer-peers` (`pnpm-workspace*`), `yarn-berry/basic` (`berry`) and `yarn-berry/workspaces` (`berry-workspace`).
+  Reduced to one subject: `classic-sha1` lacks the `integrity` line, `classic-workspace-only` has its dependency in a member,
+  `git` and `http-tarball` have that one dependency, `pnpm-scoped-alias` and `pnpm-workspace-only` lack the unrelated ones.
+  `pnpm-empty`, `pnpm-snapshot-edges` and `pnpm-multiple-contexts` are written here in the format of pnpm 9.
+- `packages.json` has fields of `test/cli/install/registry/packages/*/package.json` and `test/cli/install/migration/yarn/npm-metadata.json`.
+- `archives/abbrev-{1.0.4,1.1.0,1.1.1}.tgz` are the unchanged releases from `https://registry.npmjs.org/abbrev/-/`, with their
+  license. `npm-workspace-nested` installs them, so that no test asks a public registry. Its lockfile has their hashes.
 
 ## Classification
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| [Migration archive fixtures](#migration-archive-fixtures) | Host feature | Unchanged abbrev archives verify the real npm workspace fixture and extraction against its recorded checksums. |
+| [Lockfile migration fixtures](#lockfile-migration-fixtures) | Host feature | Projects of Bun's own migration tests, some reduced, with the metadata and archives that they need. |
 
 [Ledger scope and pinned revisions](scope.md).

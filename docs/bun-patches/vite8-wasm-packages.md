@@ -36,6 +36,6 @@ Selecting the compatible official packages does not establish guest runtime init
 
 Current source already implements `node:util.parseEnv`. Historical deployed failures do not justify another implementation. Current paired artifact acceptance requires the common producer's verified manifest.
 
-The explicit diagnostic fixture is `tests/install/fixtures/vite8-package-selection`. It tests the named ESM export, imports the actual packages, and checks synchronous CSS output and errors. Run it only after installing with the guest installer; selecting a host-native compiler is not evidence for the Wasm guest.
+`tests/browser/sandbox/projects.ts` has the projects that use these packages.
 
 A native Node 26.12.1 control independently reproduces the stock Node WASI binding's `TypeError: Cannot set properties of undefined (setting 'initWorker')` at `@napi-rs/wasm-runtime/dist/emnapi-plugins.cjs:667`. It selected runtime 1.2.6 and emnapi core/runtime 2.0.0-alpha.5 without overrides. This precedes the separate thread-spawn blocker observed by Waffle after its diagnostic compatibility override.

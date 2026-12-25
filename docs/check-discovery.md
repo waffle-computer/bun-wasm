@@ -1,6 +1,6 @@
 # Feature-owned check discovery
 
-Add one `checks/<owner>-<feature>.json` file for a new script test or native fixture:
+Add one `checks/<owner>-<feature>.json` file for a new script test:
 
 ```json
 {
@@ -23,13 +23,12 @@ and starts each command directly, without a shell.
 | `web-browser` | Checks in a browser that need no build of Bun | `Web browser` |
 | `runtime` | Checks that need Rust, the WASI SDK or both | `Runtime` |
 | `native-probe` | Checks of a linked native program | `Native quality checkpoint` |
-| `native` | Fixtures for the native launcher | none, they wait |
-| `browser-guest` | Checks that open the playground or the sandbox | none, they wait |
 
 Programs that Bun runs are not checks in this sense. A folder in `tests/fixtures/` or
 `tests/browser/cases/` with an `expected.txt` is found by `tests/browser/run.ts`, which runs it
 on the kernel in a page. CI does so in Chromium, Firefox and WebKit, in the jobs
-`Programs in a page`. A new program needs no manifest.
+`Programs in a page`. A new program needs no manifest. The checks that open the playground and the
+sandbox lie in `tests/browser/playground/` and `tests/browser/sandbox/`, with runners of their own.
 
 ## Checks that wait
 
@@ -41,22 +40,17 @@ how many wait. This prints all of them with their reasons:
 bun scripts/test-checks.ts waiting
 ```
 
-The owners `native` and `browser-guest` wait as a whole, so their manifests don't carry the field.
 A test fails when CI runs no job for an owner that has checks which don't wait.
 
 ## Fields
 
 - **`batch`** groups the checks of `web`, `web-browser`, `runtime` and `native-probe`. The batches of
-  `web` run one after the other, and a failed one stops a local run. `scripts/ci-web-browser-run.ts`
-  gives each file of `web-browser` its own time limit and runs the others after a failure.
+  an owner run one after the other, and a failed one stops the run. `--batch <name>` runs one of them.
 - **`localRuntime`** adds a check of `runtime` or `web` to the local `check-runtime.sh`. It does not
   add a second job in CI.
 - **`inputs`** is a nonempty list of exact repository paths that a `runtime` or `native-probe` check
   reads. A lightweight `cmake` check must not start a live probe.
 - **`isolation: "process"`** lets a `runtime` check run beside others, see below.
-- **`engines`**, **`profile`** and **`entry`** belong to `native` checks. They name the engines of a
-  fixture, the build with shared memory, and a second command of the same fixture. They stay with
-  the launcher that reads them.
 
 Package tests in `tests/package/` and the tests in `web/tests/` are found by their folder. Do not
 register those files too.
