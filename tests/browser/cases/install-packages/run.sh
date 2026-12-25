@@ -11,4 +11,10 @@ bun install --frozen-lockfile > log 2>&1; echo "status $?"
 bun remove one > log 2>&1; echo "status $?"; bun index.js 2>&1 | grep -c 'Cannot find'
 bun add two > log 2>&1; echo "status $?"; grep -o '"two": .*' package.json
 bun add nothing > log 2>&1; echo "status $?"; grep -c 404 log
+# A workspace, where a member and the command of a package are symbolic links.
+mkdir -p /ws/packages/lib; cp bunfig.toml /ws; cd /ws
+echo '{"name":"ws","workspaces":["packages/*"],"dependencies":{"lib":"workspace:*","two":"^2.0.0"}}' > package.json
+echo '{"name":"lib","version":"1.0.0","main":"lib.js"}' > packages/lib/package.json
+echo 'module.exports = "the member"' > packages/lib/lib.js; echo 'console.log(require("lib"))' > index.js
+bun install > log 2>&1; echo "status $?"; readlink node_modules/lib node_modules/.bin/say-two; bun index.js; bun run say-two
 kill $server; wait $server; echo "status $?"

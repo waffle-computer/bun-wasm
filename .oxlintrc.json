@@ -12,6 +12,7 @@
     "**/generated/**",
     "src/guest-asset.generated.ts",
     "tests/fixtures/**",
+    "tests/browser/cases/module-records/programs/**",
     "tests/hermes/fixtures/next-jest-worker/**",
     "tests/build/**",
     "tests/jsc/**",

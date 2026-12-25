@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { needsJsc, needsRust } from "./ci-changes";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -25,9 +24,8 @@ function jobSteps(job: string): unknown[] {
   if (!Array.isArray(steps)) throw new Error("Expected workflow steps");
   return steps;
 }
-const producerSteps = jobSteps("ordinary-build");
+const producerSteps = jobSteps("guests");
 const checkpointSteps = jobSteps("native-quality");
-const runtimeSteps = jobSteps("rust");
 const stepList = producerSteps;
 function step(key: string, value: string, list: readonly unknown[] = stepList): unknown {
   const found = list.filter(item => typeof item === "object" && item !== null && key in item && Reflect.get(item, key) === value);
@@ -39,7 +37,7 @@ const named = (name: string, list: readonly unknown[] = stepList) => step("name"
 const position = (name: string, list: readonly unknown[] = stepList) => list.indexOf(named(name, list));
 
 test("sysroot and prebuild restores use effective inputs and have bounded compatible fallbacks", () => {
-  for (const [id, list] of [["sysroot-cache", producerSteps], ["jsc-prebuild-cache", producerSteps], ["jsc-cargo-cache", producerSteps]] satisfies [string, readonly unknown[]][]) {
+  for (const [id, list] of [["sysroot-cache", producerSteps], ["jsc-prebuild-cache", producerSteps]] satisfies [string, readonly unknown[]][]) {
     const restore = field(byId(id, list), "with");
     const prefix = string(field(restore, "restore-keys")).trim();
     expect(prefix).not.toContain("'bun.lock'");
@@ -49,55 +47,23 @@ test("sysroot and prebuild restores use effective inputs and have bounded compat
   }
 });
 
-test("native-only selections provision the tools JSC prerequisite without enabling JSC engine gates", () => {
-  for (const path of ["crates/bunwasm-runtime/src/engine_quickjs.rs", "web/guest-tests/quickjs.test.ts"]) {
-    expect(needsRust([path])).toBe(true);
-    expect(needsJsc([path])).toBe(false);
+test("the tools find the JSC libraries that their linter needs", () => {
+  const build = "Build Bun, its package manager and its tools";
+  for (const step of [named("Configure private JSC build paths"), byId("jsc-inputs"), byId("jsc-prebuild-cache"), byId("jsc-producer"), named(build)]) {
+    expect(step).not.toHaveProperty("if");
   }
-  expect(field(field(field(workflow, "jobs"), "ordinary-build"), "if")).toBe("${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.selection.outputs.rust == 'true' || needs.selection.outputs.browser_guest == 'true') }}");
-  expect(field(field(field(workflow, "jobs"), "rust"), "if")).toBe("${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.selection.outputs.rust == 'true' || (github.event_name != 'pull_request' && needs.selection.outputs.rust == 'false' && needs.selection.outputs.browser_guest == 'true')) }}");
-  for (const prerequisite of [named("Configure private JSC build paths", producerSteps), byId("jsc-inputs", producerSteps), byId("jsc-prebuild-cache", producerSteps), byId("jsc-producer", producerSteps)]) {
-    expect(prerequisite).not.toHaveProperty("if");
-  }
-  const tools = named("Build the single tools fixture in the existing native target", producerSteps);
-  expect(tools).not.toHaveProperty("if");
-  expect(position("Build or verify the JSC prebuild", producerSteps)).toBeLessThan(producerSteps.indexOf(tools));
-  for (const [engine, list] of [
-    [byId("jsc-cargo-cache", producerSteps), producerSteps],
-    [named("Build the JSC Cargo guest", producerSteps), producerSteps],
-    [named("Blocking JSC embedding and allocation checks", runtimeSteps), runtimeSteps],
-    [named("Blocking Web guest case (JSC)", runtimeSteps), runtimeSteps],
-  ] as const) {
-    expect(field(engine, "if"), String(list.length)).toBe("needs.selection.outputs.jsc == 'true'");
-  }
+  expect(position("Build or verify the JSC prebuild")).toBeLessThan(position(build));
+  expect(string(field(named(build), "run"))).toContain("bash scripts/build-bun-tools.sh");
 });
 
 test("completed caches are saved before later validation can fail or time out", () => {
   expect(position("Save the verified sysroot cache", producerSteps)).toBeGreaterThan(position("Build patched WASI sysroot", producerSteps));
   expect(position("Save the verified sysroot cache", producerSteps)).toBeLessThan(position("Build or verify the JSC prebuild", producerSteps));
-  expect(position("Save the JSC prebuild cache once per input revision", producerSteps)).toBeLessThan(position("Build the common engine core once", producerSteps));
-  expect(position("Save the JSC Cargo cache once per input revision", producerSteps)).toBeLessThan(position("Verify JSC embedding source and native backing", producerSteps));
+  expect(position("Save the JSC prebuild cache once per input revision", producerSteps)).toBeLessThan(position("Build Bun, its package manager and its tools", producerSteps));
   expect(position("Save the native quality checkpoint", checkpointSteps)).toBeGreaterThan(position("Blocking native quality checks", checkpointSteps));
-  expect(position("Save the refined native Cargo cache once per input revision", producerSteps)).toBeGreaterThan(position("Build the single tools fixture in the existing native target", producerSteps));
+  expect(position("Save the refined native Cargo cache once per input revision", producerSteps)).toBeGreaterThan(position("Build Bun, its package manager and its tools", producerSteps));
   expect(field(named("Save the JSC prebuild cache once per input revision", producerSteps), "if")).toContain("!cancelled()");
   expect(field(named("Save the JSC prebuild cache once per input revision", producerSteps), "if")).toContain("outputs.jsc-ready == 'true'");
-});
-
-test("split producers keep the common core target separate from the JSC side cache", () => {
-  const native = string(field(named("Build native fixtures after the cache checkpoint"), "run"));
-  expect(native).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(native.match(/CARGO_BUILD_JOBS=3 bash scripts\/build\.sh/g)).toHaveLength(1);
-  expect(native).not.toContain("build-bun-core.sh");
-  const common = string(field(named("Build the common engine core once"), "run"));
-  expect(common).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(common.match(/bash scripts\/build-bun-core\.sh/g)).toHaveLength(1);
-  expect(position("Build the common engine core once")).toBeLessThan(position("Start the JSC Cargo guest build"));
-  const jsc = string(field(named("Start the JSC Cargo guest build"), "run"));
-  expect(jsc).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(string(field(named("Configure private JSC build paths"), "run"))).toContain('JSC_ENGINE_BUILD_DIR=$RUNNER_TEMP/jsc/engine');
-  expect(jsc.match(/bash scripts\/build-bun-jsc\.sh/g)).toHaveLength(1);
-  expect(string(field(field(byId("jsc-cargo-cache"), "with"), "path"))).toBe("${{ runner.temp }}/jsc/engine");
-  expect(jsc).not.toContain("JSC_CARGO_TARGET_DIR=");
 });
 
 test("each setup cache has one immediate save after its successful producer", () => {
@@ -146,38 +112,14 @@ function assertProducerCompletion(root: string, name: string, functionName: stri
   }
 }
 
-function nativeFingerprint(root: string, environment: Record<string, string> = {}, id = "native-inputs") {
+function nativeFingerprint(root: string, environment: Record<string, string> = {}) {
   const output = join(root, "inputs");
   writeFileSync(output, "");
-  const result = spawnSync("bash", ["-eo", "pipefail", "-c", string(field(byId(id), "run"))], {
+  const result = spawnSync("bash", ["-eo", "pipefail", "-c", string(field(byId("native-inputs"), "run"))], {
     cwd: root, env: { ...process.env, ...environment, GITHUB_OUTPUT: output, PATH: `${root}/bin:${process.env.PATH}` }, encoding: "utf8", timeout: 3000,
   });
   return { status: result.status, output: readFileSync(output, "utf8") };
 }
-
-test("the shell cache fingerprint changes when its WASI link inputs change", () => {
-  shellFixture(root => {
-    const inputs = ["sdk/bin/wasm-ld", "sdk/bin/clang.cfg", "sdk/lib/libclang_rt.builtins.a", "sysroot/lib/wasm32-wasip1/crt1-command.o", "sysroot/include/stdio.h"];
-    for (const directory of ["sdk/bin", "sdk/lib", "sysroot/lib/wasm32-wasip1", "sysroot/include"]) mkdirSync(join(root, directory), { recursive: true });
-    for (const file of inputs) writeFileSync(join(root, file), "original");
-    writeFileSync(join(root, "env.sh"), `export WASI_SDK_PATH=${root}/sdk BUN_WASM_SYSROOT=${root}/sysroot\n`);
-    writeFileSync(join(root, "sdk/bin/clang"), `#!/bin/bash\ncase "\${@: -1}" in\n  --print-prog-name=wasm-ld) echo "$WASI_SDK_PATH/bin/wasm-ld" ;;\n  --print-libgcc-file-name) echo "$WASI_SDK_PATH/lib/libclang_rt.builtins.a" ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o755 });
-    const fingerprint = () => nativeFingerprint(root, {}, "shell-wasi-inputs");
-    const initial = fingerprint();
-    expect(initial.status).toBe(0);
-    expect(initial.output).toMatch(/^hash=[a-f0-9]{64}\n$/);
-    for (const file of inputs) {
-      writeFileSync(join(root, file), "changed");
-      const updated = fingerprint();
-      expect(updated.status).toBe(0);
-      expect(updated.output).not.toBe(initial.output);
-      writeFileSync(join(root, file), "original");
-      expect(fingerprint()).toEqual(initial);
-    }
-    rmSync(join(root, "sdk/bin/wasm-ld"));
-    expect(fingerprint()).toEqual({ status: 1, output: "" });
-  });
-});
 
 function nativeRestorePrefixes(output: string): string[] {
   const hash = /^hash=([a-f0-9]{64})\n$/.exec(output)?.[1];
@@ -231,12 +173,8 @@ test("extracted native input shell rejects failed probes and keys effective flag
 const producerBoundaries = [
   ["Build or verify the JSC prebuild", "run_jsc_prebuild"],
   ["Save the JSC prebuild cache once per input revision", "jsc"],
-  ["Start the JSC Cargo guest build", ""],
-  ["Build native fixtures after the cache checkpoint", ""],
-  ["Build the JSC Cargo guest", ""],
-  ["Save the JSC Cargo cache once per input revision", "jsc-cargo"],
-  ["Verify JSC embedding source and native backing", ""],
-  ["Build the single tools fixture in the existing native target", ""],
+  ["Build Bun, its package manager and its tools", ""],
+  ["Verify and export the programs with their receipts", ""],
   ["Save the refined native Cargo cache once per input revision", "native-final"],
 ] satisfies [string, string][];
 
@@ -259,10 +197,8 @@ function boundaryCommands(failure: string, cancelled: boolean, controller = true
 
 for (const [failure, expected] of [
   ["Build or verify the JSC prebuild", []],
-  ["Build native fixtures after the cache checkpoint", ["jsc"]],
-  ["Build the JSC Cargo guest", ["jsc"]],
-  ["Verify JSC embedding source and native backing", ["jsc", "jsc-cargo"]],
-  ["Build the single tools fixture in the existing native target", ["jsc", "jsc-cargo"]],
+  ["Build Bun, its package manager and its tools", ["jsc"]],
+  ["Verify and export the programs with their receipts", ["jsc"]],
 ] satisfies [string, string[]][]) {
   test(`extracted producer job retains earlier checkpoint records when ${failure} fails or is cancelled`, () => {
     shellFixture(root => assertCheckpointRecords(root, failure, expected, producerBoundaries, producerSteps));

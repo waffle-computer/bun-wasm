@@ -6,10 +6,8 @@ fixture-free test glob without changing their assertions, fixtures or timeouts.
 The shared compose helper keeps the existing executable, lint and install checks.
 
 `scripts/test-web-guests.ts` verifies the existing guest build receipts and shared
-patched Bun/sysroot identity before running a selected group. The native job
-builds tools once in its Cargo target and runs both guest commands before its
-four successful-only final saves. Cache identities retain the separate native-v2,
-guarded native-v4 fallback, JSC prebuild and JSC Cargo contracts.
+patched Bun/sysroot identity before running a selected group. No job in CI runs
+them, see [Web guest tests](../ci-web-guests.md).
 
 ## Classification
 

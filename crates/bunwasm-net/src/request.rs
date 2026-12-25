@@ -27,9 +27,15 @@ mod service {
     pub const REDIRECTED: &str = "x-fetch-redirected";
     /// A [`crate::failure::Failure`] as JSON instead of an answer.
     pub const FAILURE: &str = "x-fetch-failure";
+    const PREFIX: &str = "x-fetch-";
+    /// Names that belong to this program and the service, and that no script can set.
+    pub fn is_reserved(name: &str) -> bool {
+        let start = name.get(..PREFIX.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+    }
     /// Names that a head has only on the way from the service.
     pub fn is_own(name: &str) -> bool {
-        name.starts_with("x-fetch-") || name == "transfer-encoding" || name == "connection"
+        is_reserved(name) || name == "transfer-encoding" || name == "connection"
     }
 }
 
@@ -300,6 +306,7 @@ impl Request {
         }
         let mut bytes = format!("{} {} HTTP/1.1\r\n", self.method, self.target()).into_bytes();
         let given = self.headers.iter().map(|(name, value)| (&**name, &**value));
+        let given = given.filter(|(name, _)| !(self.is_relayed && service::is_reserved(name)));
         for (name, value) in own
             .iter()
             .map(|(name, value)| (*name, &**value))

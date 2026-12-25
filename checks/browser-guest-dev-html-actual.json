@@ -4,7 +4,6 @@
   "inputs": [
     ".github/actions/native-setup/action.yml",
     ".github/actions/native-seed/action.yml",
-    ".github/actions/native-production/action.yml",
     "crates/bunwasm-runtime/src/js/dev_html.ts",
     "web/src/dev-html-client.ts",
     "sandbox/template-hono/src/page.html",

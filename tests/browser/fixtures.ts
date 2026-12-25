@@ -43,9 +43,9 @@ function readChecks(): Map<string | undefined, Check> {
   }));
 }
 const checkOf = (name: string): Check => (checks ??= readChecks()).get(`tests/fixtures/${name}`) ?? {};
-/** Why the engine of a browser doesn't run it. */
-export function reasonToSkip(name: string): string | undefined {
-  const [reason] = linesOf(read(name, "skip-browser"));
+/** Why a browser doesn't run it: `skip-browser` is about all of them, `skip-firefox` about one. */
+export function reasonToSkip(name: string, browser: string): string | undefined {
+  const [reason] = linesOf(read(name, "skip-browser") ?? read(name, `skip-${browser}`));
   if (reason) return reason;
   const { engines } = checkOf(name);
   return engines && !engines.includes(ENGINE) ? `for ${engines.join(", ")}` : undefined;

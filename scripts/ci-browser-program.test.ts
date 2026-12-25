@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { fixtureReceipt, wasm } from "../tests/package/guest-receipt-fixture.ts";
 import { appendCustomSection } from "../src/engine-kind.ts";
 import { exportBrowserProgram, verifyBrowserProgram } from "./ci-browser-program.ts";
-import { needsRust } from "./ci-changes.ts";
+import { needsPrograms } from "./ci-changes.ts";
 import { record } from "./guest-core-receipt.ts";
 import { hash } from "./guest-source-manifest.ts";
 import { discoverChecks } from "./test-checks.ts";
 import { writeProgramDelivery } from "./ci-program-delivery.ts";
 import { writeBrowserDeliveryFixture } from "./fixtures/ordinary-web-delivery.ts";
-import { quickjsPair } from "../tests/package/quickjs-plan-fixture.ts";
+import { preparedFixture } from "../tests/package/prepared-fixture.ts";
 
 async function fixture(action: (directory: string, source: { head: string; tree: string }) => Promise<void>) {
   const directory = await mkdtemp(join(tmpdir(), "bun-wasm-browser-program-"));
@@ -22,7 +22,7 @@ async function fixture(action: (directory: string, source: { head: string; tree:
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
-test("exports one standard Browser and same-source tools guest with unmodified raw bytes and receipts", async () => {
+test("exports Bun, its package manager and its tools with unmodified bytes and receipts", async () => {
   await fixture(async (directory, source) => {
     const output = join(directory, "export");
     await exportBrowserProgram(directory, output, source);
@@ -30,14 +30,15 @@ test("exports one standard Browser and same-source tools guest with unmodified r
     for (const file of result.files) expect(file.bytes).toEqual(await Bun.file(join(directory, file.name)).bytes());
     expect((await readdir(output)).toSorted()).toEqual(result.files.map(file => file.name).concat(["delivery.json", "source.txt"]).toSorted());
     expect(await Bun.file(join(output, "delivery.json")).json()).toEqual(result.delivery);
-    expect(result.delivery.programs.map(program => program.build)).toEqual(["browser", "tools", "pm", "quickjs"]);
+    expect(result.delivery.programs.map(program => program.build)).toEqual(["browser", "tools", "pm"]);
     expect(await Bun.file(join(output, "source.txt")).text()).toBe(`${source.head}\n${source.tree}\n`);
     await expect(exportBrowserProgram(directory, output, source)).rejects.toThrow();
     expect(await Bun.file(join(output, "delivery.json")).json()).toEqual(result.delivery);
   });
 });
 
-for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer"] as const) {
+for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "missing tools receipt", "tools source", "patched Bun", "optimizer",
+  "missing preparation", "preparation of other bytes"] as const) {
   test(`rejects ${defect} before creating delivery output`, async () => {
     await fixture(async (directory, source) => {
       await damage(directory, defect);
@@ -50,6 +51,8 @@ for (const defect of ["source-cache recipe", "browser bytes", "tools bytes", "mi
 async function damage(directory: string, defect: string) {
   if (defect === "source-cache recipe") return void await Bun.write(join(directory, "bun-browser.wasm.build.json"), JSON.stringify(fixtureReceipt(wasm, "source-cache-browser")));
   if (defect === "missing tools receipt") return rm(join(directory, "bun-tools.wasm.build.json"));
+  if (defect === "missing preparation") return rm(join(directory, "bun-pm.prepared.json"));
+  if (defect === "preparation of other bytes") return void await Bun.write(join(directory, "bun-pm.prepared.json"), JSON.stringify(preparedFixture(new Uint8Array([1]))));
   if (defect.endsWith("bytes")) return void await Bun.write(join(directory, defect === "browser bytes" ? "bun-browser.wasm" : "bun-tools.wasm"), appendCustomSection(wasm, "changed", new Uint8Array([1])));
   const receipt = fixtureReceipt(wasm, defect === "optimizer" ? "browser" : "tools");
   if (defect === "patched Bun") return void await Bun.write(join(directory, "bun-tools.wasm.build.json"), JSON.stringify({ ...receipt, bunHead: "9".repeat(40) }));
@@ -66,25 +69,6 @@ test("a failed delivery write removes its own partial output", async () => {
   });
 });
 
-for (const defect of ["source", "profile", "side bytes", "independent origin"] as const) {
-  test(`QuickJS delivery rejects ${defect} before exporting`, async () => {
-    await fixture(async (directory, source) => {
-      const pair = quickjsPair();
-      const receipt = fixtureReceipt(pair.core, "quickjs", pair.side);
-      if (!("engineOrigin" in receipt)) throw new Error("Expected QuickJS origin");
-      if (defect === "independent origin") await Bun.write(join(directory, "quickjs.wasm.engine.json"), JSON.stringify({ ...receipt.engineOrigin, inputs: { ...receipt.engineOrigin.inputs, source: { head: "1".repeat(40), tree: "2".repeat(40) } } }));
-      if (defect === "side bytes") await Bun.write(join(directory, "quickjs.wasm"), appendCustomSection(pair.side, "changed", new Uint8Array([1])));
-      if (defect === "profile") await Bun.write(join(directory, "bun.wasm.build.json"), JSON.stringify({ ...receipt, profile: "shared-group" }));
-      if (defect === "source") {
-        const sourceManifest = { ...receipt.sourceManifest, source: { head: "1".repeat(40), tree: "2".repeat(40) } };
-        await Bun.write(join(directory, "bun.wasm.build.json"), JSON.stringify({ ...receipt, sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) }));
-      }
-      await expect(exportBrowserProgram(directory, join(directory, "export"), source)).rejects.toThrow();
-      expect(await readdir(directory)).not.toContain("export");
-    });
-  });
-}
-
 function workflowSteps(value: unknown) {
   if (!record(value) || !Array.isArray(value.steps)) throw new Error("Expected workflow steps");
   return value.steps.map(step => {
@@ -93,41 +77,35 @@ function workflowSteps(value: unknown) {
   });
 }
 
-test("one maintained standard recipe feeds native, Web and source-cache/transfer consumers", async () => {
-  const text = expandedCiWorkflow();
-  const workflow = Bun.YAML.parse(text);
+test("one job builds Bun's programs, and the pages of every browser run those bytes", async () => {
+  const workflow = Bun.YAML.parse(expandedCiWorkflow());
   if (!record(workflow) || !record(workflow.jobs)) throw new Error("Expected workflow jobs");
-  const steps = workflowSteps(workflow.jobs["ordinary-build"]);
-  const guests = workflowSteps(workflow.jobs["browser-guest"]);
-  const build = steps.find(step => step.name === "Build the standard Browser guest once");
-  const exporter = steps.find(step => step.name === "Export the validated standard Browser and tools guests");
-  const upload = steps.find(step => record(step.with) && step.with.name === "browser-program");
-  if (!build || !exporter || !upload) throw new Error("Missing Browser producer or exporter");
-  expect(build.run).toBe('source env.sh\nBROWSER_CARGO_TARGET_DIR="$CARGO_TARGET_DIR" JOBS=3 bash scripts/build-bun-browser.sh\n');
-  expect((await Bun.file(new URL("../.github/actions/native-production/action.yml", import.meta.url)).text()).match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
-  expect(text).not.toContain("source-cache-browser");
+  const steps = workflowSteps(workflow.jobs.guests);
+  const pages = workflow.jobs.fixtures;
+  if (!record(pages) || !record(pages.strategy)) throw new Error("Expected the job of the pages");
+  const build = steps.findIndex(step => step.name === "Build Bun, its package manager and its tools");
+  const exported = steps.findIndex(step => step.name === "Verify and export the programs with their receipts");
+  const uploaded = steps.findIndex(step => record(step.with) && step.with.name === "browser-program");
+  for (const part of ["browser", "pm", "tools"]) expect(steps[build]?.run).toContain(`bash scripts/build-bun-${part}.sh`);
+  expect(steps[exported]?.run).toBe('source env.sh\nbun scripts/ci-browser-program.ts export "$RUNNER_TEMP/browser-program"\n');
+  expect(steps[uploaded]).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": 1 } });
+  expect([build, exported, uploaded]).toEqual([build, exported, uploaded].toSorted((a, b) => a - b));
+
+  expect(pages.needs).toEqual(["selection", "guests"]);
+  expect(pages.strategy.matrix).toEqual({ browser: ["chromium", "firefox", "webkit"] });
+  const consumers = workflowSteps(pages);
+  const verified = consumers.findIndex(step => String(step.run).includes("bun scripts/ci-browser-program.ts verify dist/guests"));
+  const ran = consumers.findIndex(step => String(step.run).startsWith("bun tests/browser/run.ts --browser ${{ matrix.browser }}"));
+  expect(verified).toBeGreaterThan(consumers.findIndex(step => record(step.with) && step.with.name === "browser-program"));
+  expect(ran).toBeGreaterThan(verified);
+  expect(consumers[ran]?.run).toContain("--guests dist/guests");
+
   const recipe = await Bun.file(new URL("./build-bun-browser.sh", import.meta.url)).text();
   expect(recipe).toContain('guest-build-receipt.ts" inputs browser');
   expect(recipe).toContain('"$GUEST_CARGO" build --locked');
   expect(recipe).toContain("--features engine-host,bun-transpiler,bun-build");
   expect(recipe).toContain('wasm-opt "${guest_optimize[@]}"');
   expect(recipe).toContain('guest-build-receipt.ts" write "$root/dist/bun-browser.wasm"');
-  for (const name of ["Build the single tools fixture in the existing native target", "Verify JSC embedding source and native backing"]) expect(steps.indexOf(exporter)).toBeGreaterThan(steps.findIndex(step => step.name === name));
-  expect(exporter).toEqual({ name: "Export the validated standard Browser and tools guests", shell: "setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}", run: 'source env.sh\nbun scripts/ci-browser-program.ts export "$RUNNER_TEMP/browser-program"\n' });
-  expect(upload).toEqual({ uses: "actions/upload-artifact@v4", "timeout-minutes": 5, with: { name: "browser-program", path: "${{ runner.temp }}/browser-program/", "if-no-files-found": "error", "retention-days": 1 } });
-  expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(exporter));
-  const combined = guests.find(step => step.name === "Real Bun source cache and worker transfer checks");
-  if (!combined || !record(combined.env)) throw new Error("Missing Browser regression consumers");
-  expect(combined.env.BUN_WASM_RUNTIME_PROC_ARTIFACT).toBe("${{ github.workspace }}/dist/browser-program/bun-browser.wasm");
-  expect(combined.env.BUN_WASM_RUNTIME_PROC_SCENARIO).toBe("source-cache");
-  const verify = guests.find(step => step.name === "Verify the browser program and install the transfer fixture");
-  if (!verify) throw new Error("Missing Browser program verification before its consumers");
-  expect(verify["timeout-minutes"]).toBe(1);
-  expect(verify.run).toContain("bun ../scripts/ci-browser-program.ts verify ../dist/browser-program");
-  expect(guests.indexOf(verify)).toBe(guests.indexOf(combined) - 1);
-  expect(combined.run).toContain("run-with-timeout.mts 300 bun tests/bun-runtime-proc-browser.ts");
-  expect(combined.env.BUN_WASM_TRANSFER_ARTIFACT).toBe(combined.env.BUN_WASM_RUNTIME_PROC_ARTIFACT);
-  expect(combined.run).toContain("run-with-timeout.mts 120 bun tests/browser-wasm-transfer.ts");
-  for (const path of ["scripts/build-bun-browser.sh", "scripts/ci-browser-program.ts", "scripts/ci-program-delivery.ts"]) expect(needsRust([path])).toBe(true);
+  for (const path of ["scripts/build-bun-browser.sh", "scripts/ci-browser-program.ts", "scripts/ci-program-delivery.ts"]) expect(needsPrograms([path])).toBe(true);
   expect(discoverChecks().filter(check => check.path === "scripts/ci-browser-program.test.ts")).toEqual([{ owner: "quality", path: "scripts/ci-browser-program.test.ts", localRuntime: false, batch: "default" }]);
 });

@@ -3,7 +3,6 @@
   "path": "scripts/playground-shared-profile.test.ts",
   "profile": "shared-group",
   "inputs": [
-    ".github/actions/native-production/action.yml",
     ".github/actions/native-seed/action.yml",
     ".github/actions/native-setup/action.yml",
     "sandbox/src/sandbox.ts",

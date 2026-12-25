@@ -36,7 +36,8 @@ fn send_without_end(mut client: TcpStream, first: &str, again: &str) {
 
 #[test]
 fn a_server_that_never_comes_to_its_answer_is_a_failure() {
-    let servers: [(fn(TcpStream), &str); 3] = [
+    type Serve = fn(TcpStream);
+    let servers: [(Serve, &str); 3] = [
         (
             |client| send_without_end(client, "HTTP/1.1 200 OK\r\n", "x-a: a\r\n"),
             "Malformed_HTTP_Response",

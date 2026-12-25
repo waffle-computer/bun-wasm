@@ -13,7 +13,6 @@ import type { SharedObjectService } from "../src/shared-objects/service";
 import { installLookupServer } from "../src/net/lookup";
 import { createMemoryChannel, memoryChannelReady, requestMemoryChannel } from "../src/memory-channel";
 import { beginMemorySnapshot, endMemorySnapshot } from "../src/memory-telemetry.ts";
-import { fetchInputUrl } from "../../tests/helpers/fetch-input.ts";
 
 // The Bun executor is Waffle's bootstrap plus Bun policy. These tests run the real bootstrap with
 // an injected host and a hand-assembled guest; only the browser engine host is replaced.
@@ -59,16 +58,14 @@ const { createBunExecutor } = await import("../src/bun-executor");
 // Module mocks are process-wide in `bun test`: leave the real engine host for the other files.
 afterAll(async () => { await mock.module("../src/engine-host.js", () => actualEngineHost); await mock.module("../src/net/trampoline", () => actualTrampoline); await mock.module(controlModulePath, () => actualControl); await mock.module(linkModulePath, () => actualLink); });
 
-async function run(options: Partial<Pick<RunRequest, "engine" | "adapter" | "slots" | "env" | "net" | "memoryTelemetry">> & { ready?: number; fetched?: string[]; onFetch?(): void; early?: "request" | "other" } = {}) {
+async function run(options: Partial<Pick<RunRequest, "engine" | "adapter" | "slots" | "env" | "net" | "memoryTelemetry">> & { ready?: number; early?: "request" | "other" } = {}) {
   const connection = createFilesystemConnection();
   const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
   const messages: WorkerMessage[] = [];
-  const fetched: string[] = [];
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true,
     location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch(input) { fetched.push(fetchInputUrl(input)); return new Response("ok"); },
   };
   const request: RunRequest = { controlGrant: control.grant,
     engine: options.engine ?? "browser", adapter: options.adapter, module: guest(options.ready ?? 1),
@@ -80,7 +77,7 @@ async function run(options: Partial<Pick<RunRequest, "engine" | "adapter" | "slo
   const early = options.early ? earlyInstance({ module: options.early === "request" ? request.module : guest(1), startless: true }) : undefined;
   try {
     await bootstrapBun(request, host, true, early);
-    return { messages, fetched, signals: workerProcessState(runtimeProcess).signals, request, early };
+    return { messages, signals: workerProcessState(runtimeProcess).signals, request, early };
   } finally { connection.client.port.close(); connection.server.port.close(); }
 }
 /** The real bootstrap with its filesystem calls kept local, so no service must share this thread. */
@@ -103,7 +100,6 @@ async function runCapturingSignals(capture: (signals: ReturnType<typeof workerPr
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch() { return new Response("ok"); },
   };
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
     runtimeProcess, trace: false, net };
@@ -120,7 +116,6 @@ test("a networked Bun process without a notification scope fails its launch", co
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch() { return new Response("ok"); },
   };
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
     runtimeProcess, trace: false, net: createRing(), slots: "imports" };
@@ -192,7 +187,6 @@ test("the private exec throw passes unchanged through browser policy to bootstra
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch() { return new Response("ok"); },
   };
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {},
     filesystem: connection.client, runtimeProcess, trace: false, net: null };
@@ -288,7 +282,6 @@ test("the browser engine host receives the runtime-owned DNS provider", controll
     crossOriginIsolated: true,
     location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch() { return new Response("ok"); },
   };
   const request: RunRequest = { controlGrant: control.grant,
     engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
@@ -310,56 +303,6 @@ test("the browser engine host receives the runtime-owned DNS provider", controll
   }
   expect(serverCalls).toBe(1);
   expect(exits(messages)).toEqual([{ type: "exit", code: 0, signal: undefined, sleep: "atomics" }]);
-}));
-
-for (const kind of ["exited", "signaled"] as const) test(`engine host fetch preserves its native receiver and stops after an authoritative ${kind} outcome`, controlled(async () => {
-  startEngineHost.mockClear();
-  let signals!: ReturnType<typeof workerProcessState>["signals"];
-  const fetched: string[] = [];
-  const code = kind === "exited" ? 23 : 15;
-  let blocked: unknown;
-  let liveText: string | undefined;
-  let receiver: unknown;
-  startEngineHost.mockImplementationOnce(async options => {
-    const fetch = options.fetch as (input: string) => Promise<Response>;
-    liveText = await (await fetch("https://example.test/live")).text();
-    claimOutcome(signals.outcome, { kind, code });
-    try { await fetch("https://example.test/dead"); }
-    catch (error) { blocked = error; }
-    return 0;
-  });
-  const connection = createFilesystemConnection();
-  const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
-  signals = workerProcessState(runtimeProcess).signals;
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch(input) {
-      // oxlint-disable-next-line typescript/no-this-alias -- Capture the actual fake worker or receiver for assertions outside this callback.
-      receiver = this;
-      fetched.push(fetchInputUrl(input));
-      return new Response("ok");
-    },
-  };
-  const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
-    runtimeProcess, trace: false, net: null };
-  try { await bootstrapBun(request, host); }
-  finally { connection.client.port.close(); connection.server.port.close(); }
-  // Assert outside the engine callback: bootstrap deliberately catches guest failures.
-  expect(receiver).toBe(host);
-  expect(liveText).toBe("ok");
-  if (kind === "signaled") {
-    expect(blocked).toBeInstanceOf(DefaultSignal);
-    expect((blocked as DefaultSignal).signal).toBe(code);
-  } else {
-    expect(blocked).toBeInstanceOf(WasiExit);
-    expect((blocked as WasiExit).code).toBe(code);
-  }
-  const status = kind === "signaled" ? 128 + code : code;
-  expect(fetched).toEqual(["https://example.test/live"]);
-  expect(readOutcome(signals.outcome)).toEqual({ kind, code, status });
-  expect(exits(messages)).toEqual([{ type: "exit", code: status, signal: kind === "signaled" ? code : undefined, sleep: "atomics" }]);
 }));
 
 test("every network slot refuses to run once the process has a fatal outcome", controlled(async () => {
@@ -394,7 +337,6 @@ for (const kind of ["exited", "signaled"] as const) test(`every process import c
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
     postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-    async fetch() { throw new Error("a dead process must not fetch"); },
   };
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(0, PROCESS_IMPORTS.map(name => ({ namespace: "runtime_proc", name }))), args: ["/bin/bun"], env: {},
     filesystem: connection.client, runtimeProcess, trace: false, net: null };
@@ -807,7 +749,6 @@ async function assertComposedCleanup(failure: "none" | "linked" | "shared" | "lo
       if (!route) throw new Error("JSC must not acquire a browser engine-host service");
       route.attach(message.port);
     },
-    async fetch() { throw new Error("unexpected fetch"); } };
   const executor = createBunExecutor(request, host);
   const originalClose = MessagePort.prototype.close;
   const released: string[] = [];

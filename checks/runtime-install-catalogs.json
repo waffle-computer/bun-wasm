@@ -1,4 +1,5 @@
 {
   "owner": "runtime",
-  "path": "scripts/install-catalogs.test.ts"
+  "path": "scripts/install-catalogs.test.ts",
+  "waiting": "It drives Bun's package manager through the native launcher, which doesn't run on this kernel. It needs a driver in a page."
 }

@@ -1,9 +1,10 @@
 /**
  * Runs `tests/fixtures` with the engine that uses the browser's own JavaScript, and `tests/browser/cases`, in a page.
  *
- *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [NAME…]
+ *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [--with-skipped] [NAME…]
  *
  * --runtime is the package `@waffle-os/runtime`, and --programs has the programs of the base system with their manifest.
+ * --with-skipped also runs what a browser is known to do otherwise, to find what passes by now.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,6 +25,7 @@ const { values, positionals } = parseArgs({
     guests: { type: "string", default: "dist" },
     browser: { type: "string", default: "chromium" },
     pages: { type: "string", default: "4" },
+    "with-skipped": { type: "boolean", default: false },
   },
 });
 const ENGINES = { chromium: playwright.chromium, firefox: playwright.firefox, webkit: playwright.webkit } as const;
@@ -105,9 +107,9 @@ async function runAll(plans: FixturePlan[], url: string, scratch: string, launch
 const counts: Counts = { passed: 0, skipped: 0, failed: [] };
 const chosen: FixturePlan[] = [];
 const reasonHere = (name: string): string | undefined =>
-  reasonToSkip(name) ?? (engine !== "chromium" && needsGc(name) ? "only Chromium can force a garbage collection" : undefined);
+  reasonToSkip(name, engine) ?? (engine !== "chromium" && needsGc(name) ? "only Chromium can force a garbage collection" : undefined);
 for (const name of positionals.length ? positionals : allFixtures()) {
-  const reason = reasonHere(name);
+  const reason = values["with-skipped"] ? undefined : reasonHere(name);
   if (reason === undefined) {
     chosen.push(planOf(name));
     continue;

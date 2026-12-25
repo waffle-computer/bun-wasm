@@ -5,7 +5,11 @@ export interface BunWasmFile {
   readonly url: string;
   readonly sha256: string;
   readonly bytes: number;
+  /** How the build prepared the program for the kernel. */
+  readonly prepared?: PreparedReceipt;
 }
+
+const SHA256 = /^[a-f0-9]{64}$/;
 
 interface FileIdentity {
   readonly bytes: number;
@@ -21,6 +25,15 @@ export interface PreparedReceipt {
   readonly fork: "continuation" | null;
   readonly functions: readonly (readonly [output: number, source: number, count: number])[];
 }
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const isIdentity = (value: unknown): value is FileIdentity =>
+  isObject(value) && Number.isSafeInteger(value.bytes) && typeof value.sha256 === "string" && SHA256.test(value.sha256);
+
+/** The kernel reads the rest, and compares it with the program. */
+export const isPreparedReceipt = (value: unknown): value is PreparedReceipt =>
+  isObject(value) && Number.isSafeInteger(value.revision) && isIdentity(value.source) && isIdentity(value.output)
+  && typeof value.profile === "string" && Array.isArray(value.functions);
 
 export class BunWasmAssetError extends Error {
   readonly code = "BUN_WASM_ASSET_INVALID";
@@ -159,7 +172,7 @@ async function readLimited(stream: ReadableStream<Uint8Array<ArrayBuffer>>, limi
 /** A changed answer of the server never runs as the expected program: its bytes are compared with their hash. */
 export async function loadFile(asset: BunWasmFile, fetch: (url: string) => Promise<Response>): Promise<Uint8Array<ArrayBuffer>> {
   const { url, sha256: expectedHash, bytes: expectedBytes } = asset;
-  if (!/^[a-f0-9]{64}$/.test(expectedHash) || !Number.isSafeInteger(expectedBytes) || expectedBytes < 8) {
+  if (!SHA256.test(expectedHash) || !Number.isSafeInteger(expectedBytes) || expectedBytes < 8) {
     throw new BunWasmAssetError("Guest descriptor requires a SHA-256 hash and a valid byte count");
   }
   const response = await fetch(url);

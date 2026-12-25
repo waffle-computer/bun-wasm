@@ -39,8 +39,9 @@ const installation = await installBun(runtime, {
 const { exit, stdout } = await runtime.run("/usr/bin/bun", ["-e", "console.log(1 + 1)"]);
 ```
 
+- **`programs`** can be left out. Then Bun is what was published with this version of the package, without `tools`.
 - **`source`** is asked when somebody first runs the program. It can also be `{ url, sha256, bytes }`; then the file is checked against its hash.
-- **`prepared`** says that the build has prepared the file for the kernel (`scripts/prepare-guest.ts`). Without it, each page does that at the first start.
+- **`prepared`** says that the build has prepared the file for the kernel (`scripts/prepare-guest.ts`). A published descriptor has it in `source` already. Without it, each page does that at the first start.
 - **`tools`** in `programs` is what `bun lint`, `bun fmt` and `bun check` run.
 - **`fetch`** and **`rewritePackageUrl`** decide how requests to other computers leave the page, see [Network](network.md).
 - **`installation.remove()`** takes the programs away. Those that run go on.

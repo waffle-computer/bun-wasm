@@ -6,46 +6,28 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { discoverChecks, automaticChecks, checkCommand, checkId, nativeGroups, selectChecks } from "./test-checks";
-import { oldSelections, proveCheckMigration } from "./migrations/discover-checks";
+import { discoverChecks, automaticChecks, checkId, nativeGroups, selectChecks } from "./test-checks";
+import { proveCheckMigration } from "./migrations/discover-checks";
 import { qualityGates } from "./quality";
 import { rustTestPackages } from "./rust-test-packages";
 import { inBatches, missingPackages, parseArchives, planArchives, prefetchArchive } from "../web/scripts/ci-browser-deps";
-
-import { nativePipeline } from "./ci-native-pipeline";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
 
 const workflow = expandedCiWorkflow();
 const boatShell = "setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}";
-const quality = workflow.split("\n  quality:\n")[1]!.split("\n  web-unit:\n")[0]!;
-const { prebuild, checkpoint, runtime, fixtures, ordered: rust } = nativePipeline(workflow);
+const quality = workflowJob("quality");
+const checkpoint = workflowJob("native-quality");
+const producer = workflowJob("guests");
+const runtime = workflowJob("runtime");
+const rust = checkpoint + producer + runtime;
 
-test("compiled JSON runtime controls follow the selected JSC producer", () => {
-  expect(selectChecks("runtime")).toContain("scripts/jsc-json-fast-controls.test.ts");
-  const start = nativeWorkflowStep("name", "Start the JSC Cargo guest build", "ordinary-build");
-  const wait = nativeWorkflowStep("name", "Build the JSC Cargo guest", "ordinary-build");
-  const controls = nativeWorkflowStep("name", "Blocking native runtime checks", "rust");
-  const outputs = { "needs.selection.outputs.jsc": "true" };
-  for (const step of [start, wait]) expect(cacheCondition(workflowString(workflowField(step, "if")), outputs, true)).toBe(true);
-  expect(controls).not.toHaveProperty("if");
-  expect(workflowString(workflowField(controls, "run"))).toContain("bun scripts/test-checks.ts native --only runtime");
-  expect(workflowString(workflowField(workflowField(controls, "env"), "INSTALL_ENGINES")))
-    .toBe("${{ needs.selection.outputs.jsc == 'true' && 'quickjs,jsc,browser' || 'quickjs,browser' }}");
-  expect(prebuild.indexOf("name: Start the JSC Cargo guest build")).toBeLessThan(prebuild.indexOf("name: Build the JSC Cargo guest\n"));
-});
-
-test("JSON runtime controls skip unselected JSC and fail when its selected launcher is missing", () => {
-  const path = new URL("./jsc-json-fast-controls.test.ts", import.meta.url).pathname;
-  const env = { ...process.env, BUN_WASM_LAUNCHER: new URL("../dist/missing-json-control-launcher", import.meta.url).pathname, BUN_WASM_JSON_LONG_STRESS: "1" };
-  const unselected = spawnSync(process.execPath, ["test", path], { encoding: "utf8", env: { ...env, BUN_WASM_CHECK_ENGINES: "quickjs,browser" } });
-  expect(unselected.status).toBe(0);
-  expect(unselected.stderr).toMatch(/0 pass\s+\d+ skip\s+0 fail/);
-  const selected = spawnSync(process.execPath, ["test", path, "--test-name-pattern", "general depth limit remains authoritative"], { encoding: "utf8", env: { ...env, BUN_WASM_CHECK_ENGINES: "quickjs,jsc,browser" } });
-  expect(selected.status).toBe(1);
-  expect(selected.stderr).toContain("ENOENT");
-});
+function workflowJob(name: string): string {
+  const job = workflow.split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:\n/, 1)[0];
+  if (!job) throw new Error(`Missing job ${name}`);
+  return job;
+}
 
 test("CI shares one exact Node patch across TLS handoff jobs and preserves direct spread eval scope", () => {
   const pin = workflowField(workflowField(Bun.YAML.parse(workflow), "env"), "CI_NODE_VERSION");
@@ -53,8 +35,7 @@ test("CI shares one exact Node patch across TLS handoff jobs and preserves direc
   const versions = Array.from(workflow.matchAll(/^\s+node-version: (.+)$/gm), match => match[1]);
   expect(versions.length).toBeGreaterThan(0);
   expect(versions.every(version => version === "${{ env.CI_NODE_VERSION }}")).toBe(true);
-  const { checkpoint, consumer } = nativePipeline(workflow);
-  for (const job of [checkpoint, consumer]) expect(job).toContain("node-version: ${{ env.CI_NODE_VERSION }}");
+  for (const job of [checkpoint, producer]) expect(job).toContain("node-version: ${{ env.CI_NODE_VERSION }}");
   const reference = spawnSync("node", ["-e", 'process.stdout.write(String(Function("values", "storage", "return eval(...values)")(["storage"], 17)))'], { encoding: "utf8" });
   expect(reference.status, reference.stderr).toBe(0);
   expect(reference.stdout).toBe("17");
@@ -103,7 +84,7 @@ test("Web parser probe uses the pinned compiler and restored toolchain before it
 });
 
 test("native checks share one cached target through the quality checkpoint", () => {
-  expect(rust).toContain("needs.selection.outputs.rust == 'true'");
+  expect(rust).toContain("needs.selection.outputs.programs == 'true'");
   expect(rust).toContain("CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target");
   expect(rust).toContain("${{ env.CARGO_TARGET_DIR }}");
   expect(rust).toContain("${{ env.CARGO_HOME }}/registry");
@@ -120,20 +101,15 @@ test("native job budgets and names match the consolidated blocking graph", () =>
   const budgets = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, workflowField(job, "timeout-minutes")]));
   expect(budgets).toEqual({
     selection: 5, quality: 15, "web-unit": 10, "web-browser": 15,
-    "native-quality": 35, "ordinary-build": 60, "shared-sysroot": 55,
-    rust: 30, "rust-fixtures": 25,
-    "browser-guest": "${{ matrix.timeoutMinutes }}",
-    "shared-consumers": 45, "ci-result": 5, "update-status": 5,
+    "native-quality": 35, guests: 90, runtime: 30, fixtures: 30,
+    "ci-result": 5, "update-status": 5,
   });
   const names = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, workflowField(job, "name")]));
   expect(names).toEqual({
     selection: "CI selection", quality: "Source quality",
     "web-unit": "Web host unit and types", "web-browser": "Web browser",
-    "native-quality": "Native quality checkpoint", "ordinary-build": "Ordinary guest production",
-    "shared-sysroot": "Shared PIC program producer",
-    rust: "Rust runtime and Web guest tests", "rust-fixtures": "Native fixture and install tests",
-    "browser-guest": "Browser guest (${{ matrix.browser }}, ${{ matrix.batch }})",
-    "shared-consumers": "Shared native and Browser (${{ matrix.group }})",
+    "native-quality": "Native quality checkpoint", guests: "Bun's programs",
+    runtime: "Runtime", fixtures: "Programs in a page (${{ matrix.browser }})",
     "ci-result": "Code quality", "update-status": "Report automated update statuses",
   });
   expect(rust).not.toContain("Whole-job guard");
@@ -157,28 +133,6 @@ test("native fixture groups cover every fixture once across parallel runs", () =
     expect(groups.every(group => group.length > 0)).toBe(true);
     expect(groups.flat().toSorted()).toEqual(paths.toSorted());
   }
-});
-
-test("native fixture smoke selects the typed runtime behavior without another build", () => {
-  expect(runtime.match(/bun scripts\/test-checks\.ts native --only runtime\n/g)).toHaveLength(1);
-  expect(fixtures.match(/bun scripts\/test-checks\.ts native --only fixtures\n/g)).toHaveLength(1);
-  const command = checkCommand("native");
-  expect(command).toEqual(["bash", join(import.meta.dir, "test.sh"), "--no-build"].concat(selectChecks("native").map(path => path.slice("tests/fixtures/".length))));
-  const baseline = oldSelections().native.toSorted().map(path => path.slice("tests/fixtures/".length));
-  expect(command.slice(3).filter(name => baseline.includes(name))).toEqual(baseline);
-  expect(fixtures).toContain("bun tests/install/package-options.ts");
-  expect(fixtures).toContain("bun tests/install/root-overrides.ts");
-  expect(rust.match(/cargo build[^\n]*--target wasm32-wasip1[^\n]*-p bunwasm-cli/g) ?? []).toHaveLength(0);
-  expect(rust.match(/"\$GUEST_CARGO" build[^\n]*--target wasm32-wasip1[^\n]*-p bunwasm-cli/g) ?? []).toHaveLength(0);
-  expect(rust.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
-});
-
-test("runtime tarball checks consume the existing Browser program before native fixture discovery", () => {
-  const ready = prebuild.indexOf("BROWSER_CARGO_TARGET_DIR=\"$CARGO_TARGET_DIR\" JOBS=3 bash scripts/build-bun-browser.sh");
-  expect(ready).toBeGreaterThan(0);
-  expect(runtime).toContain("bun scripts/test-checks.ts native --only runtime");
-  expect(rust).not.toContain("ln -s source-cache-browser");
-  expect(selectChecks("runtime")).toContain("scripts/install-tarballs.test.ts");
 });
 
 const originalCmakeOwners = ["scripts/cmake-cache.test.ts", "scripts/jsc-memory-telemetry.test.ts"];
@@ -274,8 +228,8 @@ test("the full-key native fallback rejects incompatible toolchain and preflight 
   for (const input of ["crates/**", "tests/fixtures/runtime-proc-spawn-requests.json", "scripts/quality*.ts", "scripts/tls-probe*.ts", "checks/native-probe-*.json", "tests/native/tls-probe.cpp"]) expect(inputs).toContain(input);
 });
 
-test("the refined Cargo cache keeps Cargo inputs and leaves JSC-only inputs to the JSC layer", () => {
-  const cargoKeys = prebuild.split("\n").filter(line => /native-cargo-v2-/.test(line));
+test("the refined Cargo cache keeps Cargo inputs", () => {
+  const cargoKeys = producer.split("\n").filter(line => /native-cargo-v2-/.test(line));
   expect(cargoKeys).toHaveLength(3);
   for (const key of cargoKeys) {
     expect(key.includes("scripts/build-wasi-sysroot.ts")).toBe(key.trim().startsWith("key:"));
@@ -284,27 +238,14 @@ test("the refined Cargo cache keeps Cargo inputs and leaves JSC-only inputs to t
     expect(key).not.toContain("scripts/check-wasi-cmake-cache.sh");
     expect(key).not.toContain("scripts/ci-binaryen.ts");
   }
-  expect(prebuild).toContain("if: steps.native-cargo-cache.outputs.cache-matched-key == ''");
+  expect(producer).toContain("if: steps.native-cargo-cache.outputs.cache-matched-key == ''");
   expect(checkpoint).toContain("steps.native-cargo-cache.outputs.cache-matched-key == '' && steps.native-cache.outputs.cache-hit != 'true'");
-  expect(prebuild).toContain("JSC_ENGINE_BUILD_DIR=$RUNNER_TEMP/jsc/engine");
-  expect(prebuild).toContain("key: jsc-prebuild-v2-");
-  expect(checkpoint).not.toContain("jsc-prebuild-v2-");
-  expect(prebuild).toContain("key: jsc-cargo-v2-");
-  expect(prebuild).toContain("'scripts/ci-binaryen.ts'");
-  expect(prebuild).toContain("'crates/**'");
-  for (const input of [
-    "scripts/build-engine-jsc.sh", "scripts/build-bun-core.sh", "scripts/build-engine-quickjs.sh", "scripts/build.sh",
-    "scripts/quickjs-core-exports.txt", "tests/linker/**", "scripts/src/engine-explicit-init.ts", "scripts/src/engine-init.c",
-    "scripts/guest-core-receipt.ts", "scripts/guest-engine-receipt.ts",
-  ]) expect(prebuild).toContain(`'${input}'`);
-  expect(prebuild).not.toContain("scripts/engine-producer.test.ts");
-  expect(prebuild).not.toContain("scripts/src/engine-explicit-init.test.ts");
 });
 
 type CacheFiles = Readonly<Record<string, string>>;
 
 function nativeKeyTemplates(namespace: string) {
-  const section = namespace === "native-v4" ? checkpoint : prebuild;
+  const section = namespace === "native-v4" ? checkpoint : producer;
   const lines = section.split("\n").filter(line => line.trim().startsWith(`${namespace}-`) || line.trim().startsWith(`key: ${namespace}-`));
   const [primary, prefix, save] = lines.map(line => line.trim().replace(/^key: /, ""));
   if (!primary || !prefix || !save || lines.length !== 3) throw new Error(`Missing cache keys for ${namespace}`);
@@ -331,7 +272,6 @@ function fixtureCacheKey(template: string, files: CacheFiles, image = "20261012.
     if (expression === "runner.arch") return "X64";
     if (expression === "steps.host-tools.outputs.hash") return image;
     if (expression === "steps.native-inputs.outputs.hash") return "effective-native-inputs";
-    if (expression === "steps.jsc-inputs.outputs.hash") return "effective-jsc-inputs";
     if (!expression.startsWith("hashFiles(")) throw new Error(`Unexpected cache expression: ${expression}`);
     return fixtureHash(expression, files);
   });
@@ -363,22 +303,6 @@ const nativeCacheFiles: CacheFiles = {
   "scripts/check-cmake-cache.cmake": "CMake preflight",
 };
 
-const jscCacheFiles: CacheFiles = {
-  ...nativeCacheFiles,
-  "scripts/build-bun-core.sh": "common core producer",
-  "scripts/build-engine-quickjs.sh": "QuickJS side producer",
-  "scripts/build-engine-jsc.sh": "JSC side producer",
-  "scripts/build.sh": "QuickJS wrapper",
-  "scripts/quickjs-core-exports.txt": "QuickJS core exports",
-  "scripts/src/engine-explicit-init.ts": "explicit init transformer",
-  "scripts/src/engine-init.c": "engine init helper",
-  "scripts/guest-core-receipt.ts": "core receipt",
-  "scripts/guest-engine-receipt.ts": "engine receipt",
-  "scripts/guest-build-receipt.ts": "guest pair receipt",
-  "scripts/jsc-embedding.ts": "JSC embedding receipt",
-  "tests/linker/quickjs/explicit-init.ts": "explicit init linker check",
-};
-
 function gitFile(revision: string, path: string): string {
   const result = spawnSync("git", ["show", `${revision}:${path}`], { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`Unable to read historical fixture ${revision}:${path}`);
@@ -389,10 +313,6 @@ const historicalWaffleLock = gitFile("0a9b3d92", "bun.lock");
 
 function changedCacheFile(path: string, contents = "changed"): CacheFiles {
   return { ...nativeCacheFiles, [path]: contents };
-}
-
-function changedJscCacheFile(path: string, contents = "changed"): CacheFiles {
-  return { ...jscCacheFiles, [path]: contents };
 }
 
 test("native Cargo patch releases and Rust edits restore a previously saved compatible primary", () => {
@@ -426,7 +346,7 @@ test("native compatibility changes cannot select the prior Cargo cache", () => {
   expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles).replace("Linux-X64", "macOS-X64"))).toBe(false);
 });
 
-for (const namespace of ["native-v4", nativeCargoNamespace, "jsc-cargo-v2"]) {
+for (const namespace of ["native-v4", nativeCargoNamespace]) {
   test(`${namespace} ignores the historical Waffle pin when native inputs are unchanged`, () => {
     const keys = nativeKeyTemplates(namespace);
     const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
@@ -439,33 +359,27 @@ for (const namespace of ["native-v4", nativeCargoNamespace, "jsc-cargo-v2"]) {
   });
 }
 
-for (const namespace of [nativeCargoNamespace, "jsc-cargo-v2"]) {
-  test(`${namespace} restores compatible dependencies but changes exact identity for audited Cargo source`, () => {
-    const keys = nativeKeyTemplates(namespace);
-    const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
-    for (const path of ["crates/bunwasm-cli/build.rs", "crates/bunwasm-cli/entry-split.c", "third_party/rquickjs-sys/quickjs/quickjs.c"]) {
-      const files = changedCacheFile(path);
-      expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
-      expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(true);
-      expect(fixtureCacheKey(keys.save, files)).toBe(fixtureCacheKey(keys.primary, files));
-    }
-    for (const path of [".cargo/config.toml", "rust-toolchain.toml", "patches/bun/0001.patch", "third_party/zlib-ng/zlib.h.in", "third_party/rquickjs-sys/build.rs", "third_party/rquickjs-sys/quickjs/quickjs.h", "crates/bunwasm-runtime/build.rs", "crates/bunwasm-crypto-sys/c/rsa.c", "scripts/check-cmake-cache.cmake"]) {
-      expect(saved.startsWith(fixtureCacheKey(keys.prefix, changedCacheFile(path)))).toBe(false);
-    }
-    for (const input of ["effective-native-inputs", "effective-jsc-inputs"]) {
-      if (!saved.includes(input)) continue;
-      expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles).replace(input, "incompatible-environment"))).toBe(false);
-    }
-  });
-}
+test("the Cargo cache restores compatible dependencies but changes exact identity for audited Cargo source", () => {
+  const keys = nativeKeyTemplates(nativeCargoNamespace);
+  const saved = fixtureCacheKey(keys.save, nativeCacheFiles);
+  for (const path of ["crates/bunwasm-cli/build.rs", "crates/bunwasm-cli/entry-split.c", "third_party/rquickjs-sys/quickjs/quickjs.c"]) {
+    const files = changedCacheFile(path);
+    expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
+    expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(true);
+    expect(fixtureCacheKey(keys.save, files)).toBe(fixtureCacheKey(keys.primary, files));
+  }
+  for (const path of [".cargo/config.toml", "rust-toolchain.toml", "patches/bun/0001.patch", "third_party/zlib-ng/zlib.h.in", "third_party/rquickjs-sys/build.rs", "third_party/rquickjs-sys/quickjs/quickjs.h", "crates/bunwasm-runtime/build.rs", "crates/bunwasm-crypto-sys/c/rsa.c", "scripts/check-cmake-cache.cmake"]) {
+    expect(saved.startsWith(fixtureCacheKey(keys.prefix, changedCacheFile(path)))).toBe(false);
+  }
+  expect(saved).toContain("effective-native-inputs");
+  expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles).replace("effective-native-inputs", "incompatible-environment"))).toBe(false);
+});
 
 test("the source partition cannot reuse old source-containing Cargo prefixes", () => {
-  for (const namespace of [nativeCargoNamespace, "jsc-cargo-v2"]) {
-    const keys = nativeKeyTemplates(namespace);
-    const previous = keys.save.replaceAll(/, '!([^']+)'/g, "");
-    expect(previous).not.toBe(keys.save);
-    expect(fixtureCacheKey(previous, nativeCacheFiles).startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles))).toBe(false);
-  }
+  const keys = nativeKeyTemplates(nativeCargoNamespace);
+  const previous = keys.save.replaceAll(/, '!([^']+)'/g, "");
+  expect(previous).not.toBe(keys.save);
+  expect(fixtureCacheKey(previous, nativeCacheFiles).startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles))).toBe(false);
 });
 
 test("old Cargo-first keys cannot use the new compatibility prefix, and fallback never overlays a match", () => {
@@ -477,41 +391,6 @@ test("old Cargo-first keys cannot use the new compatibility prefix, and fallback
   expect(rust).toContain("if: steps.native-cargo-cache.outputs.cache-matched-key == ''");
   expect(rust).toContain("steps.native-cargo-cache.outputs.cache-matched-key == ''");
   expect(rust).toContain("steps.native-cargo-cache.outputs.cache-matched-key == '' && steps.native-cache.outputs.cache-hit != 'true'");
-});
-
-test("JSC prebuild and Cargo caches keep separate authoritative identities", () => {
-  const archive = nativeCacheContract("jsc-prebuild-cache", "Save the JSC prebuild cache once per input revision", "ordinary-build");
-  const cargo = nativeCacheContract("jsc-cargo-cache", "Save the JSC Cargo cache once per input revision", "ordinary-build");
-  expect(archive.save).toBe("${{ steps.jsc-prebuild-cache.outputs.cache-primary-key }}");
-  expect(cargo.primary).toBe(cargo.save);
-  expect(archive.restorePath).toBe("${{ runner.temp }}/jsc/prebuild");
-  expect(cargo.restorePath).toBe("${{ runner.temp }}/jsc/engine");
-  expect(archive.primary).toContain("steps.jsc-inputs.outputs.hash");
-  expect(cargo.prefix).toContain("steps.jsc-inputs.outputs.hash");
-  expect(cargo.prefix).toContain("steps.native-inputs.outputs.hash");
-  expect(archive.primary).not.toContain("crates/**");
-  expect(cargo.primary).toContain("crates/**");
-  expect(prebuild).not.toContain("steps.jsc-cache");
-  expect(prebuild.indexOf("name: Save the JSC prebuild")).toBeLessThan(prebuild.indexOf("name: Build the common engine core once"));
-  expect(prebuild.indexOf("name: Save the JSC Cargo")).toBeLessThan(prebuild.indexOf("name: Verify JSC embedding source and native backing"));
-});
-
-test("JSC Cargo exact identity covers pair producers and receipts without test-only inputs", () => {
-  const keys = nativeKeyTemplates("jsc-cargo-v2");
-  const saved = fixtureCacheKey(keys.save, jscCacheFiles);
-  for (const path of [
-    "scripts/build-bun-core.sh", "scripts/build-engine-quickjs.sh", "scripts/build-engine-jsc.sh", "scripts/build.sh",
-    "scripts/quickjs-core-exports.txt", "scripts/src/engine-explicit-init.ts", "scripts/guest-core-receipt.ts",
-    "scripts/guest-engine-receipt.ts", "scripts/guest-build-receipt.ts", "scripts/jsc-embedding.ts", "tests/linker/quickjs/explicit-init.ts",
-  ]) {
-    const changed = changedJscCacheFile(path, "changed producer input");
-    expect(fixtureCacheKey(keys.primary, changed)).not.toBe(saved);
-    expect(fixtureCacheKey(keys.save, changed)).toBe(fixtureCacheKey(keys.primary, changed));
-  }
-  expect(saved.startsWith(fixtureCacheKey(keys.prefix, changedJscCacheFile("scripts/src/engine-init.c", "changed ABI helper")))).toBe(false);
-  for (const path of ["scripts/engine-producer.test.ts", "scripts/src/engine-explicit-init.test.ts"]) {
-    expect(fixtureCacheKey(keys.primary, changedJscCacheFile(path, "test-only source"))).toBe(saved);
-  }
 });
 
 test("crypto declares the toolchain and CMake preflight as Cargo build inputs", () => {
@@ -529,7 +408,7 @@ test("crypto declares the toolchain and CMake preflight as Cargo build inputs", 
 test("merged main keeps its CMake and package identity checks with one owner each", () => {
   expect(workflow.match(/bun scripts\/test-checks\.ts cmake/g)).toHaveLength(1);
   expect(workflow.match(/bun scripts\/test-checks\.ts package-extra/g)).toHaveLength(1);
-  expect(workflow.match(/^  rust:$/gm)).toHaveLength(1);
+  for (const job of ["guests", "runtime", "fixtures"]) expect(workflow.match(new RegExp(`^  ${job}:$`, "gm"))).toHaveLength(1);
   expect(workflow).not.toContain("continue-on-error");
 });
 
@@ -726,20 +605,21 @@ test("the WASI lint probe cannot dirty release build timestamps", () => {
   expect(restore).toBeLessThan(checkpoint.indexOf("cargo test --locked --release", gates));
 });
 
-test("one artifact supplies all process browsers without recompiling fixtures", () => {
-  const webBrowser = workflow.split("\n  web-browser:\n")[1]!.split("\n  native-quality:\n")[0]!;
-  const browsers = workflow.split("\n  browser-guest:\n")[1]!.split("\n  shared-consumers:\n")[0]!;
+test("the process fixtures are bundled once, and every browser runs the programs of one build", () => {
+  const webBrowser = workflowJob("web-browser");
   expect(webBrowser).toContain("bun scripts/ci-process-bundles.ts");
-  expect(webBrowser).toContain("actions/upload-artifact@v4");
   expect(webBrowser).toContain("BUN_WASM_PROCESS_BUNDLES:");
   expect(webBrowser).toContain("--frozen-lockfile --linker=isolated");
-  expect(browsers).toContain("needs: [selection, ordinary-build, web-browser]");
-  expect(browsers).toContain("actions/download-artifact@v4");
-  expect(browsers).toContain("BUN_WASM_PROCESS_BUNDLES:");
-  expect(browsers).toContain("--frozen-lockfile --linker=isolated");
+  expect(workflow.match(/bash scripts\/build-bun-browser\.sh/g)).toHaveLength(1);
+  const fixtures = workflowJob("fixtures");
+  expect(fixtures).toContain("needs: [selection, guests]");
+  expect(fixtures).toContain("browser: [chromium, firefox, webkit]");
+  expect(fixtures).toContain("name: browser-program");
+  expect(fixtures).toContain("bun tests/browser/run.ts --browser ${{ matrix.browser }}");
+  expect(fixtures).not.toContain("build-bun-");
 });
 
-for (const job of ["native-quality", "ordinary-build", "rust"]) {
+for (const job of ["native-quality", "guests", "runtime"]) {
   test(`${job} host version reports drain producers and preserve their failures`, () => {
     const jobs = workflowField(Bun.YAML.parse(workflow), "jobs");
     const steps = workflowField(workflowField(jobs, job), "steps");
@@ -777,70 +657,32 @@ for (const job of ["native-quality", "ordinary-build", "rust"]) {
 
 test("Rust build caches follow host tool versions, not the runner image", () => {
   expect(rust).not.toContain("ImageVersion");
-  const step = prebuild.indexOf("name: Identify host build tools");
-  expect(step).toBeGreaterThan(prebuild.indexOf("name: Install native build tools"));
-  expect(step).toBeLessThan(prebuild.indexOf("id: native-cargo-cache"));
-  expect(step).toBeLessThan(prebuild.indexOf("id: sysroot-cache"));
-  const shell = prebuild.split("\n").find(line => line.includes("key: bash-web-shell-"))!;
-  const cacheKeys = ["native-v4", "native-cargo-v2", "jsc-cargo-v2"].flatMap(namespace => Object.values(nativeKeyTemplates(namespace))).concat([shell]);
-  expect(cacheKeys).toHaveLength(10);
+  const step = producer.indexOf("name: Identify host build tools");
+  expect(step).toBeGreaterThan(producer.indexOf("name: Install native build tools"));
+  expect(step).toBeLessThan(producer.indexOf("id: native-cargo-cache"));
+  expect(step).toBeLessThan(producer.indexOf("id: sysroot-cache"));
+  const cacheKeys = ["native-v4", nativeCargoNamespace].flatMap(namespace => Object.values(nativeKeyTemplates(namespace)));
+  expect(cacheKeys).toHaveLength(6);
   for (const key of cacheKeys) expect(key).toContain("steps.host-tools.outputs.hash");
-  // Cargo does not see sysroot or C toolchain changes, so the shell guest's key carries them.
-  for (const input of ["runner.arch", "steps.host-tools.outputs.hash", "steps.shell-wasi-inputs.outputs.hash", "'scripts/build-wasi-sysroot.ts'"]) expect(shell).toContain(input);
-  expect(shell).not.toContain("'bun.lock'");
 });
 
 test("native cache stays bounded per input revision, and the SDK is not copied per lock", () => {
   expect(checkpoint).toContain("uses: actions/cache/restore@v4\n        id: native-cache");
-  expect(prebuild).toContain("uses: actions/cache/restore@v4\n        id: native-cargo-cache");
+  expect(producer).toContain("uses: actions/cache/restore@v4\n        id: native-cargo-cache");
   const checkpointSaves = checkpoint.split("\n      - ").filter(step => step.includes("uses: actions/cache/save@v4"));
   const checkerSaves = checkpointSaves.filter(step => step.startsWith("name: Save completed Rust dependency checker setup\n"));
   expect(checkerSaves).toHaveLength(1);
   expect(checkerSaves[0]).toContain("path: ${{ env.CARGO_HOME }}/bin/cargo-machete");
-  expect(prebuild).not.toContain("github.run_id");
-  expect(prebuild).toContain("steps.native-cargo-cache.outputs.cache-matched-key == ''");
+  expect(producer).not.toContain("github.run_id");
+  expect(producer).toContain("steps.native-cargo-cache.outputs.cache-matched-key == ''");
   for (const key of nativeCacheExpressions()) {
     expect(key).not.toContain("github.run_id");
     expect(key).not.toContain("github.run_attempt");
   }
-  const sdkKey = prebuild.split("\n").find(line => line.includes("key: wasi-sdk-"))!;
+  const sdkKey = producer.split("\n").find(line => line.includes("key: wasi-sdk-"))!;
   expect(sdkKey).not.toContain("hashFiles");
   expect(sdkKey).not.toContain("steps.host-tools.outputs.hash");
-  expect(prebuild).toContain("path: ${{ env.WASM_TOOLS }}/bun-wasm-sysroot-patched");
-});
-
-test("completed producers seed caches before unrelated guest gates", () => {
-  const prebuildSave = prebuild.indexOf("name: Save the JSC prebuild cache");
-  const bootstrapSave = checkpoint.indexOf("name: Save the native quality checkpoint");
-  const jscCargoSave = prebuild.indexOf("name: Save the JSC Cargo cache");
-  const nativeSave = prebuild.indexOf("name: Save the refined native Cargo cache");
-  expect(prebuildSave).toBeGreaterThan(prebuild.indexOf("name: Build or verify the JSC prebuild"));
-  expect(prebuildSave).toBeLessThan(prebuild.indexOf("name: Build the common engine core once"));
-  expect(bootstrapSave).toBeGreaterThan(checkpoint.indexOf("name: Blocking native quality checks"));
-  expect(jscCargoSave).toBeGreaterThan(prebuild.indexOf("name: Build the JSC Cargo guest"));
-  expect(jscCargoSave).toBeLessThan(prebuild.indexOf("bun scripts/jsc-embedding.ts verify"));
-  expect(nativeSave).toBeGreaterThan(prebuild.indexOf("bash scripts/build-bun-tools.sh"));
-});
-
-test("split engine producers reuse one common core and retain both pair receipts", () => {
-  const native = workflowString(workflowField(nativeWorkflowStep("name", "Build native fixtures after the cache checkpoint", "ordinary-build"), "run"));
-  expect(native).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(native.match(/CARGO_BUILD_JOBS=3 bash scripts\/build\.sh/g)).toHaveLength(1);
-  expect(native).not.toContain("build-bun-core.sh");
-  const common = workflowString(workflowField(nativeWorkflowStep("name", "Build the common engine core once", "ordinary-build"), "run"));
-  expect(common).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(common.match(/bash scripts\/build-bun-core\.sh/g)).toHaveLength(1);
-  expect(prebuild.indexOf("name: Build the common engine core once")).toBeLessThan(prebuild.indexOf("name: Start the JSC Cargo guest build"));
-  const jsc = workflowString(workflowField(nativeWorkflowStep("name", "Start the JSC Cargo guest build", "ordinary-build"), "run"));
-  expect(jsc).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  const paths = workflowString(workflowField(nativeWorkflowStep("name", "Configure private JSC build paths", "ordinary-build"), "run"));
-  expect(paths).toContain('JSC_ENGINE_BUILD_DIR=$RUNNER_TEMP/jsc/engine');
-  expect(jsc.match(/bash scripts\/build-bun-jsc\.sh/g)).toHaveLength(1);
-  expect(prebuild).not.toContain("name: jsc-embedding-receipts");
-  expect(prebuild).toContain("name: web-guest-fixture-receipts");
-  expect(prebuild).toContain("dist/*.wasm.embedding.json");
-  expect(prebuild).toContain("${{ runner.temp }}/jsc/engine/engine-link.map");
-  expect(prebuild).toContain("dist/*.wasm.engine.json");
+  expect(producer).toContain("path: ${{ env.WASM_TOOLS }}/bun-wasm-sysroot-patched");
 });
 
 test("preinstalled native tools skip apt and fallback leaves the regional mirrors", () => {
@@ -863,52 +705,12 @@ test("every apt install first leaves the regional Ubuntu mirrors", () => {
   }
 });
 
-test("cold and restored JSC setup install Binaryen before sourcing common.sh", () => {
-  const setup = prebuild.match(/      - name: Install pinned Binaryen\n((?:        .*\n|          .*\n)+)/)?.[0] ?? "";
-  expect(setup).toContain("bun scripts/ci-binaryen.ts");
-  expect(setup).not.toContain("needs.selection.outputs.jsc");
-  expect(setup).not.toContain("cache-hit");
-  expect(prebuild.indexOf(setup)).toBeLessThan(prebuild.indexOf("name: Identify JSC prebuild inputs"));
-});
-
-test("Binaryen remains pinned while runtime tool identity owns JSC reuse", () => {
+test("Binaryen is pinned by its archive, and only the full native key follows it", () => {
   const keys = checkpoint.split("\n").filter(line => /key: (?:binaryen-133|native-v4)|^\s+native-v4/.test(line));
   expect(keys).toHaveLength(4);
   expect(checkpoint).toContain("path: ${{ env.WASM_TOOLS }}/binaryen-version_133-x86_64-linux.tar.gz");
   for (const key of keys) expect(key).toContain("'scripts/ci-binaryen.ts'");
-  expect(prebuild).toContain("inputs=$(jsc_inputs_hash)");
-  const common = readFileSync(new URL("../jsc/common.sh", import.meta.url), "utf8");
-  expect(common).toContain("wasm-opt --version");
-  expect(prebuild.split("\n").filter(line => /native-cargo-v2-/.test(line)).every(line => !line.includes("scripts/ci-binaryen.ts"))).toBe(true);
-});
-
-test("source cache runs in real browsers using one source-built host guest", () => {
-  const processes = workflow.split("\n  browser-guest:\n")[1]!.split(/\n  [\w-]+:\n/, 1)[0]!;
-  expect(prebuild).toContain('BROWSER_CARGO_TARGET_DIR="$CARGO_TARGET_DIR" JOBS=3 bash scripts/build-bun-browser.sh');
-  expect(prebuild).toContain("uses: actions/upload-artifact@v4");
-  expect(processes).toContain("uses: actions/download-artifact@v4");
-  expect(processes).toContain("needs: [selection, ordinary-build, web-browser]");
-  expect(processes).toContain("BUN_WASM_RUNTIME_PROC_SCENARIO: source-cache");
-  expect(processes).toContain("BUN_WASM_RUNTIME_PROC_PORT: \"4187\"");
-  expect(processes).toContain('bun tests/bun-runtime-proc-browser.ts "$b"');
-  expect(processes.match(/^    needs:/gm)).toHaveLength(1);
-  const hostBuild = prebuild.indexOf("name: Build the standard Browser guest once");
-  const save = prebuild.indexOf("name: Save the refined native Cargo cache once per input revision");
-  expect(hostBuild).toBeGreaterThan(-1);
-  expect(save).toBeGreaterThan(hostBuild);
-});
-
-test("Bun acceptance has one distinct shared producer and no per-browser build", () => {
-  const producer = readFileSync(new URL("../web/scripts/ci-process-bundles.ts", import.meta.url), "utf8");
-  const controller = readFileSync(new URL("../web/tests/bun-runtime-proc-browser.ts", import.meta.url), "utf8");
-  const processes = workflow.split("\n  browser-guest:\n")[1]!.split(/\n  [\w-]+:\n/, 1)[0]!;
-  const acceptance = processes.split("      - name: Real Bun source cache and worker transfer checks\n")[1]!;
-  expect(producer).toContain('["supervisor", "runtime-proc", "interrupt", "bun-runtime-proc"]');
-  expect(producer).toContain('fixture === "bun-runtime-proc" ? "bun-runtime-proc-main"');
-  expect(controller).toContain('await processBundle("bun-runtime-proc", out)');
-  expect(controller).not.toContain("buildBrowserEntries");
-  expect(acceptance).toContain("BUN_WASM_PROCESS_BUNDLES: ${{ runner.temp }}/process-bundles");
-  expect(acceptance).not.toContain("BUN_WASM_RUNTIME_PROC_BUNDLE:");
+  expect(producer.split("\n").filter(line => /native-cargo-v2-/.test(line)).every(line => !line.includes("scripts/ci-binaryen.ts"))).toBe(true);
 });
 
 function workflowField(value: unknown, key: string): unknown {
@@ -932,14 +734,14 @@ function cacheStepExpressions(step: unknown): string[] {
 function nativeCacheExpressions(): string[] {
   const parsed: unknown = Bun.YAML.parse(workflow);
   const jobs = workflowField(parsed, "jobs");
-  return ["native-quality", "ordinary-build"].flatMap(id => {
+  return ["native-quality", "guests"].flatMap(id => {
     const steps: unknown = workflowField(workflowField(jobs, id), "steps");
     if (!Array.isArray(steps)) throw new Error(`Missing ${id} steps`);
     return steps.flatMap(cacheStepExpressions);
   });
 }
 
-function nativeWorkflowStep(key: string, value: string, job = "ordinary-build"): unknown {
+function nativeWorkflowStep(key: string, value: string, job = "guests"): unknown {
   const parsed: unknown = Bun.YAML.parse(workflow);
   const steps: unknown = workflowField(workflowField(workflowField(parsed, "jobs"), job), "steps");
   if (!Array.isArray(steps)) throw new Error(`Expected ${job} steps`);
@@ -968,7 +770,7 @@ test("split producer wasm-tools setup is pinned, cached and unconditional before
   expect(script).toContain('wasm-tools 1.262.0 (e22db44da 2026-10-13)');
   expect(script.indexOf("sha256sum --check")).toBeLessThan(script.indexOf("tar -xzf"));
   expect(script.indexOf("--version")).toBeLessThan(script.indexOf('>> "$GITHUB_PATH"'));
-  expect(prebuild.indexOf(`name: ${wasmToolsSetupName}`)).toBeLessThan(prebuild.indexOf("name: Build patched WASI sysroot"));
+  expect(producer.indexOf(`name: ${wasmToolsSetupName}`)).toBeLessThan(producer.indexOf("name: Build patched WASI sysroot"));
   for (const path of ["build-bun-core.sh", "build-engine-quickjs.sh"]) {
     expect(readFileSync(join(import.meta.dir, path), "utf8")).toContain("wasm-tools validate");
   }
@@ -1032,7 +834,7 @@ test("Wasmtime is pinned and cached, then fixture commands are checked before na
   expect(script.indexOf("sha256sum --check")).toBeLessThan(script.indexOf("tar -xJf"));
   expect(script.indexOf("--version")).toBeLessThan(script.indexOf('>> "$GITHUB_PATH"'));
   expect(workflowField(nativeWorkflowStep("name", "Check transpiler example command prerequisites"), "run")).toBe("bash scripts/test-transpiler-example.sh --check-tools");
-  expect(prebuild.indexOf("name: Check transpiler example command prerequisites")).toBeLessThan(prebuild.indexOf("name: Build patched WASI sysroot"));
+  expect(producer.indexOf("name: Check transpiler example command prerequisites")).toBeLessThan(producer.indexOf("name: Build patched WASI sysroot"));
   expect(readFileSync(join(import.meta.dir, "build.sh"), "utf8")).toContain('"$root/scripts/test-transpiler-example.sh"');
 });
 
@@ -1053,7 +855,7 @@ for (const contents of ["corrupt cached Wasmtime", ""]) test(`Wasmtime ${content
   expect(result.path).toBe("");
 });
 
-function nativeCacheContract(id: string, saveName: string, job = id === "native-cache" ? "native-quality" : "ordinary-build") {
+function nativeCacheContract(id: string, saveName: string, job = id === "native-cache" ? "native-quality" : "guests") {
   const restore = nativeWorkflowStep("id", id, job);
   const save = nativeWorkflowStep("name", saveName, job);
   const inputs = workflowField(restore, "with");
@@ -1079,7 +881,7 @@ function cacheCondition(condition: string, outputs: Readonly<Record<string, stri
 }
 
 function comparison(clause: string, outputs: Readonly<Record<string, string>>): boolean {
-  const match = /^(steps\.[\w-]+\.outputs\.[\w-]+|needs\.selection\.outputs\.jsc|github\.(?:event_name|ref)) (==|!=) '([^']*)'$/.exec(clause);
+  const match = /^(steps\.[\w-]+\.outputs\.[\w-]+|github\.(?:event_name|ref)) (==|!=) '([^']*)'$/.exec(clause);
   if (!match || !(match[1]! in outputs)) throw new Error(`Unsupported cache condition: ${clause}`);
   return match[2] === "==" ? outputs[match[1]!] === match[3] : outputs[match[1]!] !== match[3];
 }
@@ -1107,12 +909,8 @@ test("native Cargo snapshots reuse a compatible seed across source identities", 
 
 test("parsed native cache guards distinguish exact, prefix and missing restores after successful gates", () => {
   const fallback = workflowString(workflowField(nativeWorkflowStep("id", "native-cache", "native-quality"), "if"));
-  const saves = [
-    nativeWorkflowStep("name", "Save the JSC prebuild cache once per input revision", "ordinary-build"),
-    nativeWorkflowStep("name", "Save the JSC Cargo cache once per input revision", "ordinary-build"),
-    nativeWorkflowStep("name", "Save the refined native Cargo cache once per input revision", "ordinary-build"),
-    nativeWorkflowStep("name", "Save the native quality checkpoint", "native-quality"),
-  ].map(step => workflowString(workflowField(step, "if")));
+  const cargo = workflowString(workflowField(nativeWorkflowStep("name", "Save the refined native Cargo cache once per input revision"), "if"));
+  const checkpointSave = workflowString(workflowField(nativeWorkflowStep("name", "Save the native quality checkpoint", "native-quality"), "if"));
   const states = [
     { v2: "exact", v4: "not-run", expected: [false, false, false] },
     { v2: "prefix", v4: "not-run", expected: [false, false, false] },
@@ -1125,40 +923,19 @@ test("parsed native cache guards distinguish exact, prefix and missing restores 
       "steps.native-cargo-cache.outputs.cache-matched-key": v2 === "miss" ? "" : `saved-${v2}`,
       "steps.native-cargo-cache.outputs.cache-hit": String(v2 === "exact"),
       "steps.native-cache.outputs.cache-hit": v4 === "not-run" ? "" : String(v4 === "exact"),
-      "steps.jsc-prebuild-cache.outputs.cache-hit": "false",
-      "steps.jsc-cargo-cache.outputs.cache-hit": "false",
-      "steps.jsc-cargo-cache.outputs.cache-matched-key": "",
       "github.event_name": "push",
       "github.ref": "refs/heads/main",
-      "needs.selection.outputs.jsc": "true",
       "steps.native-producers.outputs.native-ready": "true",
-      "steps.jsc-producer.outputs.jsc-ready": "true",
       "steps.tls-artifact.outputs.tls-sha256": "a".repeat(64),
     };
-    expect([fallback, saves[2]!, saves[3]!].map(condition => cacheCondition(condition, outputs, true))).toEqual(expected);
-    expect(saves.map(condition => cacheCondition(condition, outputs, false))).toEqual([true, false, false, expected[2]!]);
-    expect(saves.map(condition => cacheCondition(condition, outputs, true, true))).toEqual([false, false, false, false]);
-    const incomplete = { ...outputs, "steps.native-producers.outputs.native-ready": "", "steps.jsc-producer.outputs.jsc-ready": "" };
-    expect(saves.map(condition => cacheCondition(condition, incomplete, false))).toEqual([false, false, false, false]);
-    expect(cacheCondition(saves[3]!, { ...outputs, "steps.tls-artifact.outputs.tls-sha256": "" }, true)).toBe(false);
-    assertJscSaveSelection(saves.slice(0, 2), outputs);
-    const pullRequest = { ...outputs, "github.event_name": "pull_request" };
-    expect(cacheCondition(saves[2]!, pullRequest, true)).toBe(false);
-    expect(cacheCondition(saves[1]!, pullRequest, true)).toBe(false);
-    expect(cacheCondition(saves[1]!, { ...pullRequest, "steps.jsc-cargo-cache.outputs.cache-matched-key": "saved-prefix" }, true)).toBe(false);
-    expect(cacheCondition(saves[1]!, { ...outputs, "steps.jsc-cargo-cache.outputs.cache-matched-key": "saved-prefix" }, true)).toBe(true);
+    expect([fallback, cargo, checkpointSave].map(condition => cacheCondition(condition, outputs, true))).toEqual(expected);
+    expect([cargo, checkpointSave].map(condition => cacheCondition(condition, outputs, false))).toEqual([false, expected[2]!]);
+    expect([cargo, checkpointSave].map(condition => cacheCondition(condition, outputs, true, true))).toEqual([false, false]);
+    expect(cacheCondition(checkpointSave, { ...outputs, "steps.native-producers.outputs.native-ready": "" }, false)).toBe(false);
+    expect(cacheCondition(checkpointSave, { ...outputs, "steps.tls-artifact.outputs.tls-sha256": "" }, true)).toBe(false);
+    expect(cacheCondition(cargo, { ...outputs, "github.event_name": "pull_request" }, true)).toBe(false);
   }
 });
-
-function assertJscSaveSelection(conditions: readonly string[], outputs: Readonly<Record<string, string>>) {
-  expect(conditions.map(condition => cacheCondition(condition, outputs, true))).toEqual([true, true]);
-  const nativeOnly = { ...outputs, "needs.selection.outputs.jsc": "false" };
-  expect(conditions.map(condition => cacheCondition(condition, nativeOnly, true))).toEqual([true, false]);
-  const incomplete = { ...nativeOnly, "steps.jsc-producer.outputs.jsc-ready": "" };
-  expect(conditions.map(condition => cacheCondition(condition, incomplete, true))).toEqual([false, false]);
-  const exact = { ...outputs, "steps.jsc-prebuild-cache.outputs.cache-hit": "true", "steps.jsc-cargo-cache.outputs.cache-hit": "true" };
-  expect(conditions.map(condition => cacheCondition(condition, exact, true))).toEqual([false, false]);
-}
 
 function cachePatterns(template: string): string[] {
   return Array.from(template.matchAll(/hashFiles\(([^)]+)\)/g)).flatMap(match =>
@@ -1178,7 +955,6 @@ function expandNativeKey(template: string, inputs: ReadonlyMap<string, Buffer>):
     if (expression === "runner.arch") return "X64";
     if (expression === "steps.host-tools.outputs.hash") return "20261012.334.1";
     if (expression === "steps.native-inputs.outputs.hash") return "effective-native-inputs";
-    if (expression === "steps.jsc-inputs.outputs.hash") return "effective-jsc-inputs";
     if (!expression.startsWith("hashFiles(")) throw new Error(`Unexpected cache expression: ${expression}`);
     const paths = matchingCachePaths(cachePatterns(`\${{ ${expression} }}`), inputs.keys());
     if (paths.length === 0) return "";
@@ -1222,7 +998,7 @@ function assertProducerMutation(contract: ReturnType<typeof nativeCacheContract>
   expect(saved.startsWith(expandNativeKey(contract.prefix, changed))).toBe(compatible);
 }
 
-test("program profile source refines native keys while retaining compatible targets and JSC keys", () => {
+test("program profile source refines native keys while retaining compatible targets", () => {
   const before = changedCacheFile("scripts/src/program-profile.ts", "profile-before");
   const after = changedCacheFile("scripts/src/program-profile.ts", "profile-after");
   for (const namespace of [nativeCargoNamespace, "native-v4"]) {
@@ -1230,11 +1006,6 @@ test("program profile source refines native keys while retaining compatible targ
     expect(fixtureCacheKey(keys.primary, before)).not.toBe(fixtureCacheKey(keys.primary, after));
     expect(fixtureCacheKey(keys.save, before)).not.toBe(fixtureCacheKey(keys.save, after));
     expect(fixtureCacheKey(keys.prefix, before)).toBe(fixtureCacheKey(keys.prefix, after));
-  }
-  for (const namespace of ["jsc-prebuild-v2", "jsc-cargo-v2"]) {
-    const key = (prebuild + rust).split("\n").find(line => line.trim().startsWith(`key: ${namespace}-`));
-    if (!key) throw new Error(`Missing ${namespace} cache key`);
-    expect(fixtureCacheKey(key, before)).toBe(fixtureCacheKey(key, after));
   }
 });
 
@@ -1303,307 +1074,5 @@ for (const namespace of [nativeCargoNamespace, "native-v4"]) {
     expect(requested).not.toBe(saved);
     expect(expandNativeKey(keys.save, changed)).toBe(requested);
     expect(saved.startsWith(expandNativeKey(keys.prefix, changed))).toBe(true);
-  });
-}
-
-const prebuildStepName = "Build or verify the JSC prebuild";
-
-function prebuildScript(): string {
-  return workflowString(workflowField(nativeWorkflowStep("name", prebuildStepName, "ordinary-build"), "run"));
-}
-
-function replaceWorkload(script: string, functionName: string, body: string): string {
-  const pattern = new RegExp(`^${functionName}\\(\\) \\{\\n[^]*?^\\}`, "m");
-  if (!pattern.test(script)) throw new Error(`Missing owned workload: ${functionName}`);
-  return script.replace(pattern, () => `${functionName}() {\n${body}\n}`);
-}
-
-test("ordered producers keep every blocking native command and save JSC before builds", () => {
-  const script = prebuildScript();
-  const step = nativeWorkflowStep("name", prebuildStepName, "ordinary-build");
-  expect(workflowField(step, "shell")).toBe(boatShell);
-  expect(step).not.toHaveProperty("if");
-  expect(workflowField(step, "env")).toEqual({
-    CI_JSC_PREBUILD_HIT: "${{ steps.jsc-prebuild-cache.outputs.cache-matched-key != '' }}",
-  });
-  const before = prebuild.slice(0, prebuild.indexOf(`name: ${prebuildStepName}`));
-  for (const prerequisite of ["Build patched WASI sysroot", "Save the verified sysroot cache", "Configure private JSC build paths", "id: jsc-inputs", "id: jsc-prebuild-cache"]) {
-    expect(before).toContain(prerequisite);
-  }
-  expect(checkpoint).not.toContain(`name: ${prebuildStepName}`);
-  expect(workflow.match(/bash scripts\/build-jsc\.sh/g)).toHaveLength(2);
-  const groupPrebuild = nativeWorkflowStep("name", "Build or verify the shared JSC prebuild", "shared-sysroot");
-  const groupScript = workflowString(workflowField(groupPrebuild, "run"));
-  expect(groupScript.match(/bash scripts\/build-jsc\.sh/g)).toHaveLength(1);
-  expect(workflowField(groupPrebuild, "env")).toEqual({ JSC_PROFILE: "shared-group", JOBS: "4", CAGE: "", CI_SHARED_JSC_HIT: "${{ steps.shared-jsc-cache.outputs.cache-hit }}" });
-  const native = nativeScript()
-    + workflowString(workflowField(nativeWorkflowStep("name", "Build native fixtures after the cache checkpoint", "ordinary-build"), "run"))
-    + workflowString(workflowField(nativeWorkflowStep("name", "Blocking native runtime checks", "rust"), "run"))
-    + workflowString(workflowField(nativeWorkflowStep("name", "Blocking native fixture and install checks", "rust-fixtures"), "run"));
-  const commands = ["bun scripts/quality-rust.ts --checks-only", "bun run quality:wasi", "bun scripts/quality-input-times.ts", "cargo test --locked", "cargo build --release --locked -j 3 -p bunwasm-host", "CARGO_BUILD_JOBS=3 bash scripts/build.sh", "bun scripts/test-checks.ts native --only runtime", "bun scripts/test-checks.ts native --only fixtures", "bun tests/install/package-options.ts", "bun tests/install/root-overrides.ts"];
-  const positions = commands.map(command => native.indexOf(command));
-  expect(positions).toEqual(positions.toSorted((a, b) => a - b));
-  for (const command of commands) expect(native.split(command)).toHaveLength(2);
-  expect(native).toContain('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  expect(native).toContain("CARGO_BUILD_JOBS=3 bash scripts/build.sh");
-  expect(native.match(/bash scripts\/build\.sh/g)).toHaveLength(1);
-  expect(native).not.toContain("guest-build-receipt.ts inputs quickjs");
-  expect(native).not.toContain("build-bun-core.sh");
-  expect(script).toContain('export JOBS=4 CAGE=');
-  expect(script).toContain("check_jsc_inputs_stamp");
-  expect(script.match(/bash scripts\/build-jsc.sh/g)).toHaveLength(1);
-  expect(script).not.toContain("cargo");
-  expect(script.indexOf("trap cleanup EXIT")).toBeLessThan(script.indexOf("set -m"));
-  expect(script).toContain(') > "$jsc_log" 2>&1 &\njsc_pid=$!');
-  expect(script).toContain("set +m\n  trap - EXIT INT TERM\n  run_jsc_prebuild");
-  expect(script).toContain('wait "$jsc_pid"\n[[ "$(cat "$jsc_completion")" == verified ]]\necho "jsc-ready=true" >> "$GITHUB_OUTPUT"');
-  expect(script).not.toContain("tee");
-  const save = prebuild.indexOf("name: Save the JSC prebuild cache");
-  expect(save).toBeGreaterThan(prebuild.indexOf(`name: ${prebuildStepName}`));
-  expect(save).toBeLessThan(prebuild.indexOf("name: Build the common engine core once"));
-});
-
-function nativeScript(): string {
-  return workflowString(workflowField(nativeWorkflowStep("name", "Blocking native quality checks", "native-quality"), "run"));
-}
-
-type PrebuildControl = { jscStatus?: number; signal?: "SIGINT" | "SIGTERM" };
-
-async function waitForControlFile(path: string): Promise<string> {
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    const value = await Bun.file(path).exists() ? readFileSync(path, "utf8") : "";
-    if (value) return value;
-    await Bun.sleep(5);
-  }
-  throw new Error(`Synthetic prebuild did not reach ${path}`);
-}
-
-function controlledPrebuild(): string {
-  const jsc = `
-  printf '%s' "$BASHPID" > "$RUNNER_TEMP/jsc-pid"
-  printf 'prebuild stderr retained\\n' >&2
-  bash -c 'printf "%s" "$$" > "$RUNNER_TEMP/descendant-pid"; exec sleep 30' &
-  descendant=$!
-  while [[ ! -f "$RUNNER_TEMP/jsc-release" ]]; do sleep 0.01; done
-  if [[ "$(cat "$RUNNER_TEMP/jsc-release")" == 0 ]]; then
-    kill "$descendant"
-    wait "$descendant" || true
-  fi
-  printf 'jsc-done\\n' >> "$RUNNER_TEMP/events"
-  return "$(cat "$RUNNER_TEMP/jsc-release")"`;
-  return replaceWorkload(prebuildScript(), "run_jsc_prebuild", jsc);
-}
-
-async function checkPrebuildControl(control: PrebuildControl) {
-  const directory = mkdtempSync(join(tmpdir(), "bun-wasm-owned-prebuild-"));
-  const child = Bun.spawn(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", controlledPrebuild()], {
-    env: { ...process.env, RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, "outputs"), CI_JSC_PREBUILD_HIT: "false" },
-    stdin: "pipe", stdout: "pipe", stderr: "pipe",
-  });
-  const outsider = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
-  const output = new Response(child.stdout).text();
-  const errors = new Response(child.stderr).text();
-  try {
-    await waitForControlFile(join(directory, "descendant-pid"));
-    await releasePrebuildControl(control, directory, child);
-    const status = await waitForControlExit(child);
-    expect(status).toBe(control.signal === "SIGINT" ? 130 : control.signal === "SIGTERM" ? 143 : control.jscStatus || 0);
-    expect(outsider.exitCode).toBeNull();
-    expect(await errors).not.toContain("unbound variable");
-    await assertPrebuildOutcome(control, directory, await output);
-  } finally {
-    // The fallback kills only the group whose PID the synthetic workload recorded.
-    const pidFile = join(directory, "jsc-pid");
-    if (await Bun.file(pidFile).exists()) signalOwnedGroup(Number(readFileSync(pidFile, "utf8")));
-    if (child.exitCode === null) child.kill("SIGKILL");
-    outsider.kill();
-    await Promise.all([child.exited, outsider.exited, output, errors]);
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-async function waitForControlExit(child: ReturnType<typeof Bun.spawn>): Promise<number> {
-  const deadline = Date.now() + 3000;
-  while (child.exitCode === null && Date.now() < deadline) await Bun.sleep(5);
-  if (child.exitCode === null) throw new Error("Owned prebuild did not exit");
-  return child.exited;
-}
-
-function signalOwnedGroup(pid: number) {
-  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error(`Invalid owned process group: ${pid}`);
-  try { process.kill(-pid, "SIGKILL"); }
-  catch (error) { if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error; }
-}
-
-async function releasePrebuildControl(control: PrebuildControl, directory: string, child: ReturnType<typeof Bun.spawn>) {
-  if (control.signal) { child.kill(control.signal); return; }
-  writeFileSync(join(directory, "jsc-release"), String(control.jscStatus ?? 0));
-}
-
-async function assertPrebuildOutcome(control: PrebuildControl, directory: string, output: string) {
-  expect(await Bun.file(join(directory, "outputs")).exists()).toBe(!control.signal && !control.jscStatus);
-  expect(output).toContain("prebuild stderr retained");
-  expect(readFileSync(join(directory, "jsc-prebuild.log"), "utf8")).toContain("prebuild stderr retained");
-  for (const file of ["jsc-pid", "descendant-pid"]) {
-    const pid = Number(readFileSync(join(directory, file), "utf8"));
-    await waitForProcessExit(pid);
-  }
-}
-
-function processExists(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
-    return false;
-  }
-}
-
-async function waitForProcessExit(pid: number) {
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    if (!processExists(pid)) return;
-    await Bun.sleep(5);
-  }
-  throw new Error(`Owned process ${pid} survived cleanup`);
-}
-
-for (const [label, control] of [
-  ["prebuild completes", {}], ["prebuild fails", { jscStatus: 42 }],
-  ["cancel with SIGINT", { signal: "SIGINT" }], ["cancel with SIGTERM", { signal: "SIGTERM" }],
-] satisfies [string, PrebuildControl][]) {
-  test(`extracted ordered prebuild lifecycle: ${label}`, () => checkPrebuildControl(control), 10000);
-}
-
-test("the owned scheduling fragment changes exact native keys without widening fallback compatibility", () => {
-  const changedWorkflow = workflow.replace("          bun scripts/quality-rust.ts --checks-only\n", "          bun scripts/quality-rust.ts --checks-only # changed producer\n");
-  expect(changedWorkflow).not.toBe(workflow);
-  for (const { id, saveName, compatible } of [
-    { id: "native-cargo-cache", saveName: "Save the refined native Cargo cache once per input revision", compatible: true },
-    { id: "native-cache", saveName: "Save the native quality checkpoint", compatible: true },
-  ]) {
-    const contract = nativeCacheContract(id, saveName);
-    const inputs = nativeCacheInputs(contract.primary);
-    const saved = expandNativeKey(contract.primary, inputs);
-    inputs.set(".github/workflows/ci.yml", Buffer.from(changedWorkflow));
-    expect(expandNativeKey(contract.primary, inputs)).not.toBe(saved);
-    expect(expandNativeKey(contract.save, inputs)).toBe(expandNativeKey(contract.primary, inputs));
-    expect(saved.startsWith(expandNativeKey(contract.prefix, inputs))).toBe(compatible);
-  }
-});
-
-for (const hit of [false, true]) {
-  test(`extracted JSC branch propagates ${hit ? "stamp validation" : "builder"} failure before advertising completion`, () => {
-    const directory = mkdtempSync(join(tmpdir(), "bun-wasm-prebuild-branch-"));
-    try {
-      mkdirSync(join(directory, "jsc"));
-      mkdirSync(join(directory, "scripts"));
-      writeFileSync(join(directory, "env.sh"), "export JSC_CHILD_ONLY=private\n");
-      writeFileSync(join(directory, "jsc/common.sh"), 'check_jsc_inputs_stamp() { echo stamp-rejected >&2; return 43; }\n');
-      writeFileSync(join(directory, "scripts/build-jsc.sh"), 'echo build-rejected >&2\nexit 44\n');
-      const script = prebuildScript();
-      const env = { ...process.env, RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, "outputs"), CI_JSC_PREBUILD_HIT: String(hit) };
-      const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd: directory, env, encoding: "utf8", timeout: 3000 });
-      expect(result.status).toBe(hit ? 43 : 44);
-      expect(Bun.spawnSync(["test", "!", "-e", join(directory, "outputs")]).exitCode).toBe(0);
-      expect(result.stdout).toContain(hit ? "stamp-rejected" : "build-rejected");
-      expect(result.stdout).not.toContain(hit ? "build-rejected" : "stamp-rejected");
-    } finally { rmSync(directory, { recursive: true, force: true }); }
-  });
-}
-
-test("extracted foreground commands fail on an intermediate pipeline, not just the last command", () => {
-  const directory = mkdtempSync(join(tmpdir(), "bun-wasm-native-failure-"));
-  try {
-    const step = nativeWorkflowStep("name", "Blocking native quality checks", "native-quality");
-    expect(workflowString(workflowField(step, "shell"))).toContain("-e -o pipefail");
-    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", "false | true\necho masked-failure"], {
-      env: { ...process.env, RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, "outputs") }, encoding: "utf8", timeout: 3000,
-    });
-    expect(result.status).toBe(1);
-    expect(result.stdout).not.toContain("masked-failure");
-  } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test("cancellation between fork and PID capture still reaps the sole owned group", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "bun-wasm-prebuild-fork-signal-"));
-  try {
-    const script = controlledPrebuild().replace('jsc_pid=$!', () => 'while [[ ! -s "$RUNNER_TEMP/descendant-pid" ]]; do sleep 0.01; done\n  kill -TERM "$$"\n  jsc_pid=$!');
-    expect(script).not.toBe(controlledPrebuild());
-    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-      env: { ...process.env, RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, "outputs") }, encoding: "utf8", timeout: 3000,
-    });
-    expect(result.status).toBe(143);
-    await assertPrebuildOutcome({ signal: "SIGTERM" }, directory, result.stdout);
-  } finally {
-    const pidFile = join(directory, "jsc-pid");
-    if (await Bun.file(pidFile).exists()) signalOwnedGroup(Number(readFileSync(pidFile, "utf8")));
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test("a failed diagnostic display cannot replace the real prebuild exit status", () => {
-  const directory = mkdtempSync(join(tmpdir(), "bun-wasm-prebuild-status-"));
-  try {
-    const script = replaceWorkload(prebuildScript(), "run_jsc_prebuild", "  return 42")
-      .replace('cat "$jsc_log"', "false");
-    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
-      env: { ...process.env, RUNNER_TEMP: directory, GITHUB_OUTPUT: join(directory, "outputs") }, encoding: "utf8", timeout: 3000,
-    });
-    expect(result.status).toBe(42);
-  } finally { rmSync(directory, { recursive: true, force: true }); }
-});
-
-test("the JSC guest builds once in the background, overlapping only other builds", () => {
-  const start = prebuild.indexOf("name: Start the JSC Cargo guest build");
-  const wait = prebuild.indexOf("name: Build the JSC Cargo guest\n");
-  expect(start).toBeGreaterThan(prebuild.indexOf("name: Install the Web host dependencies"));
-  expect(start).toBeLessThan(prebuild.indexOf("name: Build native fixtures after the cache checkpoint"));
-  expect(wait).toBeGreaterThan(prebuild.indexOf("name: Build the standard Browser guest once"));
-  expect(wait).toBeLessThan(prebuild.indexOf("name: Build the single tools fixture"));
-  expect(prebuild.match(/bash scripts\/build-bun-jsc\.sh/g)).toHaveLength(1);
-  const launch = workflowString(workflowField(nativeWorkflowStep("name", "Start the JSC Cargo guest build", "ordinary-build"), "run"));
-  expect(launch).toContain('bun scripts/ci-jsc-worker.ts start "$RUNNER_TEMP/jsc-guest" 3600 nice -n 19 bash scripts/with-build-cache.sh bash -c');
-  expect(launch).not.toContain('"$!"');
-  const cleanup = nativeWorkflowStep("name", "Stop the JSC Cargo guest build", "ordinary-build");
-  expect(workflowField(nativeWorkflowStep("name", "Start the JSC Cargo guest build", "ordinary-build"), "id")).toBe("jsc-guest-start");
-  expect(workflowField(cleanup, "if")).toBe("${{ always() && contains(fromJSON('[\"success\", \"failure\", \"cancelled\"]'), steps.jsc-guest-start.outcome) }}");
-  expect(workflowField(cleanup, "run")).toBe('bun scripts/ci-jsc-worker.ts stop "$RUNNER_TEMP/jsc-guest"\n');
-});
-
-test("JSC cleanup is absent before producer admission and covers a partially failed start", () => {
-  const cleanup = workflowString(workflowField(nativeWorkflowStep("name", "Stop the JSC Cargo guest build"), "if"));
-  const evaluate = (outcome: string) => {
-    const expression = cleanup.replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-      .replace("always()", "true")
-      .replace("steps.jsc-guest-start.outcome", JSON.stringify(outcome));
-    const contains = (values: string[], value: string) => values.includes(value);
-    const result: unknown = new Function("contains", "fromJSON", `return (${expression})`)(contains, JSON.parse);
-    expect(typeof result).toBe("boolean");
-    return result;
-  };
-  expect(evaluate("")).toBe(false);
-  expect(evaluate("skipped")).toBe(false);
-  for (const outcome of ["success", "failure", "cancelled"]) expect(evaluate(outcome)).toBe(true);
-});
-
-for (const [label, status, expected] of [
-  ["a finished build passes", "0", 0], ["a failed build fails", "3", 3],
-  ["a build that died without a status fails", undefined, 1],
-] satisfies [string, string | undefined, number][]) {
-  test(`JSC guest wait: ${label}`, () => {
-    const script = workflowString(workflowField(nativeWorkflowStep("name", "Build the JSC Cargo guest"), "run"));
-    const directory = mkdtempSync(join(tmpdir(), "bun-wasm-jsc-guest-wait-"));
-    try {
-      const state = join(directory, "jsc-guest");
-      mkdirSync(state);
-      writeFileSync(join(state, "build.log"), "background build log\n");
-      if (status !== undefined) writeFileSync(join(state, "status"), `${status}\n`);
-      const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { env: { ...process.env, RUNNER_TEMP: directory }, encoding: "utf8", timeout: 5000 });
-      expect(result.status).toBe(expected);
-      expect(result.stdout).toContain("background build log");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
   });
 }

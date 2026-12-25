@@ -221,14 +221,18 @@ fn waiting_fetch(net: &mut Net) -> (i32, i32, i32) {
     let meta = format!(r#"{{"url":"http://127.0.0.1:{port}/"}}"#);
     let fetch = net.fetch(meta.as_bytes(), whole(b""));
     assert!(fetch > 0);
-    let peer = wait(net, |net| net.accept(listener));
+    // Asking for the answer is what connects and sends the request.
+    let asked = |net: &mut Net| assert!(matches!(net.fetch_head(fetch), Err(AGAIN)));
+    let peer = wait(net, |net| {
+        asked(net);
+        net.accept(listener)
+    });
     assert!(peer > 0);
     let mut request = Vec::new();
     let mut buf = [0u8; 4096];
     while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
         let count = wait(net, |net| {
-            // Asking for the answer is what sends the request.
-            assert!(matches!(net.fetch_head(fetch), Err(AGAIN)));
+            asked(net);
             net.read(peer, &mut buf)
         });
         assert!(count > 0);
@@ -761,7 +765,7 @@ fn requests_for_other_computers_go_to_the_service() {
         b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-encoding: gzip\r\nx-fetch-url: https://example.test/end\r\nx-fetch-redirected: 1\r\n\r\n2\r\nok\r\n0\r\n\r\n",
     );
     let mut net = Net::with_service(&path);
-    let meta = br#"{"url":"https://example.test/a?b#c","headers":[["x-a","1"]],"credentialPolicy":"package"}"#;
+    let meta = br#"{"url":"https://example.test/a?b#c","headers":[["x-a","1"],["X-Fetch-Redirect","manual"]],"credentialPolicy":"package"}"#;
     let handle = net.fetch(meta, whole(b""));
     let head = answer(&mut net, handle).unwrap();
     assert_eq!(head["url"], "https://example.test/end");
@@ -786,6 +790,8 @@ fn requests_for_other_computers_go_to_the_service() {
     ] {
         assert!(asked.contains(&format!("{line}\r\n")), "{line}: {asked}");
     }
+    // What the program itself says to the service has no place in a script's headers.
+    assert!(!asked.contains("X-Fetch-Redirect"), "{asked}");
 }
 
 #[test]

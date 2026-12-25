@@ -30,9 +30,9 @@ function fixture(run: (directory: string) => void): void {
   finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-test("Web host and every Processes leg use one browser dependency cache owner", () => {
+test("Every job with a browser uses one dependency cache owner", () => {
   const jobs = record(record(Bun.YAML.parse(workflow)).jobs);
-  for (const id of ["web-browser", "browser-guest"]) {
+  for (const id of ["web-browser", "fixtures"]) {
     const job = record(jobs[id]);
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect(JSON.stringify(job)).not.toContain("browser-apt-v2");
@@ -44,7 +44,7 @@ test("Web host and every Processes leg use one browser dependency cache owner", 
     expect(installing).toBeGreaterThan(entries.findIndex(step => step.uses === "./.github/actions/browser-deps"));
     expect(JSON.stringify(entries)).not.toContain("playwright install --with-deps");
     expect(setup).toHaveLength(1);
-    const expected = id === "web-browser" ? "chromium firefox webkit" : "${{ matrix.browser == 'chromium' && 'chromium firefox' || matrix.browser }}";
+    const expected = id === "web-browser" ? "chromium firefox webkit" : "${{ matrix.browser }}";
     expect(record(setup[0]?.with).browsers).toBe(expected);
   }
 });
@@ -57,12 +57,6 @@ test("every browser dependency install goes through the HTTPS-selecting action",
     const direct = steps.map(record).filter(step => typeof step.run === "string" && step.run.includes("ci-browser-deps.ts"));
     expect({ id, direct }).toEqual({ id, direct: [] });
   }
-  const steps = record(jobs["shared-consumers"]).steps;
-  if (!Array.isArray(steps)) throw new Error("Expected shared Browser steps");
-  const entries = steps.map(record);
-  const setup = entries.findIndex(step => step.uses === "./.github/actions/browser-deps");
-  expect(record(entries[setup]?.with).browsers).toBe("chromium");
-  expect(entries.findIndex(step => step.name === "Install Chromium" && String(step.run).includes("bunx playwright install chromium"))).toBeGreaterThan(setup);
 });
 
 test("cache identity is browser-set independent and refreshed for runner and Playwright updates", () => {

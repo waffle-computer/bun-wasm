@@ -7,13 +7,15 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { acceptGuestPublication, acceptedPublicationArtifact, snapshotPublicationInputs, verifyPublicationInputs, verifyPublicationReport, type PublicationSnapshot } from "../../scripts/guest-acceptance.ts";
 import { decodeGuest, describeGuest, prepareGuest } from "../../scripts/guest-artifact.ts";
+import { preparedPath } from "../../scripts/prepared-receipt.ts";
 import { fixtureReceipt, receiptCliSources } from "./guest-receipt-fixture.ts";
+import { preparedFixture } from "./prepared-fixture.ts";
 
 const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 const pmWasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 112]);
 const quickjs = quickjsPair();
 const jsc = quickjsPair("jsc");
-const descriptor = prepareGuest({ kind: "quickjs", ...quickjs, pm: pmWasm }).descriptor;
+const descriptor = prepareGuest({ kind: "quickjs", ...quickjs, pm: pmWasm, receipts: { pm: preparedFixture(pmWasm) } }).descriptor;
 const names = ["bun.wasm", "bun-jsc.wasm", "bun-browser.wasm", "bun-pm.wasm"] as const;
 const buildByArtifact = {
   "bun.wasm": "quickjs",
@@ -38,6 +40,7 @@ async function writeReceipts(dist: string, changed?: Uint8Array): Promise<void> 
     const receiptCore = changed ? appendCustomSection(core, "changed", changed) : core;
     const side = build === "jsc" ? jsc.side : quickjs.side;
     await writeFile(join(dist, `${name}.build.json`), JSON.stringify(fixtureReceipt(receiptCore, build, side)) + "\n");
+    if (build === "browser" || build === "pm") await writeFile(preparedPath(join(dist, name)), JSON.stringify(preparedFixture(core)) + "\n");
   }
 }
 
@@ -74,6 +77,20 @@ test("publication requires a receipt for every full-build artifact", async () =>
     await writeReceipts(dist);
     await rm(join(dist, "bun-jsc.wasm.build.json"));
     await expect(verifyPublicationInputs(dist, descriptor)).rejects.toThrow(join(dist, "bun-jsc.wasm.build.json"));
+  });
+});
+
+test("publication requires what the build wrote about each program that a page starts", async () => {
+  await fixture(async dist => {
+    for (const name of names) await writeFile(join(dist, name), wasm);
+    await writeReceipts(dist);
+    for (const name of ["bun-browser.prepared.json", "bun-pm.prepared.json"]) {
+      const text = await readFile(join(dist, name));
+      await rm(join(dist, name));
+      await expect(verifyPublicationInputs(dist, descriptor)).rejects.toThrow(join(dist, name));
+      await writeFile(join(dist, name), text);
+    }
+    await expect(verifyPublicationInputs(dist, descriptor)).resolves.toBeUndefined();
   });
 });
 
@@ -123,6 +140,7 @@ test("real publication CLI fails closed before storage or descriptor changes whe
   await fixture(async dist => {
     const input = join(dist, "bun.wasm"), output = join(dist, "descriptor.ts");
     await writeFile(input, wasm); await writeFile(output, "existing descriptor\n");
+    await writeFile(preparedPath(input), JSON.stringify(preparedFixture(wasm)));
     const child = Bun.spawn([process.execPath, fileURLToPath(new URL("../../scripts/publish-guest.ts", import.meta.url)),
       input, "--dist", dist, "--output", output, "--account-id", "a".repeat(32)], {
       env: { ...process.env, CLOUDFLARE_API_TOKEN: "test-invalid-not-a-credential" },
@@ -209,14 +227,15 @@ test("real CLI resolves its default dist inside a checkout path containing space
   await fixture(async directory => {
     const root = join(directory, "checkout with spaces # encoded"), dist = join(root, "dist");
     await mkdir(join(root, "scripts/src"), { recursive: true }); await mkdir(join(root, "scripts/c1")); await mkdir(dist);
-    for (const name of ["publish-guest.ts", "guest-acceptance.ts", "guest-artifact.ts", "producer-closure.ts", "c1/contract.ts"].concat(receiptCliSources)) {
+    for (const name of ["publish-guest.ts", "guest-acceptance.ts", "guest-artifact.ts", "prepared-receipt.ts", "producer-closure.ts", "c1/contract.ts"].concat(receiptCliSources)) {
       await copyFile(fileURLToPath(new URL(`../../scripts/${name}`, import.meta.url)), join(root, "scripts", name));
     }
     await mkdir(join(root, "src"));
-    await copyFile(new URL("../../src/engine-kind.ts", import.meta.url), join(root, "src/engine-kind.ts"));
+    for (const name of ["engine-kind.ts", "program-files.ts"]) await copyFile(new URL(`../../src/${name}`, import.meta.url), join(root, "src", name));
     await mkdir(join(root, "web"));
     await copyFile(new URL("../../web/package.json", import.meta.url), join(root, "web/package.json"));
     const input = join(dist, "bun.wasm"); await writeFile(input, wasm);
+    await writeFile(preparedPath(input), JSON.stringify(preparedFixture(wasm)));
     const child = Bun.spawn([process.execPath, join(root, "scripts/publish-guest.ts"), input, "--account-id", "a".repeat(32)], {
       env: { ...process.env, CLOUDFLARE_API_TOKEN: "test-invalid-not-a-credential" },
       stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 5_000,

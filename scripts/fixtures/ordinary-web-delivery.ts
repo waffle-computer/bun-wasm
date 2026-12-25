@@ -1,29 +1,29 @@
 import { join } from "node:path";
 import { appendCustomSection, ENGINE_SECTION } from "../../src/engine-kind.ts";
 import { fixtureReceipt, wasm } from "../../tests/package/guest-receipt-fixture.ts";
+import { preparedFixture } from "../../tests/package/prepared-fixture.ts";
 import { quickjsPair } from "../../tests/package/quickjs-plan-fixture.ts";
 import { artifactIdentity } from "../guest-build-receipt.ts";
-import { ordinaryJscFiles } from "../ci-ordinary-jsc-program.ts";
-import { hash } from "../guest-source-manifest.ts";
+import { preparedPath } from "../prepared-receipt.ts";
+import { guestBuilds, hash } from "../guest-source-manifest.ts";
 import { jscEmbeddingArchives } from "../jsc-embedding.ts";
 
 type Source = { head: string; tree: string };
 export const deliveryFixtureSource = fixtureReceipt(wasm, "browser").sourceManifest.source;
 
 export async function writeBrowserDeliveryFixture(directory: string, source = deliveryFixtureSource): Promise<void> {
-  for (const build of ["browser", "tools", "pm", "quickjs"] as const) {
-    const pair = build === "quickjs" ? quickjsPair() : undefined;
-    const bytes = pair?.core ?? wasm;
-    const receipt = fixtureReceipt(bytes, build, pair?.side);
+  for (const build of ["browser", "tools", "pm"] as const) {
+    const receipt = fixtureReceipt(wasm, build);
     const sourceManifest = { ...receipt.sourceManifest, source };
-    const name = build === "quickjs" ? "bun.wasm" : `bun-${build}.wasm`;
-    await Bun.write(join(directory, name), bytes);
-    await Bun.write(join(directory, `${name}.build.json`), JSON.stringify({ ...receipt, sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) }) + "\n");
-    if (!pair || !("engineOrigin" in receipt)) continue;
-    await Bun.write(join(directory, "quickjs.wasm"), pair.side);
-    await Bun.write(join(directory, "quickjs.wasm.engine.json"), JSON.stringify(receipt.engineOrigin) + "\n");
+    const program = join(directory, guestBuilds[build].artifact);
+    await Bun.write(program, wasm);
+    await Bun.write(`${program}.build.json`, JSON.stringify({ ...receipt, sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) }) + "\n");
+    await Bun.write(preparedPath(program), JSON.stringify(preparedFixture(wasm)) + "\n");
   }
 }
+
+const jscFiles = ["bun-jsc.wasm", "jsc-engine.wasm", "bun-core.wasm.core.json", "jsc-engine.wasm.engine.json", "bun-jsc.wasm.build.json",
+  "bun-jsc.wasm.embedding.json"] as const;
 
 export async function writeJscDeliveryFixture(directory: string, source: Source = deliveryFixtureSource, maximum = 16384): Promise<void> {
   const pair = quickjsPair("jsc", maximum);
@@ -42,5 +42,5 @@ export async function writeJscDeliveryFixture(directory: string, source: Source 
   const content = [pair.core, pair.side, JSON.stringify(coreOrigin) + "\n", JSON.stringify(engineOrigin) + "\n",
     JSON.stringify({ ...build, engineOrigin, sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) }) + "\n",
     JSON.stringify({ sourceHead: source.head, sourceTree: source.tree, jscInputsSha256: stamp, archives, program: build.program }) + "\n"];
-  for (const [index, name] of ordinaryJscFiles.entries()) await Bun.write(join(directory, name), content[index]!);
+  for (const [index, name] of jscFiles.entries()) await Bun.write(join(directory, name), content[index]!);
 }

@@ -1,5 +1,6 @@
 {
   "owner": "runtime",
   "isolation": "process",
-  "path": "scripts/require-esm-ownership.test.ts"
+  "path": "scripts/require-esm-ownership.test.ts",
+  "waiting": "It starts Bun through the native launcher, which doesn't run on this kernel. It needs a driver in a page."
 }

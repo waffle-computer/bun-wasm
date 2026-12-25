@@ -85,6 +85,16 @@ test("a turn that got something done comes back at once and waits for nothing", 
   }
 });
 
+test("a turn that ran a signal's listener comes back at once, because its promise jobs run only after it", () => {
+  for (const next of [-1, 1000]) {
+    const { host, delays, waits } = engine({ next, io: 1 });
+    host.internal.pumpSignals = () => true;
+    host.pump();
+    expect(delays).toEqual([0]);
+    expect(waits).toEqual([]);
+  }
+});
+
 test("between two immediates descriptors are looked at only if something happened", () => {
   const { host, order, delays } = engine({ next: 0, io: 1 });
   host.pump();

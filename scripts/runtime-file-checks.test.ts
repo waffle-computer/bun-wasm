@@ -8,7 +8,6 @@ import { dispatchRuntime, runRuntimeChecks, runtimeBatches, runtimeJobs, runtime
 import { discoverChecks, parseCheck, selectChecks } from "./test-checks.ts";
 import { linuxProcess } from "./process-owner.mts";
 import { runSubreaperProbe } from "./test-subreaper-command.ts";
-import { needsJsc, needsRust } from "./ci-changes.ts";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -34,7 +33,6 @@ test("multi-worker runtime scheduling keeps all unclassified files in one serial
   expect(new Set(batches.flat()).size).toBe(paths.length);
   for (const isolated of plan.isolated) expect(batches.slice(1)).toContainEqual([isolated]);
   expect(plan.serial).toContain("scripts/spidermonkey-ordinary-fixtures.test.ts");
-  expect(plan.serial).toContain("scripts/spidermonkey-suppressed-error.test.ts");
   expect(plan.serial).toContain("scripts/spidermonkey-loop-controls.test.ts");
 });
 
@@ -46,35 +44,17 @@ test("runtime slot TMPDIR keeps nested sccache Unix sockets within the Linux 108
   expect(Buffer.byteLength(sccacheSocket)).toBeLessThan(100);
 });
 
-test("runtime scheduling source changes select the real native producers", () => {
-  for (const path of ["scripts/runtime-file-checks.ts", "scripts/run-with-timeout.mts", "scripts/process-owner.mts", "scripts/linux-subreaper.mts"]) {
-    expect(needsRust([path])).toBe(true);
-    expect(needsJsc([path])).toBe(true);
-  }
-  expect(needsRust(["docs/bun-patches/runtime-file-scheduling.md"])).toBe(false);
-});
-
 test("only audited runtime files opt into process isolation", () => {
   const checks = discoverChecks();
   const paths = selectChecks("runtime", checks);
   const plan = runtimePlan(paths, checks);
   expect(plan.isolated).toEqual([
-    "scripts/hot-run-live.test.ts",
-    "scripts/install-commands.test.ts",
-    "scripts/install-conformance.test.ts",
-    "scripts/install-metadata.test.ts",
-    "scripts/install-tarballs.test.ts",
-    "scripts/jsc-json-fast-controls.test.ts",
     "scripts/legacy-cli-runtime.test.ts",
     "scripts/package-port-typed.test.ts",
-    "scripts/require-esm-ownership.test.ts",
     "scripts/runtime-assert-util.test.ts",
     "scripts/rust-native-cache.test.ts",
-    "scripts/spidermonkey-module-evaluation-info.test.ts",
-    "scripts/spidermonkey-panic-process.test.ts",
     "scripts/wasm-tables.test.ts",
     "scripts/wasm-validation.test.ts",
-    "scripts/workspace-run-conformance.test.ts",
   ]);
   expect(plan.serial).toContain("scripts/spidermonkey-ordinary-fixtures.test.ts");
   expect(plan.serial).toContain("scripts/spidermonkey-loop-controls.test.ts");

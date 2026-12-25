@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { artifactIdentity, verifyGuestBuildReceipt, verifyGuestCompanions } from "./guest-build-receipt.ts";
 import { git, guestBuilds } from "./guest-source-manifest.ts";
-import { parseProgramReceipt, verifyProgramReceipt, type ProgramInputSnapshot } from "./guest-core-receipt.ts";
+import type { ProgramInputSnapshot } from "./guest-core-receipt.ts";
+import { isPreparedReceipt } from "../src/program-files.ts";
+import { preparedPath, readPrepared } from "./prepared-receipt.ts";
 import { writeProgramDelivery } from "./ci-program-delivery.ts";
 import { assertShippedGuestHasNoNames } from "./wasm-name-sections.ts";
 
 type Source = ProgramInputSnapshot["source"];
-export const browserProgramFiles = ["bun-browser.wasm", "bun-browser.wasm.build.json", "bun-tools.wasm", "bun-tools.wasm.build.json",
-  "bun-pm.wasm", "bun-pm.wasm.build.json", "bun.wasm", "bun.wasm.build.json", "quickjs.wasm", "quickjs.wasm.engine.json"] as const;
+const BUILDS = ["browser", "tools", "pm"] as const;
 
 export async function verifyBrowserProgram(directory: string, source: Source) {
   const files: { name: string; bytes: Uint8Array }[] = [];
   const programs = [];
-  for (const build of ["browser", "tools", "pm", "quickjs"] as const) {
+  for (const build of BUILDS) {
     const name = guestBuilds[build].artifact;
     const bytes = await Bun.file(join(directory, name)).bytes();
     assertShippedGuestHasNoNames(name, bytes);
@@ -27,18 +28,11 @@ export async function verifyBrowserProgram(directory: string, source: Source) {
     programs.push({ build, name, ...artifactIdentity(bytes), source: receipt.sourceManifest.source,
       inputs: { bunHead: receipt.bunHead, bunTree: receipt.bunTree, sysrootReceiptSha256: receipt.sysrootReceiptSha256 } });
     files.push({ name, bytes }, { name: `${name}.build.json`, bytes: receiptBytes });
-    if (build !== "quickjs") continue;
-    assert("engineOrigin" in receipt, "QuickJS origin required");
-    const side = await Bun.file(join(directory, "quickjs.wasm")).bytes();
-    assertShippedGuestHasNoNames("quickjs.wasm", side);
-    const originBytes = await Bun.file(join(directory, "quickjs.wasm.engine.json")).bytes();
-    const origin = parseProgramReceipt(JSON.parse(new TextDecoder().decode(originBytes)));
-    assert.equal(origin.inputs.scope, "quickjs", "QuickJS side receipt required");
-    verifyProgramReceipt(side, origin, origin.inputs);
-    assert.deepEqual(origin, receipt.engineOrigin, "QuickJS independent origin mismatch");
-    files.push({ name: "quickjs.wasm", bytes: side }, { name: "quickjs.wasm.engine.json", bytes: originBytes });
+    const prepared = await readPrepared(join(directory, name));
+    assert(isPreparedReceipt(prepared) && prepared.output.sha256 === artifactIdentity(bytes).artifactSha256, `${name} was prepared as another file`);
+    files.push({ name: preparedPath(name), bytes: new TextEncoder().encode(`${JSON.stringify(prepared)}\n`) });
   }
-  for (const program of programs.slice(1)) assert.deepEqual(programs[0]?.inputs, program.inputs, "Browser/tools/QuickJS patched Bun or sysroot mismatch");
+  for (const program of programs.slice(1)) assert.deepEqual(programs[0]?.inputs, program.inputs, "The programs were built from different sources of Bun or another sysroot");
   return { files, delivery: { schema: 1, profile: "split", source, programs, files: files.map(file => ({ name: file.name, ...artifactIdentity(file.bytes) })) } };
 }
 

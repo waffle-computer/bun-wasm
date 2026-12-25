@@ -30,35 +30,23 @@ test("fixture Git failures preserve the command and subprocess result", async ()
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-function quickjsNativeProducerFragment(): string {
-  const parsed: unknown = Bun.YAML.parse(workflow);
-  const steps = workflowField(workflowField(workflowField(parsed, "jobs"), "ordinary-build"), "steps");
-  if (!Array.isArray(steps)) throw new Error("Expected native workflow steps");
-  const step = steps.find(step => typeof step === "object" && step !== null && "name" in step && step.name === "Build native fixtures after the cache checkpoint");
-  const native = workflowField(step, "run");
-  if (typeof native !== "string") throw new Error("Missing native fixture producer workflow fragment");
-  const start = native.indexOf('export BUN_CORE_BUILD_DIR="$CARGO_TARGET_DIR/split-common"');
-  if (start < 0) throw new Error("Missing split producer core directory command");
-  return ["set -euo pipefail", "source env.sh", native.slice(start)].join("\n");
-}
+/** The two steps of the recipe: the core that every engine shares, then QuickJS beside it. */
+const quickjsRecipe = "set -euo pipefail\nsource env.sh\nbash scripts/build.sh\n";
 
 function workflowField(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || !(key in value)) throw new Error(`Missing workflow field: ${key}`);
   return Reflect.get(value, key);
 }
 
-function jscPathSetup(jsc: boolean): string {
+function jscPathSetup(): string {
   const parsed: unknown = Bun.YAML.parse(workflow);
-  const steps = workflowField(workflowField(workflowField(parsed, "jobs"), "ordinary-build"), "steps");
+  const steps = workflowField(workflowField(workflowField(parsed, "jobs"), "guests"), "steps");
   if (!Array.isArray(steps)) throw new Error("Expected native workflow steps");
   const matches: unknown[] = steps.filter(step => typeof step === "object" && step !== null && "name" in step && step.name === "Configure private JSC build paths");
   expect(matches).toHaveLength(1);
-  const step = matches[0];
-  const run = workflowField(step, "run");
+  const run = workflowField(matches[0], "run");
   if (typeof run !== "string") throw new Error("Expected JSC path setup shell");
-  if (typeof step !== "object" || step === null || !("if" in step)) return run;
-  expect(step.if).toBe("needs.quality.outputs.jsc == 'true'");
-  return jsc ? run : "";
+  return run;
 }
 
 test("native-only workflow paths give tools receipts the real JSC and Yarr inputs", async () => {
@@ -74,7 +62,7 @@ test("native-only workflow paths give tools receipts the real JSC and Yarr input
     fixture.env.RUNNER_TEMP = runner;
     fixture.env.GITHUB_ENV = join(runner, "github-env");
     await writeFile(fixture.env.GITHUB_ENV, "");
-    const setup = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", jscPathSetup(false)], { cwd: fixture.root, env: fixture.env });
+    const setup = Bun.spawnSync(["bash", "-euo", "pipefail", "-c", jscPathSetup()], { cwd: fixture.root, env: fixture.env });
     expect(setup.exitCode).toBe(0);
     const environment = await readFile(fixture.env.GITHUB_ENV, "utf8");
     expect(environment).toContain(`JSC_BUILD_DIR=${prebuild}\n`);
@@ -258,7 +246,8 @@ async function browserProducerFixture(fixture: Parameters<typeof receiptCli>[0])
   await copyFile(new URL("../../scripts/build-bun-browser.sh", import.meta.url), join(root, "scripts/build-bun-browser.sh"));
   await writeFile(join(root, "scripts/build-wasi-sysroot.ts"), "export {};\n");
   await executable(join(root, "scripts/sync-crypto.sh"), "exit 0");
-  await writeFile(join(root, "env.sh"), `export TMPDIR=${JSON.stringify(join(root, "private"))}\n`);
+  await writeFile(join(root, "scripts/prepare-guest.ts"), "export {};\n");
+  await writeFile(join(root, "env.sh"), `export TMPDIR=${JSON.stringify(join(root, "private"))}\nguest_optimize=(-O2 -g)\n`);
   fixtureGit(root, "add", "scripts", "env.sh");
   fixtureGit(root, "commit", "-m", "synthetic browser producer, no compiler invocation");
   const raw = join(root, "private/target/wasm32-wasip1/release/bun.wasm");
@@ -386,10 +375,10 @@ fi
   return { core, side, temporary, paths, run, builds };
 }
 
-for (const status of [0, 42]) test(`executed native workflow wrapper publishes a tagged pair and cleans its snapshot after captured producer status ${status}`, async () => {
+for (const status of [0, 42]) test(`the QuickJS recipe publishes a tagged pair and cleans its snapshot after captured producer status ${status}`, async () => {
   await withCliReceiptFixture(async fixture => {
     const expected = await quickjsWrapperFixture(fixture, status);
-    const finished = Bun.spawnSync(["bash", "-eu", "-o", "pipefail", "-c", quickjsNativeProducerFragment()], { cwd: fixture.root, env: fixture.env });
+    const finished = Bun.spawnSync(["bash", "-eu", "-o", "pipefail", "-c", quickjsRecipe], { cwd: fixture.root, env: fixture.env });
     expect(finished.stderr.toString()).toBe("");
     expect(finished.exitCode).toBe(status);
     expect(await readdir(expected.temporary)).toEqual([]);

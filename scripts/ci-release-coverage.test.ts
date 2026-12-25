@@ -204,7 +204,7 @@ test("release caches can grow after partial restore without saving duplicate war
     expect(save).not.toContain("github.run_id");
     const workflow = expandedCiWorkflow();
     expect(workflow.match(/uses: \.\/\.github\/actions\/save-release-downloads/g)?.length).toBe((workflow.match(/uses: \.\/\.github\/actions\/release-downloads/g)?.length ?? 0) - 2);
-    for (const [start, end] of [["\n  rust:\n", "\n  rust-fixtures:\n"], ["\n  rust-fixtures:\n", "\n  browser-guest:\n"]] as const) {
+    for (const [start, end] of [["\n  runtime:\n", "\n  fixtures:\n"], ["\n  fixtures:\n", "\n  ci-result:\n"]] as const) {
       const readOnly = workflow.split(start)[1]!.split(end)[0]!;
       expect(readOnly).toContain("uses: ./.github/actions/release-downloads");
       expect(readOnly).not.toContain("uses: ./.github/actions/save-release-downloads");

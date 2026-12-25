@@ -169,10 +169,8 @@ Differences from the native host:
   readers have closed. Native's "no waiter remains" check holds only once the agent has ended.
 
 `scripts/shared-wasm-memory-browser.test.ts` runs the shared fixture in a real group guest in
-Chromium, owned by `checks/browser-guest-shared-wasm-memory.json`. The Shared PIC job consumes
-its one group build. The gate tracks the nested host, executor, launcher, runner, worker,
-broker, telemetry, trampoline and consumer bundle/dependency inputs. Unrelated page changes
-keep their ordinary web gates. The shared producer and native-launcher prerequisite stay blocking.
+Chromium, owned by `checks/browser-guest-shared-wasm-memory.json`. No job in CI runs it now, because
+a shared group does not run on the current kernel.
 
 The published package includes `web/src/nested/` alongside its worker sources,
 so packed consumers can resolve the same host and wire types. The existing

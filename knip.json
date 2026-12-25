@@ -53,7 +53,6 @@
         "scripts/**/*.test.ts",
         "scripts/fixtures/tls-identity/verify-upstream.ts",
         "scripts/tls-qualification.ts",
-        "scripts/fixtures/ci-jsc-worker-scenario.ts",
         "scripts/fixtures/event-rejections-control.ts",
         "scripts/fixtures/quickjs-async-context.ts",
         "scripts/fixtures/quickjs-frame-stack.ts",
@@ -95,7 +94,6 @@
         "scripts/stream-polyfill-node-hooks.ts",
         "scripts/http-suite-report.ts",
         "scripts/ci-report.ts",
-        "scripts/ci-browser-guest-run.ts",
         "scripts/ci-web-browser-run.ts"
       ],
       "project": [
@@ -118,7 +116,6 @@
         "src/net/helper.ts",
         "tests/*.test.{ts,js}",
         "guest-tests/*.test.ts",
-        "tests/fixtures/require-esm-meta/nested/meta.ts",
         "tests/browser-*.{ts,mjs}",
         "tests/body-consumer-capability.ts",
         "scripts/*.{ts,mjs}",

@@ -256,7 +256,11 @@ impl Net {
             Handle::Request(request) => Some(request),
             _ => None,
         });
-        requests.fold(false, |has_more, request| request.take_in() || has_more)
+        let mut has_more = false;
+        for request in requests {
+            has_more |= request.take_in();
+        }
+        has_more
     }
 
     /// What brings the end of an answer that somebody else holds up.

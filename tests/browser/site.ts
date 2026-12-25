@@ -30,9 +30,9 @@ async function buildScripts({ runtime, imports, page = join(import.meta.dir, "pa
   return new Map(Array.from(scripts, ([name, script]) => [`/${name}`, script] as const)).set("/page.js", own);
 }
 
-/** Without an entry for the folder itself, which isn't the user's in the guest. */
+/** Without an entry for the folder itself, which isn't the user's in the guest. A link in it stands for what it names. */
 async function archive(folder: string): Promise<Uint8Array<ArrayBuffer>> {
-  const tar = Bun.spawn(["tar", "-C", folder, "-cf", "-", "--", ...readdirSync(folder)], { stdout: "pipe", stderr: "inherit" });
+  const tar = Bun.spawn(["tar", "-C", folder, "-chf", "-", "--", ...readdirSync(folder)], { stdout: "pipe", stderr: "inherit" });
   const bytes = await new Response(tar.stdout).bytes();
   if (await tar.exited !== 0) throw new Error(`cannot pack ${folder}`);
   return bytes;

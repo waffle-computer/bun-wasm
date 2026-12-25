@@ -8,7 +8,6 @@ import { requireExitCaptureSettled } from "./fleet";
 import { initialReport, options, runAutomaticNative } from "./run";
 import { exitJSON } from "./safari-exit-sink";
 import { discoverChecks, selectChecks } from "../test-checks";
-import { needsRust } from "../ci-changes";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
@@ -101,11 +100,10 @@ test.each([false, true])("automatic native caller enables the outer owner only f
   if (!enabled) expect(await readdir(root)).toEqual([]);
 });
 
-test("source-only exit controls have one blocking Web owner without selecting native producers", () => {
+test("source-only exit controls have one blocking Web owner", () => {
   const paths = ["safari-exit-capture", "safari-exit-observer", "safari-exit-syscalls", "safari-native-exit"].map(name => `scripts/goals-matrix/${name}.test.ts`);
   const checks = discoverChecks().filter(check => paths.includes(check.path));
   expect(checks).toHaveLength(paths.length);
   expect(checks.every(check => check.owner === "web" && check.localRuntime)).toBe(true);
   expect(selectChecks("web")).toContainValues(paths);
-  expect(needsRust(paths.concat(["scripts/goals-matrix/native.ts", "scripts/goals-matrix/run.ts", "scripts/goals-matrix/safari-exit-native.ts"]))).toBe(false);
 });

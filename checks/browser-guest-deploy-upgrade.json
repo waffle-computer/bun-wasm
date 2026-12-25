@@ -23,7 +23,6 @@
     "site/build.ts",
     "site/worker.ts",
     ".github/actions/native-setup/action.yml",
-    ".github/actions/native-seed/action.yml",
-    ".github/actions/native-production/action.yml"
+    ".github/actions/native-seed/action.yml"
   ]
 }

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeGuest, prepareGuest, verifyGuest, type GuestArtifact, type GuestDescriptor } from "./guest-artifact.ts";
+import { preparedPath, readPrepared } from "./prepared-receipt.ts";
 import { guestBuilds } from "./guest-source-manifest.ts";
 import { assertShippedGuestHasNoNames } from "./wasm-name-sections.ts";
 import { requiredGuestCompanions, verifyGuestBuildReceipt, verifyGuestCompanions, type GuestBuildReceipt, type ArtifactIdentity } from "./guest-build-receipt.ts";
@@ -15,6 +16,8 @@ import { requiredGuestCompanions, verifyGuestBuildReceipt, verifyGuestCompanions
 const artifacts = ["bun.wasm", "bun-jsc.wasm", "bun-browser.wasm"] as const;
 const PM_ARTIFACT = "bun-pm.wasm";
 const requiredArtifacts = ["bun.wasm", "bun-jsc.wasm", "bun-browser.wasm", PM_ARTIFACT] as const;
+/** A page starts these as they are. */
+const PREPARED_ARTIFACTS = ["bun-browser.wasm", PM_ARTIFACT] as const;
 const browsers = ["chromium", "firefox", "webkit"] as const;
 interface ArtifactReceipt { name: string; sha256: string; bytes: number }
 interface SnapshotArtifact extends ArtifactReceipt { receipt: GuestBuildReceipt }
@@ -69,6 +72,10 @@ export async function verifyPublicationInputs(dist: string, descriptor: GuestDes
       return undefined;
     });
     if (!receiptMetadata?.isFile() || receiptMetadata.size === 0) missing.push(receiptPath);
+  }
+  for (const name of PREPARED_ARTIFACTS) {
+    const path = preparedPath(join(dist, name));
+    if (!existsSync(path)) missing.push(path);
   }
   if (missing.length) throw new Error(`Guest publication requires the full interruption matrix and build receipts; missing: ${missing.join(", ")}`);
   let matched = false;
@@ -137,6 +144,10 @@ export async function snapshotPublicationInputs(dist: string, descriptor: GuestD
     loaded.push({ name, sha256: described.sha256, bytes: described.bytes });
   }
   const pm = await snapshotRequiredPm(dist, descriptor, directory);
+  for (const name of PREPARED_ARTIFACTS) {
+    const path = preparedPath(join(directory, name));
+    await writeFile(path, JSON.stringify(await readPrepared(join(dist, name))) + "\n", { flag: "wx", mode: 0o400 });
+  }
   loaded.push({ name: pm.name, sha256: pm.sha256, bytes: pm.bytes });
   for (const artifact of receipts) await verifyGuestCompanions(artifact.receipt, directory);
   await chmod(directory, 0o500);
@@ -221,9 +232,13 @@ export async function acceptedPublicationArtifact(snapshot: PublicationSnapshot,
   if (!descriptor.pm) throw new Error("Guest publication requires a bun-pm.wasm descriptor for split cores");
   const pm = await readFile(join(snapshot.directory, PM_ARTIFACT));
   verifyGuest(pm, descriptor.pm);
-  if (kind === "single") return prepareGuest({ kind, core: bytes, pm }, origin);
+  const receipts = { pm: await readPrepared(join(snapshot.directory, PM_ARTIFACT)) };
+  if (kind === "single") {
+    const core = await readPrepared(join(snapshot.directory, snapshot.selected.name));
+    return prepareGuest({ kind, core: bytes, pm, receipts: { ...receipts, core } }, origin);
+  }
   const side = await readFile(join(snapshot.directory, programProfile(kind).side));
-  return prepareGuest({ kind, core: bytes, side, pm }, origin);
+  return prepareGuest({ kind, core: bytes, side, pm, receipts }, origin);
 }
 
 export async function acceptGuestPublication(dist: string, descriptor: GuestDescriptor, signal: AbortSignal): Promise<GuestArtifact> {
