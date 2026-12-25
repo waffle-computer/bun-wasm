@@ -1,0 +1,11 @@
+wrong: 1 P1012
+generate: 0
+tables: 0
+P2002
+[
+  {
+    id: 1,
+    key: "greeting",
+    value: "good morning",
+  }
+]

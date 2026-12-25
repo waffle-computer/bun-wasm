@@ -1,0 +1,8 @@
+Checking formatting...
+All matched files use Prettier code style!
+right: 0
+Checking formatting...
+[warn] wrong.js
+[warn] Code style issues found in the above file. Run Prettier with --write to fix.
+wrong: 1
+export const message = 1;

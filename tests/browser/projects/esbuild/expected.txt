@@ -1,0 +1,17 @@
+== check
+esbuild API passed
+status 0
+== sync
+PASS transformSync
+PASS buildSync
+PASS analyzeMetafileSync
+PASS formatMessagesSync
+PASS syntax error
+PASS synchronous plugin error
+esbuild synchronous APIs passed
+status 0
+== watch
+esbuild watch edit without stdin passed
+status 0
+command: 0
+42

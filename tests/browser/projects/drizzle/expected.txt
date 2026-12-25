@@ -1,0 +1,15 @@
+CREATE TABLE `messages` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`key` text NOT NULL,
+	`value` text NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `messages_key_unique` ON `messages` (`key`);
+UNIQUE constraint failed: messages.key
+[
+  {
+    id: 1,
+    key: "greeting",
+    value: "good morning",
+  }
+]

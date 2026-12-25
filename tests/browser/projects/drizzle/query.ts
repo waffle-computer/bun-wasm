@@ -12,7 +12,7 @@ db.update(messages).set({ value: "good morning" }).where(eq(messages.key, "greet
 try {
   db.insert(messages).values({ key: "greeting", value: "again" }).run();
 } catch (error) {
-  console.log(error instanceof Error && error.cause instanceof Error ? error.cause.message : error);
+  console.log(error instanceof Error ? error.message : error);
 }
 console.log(db.select().from(messages).all());
 sqlite.close();

@@ -1,0 +1,6 @@
+forks: 0
+2 0 [ "adds the prices: passed", "refuses a negative price: passed" ]
+threads: 0
+2 0 [ "adds the prices: passed", "refuses a negative price: passed" ]
+wrong: 1
+0 1 [ "is wrong: failed" ]

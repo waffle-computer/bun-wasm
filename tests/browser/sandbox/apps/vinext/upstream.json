@@ -7,6 +7,7 @@
     "Remove links to omitted pages and Next-only type import.",
     "Use documented Node config without Cloudflare plugin.",
     "Change page title and heading for the probe.",
+    "Name the package and serve on 127.0.0.1:5173, as a project of the sandbox does.",
     "No styled-jsx or Next SWC."
   ],
   "packages": {
