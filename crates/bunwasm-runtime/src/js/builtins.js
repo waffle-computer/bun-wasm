@@ -436,6 +436,7 @@
       // Resolve the evaluator outside the context. A property named eval must
       // not intercept the call before the browser parses the script.
       const bind = native.evalScript(`(function (__ctx) { with (__ctx) { return function (eval, __code) { return eval(__code); }; } })`, filename);
+      // oxlint-disable-next-line no-eval -- Direct eval must close over the supplied context and use the realm evaluator.
       return bind(context)(eval, internal.prepareText(String(code), "eval", "vm-context", filename));
     }
     return {

@@ -474,28 +474,30 @@ test("converted Function adapter preserves construction and module origins", asy
   const generated = emit(join(root, "crates/bunwasm-runtime/src/js/function.ts"));
   const factory = runInContext(generated, context);
   const resolutions: unknown[][] = [];
+  context.__bunwasm_dynamicImport = (from: string) => async (specifier: unknown, options: unknown) => {
+    resolutions.push([specifier, from, options]);
+    return { path: "/loaded.ts" };
+  };
   const internal = {
     primordials: { Boolean },
     native: {
       ...createScriptEvaluation(source => runInContext(source, context), () => null),
+      prepareVersion: 6,
       prepareFunction: (strings: string[]) => JSON.stringify(strings.map(source => ({
         version: 6, alreadyPrepared: false, edits: source.includes("import") ? [source.indexOf("import"), 6, 16] : [],
         columns: [], fallback: null, spreadEval: 0, unhookedAwaitUsing: 0,
       }))),
-      resolveImport(...args: unknown[]) { resolutions.push(args); return "/loaded.ts"; },
-      importModule: async (path: string) => ({ path }),
     },
     mainPath: "/entry.ts",
     require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => "/entry.ts" }) }),
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   };
   runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/source_prepare.ts")), context)(internal);
-  runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/import_requests.ts")), context)(internal);
   factory(internal);
   expect(runInContext('new Function("return 7")()', context)).toBe(7);
   expect(() => runInContext('new Function("return @")', context)).toThrow();
   expect(await runInContext('new Function("return import(\\"./leaf\\")")()', context)).toEqual({ path: "/loaded.ts" });
-  expect(resolutions).toEqual([["./leaf", "/entry.ts", "inferred"]]);
+  expect(resolutions).toEqual([["./leaf", "/entry.ts", undefined]]);
 });
 
 test("prepared spread eval preserves concurrent context and iterable semantics", async () => {
