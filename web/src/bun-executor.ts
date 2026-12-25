@@ -59,9 +59,8 @@ export type WorkerMessage = RuntimeWorkerMessage | { type: "bun-memory"; snapsho
 export type SleepMode = "atomics" | "busy-wait";
 
 export interface BunExecutorHost extends BunSharedNativeHost {
-  /** The worker's global scope: its location and fetch, and where network requests are posted. */
+  /** The worker's global scope: its location, and where network requests are posted. */
   readonly location: { href: string };
-  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
 }
 
@@ -194,7 +193,7 @@ export function createBunExecutor(req: RunRequest, host: BunExecutorHost = globa
         finally { finishHostServices(sharedObjects, lookupClient, req.lookupPort); }
       }
     },
-    run({ instance, checkActive, finish, runtimeState }, exited) {
+    run({ instance, finish, runtimeState }, exited) {
       const ready = instance.exports.bunwasm_ready as (() => number) | undefined;
       if (exited !== null || req.adapter === "preview1" || req.engine !== "browser" || ready?.() !== 1) return exited ?? 0;
       if (req.sharedObjects && !sharedObjects) throw new Error("Shared-object setup did not complete");
@@ -203,7 +202,6 @@ export function createBunExecutor(req: RunRequest, host: BunExecutorHost = globa
         caps: {},
         onNews() {},
       } : undefined) : undefined;
-      const nativeFetch = host.fetch.bind(host);
       const telemetry = req.memoryTelemetry;
       // No module store: every ES module loads as a registration record (module-records.ts),
       // with or without a service worker controlling this worker.
@@ -212,7 +210,6 @@ export function createBunExecutor(req: RunRequest, host: BunExecutorHost = globa
         isExecutionUnwind: error => packages.isExecUnwind(error) || error instanceof DefaultSignal || error instanceof WasiExit ||
           error instanceof RuntimeWorkerSignal || isProcessExecutionTerminated(error) || observedProcessExit(error) !== null,
         onWasmCallTrap: telemetry ? (_error, index) => publishBrowserCallTrap(instance, index, telemetry, message => host.postMessage(message)) : undefined,
-        fetch: (input, init) => { checkActive(); return nativeFetch(input, init); },
         sharedObjects, net, terminal, processWake: runtimeState?.wake,
         fsWatchWord: () => {
           const table = wasiWatches?.() as { readonly word?: Int32Array } | undefined;

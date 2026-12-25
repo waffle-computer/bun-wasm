@@ -201,7 +201,6 @@ async function run(data: GuestData) {
     if (typeof ready !== "function" || ready() !== 1) finish(code);
     // Force undici's lazy initialization before guest polyfills replace its input globals.
     await globalThis.fetch("data:,").catch(() => {});
-    const nodeFetch = globalThis.fetch.bind(globalThis);
     const prefix = "bunwasm:/m/", sources = new Map<string, string>();
     const { registerHooks } = await import("node:module");
     registerHooks({
@@ -213,7 +212,7 @@ async function run(data: GuestData) {
     const { startEngineHost } = await import("../src/engine-host.js");
     const exposedGc = (globalThis as { __bunwasm_v8_gc?: unknown }).__bunwasm_v8_gc;
     const nodeGc = typeof exposedGc === "function" ? (exposedGc as () => void).bind(globalThis) : undefined;
-    await startEngineHost({ instance, moduleUrls: "data", modules: config.modules === "store" ? modules : undefined, fetch: nodeFetch,
+    await startEngineHost({ instance, moduleUrls: "data", modules: config.modules === "store" ? modules : undefined,
       gc: nodeGc,
       yieldAfterGc: true,
       asyncContext: config.context === "native" ? createNodeAsyncContext() : undefined,
