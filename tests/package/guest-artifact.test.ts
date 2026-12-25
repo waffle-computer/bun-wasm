@@ -76,7 +76,7 @@ test("a program without the receipt of its own bytes is refused", () => {
 
 test("a descriptor keeps its receipt, and refuses one that can't be read", () => {
   expect(parseGuestDescriptor(JSON.parse(JSON.stringify(artifact.descriptor)))).toEqual(artifact.descriptor);
-  expect(() => parseGuestFileDescriptor({ ...artifact.descriptor.core, prepared: {} })).toThrow("Invalid receipt");
+  expect(() => parseGuestFileDescriptor({ ...artifact.descriptor.core, prepared: {} })).toThrow("a receipt that can't be read");
 });
 
 test("integrity checks accept transparent HTTP decoding and reject hash or size mismatch", () => {

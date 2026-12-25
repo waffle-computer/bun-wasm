@@ -1,6 +1,6 @@
 import { workerControlFixture } from "./worker-control-fixture.ts";
 import { afterAll, expect, mock, spyOn, test } from "bun:test";
-import { createFilesystemConnection, revokeFilesystem, controlAdd, controlLoad, WasiExit, type Wasi, claimOutcome, readOutcome, bootstrap, type RuntimeWorkerHost, type WorkerSetupContext } from "waffle/adapter/worker";
+import { createFilesystemConnection, revokeFilesystem, controlAdd, controlLoad, WasiExit, type Wasi, claimOutcome, bootstrap, type RuntimeWorkerHost, type WorkerSetupContext } from "waffle/adapter/worker";
 import { createWorkerProcessTransport, workerProcessState, createNotificationBridge } from "waffle/adapter/host";
 import { createRing } from "waffle/adapter/net";
 import { DefaultSignal } from "../src/default-signal";
@@ -57,15 +57,22 @@ const { createBunExecutor } = await import("../src/bun-executor");
 // Module mocks are process-wide in `bun test`: leave the real engine host for the other files.
 afterAll(async () => { await mock.module("../src/engine-host.js", () => actualEngineHost); await mock.module("../src/net/trampoline", () => actualTrampoline); await mock.module(controlModulePath, () => actualControl); await mock.module(linkModulePath, () => actualLink); });
 
+/** The global scope of a Worker that keeps what it is told to post. */
+function recordingHost(): { readonly messages: WorkerMessage[]; readonly host: BunExecutorHost & RuntimeWorkerHost } {
+  const messages: WorkerMessage[] = [];
+  return { messages, host: {
+    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
+    postMessage(message: WorkerMessage) {
+      if (message.type === "shared-control-allocation") control.allocated(message.buffer);
+      messages.push(message);
+    },
+  } };
+}
+
 async function run(options: Partial<Pick<RunRequest, "engine" | "adapter" | "slots" | "env" | "net" | "memoryTelemetry">> & { ready?: number; early?: "request" | "other" } = {}) {
   const connection = createFilesystemConnection();
   const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true,
-    location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
+  const { messages, host } = recordingHost();
   const request: RunRequest = { controlGrant: control.grant,
     engine: options.engine ?? "browser", adapter: options.adapter, module: guest(options.ready ?? 1),
     args: ["bun"], env: options.env ?? {}, filesystem: connection.client, runtimeProcess,
@@ -95,11 +102,7 @@ async function runCapturingSignals(capture: (signals: ReturnType<typeof workerPr
   const connection = createFilesystemConnection();
   const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
   capture(workerProcessState(runtimeProcess).signals);
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
+  const { messages, host } = recordingHost();
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
     runtimeProcess, trace: false, net };
   try { await bootstrapBun(request, host); }
@@ -111,11 +114,7 @@ const exits = (messages: WorkerMessage[]) => messages.filter(message => message.
 test("a networked Bun process without a notification scope fails its launch", controlled(async () => {
   const connection = createFilesystemConnection();
   const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
+  const { messages, host } = recordingHost();
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {}, filesystem: connection.client,
     runtimeProcess, trace: false, net: createRing(), slots: "imports" };
   startEngineHost.mockClear();
@@ -182,11 +181,7 @@ test("the private exec throw passes unchanged through browser policy to bootstra
   const marker = new ProcessReplaced("process image replaced");
   const connection = createFilesystemConnection();
   const runtimeProcess = childTransport();
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
+  const { messages, host } = recordingHost();
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(1), args: ["bun"], env: {},
     filesystem: connection.client, runtimeProcess, trace: false, net: null };
   const executor = createBunExecutor(request, host);
@@ -280,11 +275,7 @@ for (const kind of ["exited", "signaled"] as const) test(`every process import c
   const connection = createFilesystemConnection();
   const runtimeProcess = createWorkerProcessTransport({ pid: 1, job: 1 });
   const signals = workerProcessState(runtimeProcess).signals;
-  const messages: WorkerMessage[] = [];
-  const host: BunExecutorHost & RuntimeWorkerHost = {
-    crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-  };
+  const { messages, host } = recordingHost();
   const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(0, PROCESS_IMPORTS.map(name => ({ namespace: "runtime_proc", name }))), args: ["/bin/bun"], env: {},
     filesystem: connection.client, runtimeProcess, trace: false, net: null };
   const executor = createBunExecutor(request, host);
@@ -361,7 +352,6 @@ for (const route of ["runtime_proc", "wasi_snapshot_preview1"] as const) {
         const host: BunExecutorHost & RuntimeWorkerHost = {
           crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
           postMessage(message: WorkerMessage) { if (message.type === "shared-control-allocation") control.allocated(message.buffer); messages.push(message); },
-          async fetch() { throw new Error("unexpected fetch"); },
         };
         const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(0, [{ namespace: route, name: importName }]),
           args: ["/bin/bun"], env: {}, filesystem: connection.client, runtimeProcess: transport,
@@ -414,7 +404,7 @@ for (const route of ["runtime_proc", "wasi_snapshot_preview1"] as const) {
     const state = workerProcessState(transport);
     const host: BunExecutorHost & RuntimeWorkerHost = {
       crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-      postMessage() {}, async fetch() { throw new Error("unexpected fetch"); },
+      postMessage() {},
     };
     const request: RunRequest = { controlGrant: control.grant, engine: "browser", module: guest(0, [{ namespace: route, name: importName }]),
       args: ["/bin/bun"], env: {}, filesystem: connection.client, runtimeProcess: transport,
@@ -478,7 +468,7 @@ for (const maximumPages of [4, 8]) test(`cloned linked program forwards its ${ma
     linkPlan: structuredClone(metadata.linkPlan), memoryLimitBytes: metadata.memoryLimitBytes,
     args: ["bun"], env: {}, filesystem: connection.client, trace: false, net: null, slots: "off" };
   const host: BunExecutorHost & RuntimeWorkerHost = { crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message) { messages.push(message); }, async fetch() { throw new Error("unexpected fetch"); } };
+    postMessage(message) { messages.push(message); } };
   const executor = createBunExecutor(request, host);
   try {
     await bootstrap(request, { ...executor, setup: context => setupLocalFilesystem(context, executor), run: () => 0 }, host);
@@ -504,7 +494,7 @@ for (const [boundary, wait] of linkedSideImports) test(wait ? `linked ${boundary
   const request: RunRequest = { controlGrant: control.grant, engine: "quickjs", module, linkPlan: programMetadata(module).linkPlan, args: ["bun"], env: {},
     filesystem: connection.client, trace: false, net: null, slots: "off", memoryTelemetry };
   const host: BunExecutorHost & RuntimeWorkerHost = { crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage() {}, async fetch() { throw new Error("unexpected fetch"); } };
+    postMessage() {} };
   let observed: WebAssembly.ImportValue | undefined;
   let provider: WebAssembly.ImportValue | undefined;
   let sideInstance: WebAssembly.Instance | undefined;
@@ -555,7 +545,7 @@ for (const kind of ["quickjs", "jsc"] as const) test(`${kind} executor initializ
   const request: RunRequest = { controlGrant: control.grant, engine: kind, module: structuredClone(module), linkPlan: programMetadata(module).linkPlan,
     args: ["bun"], env: {}, filesystem: connection.client, trace: false, net: null, slots: "off" };
   const host: BunExecutorHost & RuntimeWorkerHost = { crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message) { messages.push(message); }, async fetch() { throw new Error("unexpected fetch"); } };
+    postMessage(message) { messages.push(message); } };
   const { adoptLinkPlan } = await import("waffle/adapter/host");
   if (!request.linkPlan) throw new Error("fixture link plan missing");
   const local = adoptLinkPlan(request.linkPlan);
@@ -596,7 +586,6 @@ async function runSharedSetup(mode: "normal" | "send-failure" | "grant-failure" 
   const grantPackets: string[] = [];
   const host: BunExecutorHost & RuntimeWorkerHost = {
     crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    fetch: globalThis.fetch.bind(globalThis),
     postMessage(message, transfer) {
       if (message.type !== "bun-shared-connect") { messages.push(message); return; }
       exported = true;
@@ -754,7 +743,7 @@ for (const engine of ["quickjs", "jsc"] as const) test(`${engine} initializer fa
   const request: RunRequest = { controlGrant: control.grant, engine, module, linkPlan: programMetadata(module).linkPlan, args: ["bun"], env: {},
     filesystem: connection.client, trace: false, net: null, slots: "off" };
   const host: BunExecutorHost & RuntimeWorkerHost = { crossOriginIsolated: true, location: { href: "https://example.test/worker.js" },
-    postMessage(message) { messages.push(message); }, fetch: globalThis.fetch };
+    postMessage(message) { messages.push(message); } };
   const executor = createBunExecutor(request, host);
   try {
     control.attach(request.runtimeProcess);
