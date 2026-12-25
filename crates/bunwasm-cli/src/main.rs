@@ -1262,10 +1262,24 @@ static KEEP_HOST_CALL: (
     bunwasm_runtime::engine_host::bunwasm_result_len,
 );
 
+/// Next.js reports its use to its makers unless told not to. A page's visitors haven't been asked, so
+/// it stays off until the environment says otherwise.
+#[cfg(target_os = "wasi")]
+fn leave_telemetry_off() {
+    const NEXT_TELEMETRY: &str = "NEXT_TELEMETRY_DISABLED";
+    if std::env::var_os(NEXT_TELEMETRY).is_some() {
+        return;
+    }
+    // SAFETY: `main` calls this before the program has a second thread.
+    unsafe { std::env::set_var(NEXT_TELEMETRY, "1") };
+}
+
 fn main() {
     // Sets the parser's stack limit and keeps Bun's C/POSIX shims linked.
     #[cfg(target_os = "wasi")]
     bunwasm_glue::init();
+    #[cfg(target_os = "wasi")]
+    leave_telemetry_off();
 
     let given: Vec<String> = std::env::args().collect();
     let mut argv = given.iter().cloned();
