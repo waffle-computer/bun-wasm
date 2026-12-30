@@ -2,15 +2,15 @@
 import assert from "node:assert/strict";
 
 /** How large an array may be differs between engines. */
-function wholeOrRefused(make: () => { readonly length: number }, length: number) {
-  let made: { readonly length: number };
+function wholeOrRefused<Size extends "length" | "byteLength">(make: () => Readonly<Record<Size, number>>, size: Size, length: number) {
+  let made: Readonly<Record<Size, number>>;
   try {
     made = make();
   } catch (error) {
     assert(error instanceof RangeError);
     return;
   }
-  assert.equal(made.length, length);
+  assert.equal(made[size], length);
 }
 
 for (const Constructor of [Uint8Array, Int8Array, Uint8ClampedArray, Uint16Array, Int16Array, Uint32Array, Int32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array]) {
@@ -21,9 +21,9 @@ for (const Constructor of [Uint8Array, Int8Array, Uint8ClampedArray, Uint16Array
   console.log("pass", Constructor.name);
 }
 
-wholeOrRefused(() => new Uint8Array(2 ** 32), 2 ** 32);
-wholeOrRefused(() => new Uint8Array(2 ** 32 + 1), 2 ** 32 + 1);
-wholeOrRefused(() => Buffer.allocUnsafe(2 ** 32 + 1), 2 ** 32 + 1);
+wholeOrRefused(() => new Uint8Array(2 ** 32), "length", 2 ** 32);
+wholeOrRefused(() => new Uint8Array(2 ** 32 + 1), "length", 2 ** 32 + 1);
+wholeOrRefused(() => Buffer.allocUnsafe(2 ** 32 + 1), "length", 2 ** 32 + 1);
 console.log("pass whole length or none");
 
 const fixed = () => new ArrayBuffer(8);
@@ -60,4 +60,10 @@ assert.equal(target[0], 5);
 console.log("pass set from array-like length");
 
 assert.equal(fixed().transfer(3).byteLength, 3);
+// The buffer has that length already, so no engine fills 4 GiB.
+const large = () => new ArrayBuffer(2 ** 32 + 1);
+wholeOrRefused(() => large().transfer(2 ** 32 + 1), "byteLength", 2 ** 32 + 1);
+wholeOrRefused(() => large().transferToFixedLength(2 ** 32 + 1), "byteLength", 2 ** 32 + 1);
+assert.throws(() => fixed().transfer(2 ** 53), RangeError);
+assert.throws(() => fixed().transferToFixedLength(2 ** 53), RangeError);
 console.log("pass ArrayBuffer transfer length");
