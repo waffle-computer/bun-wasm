@@ -24,11 +24,9 @@ mkdir -p "$stage"
 
 checkout() {
   local name=$1 commit=$2 folder=$work/$1
-  if [[ ! -e "$folder/.git" ]]; then
-    git init -q "$folder"
-    # The kernel looks at this address to tell its own repository from an unpacked archive.
-    git -C "$folder" remote add origin "$github/$name.git"
-  fi
+  [[ -e "$folder/.git" ]] || git init -q "$folder"
+  # The kernel looks at this address to tell its own repository from an unpacked archive.
+  git -C "$folder" config remote.origin.url "$github/$name.git"
   git -C "$folder" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$folder" fetch -q "$repositories/$name" "$commit"
   git -C "$folder" checkout -q --force --detach "$commit"
 }
