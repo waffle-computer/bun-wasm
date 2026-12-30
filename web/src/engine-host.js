@@ -720,7 +720,16 @@ class EngineHost {
   // Indirect eval: global scope, sloppy unless the code says otherwise; the
   // sourceURL names the file in stack traces.
   evalAt(code, filename) {
-    return nativeEval(`${code}\n//# sourceURL=${filename}`);
+    return nativeEval(`${code}\n//# sourceURL=${this.scriptAddress(filename)}`);
+  }
+
+  // V8 ignores a sourceURL with white space or a quote in it, and Firefox cuts it there and at a NUL.
+  // Such a name gets an address that displayName turns back.
+  scriptAddress(filename) {
+    if (!/[\s"'\0]/.test(filename)) return filename;
+    const address = `bunwasm:file:${nativeEncodeURIComponent(filename)}`;
+    nativeMapSet(this.paths, address, filename);
+    return address;
   }
 
   /**
