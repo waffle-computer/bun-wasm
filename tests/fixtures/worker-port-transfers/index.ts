@@ -30,4 +30,12 @@ await once(worker, "message");
 worker.postMessage({ name: "unread", shared, port: unread.port2 }, [unread.port2]);
 await ends;
 console.log("a port that nobody gets is closed, with those that wait in it: pass");
+
+const over = new MessageChannel(), late = new MessageChannel(), bytes = new ArrayBuffer(8);
+const isLate = once(late.port1, "close");
+over.port1.close();
+over.port1.postMessage({ bytes, port: late.port2 }, [bytes, late.port2]);
+equal(bytes.byteLength, 0);
+await isLate;
+console.log("a post through a closed port gives away what it takes along: pass");
 await worker.terminate();

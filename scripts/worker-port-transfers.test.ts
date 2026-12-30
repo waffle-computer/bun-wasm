@@ -13,8 +13,6 @@ type Pair = ReturnType<typeof workerPair>;
 interface Message { readonly port: SourcePort; readonly shared: SharedArrayBuffer }
 /** The ends of the channel between the two programs. Every test leaves these alone. */
 const START_PORTS = 2;
-/** Its bytes belong to a memory, and nothing tells that before it is transferred. */
-const undetachable = () => new WebAssembly.Memory({ initial: 1, maximum: 2 }).toResizableBuffer();
 
 function closed(port: SourcePort) {
   let isClosed = false;
@@ -33,17 +31,21 @@ async function expectNothingLeft({ parent, pump }: Pair) {
 }
 
 for (const sender of ["parent", "worker"] as const) test(`a post of the ${sender} that throws sends nothing, and keeps what it had`, async () => {
-  const { parent, child, toChild, pump } = workerPair(cleanup);
+  let refuses = false;
+  const { parent, child, toChild, pump } = workerPair(cleanup, null, { beforeDetach() { if (refuses) throw new TypeError("The engine keeps this buffer"); } });
   const [runtime, from, to] = sender === "parent" ? [parent, toChild, child.parentPort] : [child, child.parentPort, toChild];
   const messages = received(to), refused = errors(to), shared = new SharedArrayBuffer(16);
-  const { port1, port2 } = new runtime.MessageChannel(), plain = new ArrayBuffer(8), memory = undetachable();
-  from.postMessage("before");
-  expect(() => from.postMessage({ shared, plain, memory, port: port2 }, [plain, memory, port2])).toThrow("not detachable");
-  expect([plain.byteLength, memory.byteLength]).toEqual([8, 65536]);
+  const { port1, port2 } = new runtime.MessageChannel(), plain = new ArrayBuffer(8);
+  refuses = true;
+  const post = () => from.postMessage({ shared, plain, port: port2 }, [plain, port2]);
+  expect(post).toThrow("not detachable");
+  refuses = false;
+  expect(plain.byteLength).toBe(8);
   port2.postMessage("still here");
   expect(runtime.receiveMessageOnPort(port1)).toEqual({ message: "still here" });
 
-  from.postMessage({ shared, plain, port: port2 }, [plain, port2]);
+  from.postMessage("before");
+  post();
   from.postMessage("after");
   await until(() => messages.length === 3, pump);
   await tick();
@@ -104,6 +106,29 @@ for (const when of ["while it closes", "after it has closed"] as const) test(`a 
   child.parentPort.close();
   if (when === "after it has closed") await tick();
   await until(isClosed, pump);
+  await expectNothingLeft(pair);
+});
+
+test("a port that is closed can still read the messages of the same turn, and closes the ports that it doesn't read", async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel(), inner = new pair.parent.MessageChannel(), isClosed = closed(inner.port1);
+  port2.postMessage("dropped by the close");
+  port1.close();
+  port2.postMessage("same turn");
+  port2.postMessage(inner.port2, [inner.port2]);
+  expect(pair.parent.receiveMessageOnPort(port1)).toEqual({ message: "same turn" });
+  await until(isClosed, pair.pump);
+  await expectNothingLeft(pair);
+});
+
+for (const [end, when] of [["this", "closes"], ["this", "has closed"], ["the other", "closes"], ["the other", "has closed"]] as const) test(`a post when ${end} end ${when} gives away what it takes along`, async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel(), inner = new pair.parent.MessageChannel();
+  const isClosed = closed(inner.port1), isOver = closed(port1), plain = new ArrayBuffer(8);
+  (end === "this" ? port1 : port2).close();
+  if (when === "has closed") await until(isOver, pair.pump);
+  port1.postMessage({ plain, port: inner.port2 }, [plain, inner.port2]);
+  expect(plain.byteLength).toBe(0);
+  expect(() => port1.postMessage(() => {})).toThrow("cannot be cloned");
+  await until(isClosed, pair.pump);
   await expectNothingLeft(pair);
 });
 

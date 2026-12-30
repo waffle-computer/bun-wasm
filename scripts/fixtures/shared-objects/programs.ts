@@ -100,7 +100,7 @@ export function workerPair(cleanup: Set<() => void>, workerData: unknown = null,
   if (plan.graph.objects) link.send(plan.graph.objects);
   parent.__fixtureChild(sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), link), plan.graph);
   let childChannel!: Channel;
-  const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
+  const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
   return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };

@@ -348,7 +348,7 @@
     }
     static #receivePacket(port: MessagePort, kind: string, sequence: number, graph: unknown, defer = false) {
       const state = port.#state;
-      if (state?.phase !== "open") { if (kind === "port-data") retire(graph); return; }
+      if (!state || state.phase === "closed") { if (kind === "port-data") retire(graph); return; }
       if (kind === "port-close") {
         state.peerClosing = Math.max(state.peerClosing ?? 0, sequence); port.#accept(); return;
       }
@@ -473,17 +473,19 @@
     postMessage(value: unknown, transfer?: unknown) {
       if (!arguments.length) throw Object.assign(new TypeError("Not enough arguments to MessagePort.postMessage"), { code: "ERR_MISSING_ARGS" });
       const state = this.#state;
-      if (!state || state.phase !== "open" || !state.peer) return;
-      const other = localPorts.get(state.peer);
+      const peer = state?.phase === "open" ? state.peer : null;
+      const other = peer ? localPorts.get(peer) : undefined;
       const list = transfers(transfer);
       const packet = { data: value, ports: list.filter(item => item instanceof MessagePort) };
-      const { graph, commit } = codec.prepare(packet, list, [state.id, state.peer]);
+      const { graph, commit } = codec.prepare(packet, list, state?.peer ? [state.id, state.peer] : []);
       // Both of these can throw, and until they are over nobody has heard of this message.
-      if (!other) graph.text = JSON.stringify({ root: graph.root, nodes: graph.nodes });
+      if (peer && !other) graph.text = JSON.stringify({ root: graph.root, nodes: graph.nodes });
       commit();
+      // A closed port sends nothing, but what goes along is given away all the same.
+      if (!state || !peer) { retire(graph); return; }
       const sequence = state.sent++;
       if (other) portOps.receivePacket(other, "port-data", sequence, graph);
-      else root({ kind: "port-data", id: state.peer, from: state.id, sequence, graph });
+      else root({ kind: "port-data", id: peer, from: state.id, sequence, graph });
     }
 
     #schedule() {
@@ -550,15 +552,14 @@
       const state = this.#state;
       if (!state || state.phase !== "open") return;
       state.phase = "closing";
-      MessagePort.#closeQueuedPorts(state.queue);
-      for (const graph of state.pending.values()) retire(graph);
-      state.queue = []; state.pending.clear(); this.unref();
+      MessagePort.#dropMessages(state); this.unref();
       if (!state.batch) this.#scheduleLocalClose(state);
     }
-    static #closeQueuedPorts(queue: unknown[]) {
-      for (const value of queue) {
-        for (const port of messagePacket(value).ports) port.#beginClose();
-      }
+    /** The messages that nobody has read, with the ports in them. */
+    static #dropMessages(state: PortState) {
+      for (const port of state.queue.flatMap(value => messagePacket(value).ports)) port.#beginClose();
+      for (const graph of state.pending.values()) retire(graph);
+      state.queue = []; state.pending.clear();
     }
     #finishLocalClose(state: PortState) {
       if (this.#state !== state || state.phase === "closed") return;
@@ -573,7 +574,7 @@
       const state = this.#value();
       if (state.phase === "closed") return;
       state.phase = "closed";
-      state.queue = []; state.pending.clear(); this.unref(); localPorts.delete(state.id);
+      MessagePort.#dropMessages(state); this.unref(); localPorts.delete(state.id);
       root({ kind: "closed", id: state.id });
       internal.realTimers.setImmediate(() => this.#finishClose(state));
     }
@@ -826,7 +827,7 @@
       internal.realTimers.setImmediate(() => { this.#scheduled = false; this.#pump(); });
     }
     get threadId() { return this.#exited ? -1 : this.#path.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0); }
-    postMessage(value: unknown, transfer?: unknown) { this.#port.postMessage(value, transfer); }
+    postMessage(value: unknown, transfer?: unknown) { if (!this.#exited) this.#port.postMessage(value, transfer); }
     ref() { this.#child.ref(); const actor = children.get(this.#id); if (actor) actor.ref = true; return this; }
     unref() { this.#child.unref(); const actor = children.get(this.#id); if (actor) actor.ref = false; return this; }
     terminate() {
