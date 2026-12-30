@@ -1,7 +1,7 @@
 /**
  * The page's part of shared memory in `worker_threads`. A worker is a child process of its program, and the page
- * hands shared objects from one to the other. Who is whose child only the kernel says. What a program says can be
- * a lie, because its scripts have the port too.
+ * hands shared objects from one to the other, and ends the workers of a program that is over. Who is whose child only
+ * the kernel says. What a program says can be a lie, because its scripts have the port too.
  */
 import { type Bundle, PARENT, type ReadyBuffers, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.js";
 
@@ -35,12 +35,12 @@ class Member {
   private counter: Int32Array | undefined;
   private unanswered = 0;
   private hasEnded = false;
+  /** A worker is a thread to its program, and none of those is left when the program is over. Other children go on. */
+  private isWorker = false;
 
   constructor(private readonly program: ConnectedProgram, private parent: Member | undefined, private readonly answerSoon: (member: Member) => void) {
     program.port.onmessage = ({ data }: MessageEvent<unknown>) => this.receive(data);
-    if (parent) parent.adopt(this);
-    // A worker whose parent is gone already would wait for the shared memory in its `workerData`.
-    else this.orphan();
+    parent?.adopt(this);
   }
 
   answer(): void {
@@ -77,7 +77,13 @@ class Member {
 
   private orphan(): void {
     this.parent = undefined;
-    this.deliver(PARENT, { objects: null });
+    if (this.isWorker) this.program.kill();
+  }
+
+  /** Its parent can be gone before it says this, and even before it has connected. */
+  private endWithParent(): void {
+    this.isWorker = true;
+    if (!this.parent) this.program.kill();
   }
 
   private deliver(from: number, parcel: Parcel): void {
@@ -96,6 +102,7 @@ class Member {
     }
     if (typeof message !== "object" || message === null || !("kind" in message)) return;
     if (message.kind === Sent.Counter && "word" in message) this.countIn(message.word);
+    if (message.kind === Sent.Worker) this.endWithParent();
     if (message.kind === Sent.Objects && "to" in message && "objects" in message && areSharedObjects(message.objects)) this.pass(message.to, { objects: message.objects });
     if (message.kind === Sent.Ready && "to" in message && "ready" in message && areReadyBuffers(message.ready)) this.pass(message.to, { ready: message.ready });
     if (message.kind === Sent.Gone && "worker" in message && typeof message.worker === "number") this.waiting.delete(message.worker);

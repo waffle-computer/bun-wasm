@@ -8,18 +8,19 @@ import { ReadyStock, type ReadyWorker } from "./ready-buffers.ts";
 /** The way to the parent or to one worker. Each `send` there is one `next` here, in the same order. */
 export interface ObjectLink {
   send(objects: readonly SharedObject[]): void;
-  /** Undefined while they are on their way, and null when nothing more comes. */
+  /** Undefined while they are on their way, and null when nothing more comes from a worker. A worker never outlives its parent. */
   next(): Bundle | undefined;
   /** Numbers in the place of these, if the other end has them all. Then they need no `send`, and `take` there answers them. */
   numbersOf(objects: readonly SharedObject[]): readonly number[] | undefined;
   /** The buffers with these numbers. As with `next`, they can still be on their way when a worker has just started. */
-  take(numbers: readonly number[]): Bundle | undefined;
+  take(numbers: readonly number[]): readonly SharedObject[] | undefined;
   close(): void;
 }
 
 export interface SharedObjects {
   /** Others with the same memory behind them, as a message makes them. Throws when one of them can't be shared. */
   copy(objects: readonly SharedObject[]): readonly SharedObject[];
+  /** Only a worker asks for this one, and from then on it ends with its parent. */
   linkToParent(): ObjectLink;
   linkToWorker(pid: number): ObjectLink;
 }
@@ -80,7 +81,7 @@ export function openObjectPort(port: MessagePort): ObjectPort {
       numbersOf: objects => inbox.hasEnded ? undefined : worker?.use(objects),
       take(numbers) {
         const buffers = numbers.map(number => inbox.ready.get(number)).filter(buffer => buffer !== undefined);
-        if (buffers.length < numbers.length) return inbox.hasEnded ? null : undefined;
+        if (buffers.length < numbers.length) return undefined;
         for (const number of numbers) inbox.ready.delete(number);
         return buffers;
       },
@@ -103,7 +104,10 @@ export function openObjectPort(port: MessagePort): ObjectPort {
       stock.noteCopies(values, copies);
       return copies;
     },
-    linkToParent: () => parent,
+    linkToParent() {
+      post({ kind: Sent.Worker });
+      return parent;
+    },
     linkToWorker: pid => link(pid, stock.open(ready => post({ kind: Sent.Ready, to: pid, ready }))),
     settle: () => waitForAnswers(0),
   };

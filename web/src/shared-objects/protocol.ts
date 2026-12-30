@@ -9,6 +9,8 @@ export const PARENT = 0;
 export const Sent = {
   /** The first message: a word in which the page counts what it has got. */
   Counter: "counter",
+  /** This program is a worker, and not just any child of its parent. So it ends with that. */
+  Worker: "worker",
   /** The objects of one message, for the parent or a worker. */
   Objects: "objects",
   /** Buffers that messages to this worker can name later (ready-buffers.ts). */
@@ -26,6 +28,7 @@ export interface ReadyBuffers {
 
 export type FromProgram =
   | { readonly kind: typeof Sent.Counter; readonly word: SharedArrayBuffer }
+  | { readonly kind: typeof Sent.Worker }
   | { readonly kind: typeof Sent.Objects; readonly to: number; readonly objects: readonly SharedObject[] }
   | { readonly kind: typeof Sent.Ready; readonly to: number; readonly ready: ReadyBuffers }
   | { readonly kind: typeof Sent.Gone; readonly worker: number };

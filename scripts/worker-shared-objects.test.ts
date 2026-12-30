@@ -5,7 +5,7 @@ import { openObjectPort } from "../web/src/shared-objects/program";
 import { replaceConstructor } from "../web/src/shared-objects/ready-buffers";
 import { PARENT, Sent, UNANSWERED_LIMIT } from "../web/src/shared-objects/protocol";
 import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
-import { received, testKernel, tick, until, workerPair } from "./fixtures/shared-objects/programs";
+import { received, type TestProgram, testKernel, tick, until, workerPair } from "./fixtures/shared-objects/programs";
 
 // The page hands shared memory from a program to its workers and back. The page, the program's part and the
 // runtime's own sources are the real ones here. The kernel and the pipes are stand-ins.
@@ -21,8 +21,6 @@ function buffer(first = 0) {
   return value;
 }
 const first = (objects: readonly unknown[] | null | undefined) => new Int32Array(objects?.[0] as SharedArrayBuffer)[0];
-/** What a program hears whose parent isn't there, or not any more. */
-const NO_PARENT = { from: PARENT, objects: null };
 /** What the page has handed to a program, as its port gets it. */
 function heard(port: MessagePort) {
   const messages: { from: number; objects: SharedArrayBuffer[] | null }[] = [];
@@ -74,8 +72,7 @@ test("nothing gets to a program of another family, to a brother or to a grandchi
   await tick();
   const lateMessages = heard(late.run().port);
   await tick();
-  // The brother's parent never connects, and what started the other family is no program of the page.
-  expect(messages).toEqual([[{ from: PARENT, objects: [expect.any(SharedArrayBuffer)] }], [NO_PARENT], [NO_PARENT], []]);
+  expect(messages).toEqual([[{ from: PARENT, objects: [expect.any(SharedArrayBuffer)] }], [], [], []]);
   expect(lateMessages).toEqual([]);
 });
 
@@ -120,7 +117,7 @@ test("after an exec a process is nobody's worker, whoever of the two did it", as
   parentProgram.say({ kind: Sent.Objects, to: worker.pid, objects: [buffer()] });
   next.say({ kind: Sent.Objects, to: PARENT, objects: [buffer()] });
   await tick();
-  expect(nextMessages).toEqual([NO_PARENT]);
+  expect(nextMessages).toEqual([]);
   expect(link.next()).toBeNull();
 
   const other = kernel.start(parent), otherMessages = heard(other.run().port);
@@ -128,28 +125,40 @@ test("after an exec a process is nobody's worker, whoever of the two did it", as
   parentProgram.end();
   const second = parent.run(), secondMessages = heard(second.port);
   await tick();
-  expect(otherMessages).toEqual([NO_PARENT]);
   second.say({ kind: Sent.Objects, to: other.pid, objects: [buffer()] });
   await tick();
-  expect(otherMessages).toHaveLength(1);
+  expect(otherMessages).toEqual([]);
   // Its own new workers are workers as ever.
   const child = kernel.start(parent), childMessages = heard(child.run().port);
   second.say({ kind: Sent.Objects, to: child.pid, objects: [buffer(8)] });
   await tick();
   expect(childMessages.map(({ objects }) => first(objects))).toEqual([8]);
-  expect(secondMessages).toEqual([NO_PARENT]);
+  expect(secondMessages).toEqual([]);
 });
 
-test("a worker whose parent was killed before it connected hears that nothing comes", async () => {
-  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), parentProgram = parent.run();
-  openObjectPort(parentProgram.port).linkToWorker(worker.pid).send([buffer()]);
+test("a worker ends with its program, and its own workers with it, but no other child does", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), nested = kernel.start(worker), child = kernel.start(parent);
+  const [parentProgram, workerProgram, nestedProgram, childProgram] = [parent, worker, nested, child].map(process => process.run()) as [TestProgram, TestProgram, TestProgram, TestProgram];
+  for (const { port } of [workerProgram, nestedProgram]) openObjectPort(port).linkToParent();
+  // Sending something to a child doesn't make it a worker.
+  openObjectPort(parentProgram.port).linkToWorker(child.pid).send([buffer()]);
   await tick();
+  expect([workerProgram, nestedProgram].map(program => program.wasKilled)).toEqual([false, false]);
   parentProgram.end();
   await tick();
-  const objects = openObjectPort(worker.run().port);
-  // Bun takes the link later than the first message can come.
+  expect([workerProgram, nestedProgram, childProgram].map(program => program.wasKilled)).toEqual([true, true, false]);
+});
+
+test("a worker that starts after the end of its program ends at once, and another child doesn't", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), child = kernel.start(parent);
+  parent.run().end();
+  const [workerProgram, childProgram] = [worker.run(), child.run()];
+  openObjectPort(childProgram.port);
   await tick();
-  expect(objects.linkToParent().next()).toBeNull();
+  expect(workerProgram.wasKilled).toBe(false);
+  openObjectPort(workerProgram.port).linkToParent();
+  await tick();
+  expect([workerProgram, childProgram].map(program => program.wasKilled)).toEqual([true, false]);
 });
 
 test("a worker that is killed leaves what it sent, and then the end", async () => {
@@ -200,7 +209,6 @@ test("a program that doesn't wait for the page is killed, and one that does may 
   await exited;
   expect(program.wasKilled).toBe(false);
   await tick();
-  expect(messages.shift()).toEqual(NO_PARENT);
   expect(messages.map(({ objects }) => first(objects))).toEqual(Array.from({ length: count }, (_, index) => index));
 });
 
@@ -441,23 +449,4 @@ test("a message that names ready buffers waits until they are there, when it is 
   await until(() => received.length > 0, pump);
   Atomics.store(received[0]!, 0, 12);
   expect(signal[0]).toBe(12);
-});
-
-test("a message that names ready buffers which never got there is an error of its port", async () => {
-  const { child, toChild, stock, parentProgram, pump } = workerPair(cleanup);
-  const seen: string[] = [];
-  child.parentPort.on("message", () => seen.push("message"));
-  child.parentPort.on("messageerror", () => seen.push("messageerror"));
-  const { port } = parentProgram;
-  port.postMessage = () => {};
-  for (let index = 0; index < 32; index++) stock.take(4);
-  // This one is of the second lot, which is lost with its sender.
-  for (let index = 0; index < 32; index++) stock.take(4);
-  toChild.postMessage(new Int32Array(stock.take(4)!));
-  await tick();
-  pump();
-  expect(seen).toEqual([]);
-  parentProgram.end();
-  await until(() => seen.length > 0, pump);
-  expect(seen).toEqual(["messageerror"]);
 });

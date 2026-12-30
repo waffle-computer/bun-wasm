@@ -15,7 +15,7 @@ function objectPort() {
   const arrived: Bundle[] = [];
   const port: ObjectPort = {
     copy, onNews() {}, settle() {}, stock: new ReadyStock(),
-    linkToParent: () => ({ send() {}, next: () => arrived.shift(), numbersOf: () => undefined, take: () => null, close() {} }),
+    linkToParent: () => ({ send() {}, next: () => arrived.shift(), numbersOf: () => undefined, take: () => undefined, close() {} }),
     linkToWorker() { throw new Error("This worker starts none"); },
   };
   return { port, deliver(objects: Bundle) { arrived.push(objects); port.onNews(); } };
