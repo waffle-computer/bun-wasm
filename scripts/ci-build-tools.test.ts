@@ -87,7 +87,7 @@ function fixture(root: string, pinned: boolean): void {
   mkdirSync(join(tools, "wasi-sdk-35"), { recursive: true });
   writeFileSync(join(tools, "wasi-sdk-35/VERSION"), "35.0+m\n");
   for (const name of ["clang", "clang++", "llvm-ar", "llvm-nm", "llvm-ranlib"]) stub(join(tools, "wasi-sdk-35/bin", name), `${name} version 21 (wasi-sdk)`);
-  for (const overlay of ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk-35/share/wasi-sysroot", overlay), { recursive: true });
+  for (const overlay of ["include/c++", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk-35/share/wasi-sysroot", overlay), { recursive: true });
   stub(join(tools, "binaryen/bin/wasm-opt"), "wasm-opt version 133 (version_133)");
   mkdirSync(join(tools, "bun-wasm-sysroot-patched"), { recursive: true });
   writeFileSync(join(tools, "bun-wasm-sysroot-patched/bun-wasm-sysroot.json"), '{"receipt":true}');
