@@ -679,8 +679,9 @@
     postMessage(value: unknown) {
       if (this.#closed) throw new DOMException("BroadcastChannel is closed.", "InvalidStateError");
       if (!arguments.length) throw new TypeError("postMessage requires a message");
+      // The value is read once, so everybody gets the same.
       const message = clone(value);
-      const graph = route.length || children.size ? strictCodec.encode(value, undefined, { asText: true }) : null;
+      const graph = route.length || children.size ? strictCodec.encode(message, undefined, { asText: true }) : null;
       for (const peer of channels.get(this.name) || []) if (peer !== this) BroadcastChannel.receive(peer, clone(message));
       if (graph) root({ kind: "broadcast", name: this.name, graph, source: route });
     }
