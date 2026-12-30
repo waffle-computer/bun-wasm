@@ -53,8 +53,7 @@ const others: Readonly<Record<string, Case>> = {
     await tab.edit("Hello from hono", EDITED);
     await tab.page.locator("#template").selectOption("vite-vue");
     await tab.heading.getByText("Hello from vite-vue").waitFor();
-    // What opens without a choice needs no name in the address.
-    assert.equal(new URL(tab.page.url()).searchParams.get("template"), null);
+    assert.equal(new URL(tab.page.url()).searchParams.get("template"), "vite-vue");
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText(EDITED).waitFor();
     assert.equal(new URL(tab.page.url()).searchParams.get("template"), "hono");
