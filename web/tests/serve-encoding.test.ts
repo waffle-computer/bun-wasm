@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync } from "node:zlib";
+import { POLICY_HEADER, runnerPolicy } from "../../scripts/runner-policy";
 
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
 const brotli = brotliCompressSync(wasm);
@@ -18,6 +19,7 @@ beforeAll(async () => {
   await Bun.write(join(root, "br-only.wasm.br"), brotli);
   await Bun.write(join(root, "gzip-only.wasm.gz"), gzip);
   await Bun.write(join(root, "raw-only.wasm"), wasm);
+  await Bun.write(join(root, "runner.js"), "onmessage = () => {};");
   await Bun.write(join(root, "index.html"), "<h1>fixture</h1>");
   await Bun.write(join(root, "_headers"), "/ls.wasm\n  Cache-Control: public, max-age=60\n");
 });
@@ -194,4 +196,15 @@ test("ISOLATE=0 leaves isolation disabled for negotiated responses", async () =>
   expect(response.headers["content-encoding"]).toBe("br");
   expect(response.headers["cross-origin-opener-policy"]).toBeUndefined();
   expect(response.headers["cross-origin-embedder-policy"]).toBeUndefined();
+});
+
+test("the runner alone has a policy, for the address that the page was asked at", async () => {
+  await using server = await preview();
+  const { origin, port } = new URL(server.url);
+  for (const path of ["/runner.js", "/runner.js?v=1", "/%72unner.js"]) {
+    expect((await get(origin + path, undefined)).headers[POLICY_HEADER]).toBe(runnerPolicy(origin));
+  }
+  const other = await fetch(`${origin}/runner.js`, { headers: { host: `bun.localhost:${port}` } });
+  expect(other.headers.get(POLICY_HEADER)).toBe(runnerPolicy(`http://bun.localhost:${port}`));
+  for (const path of ["/", "/ls.wasm", "/none/runner.js"]) expect((await get(origin + path, undefined)).headers[POLICY_HEADER]).toBeUndefined();
 });

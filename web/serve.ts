@@ -1,8 +1,8 @@
 // Local preview of web/dist. Sends COOP/COEP so the page is cross-origin isolated
 // (SharedArrayBuffer + Atomics.wait for sleeps). ISOLATE=0 previews the busy-wait fallback.
 // ROOT=<dir> serves another build (the sandbox: `ROOT=dist bun ../web/serve.ts`).
-// Cache-Control follows the build's _headers, as on Cloudflare. LATENCY_MS=<n> delays every
-// response by n milliseconds, to measure what network round trips cost a remote user.
+// Cache-Control follows the build's _headers, as on Cloudflare. The runner's policy names the address of the request.
+// LATENCY_MS=<n> delays every response by n milliseconds, to measure what network round trips cost a remote user.
 // TLS_CERT=<pem> TLS_KEY=<pem> serves HTTPS: browsers offer Brotli only there, so plain HTTP gets gzip.
 // Preview origins (docs/preview-origins.md): a request whose Host is `<id>-<port>-pv.<domain>` gets
 // the preview host's files from <root>/__preview-origin instead of the app. The domain is
@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, normalize, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { acceptedEncodings, type Encoding } from "../scripts/accept-encoding";
+import { runnerHeaders } from "../scripts/runner-policy";
 import { navigationServerListening, navigationServerLog } from "./navigation-server-log";
 import { handlePreviewOriginRequest } from "./src/preview-origin/host";
 
@@ -146,7 +147,7 @@ async function serve(req: Request, server: { url: URL }): Promise<Response> {
   if (latency > 0) await Bun.sleep(latency);
   let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
   if (path.endsWith("/")) path += "index.html";
-  const headers: Record<string, string> = { "cache-control": cacheControl(url.pathname) };
+  const headers: Record<string, string> = { "cache-control": cacheControl(url.pathname), ...runnerHeaders(path, url.origin) };
   if (isolate) {
     headers["cross-origin-opener-policy"] = "same-origin";
     headers["cross-origin-embedder-policy"] = "require-corp";

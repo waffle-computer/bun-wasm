@@ -1,6 +1,7 @@
 /** Builds the page that runs the fixtures, with the Workers of the runtime, and serves both. */
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { runnerHeaders } from "../../scripts/runner-policy.ts";
 import { bundleForBrowser, PROGRAMS, runtimeScripts, WAFFLIFY_URL, wafflifyOf } from "../../scripts/runtime-files.ts";
 import { folderOf } from "./fixtures.ts";
 import { Served } from "./plan.ts";
@@ -9,6 +10,9 @@ const ROOT = join(import.meta.dir, "../..");
 const SERVERS = join(ROOT, "tests/servers");
 const PAGE = "<!doctype html><link rel=icon href=data:,><script type=module src=/page.js></script>";
 const ISOLATED = { "cross-origin-opener-policy": "same-origin", "cross-origin-embedder-policy": "require-corp" };
+/** Stands for what a site answers to its visitor. Any page may read it, so only the runner's policy can keep a program from it. */
+const PRIVATE = 'export default "private";';
+const READABLE = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "content-type": "text/javascript" };
 const NOT_FOUND = 404;
 const IDLE_SECONDS = 120;
 
@@ -61,11 +65,12 @@ export async function serveSite(folders: SiteFolders): Promise<string> {
     hostname: "127.0.0.1",
     idleTimeout: IDLE_SECONDS,
     async fetch(request) {
-      const { pathname } = new URL(request.url);
+      const { pathname, origin } = new URL(request.url);
       if (pathname === "/") return new Response(PAGE, { headers: { ...ISOLATED, "content-type": "text/html" } });
+      if (pathname === Served.Private) return new Response(PRIVATE, { headers: READABLE });
       const file = scripts.get(pathname) ?? await findFile(pathname, folders);
       if (!file) return new Response(null, { status: NOT_FOUND, headers: ISOLATED });
-      return new Response(file, { headers: ISOLATED });
+      return new Response(file, { headers: { ...ISOLATED, ...runnerHeaders(pathname, origin) } });
     },
   });
   return url.href;

@@ -6,6 +6,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
+import { POLICY_HEADER, runnerPolicy, runnerRule } from "../../scripts/runner-policy";
 
 // Requests go through a real Wrangler. The per-test limit only catches a hang and must outlast the 30 s request cap.
 setDefaultTimeout(35_000);
@@ -25,6 +26,8 @@ const guestBrotli = brotliCompressSync(guest);
 const guestGzip = gzipSync(guest);
 const guestPaths = ["/bun-browser.wasm", "/playground/bun-browser.wasm", "/bun-pm.wasm", "/playground/bun-tools.wasm"];
 const networkPaths = ["/network.wasm", "/__bunwasm/chunks/network.wasm"];
+/** The address that the site is built for. */
+const SITE = "https://bun.example.com";
 let root: string;
 let origin: string;
 let nativeOrigin: string;
@@ -82,6 +85,7 @@ beforeAll(async () => {
   await Bun.write(join(assets, "chunks/chunk-a1.js"), "export const x = 1;");
   await Bun.write(join(assets, "entry-worker-a1b2c3d4e5f6a7b8.js"), "export const w = 1;");
   await Bun.write(join(assets, "__bunwasm/entry-worker-a1b2c3d4e5f6a7b8.js"), "export const w = 1;");
+  await Bun.write(join(assets, "runner.js"), "onmessage = () => {};");
   await Bun.write(join(assets, "sw.js"), "self.addEventListener('fetch', () => {});");
   await Bun.write(join(assets, "unrelated.wasm"), wasm);
   await Bun.write(join(assets, program.replace("ls.wasm", "raw-only.wasm")), rawOnly);
@@ -112,7 +116,7 @@ beforeAll(async () => {
     await Bun.write(join(assets, path + ".br"), "not the network module");
   }
   const immutable = "  Cache-Control: public, max-age=31536000, immutable\n";
-  await Bun.write(join(assets, "_headers"), await Bun.file(join(import.meta.dir, "../_headers")).text()
+  await Bun.write(join(assets, "_headers"), await Bun.file(join(import.meta.dir, "../_headers")).text() + runnerRule(SITE)
     + "\n/playground/\n  Cache-Control: no-store\n/playground/index.html\n  Cache-Control: no-store\n/playground/sw.js\n  Cache-Control: no-store\n"
     + `/playground/entry-*\n${immutable}/playground/__bunwasm/entry-*\n${immutable}/playground/chunks/*.js\n${immutable}/playground/__bunwasm/chunks/*.js\n${immutable}`
     + `\n${program}\n  Cache-Control: public, max-age=60\n  Vary: Origin\n  X-Logical-Asset: preserved\n${program}.br\n  Cache-Control: no-store\n  X-Sidecar-Only: not-logical\n`);
@@ -159,6 +163,16 @@ function get(path: string, encoding: string | undefined, options: { method?: str
     req.end();
   });
 }
+
+test("public hosting sends the runner alone with its policy, as the build has written it", async () => {
+  const runner = await get("/runner.js", undefined, { origin: publicOrigin });
+  expect(runner.status).toBe(200);
+  expect(runner.headers[POLICY_HEADER]).toBe(runnerPolicy(SITE));
+  expect(runner.headers["cross-origin-embedder-policy"]).toBe("require-corp");
+  for (const path of ["/", "/playground/", "/sw.js", program]) {
+    expect((await get(path, undefined, { origin: publicOrigin })).headers[POLICY_HEADER]).toBeUndefined();
+  }
+});
 
 test("public hosting selects the supplied Brotli sidecar at the logical program URL", async () => {
   const response = await get(program, "br, gzip", { origin: publicOrigin });

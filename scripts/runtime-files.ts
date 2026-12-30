@@ -5,6 +5,7 @@
 import { copyFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
+import { ADAPTER_SCRIPTS, RUNNER } from "./runner-policy";
 import { sha256, writeGuestTwins } from "./stage-guest-wasm";
 import { settleAll } from "./stage-wasm-sidecars";
 
@@ -15,9 +16,9 @@ const WORKERS = {
   "disk-worker.js": "kernel/page/disk-worker.ts",
   "admission-worker.js": "kernel/worker/admission-worker.ts",
   "lane-worker.js": "kernel/lane/worker.ts",
-  "runner.js": "kernel/lane/runner.ts",
+  [RUNNER]: "kernel/lane/runner.ts",
 } as const;
-const ADAPTER = "bun-adapter.js";
+const [ADAPTER] = ADAPTER_SCRIPTS;
 const ADAPTER_SOURCE = join(ROOT, "web/src/program-adapter.ts");
 /** Writes the copies of a program that forks. */
 const WAFFLIFY = "interrupt/wafflify.wasm";
