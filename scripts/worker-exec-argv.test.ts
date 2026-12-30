@@ -22,7 +22,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
   const modules = {
     process, path, events: target.events, structured_clone: { structuredClone }, net: {}, poll,
     process_warning: { configure(target: unknown, argv: string[]) { expect(target).toBe(process); warningFlags.push(argv.slice()); } },
-    worker_codec: { create: () => ({ wait: () => null, prepare: () => ({ graph: {}, commit() {}, abort() {} }), decode: () => [null, [], port] }) },
+    worker_codec: { create: () => ({ wait: () => null, prepare: ([data, environment]: unknown[]) => ({ graph: { nodes: [data, environment] }, commit() {}, abort() {} }), decode: () => [null, [], port] }) },
     spawn: { spawnWorker(argv: string[], options: { env: Record<string, string> }) { launches.push({ argv, env: options.env }); throw stop; } },
     worker_channel: { open: () => ({ send() {}, take: () => ({ kind: "start" }) }) },
   };

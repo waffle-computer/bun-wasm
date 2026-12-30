@@ -13,11 +13,12 @@ async function ask(message: object) {
   return (await answer)[0] as { text?: string; length?: number; isWhole?: boolean };
 }
 
-const times = 20 * 2 ** 20;
+// 69 Mi characters, and twice as many bytes.
+const times = 23 * 2 ** 20;
 const down = await ask({ text: "é😀".repeat(times) });
-console.log("120 MiB to the child:", JSON.stringify(down));
+console.log("138 MiB to the child:", JSON.stringify(down));
 const up = await ask({ wanted: times });
-console.log("120 MiB from the child: whole", up.text === "é😀".repeat(times));
+console.log("138 MiB from the child: whole", up.text === "é😀".repeat(times));
 console.log("the next message:", JSON.stringify(await ask({ text: "é😀" })));
 console.log(order.join());
 child.disconnect();

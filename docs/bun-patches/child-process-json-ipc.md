@@ -51,7 +51,7 @@ frame in a `finally`.
 Spawn failure cleanup always ends the IPC channel, even when a pending stdin callback or abort-listener
 removal throws. Terminal close ends the channel before destroying the sink, then releases the spawn frame.
 The throwing callback keeps its original error object.
-`child-large-messages` sends 120 MiB both ways.
+`child-large-messages` sends 138 MiB both ways.
 The ordinary `self-spawn` fixture now exchanges a JSON message with its forked
 child before checking stdout and exit status. After close, `send()` must return
 false and report `ERR_IPC_CHANNEL_CLOSED` through its callback. The capability

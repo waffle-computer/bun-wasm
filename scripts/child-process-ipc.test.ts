@@ -329,9 +329,9 @@ test("fork forwards ordered raw execArgv, with inheritance, explicit replacement
 /** The longest text that a message can have, in characters. */
 const LONGEST = 160 * 2 ** 20;
 
-test("messages of more than 64 MiB go both ways, in pieces, and the callback comes once", async () => {
+test("messages of more than 64 Mi characters go both ways, in pieces, and the callback comes once", async () => {
   const { fake, pump, pumpTurn, child, record, descriptors } = setup();
-  const text = "é😀".repeat(18 * 2 ** 20), sizes: number[] = [], callbacks: unknown[] = [], messages: unknown[] = [];
+  const text = "é😀".repeat(23 * 2 ** 20), sizes: number[] = [], callbacks: unknown[] = [], messages: unknown[] = [];
   const write = fake.native.procWrite;
   fake.native.procWrite = (fd: number, bytes: Uint8Array) => { sizes.push(bytes.length); return write(fd, bytes); };
   child.on("message", (message: unknown) => messages.push(message));
