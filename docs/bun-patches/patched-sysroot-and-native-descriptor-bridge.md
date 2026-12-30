@@ -1,43 +1,39 @@
 ## Patched sysroot and native descriptor bridge
 
-Class **Port**, with an original local build wrapper and native runtime adapter. The libc input is
-not copied into this repository. The original `scripts/waffle-release-inputs.ts` adapter binds
-runtime archive `waffle-v0.0.103` to reviewed source `dc945b0ea353959c1d3d7589dd43afb57ceeb14d`.
-The checked `scripts/waffle-release-inputs.json` records its HTTPS archive URL, SHA-256/size,
-source commit, `packages/waffle` directory and the hashes of its package metadata, libc builder
-and patch. The adapter verifies the archive and installed builder, then caches those three
-native source files from that exact commit. It always uses this released-source directory;
-there is no installed-file fallback or old Git-pin branch. The runtime archive remains untouched.
-The build wrapper and guest source manifest use the same cached native directory, preserving
-source provenance and the actual builder/patch hashes. The 0.0.103 runtime archive also contains
-the same libc patch. The canonical released-source directory and its package-root-relative
-paths remain unchanged. Update the release binding with the dependency pin. The builder pins
-wasi-libc revision `2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13`. Its `preopen-scan.patch` skips occupied inherited descriptors
-only when `fd_fdstat_get` succeeds and stops on the first real BADF. `scripts/build-wasi-sysroot.ts`
-keys reuse on the actual builder and patch content, SDK VERSION, compiler/archive-tool binaries and
-versions, host build tools, effective compiler environment and SDK overlay targets, with an integrity
-hash of the built libc. Waffle package revisions remain provenance rather than cache inputs: an
-unrelated process-only revision reuses the identical receipt, as the package regression proves. A
-nonmatching receipt is rejected outright, without upgrades or compatibility handling. The wrapper exposes
-the same input object through `wasiSysrootInputs` and `--inputs` so Actions can
-select a compatible cache before restoring it. Restore prefixes preserve that
-input digest, image and architecture. The builder then validates the full receipt,
-libc bytes and overlay targets before the cache is saved, ahead of other native
-builds. Lockfile or scratch-policy edits alone do not alter this identity. The wrapper
-claims an atomic output lock, stages next to the destination for same-filesystem atomic publication,
-and refuses stale or caller-owned outputs. Reuse verifies the SDK overlay targets against the selected SDK, even
-when two SDK directories have identical VERSION files. It symlinks only
-unchanged SDK C++ headers and noeh libraries; CRT, libc and emulation archives come from the
-patched sysroot. Every guest and native C/C++ consumer receives that sysroot explicitly, while
-Rust self-contained libc remains disabled. The Yarr and ICU side uses the same receipt boundary:
-`yarr/build-icu.sh` fingerprints the ICU source, wasi-sdk VERSION, patched sysroot receipt, compiler
+Class **Port**, with an original local build wrapper and native runtime adapter. The C library is
+Waffle's and nothing of it is copied into this repository. Waffle publishes it from its own repository
+and names the release, the commit and the archive hashes in `scripts/wasi-libc.json` of the package
+`@waffle-os/runtime`. `scripts/build-wasi-libc.sh` in the same package downloads and verifies the library.
+`scripts/waffle-release-inputs.json` records the package's archive URL, SHA-256 and size, its source
+commit and the hashes of those two files. `scripts/waffle-release-inputs.ts` checks the installed
+package against that record before a build uses it.
+
+`scripts/build-wasi-sysroot.ts` runs the installer and adds what the WASI SDK has for C++: the headers,
+the target's own headers and the libraries without exceptions. They are copies, so the sysroot stays
+whole when its folder moves. The library needs WASI SDK 35. The receipt `bun-wasm-sysroot.json` has the
+library's commit, the SDK's VERSION, a digest of the C++ parts and the hash of `libc.a`. A second run
+compares all of that with the package, the SDK and the files on disk, and refuses a difference. It never
+replaces an existing folder. Another version of the runtime with the same library reuses the sysroot.
+`--inputs` prints the digest of everything except `libc.a`, so CI can choose a cache before it restores one.
+The wrapper claims an atomic output lock and stages next to the destination.
+
+`WAFFLE_DEV_SYSROOT` names a folder with a library that was built locally, one folder per target, the
+same setting that Waffle's own tools read. Its receipt says `local` instead of a commit. A guest build
+accepts such a sysroot only with `BUN_WASM_KIT`, which also chooses the runtime and has the sysroot.
+
+Waffle keeps processes, sockets and file locks in the objects `waffle-process.o`, `waffle-sockets.o` and
+`waffle-locks.o`. `env.sh` links them into every guest, and a library without them is refused.
+
+Every guest and native C/C++ consumer receives that sysroot explicitly, while Rust self-contained libc
+remains disabled. The Yarr and ICU side uses the same receipt boundary:
+`yarr/build-icu.sh` fingerprints the ICU source, wasi-sdk VERSION, sysroot receipt, compiler
 versions, effective host compiler commands and paths, compiler/include/linker environment, and build
 script before accepting an existing cache; a failed compiler probe or missing or mismatched receipt on a
 nonempty cache is an error rather than a silent reuse of older libc inputs. `yarr/common.sh` extends
 the Yarr input fingerprint with that receipt and the effective toolchain. Each guest build also checks that the clean
 imported Bun tree matches the checked-in patch series before compilation. Its final optimized Wasm
 gets the shared [guest build receipt](../guest-build-receipts.md), recording the vendor commit/tree,
-patched-sysroot receipt hash and exact artifact hash/size. The build refuses a source or input-receipt
+sysroot receipt hash and exact artifact hash/size. The build refuses a source or input-receipt
 change before writing that sidecar; browser acceptance and publication can consume the same format.
 
 `crates/bunwasm-runtime/src/natives.rs` is original bun-wasm code, not a copied wasi-libc or Node
@@ -89,7 +85,7 @@ or a pre-import fixture observer; no production mutable hook or export was added
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| [Patched sysroot, native descriptor bridge and Yarr inputs](#patched-sysroot-and-native-descriptor-bridge) | Port | Consume Waffle's wasi-libc preopen-scan patch through its installed builder, keep inherited WASI descriptors in the runtime's real fd namespace with shared offsets, and reject stale ICU/JSC inputs through exact receipts. |
+| [Patched sysroot, native descriptor bridge and Yarr inputs](#patched-sysroot-and-native-descriptor-bridge) | Port | Take Waffle's C library through the installer in its package, link its objects for processes, sockets and file locks, keep inherited WASI descriptors in the runtime's real fd namespace with shared offsets, and reject stale ICU/JSC inputs through exact receipts. |
 
 [Ledger scope and pinned revisions](scope.md).
 

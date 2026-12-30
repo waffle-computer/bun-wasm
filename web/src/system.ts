@@ -13,7 +13,7 @@ const ADAPTER = "/bun-adapter.js";
 
 /** Bun itself is loaded when somebody first runs it. `prepare` writes the files that have to be there before. */
 export async function startSystem({ filesystem, onStartupStage, signal }: SystemOptions, prepare: (files: Runtime["filesystem"]) => Promise<unknown>): Promise<Runtime> {
-  const runtime = createRuntime({ filesystem, onStartupStage });
+  const runtime = createRuntime({ files: "/", filesystem, onStartupStage });
   try {
     await runtime.filesystem.ready(signal);
     await Promise.all([

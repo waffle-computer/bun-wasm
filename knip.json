@@ -34,8 +34,6 @@
         "tests/browser/{pi,playground,sandbox}/*.ts"
       ],
       "ignoreDependencies": [
-        "^@waffle-os/base$",
-        "^bash-web(?:/.*)?$",
         "^oxlint$",
         "^oxlint-tsgolint$",
         "^unknot$"
@@ -58,8 +56,6 @@
         "tests/**/*.{ts,mjs,js}"
       ],
       "ignoreDependencies": [
-        "@waffle-os/base",
-        "@waffle-os/relay",
         "@waffle-os/runtime"
       ]
     },
@@ -71,7 +67,6 @@
         "src/**/*.{ts,tsx}"
       ],
       "ignoreDependencies": [
-        "@waffle-os/base",
         "@waffle-os/runtime"
       ]
     },

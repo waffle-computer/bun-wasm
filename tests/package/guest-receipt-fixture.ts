@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { guestBuilds, hash, type GuestBuild, type SourceOptions } from "../../scripts/guest-source-manifest.ts";
 import type { GuestBuildReceipt } from "../../scripts/guest-build-receipt.ts";
-import waffleRelease from "../../scripts/waffle-release-inputs.json";
 
-const receiptCliSources = ["guest-build-receipt.ts", "guest-source-manifest.ts", "wasm-memory.ts", "wasm-sections.ts", "waffle-release-inputs.ts", "waffle-release-inputs.json", "ci-release-download.ts", "rustc-cache.sh", "wasm-name-sections.ts"];
+const receiptCliSources = ["guest-build-receipt.ts", "guest-source-manifest.ts", "wasm-memory.ts", "wasm-sections.ts", "waffle-release-inputs.ts", "waffle-release-inputs.json", "wasi-library.ts", "local-kit.ts", "ci-release-download.ts", "rustc-cache.sh", "wasm-name-sections.ts"];
 
+const fixtureLibc = "c".repeat(40);
 export const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
 export function fixtureReceipt(bytes: Uint8Array, build: GuestBuild): GuestBuildReceipt {
   const groupNames = ["repository", "bun", "waffle-libc", "sysroot", "sdk", "rust-target", "boringssl"];
@@ -60,8 +60,9 @@ export async function withReceiptFixture<T>(run: (options: SourceOptions, artifa
     init(root);
     fixtureGit(root, "add", ".");
     fixtureGit(root, "commit", "-m", "pinned repository source");
-    for (const path of ["sysroot/bun-wasm-sysroot.json", "sysroot/include/stdio.h", "sysroot/lib/wasm32-wasip1/libc.a", "sdk/VERSION", "sdk/lib/clang/builtins.a", "rustlib/libstd.rlib", "waffle/package.json", "waffle/scripts/build-wasi-libc.sh", "waffle/patches/wasi-libc/preopen-scan.patch", "waffle/patches/wasi-libc/command-cwd-startup.patch", "private/secret.txt"]) await put(root, path);
-    await put(root, "sysroot/bun-wasm-sysroot.json", JSON.stringify({ builderSha256: hash("fixture\n"), patchSha256: hash("fixture\n"), commandCwdPatchSha256: hash("fixture\n"), libcSha256: hash("fixture\n"), sdkVersion: "fixture\n" }));
+    for (const path of ["sysroot/bun-wasm-sysroot.json", "sysroot/include/stdio.h", "sysroot/lib/wasm32-wasip1/libc.a", "sdk/VERSION", "sdk/lib/clang/builtins.a", "rustlib/libstd.rlib", "waffle/package.json", "waffle/scripts/build-wasi-libc.sh", "private/secret.txt"]) await put(root, path);
+    await put(root, "sysroot/bun-wasm-sysroot.json", JSON.stringify({ libc: fixtureLibc, sdkVersion: "fixture\n", overlaysSha256: hash("fixture\n"), libcSha256: hash("fixture\n") }));
+    await put(root, "waffle/scripts/wasi-libc.json", JSON.stringify({ commit: fixtureLibc }));
     for (const path of ["CMakeLists.txt", "cmake/input.cmake", "include/openssl/evp.h", "crypto/input.c", "ssl/handshake.cc", "gen/sources.cmake", "third_party/input.h", "util/input.c", "decrepit/cfb/cfb.cc", "decrepit/blowfish/blowfish.cc", "decrepit/macros.h"]) await put(root, `vendor/boringssl/${path}`);
     await put(root, "fake-tool", "#!/bin/sh\nprintf 'fixture tool 1\\n'\n");
     await chmod(join(root, "fake-tool"), 0o700);
@@ -111,16 +112,11 @@ else if (command === "validate" && path && rest.length === 0) {
 `);
     const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
     await executable(join(bin, "wasm-tools"), `exec ${quote(process.execPath)} ${quote(validator)} "$@"`);
-    await mkdir(join(root, "node_modules"));
-    await symlink(options.waffle, join(root, "node_modules/waffle"));
+    await mkdir(join(root, "node_modules/@waffle-os"), { recursive: true });
+    await symlink(options.waffle, join(root, "node_modules/@waffle-os/runtime"));
     const nativeTools = join(root, "native-tools");
-    const nativeWaffle = join(nativeTools, "waffle-native", waffleRelease.sourceCommit, waffleRelease.packagePath);
-    for (const path of Object.keys(waffleRelease.files)) {
-      await mkdir(dirname(join(nativeWaffle, path)), { recursive: true });
-      await copyFile(join(options.waffle, path), join(nativeWaffle, path));
-    }
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BUN_WASM_SYSROOT: options.sysroot, WASM_TOOLS: nativeTools, WASI_SDK_PATH: options.sdk, WASI_SDK: options.sdk };
-    for (const name of ["GUEST_CARGO", "BUN_CODEGEN_DIR", "BUNWASM_JS_OVERRIDE_DIR", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_WASM32_WASIP1_LINKER"]) delete env[name];
+    for (const name of ["BUN_WASM_KIT", "GUEST_CARGO", "BUN_CODEGEN_DIR", "BUNWASM_JS_OVERRIDE_DIR", "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_TARGET_WASM32_WASIP1_LINKER"]) delete env[name];
     return await action({ root, artifact, cli: join(root, "scripts/guest-build-receipt.ts"), env, node, rustc, linker });
   });
 }

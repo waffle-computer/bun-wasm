@@ -98,7 +98,7 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
 const tests = {
   async run(plan: FixturePlan): Promise<FixtureOutcome> {
     const errors: string[] = [];
-    const runtime = createRuntime({ onError: error => void errors.push(String(error)) });
+    const runtime = createRuntime({ files: "/", onError: error => void errors.push(String(error)) });
     try {
       return { ...await runIn(runtime, plan), errors };
     } catch (error) {

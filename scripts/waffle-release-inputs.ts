@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import release from "./waffle-release-inputs.json";
 import { releaseDownload } from "./ci-release-download";
+import { localKit } from "./local-kit";
 
 type Release = typeof release;
 type Download = (url: string) => Promise<Response>;
@@ -39,12 +40,6 @@ function verifyArchiveManifest(archive: string, selected: Release) {
     throw new Error(`Waffle archive manifest checksum mismatch: ${archive}`);
 }
 
-export function waffleNativeDirectory(): string {
-  const tools = process.env.WASM_TOOLS;
-  if (!tools) throw new Error("Source env.sh before resolving Waffle native inputs");
-  return join(tools, "waffle-native", release.sourceCommit, release.packagePath);
-}
-
 async function pinnedFile(path: string, url: string, sha256: string, download: Download): Promise<void> {
   const file = Bun.file(path);
   if (await file.exists()) {
@@ -76,6 +71,15 @@ export async function prepareWaffleReleaseArchive(
   return archive;
 }
 
+/** The package of the runtime: the local kit's, or the installed one. */
+export function waffleDirectory(repository: string): string {
+  return localKit()?.runtime ?? dirname(Bun.resolveSync(`${waffleRuntimeName}/package.json`, repository));
+}
+
+/**
+ * Checks the installed runtime against the pinned release and names its folder.
+ * The package has the pin of the C library and the script that installs it.
+ */
 export async function prepareWaffleNativeInputs(
   repository: string,
   directory: string,
@@ -96,18 +100,24 @@ export async function prepareWaffleNativeInputs(
   assertExactHostInterface(packageHostInterface(manifest, "Bun package"), required, "Bun package");
   assertExactHostInterface(packageHostInterface(metadata, "Installed Waffle"), required, "Installed Waffle");
   if (hash(installedManifest) !== selected.packageManifestSha256) throw new Error("Installed Waffle manifest differs from the npm archive");
-  const archive = join(dirname(directory), "runtime.tgz");
-  await prepareWaffleReleaseArchive(manifest.devDependencies.waffle, archive, download, selected);
-  if (hash(await Bun.file(join(installed, "scripts/build-wasi-libc.sh")).bytes()) !== selected.files["scripts/build-wasi-libc.sh"])
-    throw new Error("Installed Waffle builder differs from its released source");
   for (const [path, sha256] of Object.entries(selected.files)) {
-    const url = `https://raw.githubusercontent.com/waffle-computer/kernel/${selected.sourceCommit}/${selected.packagePath}/${path}`;
-    await pinnedFile(join(directory, path), url, sha256, download);
+    if (hash(await Bun.file(join(installed, path)).bytes()) !== sha256) throw new Error(`Installed Waffle file differs from its released source: ${path}`);
   }
-  assertExactHostInterface(packageHostInterface(await Bun.file(join(directory, "package.json")).json(), "Waffle source package"), required, "Waffle source package");
-  return directory;
+  await prepareWaffleReleaseArchive(manifest.devDependencies.waffle, join(directory, "runtime.tgz"), download, selected);
+  return installed;
 }
 
-export async function releasedWaffleNativeInputs(repository: string): Promise<string> {
-  return prepareWaffleNativeInputs(repository, waffleNativeDirectory());
+/** The runtime of a local kit has no release to compare it with, only the host interface that Bun needs. */
+async function localWaffleNativeInputs(repository: string, runtime: string): Promise<string> {
+  const required = packageHostInterface(await Bun.file(join(repository, "package.json")).json(), "Bun package");
+  assertExactHostInterface(required, packageHostInterface(await Bun.file(join(runtime, "package.json")).json(), runtime), runtime);
+  return runtime;
+}
+
+/** The checked package that a build takes the C library's pin and installer from. */
+export async function waffleNativeInputs(repository: string): Promise<string> {
+  if (localKit()) return localWaffleNativeInputs(repository, waffleDirectory(repository));
+  const tools = process.env.WASM_TOOLS;
+  if (!tools) throw new Error("Source env.sh before resolving Waffle native inputs");
+  return prepareWaffleNativeInputs(repository, join(tools, "waffle-native", release.sourceCommit));
 }
