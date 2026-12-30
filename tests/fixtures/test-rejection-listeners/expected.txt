@@ -1,2 +1,0 @@
-bun test vVERSION
-rejections seen: 0
