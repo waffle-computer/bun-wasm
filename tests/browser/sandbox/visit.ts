@@ -12,6 +12,8 @@ declare global {
 /** Longer than an install and a first page take, so that only a hang meets it. */
 const WAIT_MS = 300_000;
 const SHOWN_LINES = 40;
+/** WebKit's driver calls it an error of the page when a server doesn't let the page read its answer. The program hears of that itself. */
+const REFUSED = /due to access control checks\.$/;
 
 export class Tab {
   readonly status: Locator;
@@ -21,7 +23,7 @@ export class Tab {
 
   constructor(readonly page: Page) {
     page.setDefaultTimeout(WAIT_MS);
-    page.on("pageerror", ({ message }) => this.problems.push(message));
+    page.on("pageerror", ({ message }) => { if (!REFUSED.test(message)) this.problems.push(message); });
     page.on("dialog", dialog => void dialog.accept());
     this.status = page.locator("#status");
     this.app = page.frameLocator("#preview");

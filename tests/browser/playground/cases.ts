@@ -67,7 +67,8 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.page.setViewportSize({ width: 1000, height: 500 });
     await tab.page.waitForFunction(old => { const { cols, rows } = globalThis.playground!.term; return `${cols}x${rows}` !== old; }, before);
     await tab.shows(`now ${await size()}.`);
-    await tab.type("\x03");
+    await tab.page.locator("#terminal textarea").focus();
+    await tab.page.keyboard.press("Control+C");
     assert.equal(await left, 130);
   },
 

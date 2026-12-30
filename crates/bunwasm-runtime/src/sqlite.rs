@@ -654,8 +654,7 @@ fn install_databases(t: &mut Table, reg: &Shared) {
         let flags = a.i32(1)?;
         let mut db = ptr::null_mut();
         // SAFETY: valid C strings; `db` receives a connection (even on error).
-        let rc =
-            unsafe { ffi::sqlite3_open_v2(path.as_ptr(), &mut db, flags, c"unix".as_ptr()) };
+        let rc = unsafe { ffi::sqlite3_open_v2(path.as_ptr(), &mut db, flags, c"unix".as_ptr()) };
         if rc != ffi::SQLITE_OK {
             let err = sqlite_error(db);
             unsafe { sqlite3_close_v2(db) };

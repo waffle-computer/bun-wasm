@@ -70,7 +70,9 @@ const SUBSCRIPTION_BYTES: usize = 8;
 fn watches(subscriptions: &[u8]) -> Result<Vec<Watch>, NativeError> {
     let word = |bytes: &[u8]| i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     subscriptions
-        .chunks_exact(SUBSCRIPTION_BYTES)
+        .as_chunks::<SUBSCRIPTION_BYTES>()
+        .0
+        .iter()
         .map(|each| match (word(each), word(&each[4..])) {
             (READABLE, fd) => Ok(Watch::Read(fd)),
             (WRITABLE, fd) => Ok(Watch::Write(fd)),
