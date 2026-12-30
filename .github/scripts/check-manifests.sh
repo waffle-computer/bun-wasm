@@ -6,8 +6,8 @@ normalize() {
     def pins:
       with_entries(
         if (.value | type) == "string" and (
-          (.value | test("^(github:ShaulLavo/(tree-sitter-x|tree-sitter-md)#|git\\+https://github.com/waffle-computer/(bash-web|kernel)\\.git#|https://github.com/(waffle-computer/(kernel|bash-web)|ShaulLavo/(ghostty-webgpu|singapore|hotkeys|fregat|bubli))/releases/download/|https://registry\\.npmjs\\.org/bash-web/-/bash-web-[0-9]+\\.[0-9]+\\.[0-9]+\\.tgz$|npm:@waffle-os/runtime@[0-9]+\\.[0-9]+\\.[0-9]+$)"))
-          or ((.key == "@waffle-os/runtime" or .key == "@waffle-os/relay" or .key == "@waffle-os/base") and (.value | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
+          (.value | test("^(github:ShaulLavo/(tree-sitter-x|tree-sitter-md)#|git\\+https://github.com/waffle-computer/kernel\\.git#|https://github.com/(waffle-computer/kernel|ShaulLavo/(ghostty-webgpu|singapore|hotkeys|fregat|bubli))/releases/download/|npm:@waffle-os/runtime@[0-9]+\\.[0-9]+\\.[0-9]+$)"))
+          or (.key == "@waffle-os/runtime" and (.value | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")))
         )
         then .value = "<owned-package-pin>" else . end);
     def section($name): if has($name) then .[$name] |= pins else . end;
@@ -31,17 +31,3 @@ while IFS= read -r -d '' file; do
     exit 1
   fi
 done < <(git diff --name-only -z HEAD)
-
-if [[ -f scripts/bash-web-release-inputs.json ]] && ! git diff --quiet -- scripts/bash-web-release-inputs.json; then
-  if ! jq -e '
-    (keys | sort == ["bytes", "sha256", "sourceCommit", "url", "version"])
-    and (.url | type == "string" and test("^https://registry\\.npmjs\\.org/bash-web/-/bash-web-[0-9]+\\.[0-9]+\\.[0-9]+\\.tgz$"))
-    and (.sha256 | type == "string" and test("^[0-9a-f]{64}$"))
-    and (.sourceCommit | type == "string" and test("^[0-9a-f]{40}$"))
-    and (.version | type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
-    and (.bytes | type == "number" and . > 0 and . == floor)
-  ' scripts/bash-web-release-inputs.json > /dev/null; then
-    echo "::error::Invalid scripts/bash-web-release-inputs.json record shape" >&2
-    exit 1
-  fi
-fi

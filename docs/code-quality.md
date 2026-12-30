@@ -11,7 +11,7 @@ bun install --frozen-lockfile
 scripts/sync-bun.sh
 scripts/sync-crypto.sh
 cargo install cargo-machete --version 0.9.2 --locked --jobs 1
-# WASI_SDK_PATH must contain WASI SDK 34.0. CI verifies the release archive hash.
+# WASI_SDK_PATH must contain WASI SDK 35.0. CI verifies the release archive hash.
 bun run quality
 ```
 
@@ -168,7 +168,7 @@ private executor is configured.
   `-D warnings`, selecting the ten authored production crates: CLI, runtime, build,
   glue, POSIX, semver, crypto-sys, transpiler, the engine-independent bun-jsc
   shim and its host proc-macro. Dependencies alone are not
-  Clippy primary packages. WASI SDK 34.0 is required. The quality environment
+  Clippy primary packages. WASI SDK 35.0 is required. The quality environment
   removes `RUSTFLAGS` and `CARGO_ENCODED_RUSTFLAGS`, replaces the target's warning
   cap with `-C link-self-contained=no`, and leaves the general build environment
   unchanged. Native `--all-targets` cannot see these WASI-only paths.

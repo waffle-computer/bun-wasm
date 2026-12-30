@@ -109,7 +109,7 @@ for (const path of ["crates/fixture/src/lib.rs", "patches/bun/fixture.config", "
   });
 });
 
-for (const path of ["vendor/bun/src/input.rs", "vendor/bun/build/debug/codegen/build_options.rs", "vendor/bun/vendor/lolhtml/src/lib.rs", "vendor/boringssl/crypto/input.c", "vendor/boringssl/ssl/handshake.cc", "waffle/patches/wasi-libc/preopen-scan.patch", "sysroot/bun-wasm-sysroot.json", "sysroot/include/stdio.h", "sdk/VERSION", "rustlib/libstd.rlib", "fake-tool", "crates/fixture/src/lib.rs"]) test(`input drift refuses a new receipt at ${path}`, async () => {
+for (const path of ["vendor/bun/src/input.rs", "vendor/bun/build/debug/codegen/build_options.rs", "vendor/bun/vendor/lolhtml/src/lib.rs", "vendor/boringssl/crypto/input.c", "vendor/boringssl/ssl/handshake.cc", "waffle/scripts/wasi-libc.json", "sysroot/bun-wasm-sysroot.json", "sysroot/include/stdio.h", "sdk/VERSION", "rustlib/libstd.rlib", "fake-tool", "crates/fixture/src/lib.rs"]) test(`input drift refuses a new receipt at ${path}`, async () => {
   await withReceiptFixture(async (options, artifact) => {
     const inputs = await prepareGuestBuildInputs(options);
     await writeFile(join(options.repository, path), "changed during build\n");
@@ -195,10 +195,25 @@ test("manifest validation rejects missing tools, files, omissions and contradict
   });
 });
 
-test("build start refuses a sysroot receipt that names a different installed libc builder", async () => {
+test("build start refuses a sysroot with another library than the runtime pins", async () => {
   await withReceiptFixture(async options => {
-    await writeFile(join(options.waffle, "scripts/build-wasi-libc.sh"), "different builder");
-    await expect(prepareGuestBuildInputs(options)).rejects.toThrow("does not match installed builder");
+    await writeFile(join(options.waffle, "scripts/wasi-libc.json"), JSON.stringify({ commit: "d".repeat(40) }));
+    await expect(prepareGuestBuildInputs(options)).rejects.toThrow("does not match the pinned C library");
+  });
+});
+
+test("only a local kit may build with a library that has no release", async () => {
+  await withReceiptFixture(async options => {
+    const receipt = join(options.sysroot, "bun-wasm-sysroot.json");
+    await writeFile(receipt, JSON.stringify({ ...await Bun.file(receipt).json(), libc: "local" }));
+    await expect(prepareGuestBuildInputs(options)).rejects.toThrow("does not match the pinned C library");
+    const previous = process.env.BUN_WASM_KIT;
+    try {
+      process.env.BUN_WASM_KIT = options.repository;
+      expect((await prepareGuestBuildInputs(options)).sysrootReceiptSha256).toBe(hash(await readFile(receipt)));
+    } finally {
+      if (previous === undefined) delete process.env.BUN_WASM_KIT; else process.env.BUN_WASM_KIT = previous;
+    }
   });
 });
 

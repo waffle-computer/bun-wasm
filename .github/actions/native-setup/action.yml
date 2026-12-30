@@ -124,24 +124,24 @@ runs:
     - uses: actions/cache/restore@v4
       id: sdk
       with:
-        path: ${{ env.WASM_TOOLS }}/wasi-sdk
-        key: wasi-sdk-34.0-stock-${{ runner.os }}-${{ runner.arch }}
+        path: ${{ env.WASM_TOOLS }}/wasi-sdk-35
+        key: wasi-sdk-35.0-stock-${{ runner.os }}-${{ runner.arch }}
     - name: Install pinned WASI SDK
       if: steps.sdk.outputs.cache-hit != 'true'
       shell: setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}
       run: |
-        archive="$RUNNER_TEMP/wasi-sdk-34.tar.gz"
+        archive="$RUNNER_TEMP/wasi-sdk-35.tar.gz"
         trap 'rm -f "$archive"' EXIT
         bun "$GITHUB_WORKSPACE/scripts/ci-release-download.ts" \
-          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz "$archive"
-        echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $archive" | sha256sum --check
-        mkdir -p "$WASM_TOOLS/wasi-sdk"
-        tar -xzf "$archive" --strip-components=1 -C "$WASM_TOOLS/wasi-sdk"
+          https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz "$archive"
+        echo "92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  $archive" | sha256sum --check
+        mkdir -p "$WASM_TOOLS/wasi-sdk-35"
+        tar -xzf "$archive" --strip-components=1 -C "$WASM_TOOLS/wasi-sdk-35"
     - name: Save completed sdk setup
       if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
-        path: ${{ env.WASM_TOOLS }}/wasi-sdk
+        path: ${{ env.WASM_TOOLS }}/wasi-sdk-35
         key: ${{ steps.sdk.outputs.cache-primary-key }}
     - uses: actions/cache/restore@v4
       id: binaryen-cache

@@ -2,9 +2,7 @@
   "extends": "./tsconfig.package.json",
   "include": [
     "scripts/**/*.ts",
-    "scripts/**/*.mts",
-    "site/*.ts",
-    "site/generated/*.d.ts"
+    "scripts/**/*.mts"
   ],
   "compilerOptions": {
     "allowJs": true,

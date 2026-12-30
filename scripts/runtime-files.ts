@@ -1,10 +1,11 @@
 /**
- * What a page with the runtime and Bun asks its server for, beside its own script: the runtime's Workers and programs, and
- * the JavaScript that Bun brings along. The runtime looks for its files at the root of the site.
+ * What a page with the runtime and Bun asks its server for, beside its own script: the runtime's Workers, modules and programs,
+ * and the JavaScript that Bun brings along. All of it lies at the root of the site, so a page starts its runtime with `files: "/"`.
  */
 import { copyFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
+import { localKit } from "./local-kit";
 import { ADAPTER_SCRIPTS, RUNNER } from "./runner-policy";
 import { sha256, writeGuestTwins } from "./stage-guest-wasm";
 import { settleAll } from "./stage-wasm-sidecars";
@@ -14,15 +15,19 @@ const ROOT = join(import.meta.dir, "..");
 const WORKERS = {
   "worker.js": "kernel/worker/worker.ts",
   "disk-worker.js": "kernel/page/disk-worker.ts",
-  "admission-worker.js": "kernel/worker/admission-worker.ts",
+  "admission-worker.js": "kernel/worker/admission/worker.ts",
   "lane-worker.js": "kernel/lane/worker.ts",
   [RUNNER]: "kernel/lane/runner.ts",
+  "display-worker.js": "browser/display/worker-entry.ts",
 } as const;
 const [ADAPTER] = ADAPTER_SCRIPTS;
 const ADAPTER_SOURCE = join(ROOT, "web/src/program-adapter.ts");
-/** Writes the copies of a program that forks. */
-const WAFFLIFY = "interrupt/wafflify.wasm";
-export const WAFFLIFY_URL = "/wafflify.wasm";
+/** The kernel, its part for programs with their own JavaScript, and what writes the copies of a program that forks. */
+const MODULES: Readonly<Record<string, string>> = {
+  "kernel.wasm": "kernel/core/kernel.wasm",
+  "kernel-lanes.wasm": "kernel/core/kernel-lanes.wasm",
+  "wafflify.wasm": "interrupt/wafflify.wasm",
+};
 export const PROGRAMS = "programs";
 const PROGRAM_LIST = "manifest.json";
 /** The names of all of it at the root of a site. */
@@ -66,7 +71,11 @@ export async function runtimeScripts(options: BrowserBundle): Promise<Map<string
   return new Map(await Promise.all(sources.map(async ([name, source]) => [name, await bundleForBrowser(source, options)] as const)));
 }
 
-export const wafflifyOf = (runtime: string): string => join(runtime, WAFFLIFY);
+/** Where the package has the module that a page asks for by this name. */
+export function runtimeModule(runtime: string, name: string): string | undefined {
+  const source = MODULES[name];
+  return source && join(runtime, source);
+}
 
 /** A host that knows about compressed files finds one of them beside each program. */
 async function writeProgram(from: string, to: string): Promise<void> {
@@ -85,10 +94,10 @@ export async function writeRuntimeFiles(site: string, { runtime, programs }: { r
   const names = Array.from(new Bun.Glob("*.wasm").scanSync(programs));
   await settleAll(names.map(name => writeProgram(join(programs, name), join(site, PROGRAMS, name)))
     .concat(Array.from(scripts, async ([name, script]) => void await Bun.write(join(site, name), script)))
-    .concat([writeProgram(wafflifyOf(runtime), join(site, WAFFLIFY_URL))]));
+    .concat(Object.entries(MODULES).map(([name, source]) => writeProgram(join(runtime, source), join(site, name)))));
 }
 
-/** The runtime that the app in this folder has installed. */
+/** The runtime of the local kit, or the one that the app in this folder has installed. */
 export function installedRuntime(app: string): string {
-  return dirname(Bun.resolveSync("waffle", app));
+  return localKit()?.runtime ?? dirname(Bun.resolveSync("waffle", app));
 }

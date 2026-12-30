@@ -1,9 +1,11 @@
 /**
  * Runs `tests/fixtures` with the engine that uses the browser's own JavaScript, and `tests/browser/cases`, in a page.
  *
- *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [--with-skipped] [NAME…]
+ *   bun tests/browser/run.ts --runtime DIR --programs DIR [--guests dist] [--browser chromium] [--pages 4] [--part 1/3] [--with-skipped] [NAME…]
  *
  * --runtime is the package `@waffle-os/runtime`, and --programs has the programs of the base system with their manifest.
+ * A local kit, which BUN_WASM_KIT names, has all three folders. See scripts/local-kit.ts.
+ * --part takes every third fixture from the first, so that several runs can share the work.
  * --with-skipped also runs what a browser is known to do otherwise, to find what passes by now.
  */
 import { mkdtemp, rm } from "node:fs/promises";
@@ -13,18 +15,21 @@ import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, Page } from "playwright";
 import { allFixtures, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
+import { localKit } from "../../scripts/local-kit.ts";
 import type { FixturePage } from "./page.ts";
 import type { FixtureOutcome, FixturePlan } from "./plan.ts";
 import { serveSite } from "./site.ts";
 
+const kit = localKit();
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    runtime: { type: "string", default: "node_modules/@waffle-os/runtime" },
-    programs: { type: "string" },
-    guests: { type: "string", default: "dist" },
+    runtime: { type: "string", default: kit?.runtime ?? "node_modules/@waffle-os/runtime" },
+    programs: { type: "string", default: kit?.programs },
+    guests: { type: "string", default: kit?.guests ?? "dist" },
     browser: { type: "string", default: "chromium" },
     pages: { type: "string", default: "4" },
+    part: { type: "string", default: "1/1" },
     "with-skipped": { type: "boolean", default: false },
   },
 });
@@ -106,11 +111,19 @@ async function runAll(plans: FixturePlan[], url: string, scratch: string, launch
   }
 }
 
+/** `2/3` is the second, fifth, eighth and so on. Neighbours are alike, so each part gets some of them. */
+function partOf(names: readonly string[], part: string): string[] {
+  const [, number, of] = /^(\d+)\/(\d+)$/.exec(part) ?? [];
+  const first = Number(number) - 1, step = Number(of);
+  if (!(first >= 0 && first < step)) throw new Error("--part is the number of a part and how many there are, as in 1/3");
+  return names.filter((_, at) => at % step === first);
+}
+
 const counts: Counts = { passed: 0, skipped: 0, failed: [] };
 const chosen: FixturePlan[] = [];
 const reasonHere = (name: string): string | undefined =>
   reasonToSkip(name, engine) ?? (engine !== "chromium" && needsGc(name) ? "only Chromium can force a garbage collection" : undefined);
-for (const name of positionals.length ? positionals : allFixtures()) {
+for (const name of partOf(positionals.length ? positionals : allFixtures(), values.part)) {
   const reason = values["with-skipped"] ? undefined : reasonHere(name);
   if (reason === undefined) {
     chosen.push(planOf(name));

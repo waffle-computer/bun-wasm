@@ -1,7 +1,9 @@
 import { realpathSync } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { waffleNativeDirectory } from "./waffle-release-inputs";
+import { localKit } from "./local-kit";
+import { waffleDirectory } from "./waffle-release-inputs";
+import { LIBC, LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_LIBC_PIN, isSysrootReceipt, pinnedLibrary } from "./wasi-library";
 
 export const guestBuilds = {
   browser: { artifact: "bun-browser.wasm" },
@@ -128,14 +130,14 @@ async function tool(name: string, path: string, repository: string) {
 }
 
 async function verifySysrootInputs(options: SourceOptions, groups: readonly InputGroup[]): Promise<void> {
-  const receipt: unknown = await Bun.file(join(options.sysroot, "bun-wasm-sysroot.json")).json();
-  if (!receipt || typeof receipt !== "object" || !("builderSha256" in receipt) || !("patchSha256" in receipt) || !("libcSha256" in receipt) || !("sdkVersion" in receipt)) throw new Error("Invalid patched sysroot receipt");
-  const waffle = groups.find(group => group.name === "waffle-libc");
+  const receipt: unknown = await Bun.file(join(options.sysroot, SYSROOT_RECEIPT)).json();
+  if (!isSysrootReceipt(receipt)) throw new Error("Invalid sysroot receipt");
+  // Only a local kit may bring a library that has no release.
+  const library = localKit() && receipt.libc === LOCAL_LIBRARY ? LOCAL_LIBRARY : await pinnedLibrary(options.waffle);
   const sysroot = groups.find(group => group.name === "sysroot");
-  if (waffle?.files.find(file => file.path === "scripts/build-wasi-libc.sh")?.sha256 !== receipt.builderSha256
-    || waffle?.files.find(file => file.path === "patches/wasi-libc/preopen-scan.patch")?.sha256 !== receipt.patchSha256
-    || sysroot?.files.find(file => file.path === "lib/wasm32-wasip1/libc.a")?.sha256 !== receipt.libcSha256
-    || await Bun.file(join(options.sdk, "VERSION")).text() !== receipt.sdkVersion) throw new Error("Patched sysroot receipt does not match installed builder, patch, SDK or libc bytes");
+  if (receipt.libc !== library
+    || sysroot?.files.find(file => file.path === LIBC)?.sha256 !== receipt.libcSha256
+    || await Bun.file(join(options.sdk, "VERSION")).text() !== receipt.sdkVersion) throw new Error("Sysroot receipt does not match the pinned C library, the SDK or the library's bytes");
 }
 
 export async function captureSourceManifest(options: SourceOptions): Promise<SourceManifest> {
@@ -148,8 +150,8 @@ export async function captureSourceManifest(options: SourceOptions): Promise<Sou
   await committedGroup("bun", bun, ["src", "Cargo.toml", "Cargo.lock"], "within-repository");
   groups.push(await group("bun", bun, ["src", "Cargo.toml", "Cargo.lock", "build/debug/codegen", "vendor/lolhtml", "vendor/rust-argon2"]));
   groups.push(await group("boringssl", boringssl, ["CMakeLists.txt", "cmake", "include", "crypto", "ssl", "gen", "third_party", "util", "decrepit/cfb/cfb.cc", "decrepit/blowfish/blowfish.cc", "decrepit/macros.h"]));
-  groups.push(await group("waffle-libc", waffle, ["package.json", "scripts/build-wasi-libc.sh", "patches/wasi-libc/preopen-scan.patch"]));
-  groups.push(await group("sysroot", sysroot, ["bun-wasm-sysroot.json", "include", "lib"], [sdk]));
+  groups.push(await group("waffle-libc", waffle, ["package.json", "scripts/build-wasi-libc.sh", WASI_LIBC_PIN]));
+  groups.push(await group("sysroot", sysroot, [SYSROOT_RECEIPT, "include", "lib"], [sdk]));
   groups.push(await group("sdk", sdk, ["VERSION", "lib/clang"]));
   groups.push(await group("rust-target", rustTargetLib, ["."]));
   await verifySysrootInputs(options, groups);
@@ -170,7 +172,7 @@ export async function captureSourceManifest(options: SourceOptions): Promise<Sou
       "Allowlisted start/end snapshots detect persistent drift, not changes restored between snapshots, an observed compiler dependency graph or proof of execution.",
       "Cargo registry/git cache source bytes are not inventoried; Cargo.lock records resolutions and registry checksums.",
       "Ambient environment, user/global Cargo configuration, host shared libraries and intermediate build-cache provenance are not inventoried.",
-      "Waffle browser runtime is not compiled into this guest; only its checksum-verified released-source libc builder and patch are inventoried.",
+      "Waffle browser runtime is not compiled into this guest; only its pin and installer of the C library are inventoried.",
       "Tools record the support archives, compiler flags, input stamp and direct Yarr sources. Other WebKit and ICU headers are outside the snapshot.",
     ],
   };
@@ -241,7 +243,7 @@ export function sourceOptions(repository: string, sysroot: string, build: GuestB
   }
   return {
     repository, sysroot, build, sdk, tools,
-    waffle: waffleNativeDirectory(),
+    waffle: waffleDirectory(repository),
     boringssl: process.env.BUNWASM_BORINGSSL_SOURCE ?? join(repository, "vendor/boringssl"),
     rustTargetLib: run([rust.rustc, "--print", "target-libdir", "--target", "wasm32-wasip1"], repository),
     yarrBuild: process.env.YARR_BUILD_DIR ?? "/work/tmp/bun-wasm-yarr",

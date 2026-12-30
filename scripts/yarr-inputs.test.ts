@@ -21,7 +21,7 @@ function fixture(run: (root: string, shell: Shell) => void) {
     // Input-stamp tests need identities, not a real SDK or workstation tools.
     const sdk = join(root, "sdk"), sysroot = join(root, "sysroot"), bin = join(root, "bin");
     for (const path of [join(sdk, "bin"), sysroot, bin]) mkdirSync(path, { recursive: true });
-    writeFileSync(join(sdk, "VERSION"), "34.0\n");
+    writeFileSync(join(sdk, "VERSION"), "35.0+m\n");
     writeFileSync(join(sysroot, "bun-wasm-sysroot.json"), '{"fixture":"patched sysroot"}\n');
     for (const tool of [join(sdk, "bin/clang"), join(sdk, "bin/clang++"), join(bin, "cmake"), join(bin, "ninja"), join(bin, "wasm-opt")]) {
       writeFileSync(tool, "#!/usr/bin/env bash\nif [[ \"$*\" == *-P* && \"${FIXTURE_BAD_CMAKE:-}\" == true ]]; then exit 42; fi\necho 'fixture tool version 1'\n", { mode: 0o755 });

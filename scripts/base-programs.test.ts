@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchBasePrograms } from "./base-programs.ts";
+import { copyBasePrograms, fetchBasePrograms } from "./base-programs.ts";
 
 const sha256 = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
 const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-base-programs-"));
@@ -40,3 +40,30 @@ for (const [name, served, given, message] of [
     expect(existsSync(join(output, "manifest.json"))).toBe(false);
   });
 }
+
+test("takes the programs of a folder, but only those that its catalog describes", async () => {
+  const folder = join(scratch, "built"), output = join(scratch, "copied");
+  for (const [name, text] of files) await Bun.write(join(folder, name), text);
+  await copyBasePrograms(output, folder, ["coreutils", "jq"]);
+  expect((await Bun.file(join(output, "manifest.json")).json()).programs).toHaveLength(2);
+  expect(await Bun.file(join(output, "jq.wasm")).text()).toBe("jq");
+  await Bun.write(join(folder, "jq.wasm"), "another build");
+  await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["jq"])).rejects.toThrow("has the digest");
+});
+
+test("brings the files along that a program goes on in after fork, and says where they are", async () => {
+  const folder = join(scratch, "forking"), output = join(scratch, "with copies");
+  const copies = [{ wasm: "bash.fork.wasm" }, { wasm: "bash.fork-rest.wasm" }];
+  const names = ["bash.wasm"].concat(copies.map(({ wasm }) => wasm));
+  const bash = {
+    name: "bash",
+    programs: [{ id: "bash", path: "/usr/bin/bash", aliases: [], wasm: "bash.wasm", copies }],
+    artifacts: names.map(filename => ({ filename, sha256: sha256(filename) })),
+  };
+  await Bun.write(join(folder, "catalog.json"), JSON.stringify({ families: [bash] }));
+  for (const name of names) await Bun.write(join(folder, name), name);
+  await copyBasePrograms(output, folder, ["bash"]);
+  const { programs } = await Bun.file(join(output, "manifest.json")).json();
+  expect(programs).toEqual([{ id: "bash", path: "/usr/bin/bash", aliases: [], copies: ["bash.fork.wasm", "bash.fork-rest.wasm"] }]);
+  for (const name of names) expect(await Bun.file(join(output, name)).text()).toBe(name);
+});
