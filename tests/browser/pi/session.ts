@@ -22,6 +22,9 @@ const PROMPT = "Change the greeting";
 /** Prints nothing at its start that a person would have to wait for, and asks nobody but the provider. */
 const PI = "PI_OFFLINE=1 ../tools/node_modules/.bin/pi";
 
+/** Shows why, when the program has ended instead. */
+const LISTENS = "until grep -q listening provider.log; do sleep 0.1; kill -0 $! || break; done; grep -q listening provider.log || ! cat provider.log";
+
 /** `tell` hears the name of each step that is over. */
 export async function usePi(desk: Desk, tell: (step: string) => void): Promise<void> {
   const { home } = desk;
@@ -32,7 +35,7 @@ export async function usePi(desk: Desk, tell: (step: string) => void): Promise<v
   }
   assert.equal(await desk.submit("cd ~/tools && bun install --frozen-lockfile --ignore-scripts"), 0);
   tell("installed");
-  assert.equal(await desk.submit("cd ~ && { bun provider.ts > provider.log 2>&1 & } && until grep -q listening provider.log; do sleep 0.1; done"), 0);
+  assert.equal(await desk.submit(`cd ~ && { bun provider.ts > provider.log 2>&1 & } && ${LISTENS}`), 0);
   assert.equal(await desk.submit(`cd ~/project && ${PI} --version`), 0);
   tell("loaded");
 
