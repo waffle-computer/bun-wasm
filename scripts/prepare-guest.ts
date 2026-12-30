@@ -14,7 +14,7 @@ const WASM = /\.wasm$/;
 const paths = process.argv.slice(2);
 if (paths.length === 0 || !paths.every(path => WASM.test(path))) throw new Error("Usage: prepare-guest.ts FILE.wasm…");
 
-const { loadWafflifyPreparation } = await import(Bun.resolveSync("./tooling", installedRuntime(join(import.meta.dir, "..")))) as Tooling;
+const { loadWafflifyPreparation } = await import(Bun.resolveSync("@waffle-os/runtime/tooling", installedRuntime(join(import.meta.dir, "..")))) as Tooling;
 const preparation = await loadWafflifyPreparation();
 for (const path of paths) {
   const before = await Bun.file(path).bytes();
