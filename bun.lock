@@ -9,6 +9,7 @@
         "@types/bun": "^1.4.5",
         "@types/node": "26.6.5",
         "@waffle-os/runtime": "0.0.212",
+        "@xterm/headless": "6.0.0",
         "esbuild": "0.28.2",
         "jscpd": "5.4.1",
         "knip": "6.41.0",
@@ -438,6 +439,8 @@
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
     "@waffle-os/runtime": ["@waffle-os/runtime@0.0.212", "", { "peerDependencies": { "playwright": "^1.65.2" }, "optionalPeers": ["playwright"] }, "sha512-1oWnIc3CV7mmTZmiK8tPXftLRrf7qhhXlRhBBBbc5aXbvHl9Wnx503eg/s64eMlisMVmcJeulZbu6IqxQR8AXQ=="],
+
+    "@xterm/headless": ["@xterm/headless@6.0.0", "", {}, "sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw=="],
 
     "blake3-wasm": ["blake3-wasm@2.1.5", "", {}, "sha512-F1+K8EbfOZE49dtoPtmxUQrpXaBIl3ICvasLh+nJta0xkz+9kF/7uet9fLnwKqhDrmj6g+6K3Tw9yQPUg2ka5g=="],
 

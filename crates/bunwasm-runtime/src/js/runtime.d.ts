@@ -82,6 +82,7 @@ declare namespace BunWasm {
     hostConnectPath(path: string): number;
     /** 0, or a negated error number. */
     terminalSetRawMode(fd: number, raw: boolean): number;
+    terminalSize(fd: number): readonly [columns: number, rows: number] | number;
     /** `[{ address, family }]` as JSON. Why there is none, `hostError(0)` tells. */
     hostLookup(hostname: string, family: 0 | 4 | 6, hints: number): string | number;
     hostClose(handle: number): number;
@@ -131,6 +132,7 @@ declare namespace BunWasm {
     require(name: "node_url"): { fileURLToPath(url: string | URL): string };
     readonly native: Native;
     readonly builtinFactories: Record<string, () => object>;
+    isRegisteredBuiltin(spec: unknown): boolean;
     /** bun_test.js: settles async mock.module() factories before a module graph that loads `name` links. */
     mockImportReady?: (name: string) => Promise<void> | undefined;
     /** Drops a cached builtin so its factory's settled value replaces it. */
@@ -192,6 +194,7 @@ declare namespace BunWasm {
      * dropping a reference are each one operation that does nothing when repeated. */
     messagePortRefs: Set<object>;
     isMarkedAsUntransferable?: (value: unknown) => boolean;
+    isMarkedAsUncloneable?: (value: object) => boolean;
   }
 }
 
@@ -510,7 +513,8 @@ declare namespace BunWasm {
   type ProcessWriteCallback = Function;
   type ProcessCursorCallback = (error?: unknown) => void;
   interface ProcessWriter extends NodeEmitter {
-    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns: number; rows: number;
+    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns?: number; rows?: number;
+    _refreshSize?(): void;
     write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean;
     end(chunk?: unknown, encoding?: unknown, callback?: unknown): ProcessWriter;
     cork(): void; uncork(): void; setDefaultEncoding(): ProcessWriter;
@@ -518,7 +522,7 @@ declare namespace BunWasm {
     clearScreenDown(callback?: ProcessCursorCallback): boolean;
     cursorTo(x?: number, y?: number | ProcessCursorCallback, callback?: ProcessCursorCallback): boolean;
     moveCursor(dx: number, dy: number, callback?: ProcessCursorCallback): boolean;
-    getColorDepth(): number; hasColors(): boolean; getWindowSize(): number[];
+    getColorDepth(): number; hasColors(): boolean; getWindowSize(): (number | undefined)[];
     _writableState: { ended: boolean };
   }
   interface NodeReadable extends WorkerReadable {

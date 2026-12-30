@@ -125,6 +125,7 @@
             closing: snapshot.closing, closed: snapshot.closed };
           return ["port", meta, queue];
         }
+        if (internal.isMarkedAsUncloneable?.(object)) throw cloneError();
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
         if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");

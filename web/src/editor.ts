@@ -22,8 +22,8 @@ export interface EditorOptions {
 }
 export type SaveState = { readonly text: string; readonly kind: "" | "ok" | "error" };
 
-/** What a package manager writes. Nobody edits it, and there are too many files to list them at each change. */
-const HIDDEN: ReadonlySet<string> = new Set(["node_modules"]);
+/** What a package manager writes, and what it keeps for the next time. Nobody edits it, and there are too many files to list them at each change. */
+const HIDDEN: ReadonlySet<string> = new Set(["node_modules", ".bun"]);
 
 function matchesChangedPath(openPath: string, changedPaths: ReadonlySet<string>): boolean {
   if (changedPaths.has(openPath)) return true;
@@ -62,7 +62,10 @@ export class Editor {
   private saveBusy = false;
   private opened = false;
   private openRevision = 0;
+  /** Counts what this class changes in `files` itself, so that an older list doesn't undo it. */
   private filesRevision = 0;
+  private listing: Promise<unknown> = Promise.resolve();
+  private nextListing: Promise<void> | undefined;
 
   constructor(private readonly fs: Filesystem, private readonly options: EditorOptions) {
     // The view starts detached; the editor pane places view.dom.
@@ -298,19 +301,35 @@ export class Editor {
     if (path === this.path) this.view.setState(next);
   }
 
-  private async list(folder = this.options.root): Promise<string[]> {
-    const entry = await this.fs.lookup(folder);
-    if (entry?.kind !== "dir") return [];
-    const { hidden = HIDDEN } = this.options;
-    const lists = Array.from(entry.children).filter(([name]) => !hidden.has(name)).map(async ([name, { kind }]) => {
-      const path = `${folder}/${name}`;
-      return kind === "dir" ? this.list(path) : [path];
-    });
-    return (await Promise.all(lists)).flat().toSorted();
+  /** One folder after the other: the page may have only so many of them open. */
+  private async list(): Promise<string[]> {
+    const { root, hidden = HIDDEN } = this.options;
+    const found: string[] = [];
+    const folders = [root];
+    for (const folder of folders) {
+      const entry = await this.fs.lookup(folder);
+      if (entry?.kind !== "dir") continue;
+      for (const [name, { kind }] of entry.children) {
+        if (hidden.has(name)) continue;
+        (kind === "dir" ? folders : found).push(`${folder}/${name}`);
+      }
+    }
+    return found.toSorted();
   }
 
-  private async refreshFiles(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) return;
+  /** A program can change files faster than they are listed. Whoever asks during a listing shares the one after it. */
+  private refreshFiles(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
+    this.nextListing ??= this.listing.then(() => {
+      this.nextListing = undefined;
+      const files = this.readFiles(signal);
+      this.listing = files.catch(() => {});
+      return files;
+    });
+    return this.nextListing;
+  }
+
+  private async readFiles(signal?: AbortSignal): Promise<void> {
     const revision = ++this.filesRevision;
     const files = await this.list();
     if (signal?.aborted || revision !== this.filesRevision) return;

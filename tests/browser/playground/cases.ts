@@ -7,6 +7,11 @@ const STUBBORN = `process.on("SIGINT", () => console.log("not yet"));
 console.log("holding on");
 setInterval(() => {}, 1000);
 `;
+const SIZE = `const show = () => console.log(\`now \${process.stdout.columns}x\${process.stdout.rows}.\`);
+process.stdout.on("resize", show);
+show();
+setInterval(() => {}, 1000);
+`;
 const SERVER = `const server = Bun.serve({ port: 4000, fetch: () => new Response(\`from the terminal${PROBE}\`, { headers: { "content-type": "text/html" } }) });
 console.log("listening on " + server.port);
 `;
@@ -50,6 +55,20 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     const tab = await visit.open();
     await tab.type("echo typed-$((40 + 2))\n");
     await tab.shows("typed-42");
+  },
+
+  async "tells a program how big its terminal is"(visit) {
+    const tab = await visit.open();
+    const size = () => tab.page.evaluate(() => { const { cols, rows } = globalThis.playground!.term; return `${cols}x${rows}`; });
+    await tab.write(`${HOME}/size.ts`, SIZE);
+    const left = tab.submit("COLUMNS=99 bun size.ts");
+    const before = await size();
+    await tab.shows(`now ${before}.`);
+    await tab.page.setViewportSize({ width: 1000, height: 500 });
+    await tab.page.waitForFunction(old => { const { cols, rows } = globalThis.playground!.term; return `${cols}x${rows}` !== old; }, before);
+    await tab.shows(`now ${await size()}.`);
+    await tab.type("\x03");
+    assert.equal(await left, 130);
   },
 
   async "keeps a line that is being typed out of a command"(visit) {
@@ -199,6 +218,15 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.submit("echo 'console.log(\"written outside\")' > index.ts; echo > another.ts");
     await tab.page.locator(".cm-content").getByText("written outside").waitFor();
     await tab.page.locator('#tabs [title="/home/user/another.ts"]').waitFor();
+  },
+
+  /** As an install does. The page may have only so many folders open at once. */
+  async "follows a program that makes thousands of folders"(visit) {
+    const tab = await visit.open("mode=memory");
+    assert.equal(await tab.submit("mkdir -p .bun/cache/{1..3000} node_modules/{1..3000} made/{1..3000} && echo last > made/last.txt"), 0);
+    await tab.lists(`${HOME}/made/last.txt`);
+    assert.doesNotMatch(await tab.screen(), /Error/);
+    assert.match(await tab.status.innerText(), /^Bun ready/);
   },
 
   async "saves what is edited"(visit) {

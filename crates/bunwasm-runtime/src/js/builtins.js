@@ -407,6 +407,7 @@
       syncBuiltinESMExports() {},
       findSourceMap: () => undefined,
       SourceMap: class SourceMap {},
+      ...internal.require("module_compile_cache"),
       Module,
     });
     return Module;
