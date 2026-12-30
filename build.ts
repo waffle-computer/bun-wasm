@@ -15,7 +15,7 @@ const result = await Bun.build({
   outdir: out,
   format: "esm",
   target: "browser",
-  external: ["waffle", "waffle/*", "@waffle-os/relay"],
+  external: ["waffle", "waffle/*"],
   splitting: true,
   naming: { entry: "[name].js", chunk: "chunks/[name]-[hash].js" },
   minify: { whitespace: true, syntax: true, identifiers: false },

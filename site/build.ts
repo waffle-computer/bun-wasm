@@ -6,6 +6,7 @@ import { appendFileSync, cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { templates } from "../sandbox/src/template-catalog";
+import { publicSettings } from "../scripts/public-build";
 import { RUNTIME_FILES } from "../scripts/runtime-files";
 import { brotliQuality } from "../scripts/stage-guest-wasm";
 import { origin } from "./live-checks";
@@ -27,6 +28,7 @@ async function build(app: string): Promise<void> {
 // Deployed guests ship Brotli quality 11 unless overridden; an invalid override fails before any build starts.
 process.env.BUN_WASM_BROTLI_QUALITY ??= "11";
 brotliQuality();
+Object.assign(process.env, await publicSettings());
 // The site copies sandbox/dist and web/dist, so the apps have to be built there. An empty value and not a deleted one, so
 // that an app's own .env file cannot set it again (scripts/app-output.ts).
 process.env.BUN_WASM_APP_OUT = "";

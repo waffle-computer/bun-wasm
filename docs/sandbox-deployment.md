@@ -27,6 +27,9 @@ bun scripts/base-programs.ts dist/programs
 (cd site && bun run build && bun run wrangler deploy --dry-run)
 ```
 
+The build stops when `BUN_WASM_KIT` is set, and when the receipt of one of the three programs names
+another C library than the pinned one.
+
 With Cloudflare authentication available to the pinned Wrangler, publish:
 
 ```sh

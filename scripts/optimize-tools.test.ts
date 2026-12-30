@@ -62,5 +62,5 @@ test("a failed optimizer leaves no reusable output and removes its scratch direc
 test("tools still capture current inputs and write a new build receipt after optimizer reuse", () => {
   const source = readFileSync(new URL("./build-bun-tools.sh", import.meta.url), "utf8");
   expect(source.indexOf('inputs tools > "$guest_inputs"')).toBeLessThan(source.indexOf('scripts/optimize-tools.ts'));
-  expect(source.indexOf('scripts/optimize-tools.ts')).toBeLessThan(source.indexOf('write "$root/dist/bun-tools.wasm" "$guest_inputs"'));
+  expect(source.indexOf('scripts/optimize-tools.ts')).toBeLessThan(source.indexOf('write "$guest_output/bun-tools.wasm" "$guest_inputs"'));
 });

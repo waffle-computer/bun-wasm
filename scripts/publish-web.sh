@@ -7,7 +7,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 stage=${STAGE_DIR:-/work/apps/bun-wasm-playground}
-(cd "$root/web" && bun run build)
+(cd "$root/web" && bun "$root/scripts/public-build.ts" bun run build)
 rm -rf "$stage" && mkdir -p "$stage"
 # One file, because it imports others of this repository.
 bun build "$root/web/serve.ts" --target bun --outfile "$stage/serve.js"
