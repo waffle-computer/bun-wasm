@@ -33,7 +33,7 @@ const JAVASCRIPT = new Set(["net", "node_stream_core"]);
 // bootstrap.js from runInContext through its timer, immediate and tick queues.
 function bootstrapSource(): string {
   const bootstrap = readFileSync(new URL("bootstrap.js", runtime), "utf8");
-  const start = bootstrap.indexOf("  function runInContext(context, fn, thisArg, args) {");
+  const start = bootstrap.indexOf("  const runInContext = function ");
   const end = bootstrap.indexOf("  function queueMicrotask(callback) {", start);
   assert(start >= 0 && end > start);
   return `${bootstrap.slice(start, end)}

@@ -140,10 +140,13 @@ test("the mark of a runtime's frame in Firefox goes to the function that called 
   expect(inspector({ getSourceLine: () => "call();" }).parseStack(text)).toEqual([{ name: "async load", file: "/index.js", line: 4, column: 1 }]);
 });
 
-test("a Safari stack leaves out the frames without a file that say nothing or lie outside the program", () => {
-  const stack = inspector({ getSourceLine: () => "call();" });
-  const names = (text: string) => stack.parseStack(text).map(({ name }) => name);
-  expect(names("@\nparse@\nmain@/index.js:3:1\nrunMain@\n@\n")).toEqual(["parse", "main"]);
-  expect(names("explode@\n__bunwasm_cjs__@\nevaluateModule@\n")).toEqual(["explode", ""]);
-  expect(names("explode@\nrunTimers@\n")).toEqual(["explode", "runTimers"]);
+test("a Safari stack leaves out the runtime's marked functions and what has neither name nor file, and no function of the program", () => {
+  const hooks = { getSourceLine: () => "call();", runtimeFrameMark: "__bunwasm_runtime__", tickPassFrame: "processTicksAndRejections (native:7:39)" };
+  const names = (text: string, more: object = {}) => inspector({ ...hooks, ...more }).parseStack(text).map(({ name }) => name);
+  expect(names("@\nparse@\nmain@/index.js:3:1\n__bunwasm_runtime__runMain@\n@\n")).toEqual(["parse", "main"]);
+  expect(names("fail@/esm.js:4:1\nreportFailure@\nrunTimers@\n__bunwasm_runtime__runTimers@\n")).toEqual(["fail", "reportFailure", "runTimers"]);
+  expect(names("explode@\n__bunwasm_cjs__@\n__bunwasm_runtime__evaluateModule@\n")).toEqual(["explode", ""]);
+  expect(names("fetch@/index.js:3:1\n__bunwasm_runtime__respondToRequest@\nasync __bunwasm_runtime__run@\nasync parent@\n")).toEqual(["fetch", "async parent"]);
+  expect(names("later@\n__bunwasm_runtime__runInContext@\n__bunwasm_runtime__processTicksAndRejections@\n")).toEqual(["later", "processTicksAndRejections"]);
+  expect(names("later@\n__bunwasm_runtime__runInContext@\n", { showRuntimeFrames: () => true })).toEqual(["later", "runInContext"]);
 });

@@ -8,7 +8,7 @@
     return typeof Reflect.get(value, "then") === "function";
   }
 
-  function doneBody(fn: Callback, args: readonly unknown[], finish: Finish) {
+  const doneBody = function __bunwasm_runtime__doneBody(fn: Callback, args: readonly unknown[], finish: Finish) {
     let called = false;
     let bodyComplete = false;
     const complete = () => {
@@ -24,9 +24,9 @@
     const result = fn(...args.concat([done]));
     if (!thenable(result)) return complete();
     Promise.resolve(result).then(complete, error => finish({ error }));
-  }
+  };
 
-  function body(fn: Callback, args: readonly unknown[], usesDone: boolean, finish: Finish) {
+  const body = function __bunwasm_runtime__body(fn: Callback, args: readonly unknown[], usesDone: boolean, finish: Finish) {
     try {
       if (usesDone) return doneBody(fn, args, finish);
       const result = fn(...args);
@@ -35,7 +35,7 @@
     } catch (error) {
       finish({ error });
     }
-  }
+  };
 
   function count(value: unknown, key: string, signature: string) {
     if (value === undefined) return 0;
@@ -58,7 +58,12 @@
     expectCount: number;
   }
 
-  async function attempts<T extends Outcome>(
+  function attemptLabel(retry: number, repeat: number) {
+    if (retry) return ` (attempt ${retry + 1})`;
+    return repeat ? ` (run ${repeat + 1})` : "";
+  }
+
+  const attempts = async function __bunwasm_runtime__attempts<T extends Outcome>(
     policy: { retry: number; repeats: number },
     execute: () => Promise<T>,
     reportFailure: (outcome: T) => void,
@@ -78,9 +83,8 @@
       elapsed += outcome.elapsed;
       repeat++;
     }
-    const label = retry ? ` (attempt ${retry + 1})` : repeat ? ` (run ${repeat + 1})` : "";
-    return { ...outcome, elapsed, label };
-  }
+    return { ...outcome, elapsed, label: attemptLabel(retry, repeat) };
+  };
 
   return { repeatOptions, attempts, body };
 })

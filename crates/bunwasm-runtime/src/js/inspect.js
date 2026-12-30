@@ -1558,17 +1558,19 @@
       else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
       awaiting = false;
     }
-    return withoutBlindFrames(frames);
+    return frames;
   }
 
   // Safari gives no file or line for evaluated code: the runtime's scripts and CommonJS modules.
-  // Of those frames one without a name says nothing. The ones outside the last frame that is
-  // surely the program's, a module's or the top level of a CommonJS module, are the runtime's.
+  // The runtime's are known by their mark (`internal.runtimeFrameMark`). One without a name says nothing.
   const NO_FILE = "<eval>";
-  function withoutBlindFrames(frames) {
-    if (!frames.some(({ file }) => file === NO_FILE)) return frames;
-    const end = frames.findLastIndex(({ name, file }) => file !== NO_FILE || name === "");
-    return frames.slice(0, end < 0 ? undefined : end + 1).filter(({ name, file }) => file !== NO_FILE || name !== "<anonymous>");
+  function unlocatedFrame(name) {
+    if (!name) return null;
+    const mark = name.indexOf(internal.runtimeFrameMark);
+    if (mark < 0) return nativeFrame(name, NO_FILE, 0, 0);
+    const own = name.slice(mark + internal.runtimeFrameMark.length);
+    if (own === "processTicksAndRejections") return parseFrameLine(`at ${internal.tickPassFrame}`);
+    return internal.showRuntimeFrames?.() ? nativeFrame(own, NO_FILE, 0, 0) : null;
   }
 
   // A column rule runs where the source line is stored when the host offers
@@ -1601,7 +1603,7 @@
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
     if (m) return nativeFrame(m[1], m[2], Number(m[3]), Number(m[4]));
     const unlocated = /^(.*?)@$/.exec(line);
-    return unlocated ? nativeFrame(unlocated[1], NO_FILE, 0, 0) : null;
+    return unlocated ? unlocatedFrame(unlocated[1]) : null;
   }
 
   // Firefox names a function without a name by what it is assigned to or where it is written, as in

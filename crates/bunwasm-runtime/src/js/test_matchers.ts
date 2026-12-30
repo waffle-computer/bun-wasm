@@ -146,7 +146,7 @@
     return undefined;
   }
 
-  function throwOutcome(ctx: Context, received: unknown): Outcome | Promise<Outcome> {
+  const throwOutcome = function __bunwasm_runtime__throwOutcome(ctx: Context, received: unknown): Outcome | Promise<Outcome> {
     if (typeof received !== "function") return ctx.promise ? { threw: true, value: received } : { invalid: true };
     let result: unknown;
     try {
@@ -163,7 +163,7 @@
       value => ({ threw: false, value }),
       value => ({ threw: true, value }),
     );
-  }
+  };
 
   function within(ctx: Context, received: unknown, ...bounds: unknown[]): Failure {
     if (bounds.length < 2) throw new TypeError("toBeWithin() requires 2 arguments");

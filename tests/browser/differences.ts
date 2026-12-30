@@ -41,8 +41,6 @@ const WEBKIT: readonly Difference[] = [
       "stack-tick-frame",
       "structured-call-sites",
       "test-load-error",
-      "test-matchers-fail",
-      "test-mocks",
       "test-rejection-module-scope",
       "ts-stack-trace",
       "virtual-filenames",

@@ -95,10 +95,10 @@
   // first: a socket step can run a request handler synchronously, so a change already
   // readable this turn reaches its listeners, and queues their deferred work, ahead of it.
   const { stepAll } = internal.require("io_pump");
-  function stepWaiters() {
+  const stepWaiters = function __bunwasm_runtime__stepWaiters() {
     const heard = stepAll(watchWaiters);
     return stepAll(waiters) || heard;
-  }
+  };
   internal.pumpIo = (force) => {
     if (!internal.ioBeginPump) return stepWaiters();
     if (!internal.ioBeginPump(force)) return false;
@@ -935,7 +935,7 @@
       return runRequest(request, conn, keepAlive, null, null);
     }
 
-    async function runRequest(request, conn, keepAlive, snapshot, releaseOnAbort) {
+    const runRequest = async function __bunwasm_runtime__runRequest(request, conn, keepAlive, snapshot, releaseOnAbort) {
       const host = header(request.headers, "host") || `${displayHost}:${port}`;
       const url = `http://${host}${request.target.startsWith("/") ? request.target : "/" + request.target}`;
       // As in Bun, a request without bytes (no body, Content-Length: 0) has a null body;
@@ -947,9 +947,9 @@
         return respondToRequest(request, conn, keepAlive, req, url, snapshot);
       });
       return result === UPGRADED ? result : result && !stopped;
-    }
+    };
 
-    async function respondToRequest(request, conn, keepAlive, req, url, snapshot) {
+    const respondToRequest = async function __bunwasm_runtime__respondToRequest(request, conn, keepAlive, req, url, snapshot) {
       const selectError = () => snapshot ? snapshot.error : errorHandler;
       if (req.signal.aborted) return false;
       let cookies;
@@ -999,7 +999,7 @@
         if (developmentHtml && snapshot?.development) fallback = await developmentHtml.decorate(req, fallback, snapshot.stamp);
         return writeResponse(conn, fallback, request.method, responseKeepAlive);
       }
-    }
+    };
 
     let accepting = acceptLoop(listener, (conn) => {
       connections.add(conn);

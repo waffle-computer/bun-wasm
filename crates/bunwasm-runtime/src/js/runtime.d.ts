@@ -463,7 +463,11 @@ declare namespace BunWasm {
     programStackLimit(error: object): number | undefined;
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
+    isRuntimeCallSite(site: StackCallSite): boolean;
+    isNativeCallSite(site: StackCallSite): boolean;
     showRuntimeFrames(): boolean;
+    /** Begins the names of the functions of the runtime that call the program in Safari's stack text, which has no file for it. */
+    runtimeFrameMark: string;
     /** Bun's frame for its tick pass, printed in place of the runtime's own. */
     tickPassFrame: string;
     hotErrorStacks: WeakMap<object, string>;

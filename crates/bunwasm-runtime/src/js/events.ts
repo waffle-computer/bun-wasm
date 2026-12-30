@@ -222,7 +222,7 @@
     }
   }
 
-  function callListeners(target: Emitter, handler: Listener | List, type: Name, args: unknown[]) {
+  const callListeners = function __bunwasm_runtime__callListeners(target: Emitter, handler: Listener | List, type: Name, args: unknown[]) {
     if (typeof handler === "function") {
       captureResult(target, handler.apply(target, args), type, args);
       return;
@@ -232,7 +232,7 @@
     for (let i = 0; i < listeners.length; i++) {
       captureResult(target, listeners[i].apply(target, args), type, args);
     }
-  }
+  };
 
   function unwrapListeners(list: List) {
     return Array.from(list, (fn) => fn.listener || fn);

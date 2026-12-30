@@ -378,7 +378,7 @@ function exitErrorFixture() {
   f.context.printed = [];
   f.context.forwarded = [];
   f.internal.workerError = (error: unknown) => f.context.forwarded.push(error);
-  const start = bootstrapSource.indexOf("  function emitExit(");
+  const start = bootstrapSource.indexOf("  const emitExit = ");
   const end = bootstrapSource.indexOf("  function listenerCount", start);
   if (start < 0 || end < 0) throw new Error("bootstrap exit section missing");
   f.context.internal = f.internal;

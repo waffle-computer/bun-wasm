@@ -272,7 +272,7 @@
   // captureLargerStackTrace(), and the text is cut to the program's limit.
   const runtimeFrameRoom = 16;
   const programLimits = new WeakMap();
-  function withStackRoom(make) {
+  const withStackRoom = function __bunwasm_runtime__withStackRoom(make) {
     const limit = internal.formatsEveryStack ? Object.getOwnPropertyDescriptor(Error, "stackTraceLimit") : undefined;
     if (!limit?.writable || typeof limit.value !== "number" || !(limit.value >= 1)) return make();
     Error.stackTraceLimit = limit.value + runtimeFrameRoom;
@@ -283,7 +283,7 @@
     } finally {
       Error.stackTraceLimit = limit.value;
     }
-  }
+  };
   internal.withStackRoom = withStackRoom;
   internal.programStackLimit = error => programLimits.get(error);
 
@@ -316,6 +316,8 @@
   }
 
   internal.formatCallSite = formatCallSite;
+  internal.isRuntimeCallSite = isRuntimeCallSite;
+  internal.isNativeCallSite = isNativeCallSite;
   internal.mappedCallSites = new WeakSet();
 
   // --- small path helpers (the full node:path lives in path.js) ------------
@@ -350,6 +352,11 @@
     }
   }
   internal.defineHidden = defineHidden;
+
+  // Safari writes no more than `name@` for a function of an evaluated script, which the runtime's
+  // scripts and the program's CommonJS modules both are. The functions of the runtime that call
+  // the program begin with this, so that inspect.js can tell them from the program's.
+  internal.runtimeFrameMark = "__bunwasm_runtime__";
   internal.require("stack_trace");
 
   function defineGlobal(name, value) {
@@ -382,7 +389,7 @@
   // --- async context ----------------------------------------------------------
   //
 
-  function runInContext(context, fn, thisArg, args) {
+  const runInContext = function __bunwasm_runtime__runInContext(context, fn, thisArg, args) {
     const previous = native.getAsyncContext();
     native.setAsyncContext(context);
     try {
@@ -393,7 +400,7 @@
     } finally {
       native.setAsyncContext(previous);
     }
-  }
+  };
   internal.runInContext = runInContext;
   // The context of the last callback an error escaped, for Bun's uncaught exception dispatch:
   // its handlers read the store current when the error goes uncaught, which is the outermost
@@ -700,7 +707,7 @@
   // Like Node's listOnTimeout, a repeating timer is re-armed after its
   // callback from the time it fired, overriding refresh() or _idleStart writes
   // made inside the callback, so it can never become due again in this phase.
-  function runOneTimer(now) {
+  const runOneTimer = function __bunwasm_runtime__runOneTimer(now) {
     const timer = timerQueue.shift();
     timer._queued = false;
     timerWait = false;
@@ -709,7 +716,7 @@
     } finally {
       finishTimer(timer, now);
     }
-  }
+  };
 
   function finishTimer(timer, start) {
     if (!timer._repeat || !timer._active) {
@@ -724,14 +731,14 @@
   // next immediate, even one an earlier timer in the phase queued.
   let timerPhaseEnd = null;
 
-  function runDueTimer() {
+  const runDueTimer = function __bunwasm_runtime__runDueTimer() {
     if (timerQueue.length === 0 || timerQueue[0]._when > timerPhaseEnd) {
       timerPhaseEnd = null;
       return false;
     }
     runOneTimer(native.now());
     return true;
-  }
+  };
 
   function reportCallbackError(err) {
     if (internal.exitStarted || native.isExecutionUnwind?.(err)) throw err;
@@ -746,7 +753,7 @@
   // drain between callbacks. Returns 0 when another turn is ready, the delay in ms
   // until the next timer, -1 when nothing keeps the process alive, or -2 (LOOP_STOPPED)
   // when an unclaimed error stops the loop without 'beforeExit' (loopStopped above).
-  internal.runTimers = function runTimers() {
+  internal.runTimers = function __bunwasm_runtime__runTimers() {
     const workerProgress = internal.workerPump && internal.workerPump();
     if (timerPhaseEnd !== null && runDueTimer()) return 0;
     // Immediates first: like Bun, setImmediate callbacks queued by the
@@ -858,6 +865,9 @@
     });
   }
 
+  // Only Safari takes this name of the tick pass for its stacks. A program's formatter gets Bun's name.
+  defineHidden(internal.runTicks, { displayName: internal.runtimeFrameMark + internal.runTicks.name });
+
   defineGlobal("setTimeout", setTimeout);
   defineGlobal("setInterval", setInterval);
   defineGlobal("clearTimeout", clearTimeout);
@@ -959,7 +969,7 @@
   }
 
   // The entry points outside require(): the main module and ES module imports.
-  function evaluateModule(mod, path, kind) {
+  const evaluateModule = function __bunwasm_runtime__evaluateModule(mod, path, kind) {
     try {
       const wrapper = moduleWrapper(mod, path, kind);
       if (wrapper) apply(wrapper, mod.exports, wrapperArguments(mod, wrapper, path));
@@ -969,7 +979,7 @@
       throw err;
     }
     mod.loaded = true;
-  }
+  };
 
   function selectCommonJsExport(mod) {
     const namespace = mod.exports;
@@ -1133,7 +1143,7 @@
     });
   };
 
-  internal.runMain = function runMain(requested) {
+  internal.runMain = function __bunwasm_runtime__runMain(requested) {
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
     const path = stdin ? requested : scripts.resolve(requested);
@@ -1242,7 +1252,7 @@
     return `${err.name === "Error" ? "error" : err.name}: ${err.message}\n${frames}\n`;
   }
 
-  function emitExit(code) {
+  const emitExit = function __bunwasm_runtime__emitExit(code) {
     const process = globalThis.process;
     if (!process || process._exiting) return;
     process._exiting = true;
@@ -1286,7 +1296,7 @@
         catch (err) { reportExitError(err); }
       }
     }
-  }
+  };
   internal.emitExit = emitExit;
 
   function listenerCount(event) {
@@ -1465,7 +1475,7 @@
   };
   internal.loopAlive = () => refedTimers > 0 || Boolean(immediates?.length) || tickQueue.length > 0 || internal.ioPending() > 0;
 
-  internal.beforeExit = function beforeExit() {
+  internal.beforeExit = function __bunwasm_runtime__beforeExit() {
     const process = globalThis.process;
     if (unclaimedErrors > 0) return outsideContext(() => exitUnclaimed(process));
     const code = (process.exitCode | 0) || 0;

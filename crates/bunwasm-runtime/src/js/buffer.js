@@ -22,11 +22,11 @@
   // Errors (Node-style codes and messages)
   // ---------------------------------------------------------------------------
 
-  function makeError(Ctor, code, message) {
+  const makeError = function __bunwasm_runtime__makeError(Ctor, code, message) {
     const err = internal.withStackRoom(() => new Ctor(message));
     err.code = code;
     return err;
-  }
+  };
 
   function lazyInspect(value) {
     try {

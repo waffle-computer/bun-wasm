@@ -585,7 +585,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
 
   // --- evaluation ----------------------------------------------------------
 
-  function evaluate(root: Mod): Promise<void> {
+  const evaluate = function __bunwasm_runtime__evaluate(root: Mod): Promise<void> {
     const mod = root.status === "evaluating-async" || root.status === "evaluated" ? root.cycleRoot ?? root : root;
     if (mod.capability !== null) return mod.capability.promise;
     const cap = capability();
@@ -605,9 +605,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     if (!active()) return abandoned();
     if (mod.asyncOrder === null || mod.asyncOrder === "done") cap.resolve();
     return cap.promise;
-  }
+  };
 
-  function innerEvaluate(mod: Mod, stack: Mod[], index: number): number {
+  const innerEvaluate = function __bunwasm_runtime__innerEvaluate(mod: Mod, stack: Mod[], index: number): number {
     if (mod.status === "evaluating-async" || mod.status === "evaluated") {
       if (mod.error !== null) throw mod.error.value;
       return index;
@@ -628,9 +628,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     }
     if (mod.dfsAncestorIndex === mod.dfsIndex) popCycle(mod, stack);
     return index;
-  }
+  };
 
-  function evaluateDependency(mod: Mod, required: Mod, stack: Mod[], index: number): number {
+  const evaluateDependency = function __bunwasm_runtime__evaluateDependency(mod: Mod, required: Mod, stack: Mod[], index: number): number {
     index = innerEvaluate(required, stack, index);
     if (required.status === "evaluating") {
       mod.dfsAncestorIndex = min(mod.dfsAncestorIndex, required.dfsAncestorIndex);
@@ -643,7 +643,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       arrayPush(required.asyncParents, mod);
     }
     return index;
-  }
+  };
 
   function popCycle(mod: Mod, stack: Mod[]): void {
     for (;;) {
@@ -654,17 +654,17 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     }
   }
 
-  function executeSync(mod: Mod): void {
+  const executeSync = function __bunwasm_runtime__executeSync(mod: Mod): void {
     stillActive();
     const body = mod.body!;
     mod.body = null;
     generatorNext(body);
-  }
+  };
 
   // Run the body like an async function: a yielded value is awaited. Its
   // completion settles a promise whose reaction, one job later, releases the
   // importers (ExecuteAsyncModule). Nothing resumes after the process exited.
-  function executeAsync(mod: Mod): void {
+  const executeAsync = function __bunwasm_runtime__executeAsync(mod: Mod): void {
     stillActive();
     const body = mod.body!;
     mod.body = null;
@@ -675,10 +675,10 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       if (mod.resources.length === 0) settle(failure);
       else drive(disposal(mod.resources, failure), settle);
     });
-  }
+  };
 
-  function drive(body: RecordBody, ended: (failure: Failure | null) => void): void {
-    const step = (resume: () => IteratorResult<unknown, void>) => {
+  const drive = function __bunwasm_runtime__drive(body: RecordBody, ended: (failure: Failure | null) => void): void {
+    const step = function __bunwasm_runtime__step(resume: () => IteratorResult<unknown, void>) {
       if (!active()) return;
       let result: IteratorResult<unknown, void>;
       try {
@@ -694,7 +694,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       then(resolvePromise(result.value), value => step(() => generatorNext(body, value)), error => step(() => generatorThrow(body, error)));
     };
     step(() => generatorNext(body));
-  }
+  };
 
   function gatherAncestors(mod: Mod, list: Mod[]): void {
     for (let i = 0; i < mod.asyncParents.length; i++) {
@@ -749,15 +749,15 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   // A promise `run` settles. Reactions here never return a promise, so settling one looks up
   // no `then` that user code could have replaced; only a namespace (as natively) is resolved
   // with. After the exit nothing is published, neither a namespace nor an error.
-  function settled<T>(run: (resolve: (value: T) => void, reject: (error: unknown) => void) => void): Promise<T> {
+  const settled = function __bunwasm_runtime__settled<T>(run: (resolve: (value: T) => void, reject: (error: unknown) => void) => void): Promise<T> {
     return new NativePromise<T>((resolve, reject) => {
       run(value => { if (active()) resolve(value); }, error => { if (active()) reject(error); });
     });
-  }
+  };
 
-  function settleNamespace(mod: Mod): Promise<object> {
+  const settleNamespace = function __bunwasm_runtime__settleNamespace(mod: Mod): Promise<object> {
     return settled<object>((resolve, reject) => then(evaluate(mod), () => resolve(namespaceOf(mod)), reject));
-  }
+  };
 
   function track(operation: Promise<object>): Promise<object> {
     return native.track === undefined ? operation : native.track(operation);
@@ -794,22 +794,22 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     configurable: true,
   }));
 
-  function settleGraph(start: (added: Mod[]) => Mod, scope?: unknown): Promise<object> {
+  const settleGraph = function __bunwasm_runtime__settleGraph(start: (added: Mod[]) => Mod, scope?: unknown): Promise<object> {
     if (!active()) return abandoned();
     try {
       return settleNamespace(loadGraph(start, scope));
     } catch (error) {
       return error === EXITED || !active() ? abandoned() : rejectPromise(error);
     }
-  }
+  };
 
 
   const api = {
     // The engine's `import_module`: loads, links and starts evaluating now.
-    importModule(specifier: string, referrer: string): Promise<object> {
+    importModule: function __bunwasm_runtime__importModule(specifier: string, referrer: string): Promise<object> {
       return settleGraph(added => load(specifier, referrer, added));
     },
-    importName(name: string, scope?: unknown): Promise<object> {
+    importName: function __bunwasm_runtime__importName(name: string, scope?: unknown): Promise<object> {
       return settleGraph(added => loadName(name, added), scope);
     },
     dynamicImport,

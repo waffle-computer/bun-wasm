@@ -61,7 +61,7 @@ describe("process-owned TLS registry source contract", () => {
 
   test("terminal edges dispose without changing the normal browser handoff", () => {
     expect(runtime).toContain("self.dispose_tls();\n        self.directories.borrow_mut().close_all();");
-    const exit = bootstrap.slice(fieldIndex(bootstrap, "function emitExit"), fieldIndex(bootstrap, "internal.emitExit = emitExit"));
+    const exit = bootstrap.slice(fieldIndex(bootstrap, "const emitExit = "), fieldIndex(bootstrap, "internal.emitExit = emitExit"));
     const dispose = fieldIndex(exit, "native.tlsDispose();");
     const cancel = exit.lastIndexOf("internal.cancelIoWaiters();", dispose);
     const workerExit = fieldIndex(exit, "internal.workerExit");
@@ -83,7 +83,7 @@ function terminalFixture() {
     workerExit(code: number) { order.push(`worker:${code}`); },
   };
   const native = { tlsDispose() { order.push("tls"); }, closeAllDirs() { order.push("directories"); } };
-  const start = fieldIndex(bootstrap, "function emitExit");
+  const start = fieldIndex(bootstrap, "const emitExit = ");
   const end = fieldIndex(bootstrap, "internal.emitExit = emitExit");
   const run: unknown = runInNewContext(bootstrap.slice(start, end).concat("\nemitExit;"), {
     process, internal, native, printError(error: unknown) { errors.push(error); },

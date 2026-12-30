@@ -580,7 +580,7 @@
     table.set("abort", list);
     return attribute;
   }
-  function deliverTargetEntry(target, entry, event, listener) {
+  const deliverTargetEntry = function __bunwasm_runtime__deliverTargetEntry(target, entry, event, listener) {
     if (entry.kind === "attribute" && typeof listener !== "function") return;
     passiveEvent(event, entry.passive);
     try {
@@ -592,22 +592,22 @@
     } finally {
       passiveEvent(event, false);
     }
-  }
-  function dispatchTargetEntries(target, table, type, entries, event) {
+  };
+  const dispatchTargetEntries = function __bunwasm_runtime__dispatchTargetEntries(target, table, type, entries, event) {
     for (const entry of entries) {
       const protectedCallback = protectedListener(entry);
       if (entry.removed || event[kImmediateStop] && !protectedCallback) continue;
       if (entry.once) removeTargetEntry(target, table, type, entry);
       deliverTargetEntry(target, entry, event, protectedCallback || entry.listener);
     }
-  }
-  function dispatchTargetEvent(target, table, event) {
+  };
+  const dispatchTargetEvent = function __bunwasm_runtime__dispatchTargetEvent(target, table, event) {
     const type = event.type;
     const entries = (table.get(type) || []).slice();
     if (!(type === "abort" && isSignal(target))) appendDynamicHandler(target, type, entries);
     dispatchTargetEntries(target, table, type, entries, event);
     return !event.defaultPrevented;
-  }
+  };
   function appendDynamicHandler(target, type, entries) {
     const listener = target["on" + type];
     if (typeof listener === "function") entries.push({ kind: "attribute", listener, once: false, passive: false, removed: false });

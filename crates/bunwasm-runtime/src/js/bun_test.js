@@ -92,9 +92,9 @@
     return slots().getStore() || { test: null, invocation: null };
   }
 
-  function runInSlot(slot, fn) {
+  const runInSlot = function __bunwasm_runtime__runInSlot(slot, fn) {
     return slots().run(slot, fn);
-  }
+  };
   // Opaque token for the file being loaded or run; expectations keep it for snapshot guards.
   let activeFile = null;
   let preloadScope = null;
@@ -1065,14 +1065,14 @@
     return applyMatcher(context, expectation.received, name, impl, args);
   }
 
-  function applyMatcher(context, received, name, impl, args) {
+  const applyMatcher = function __bunwasm_runtime__applyMatcher(context, received, name, impl, args) {
     return matcherSupport.settle(impl(context, received, ...args), (failure) => {
       if (!failure) return;
       const params = failure.params === undefined ? matcherParams[name] : failure.params;
       context.error.message = failure.raw ? failure.body : (context.label || signature(name, params, context.not)) + failure.body;
       throw context.error;
     });
-  }
+  };
 
   // The outcome of a real promise that is no longer pending, or null.
   function settledPromise(received) {
@@ -1751,13 +1751,13 @@
 
   // ── mock matchers ──
 
-  function mockRecord(received, withSignature) {
+  const mockRecord = function __bunwasm_runtime__mockRecord(received, withSignature) {
     if (isMock(received)) return received.mock;
     if (withSignature) {
       return { failure: { body: pf`\n\nMatcher error: <red>received<r> value must be a mock function\nReceived: ${inspect(received)}` } };
     }
     throw new Error(`Expected value must be a mock function: ${inspect(received)}`);
-  }
+  };
 
   function callsEqual(args, expected) {
     return args.length === expected.length && matcherSupport.every(args, (arg, i) => equals(arg, expected[i], false));
@@ -2321,7 +2321,7 @@
     if (preloading) throw new Error(`Cannot use ${kind} during preload.`);
   }
 
-  function registerTest(modifiers, name, fn, timeoutOrOptions) {
+  const registerTest = function __bunwasm_runtime__registerTest(modifiers, name, fn, timeoutOrOptions) {
     guardRegistration("test");
     const hasFn = typeof fn === "function";
     const mode = modifiers.mode || "run";
@@ -2348,7 +2348,7 @@
     };
     if (test.only) collecting.hasOnly = true;
     scope.children.push(test);
-  }
+  };
 
   // Bun's ScopeFunctions.rs parse_arguments: a sole function is the callback, a function
   // followed by a non-function is the callback and its options, and otherwise the first
@@ -2552,7 +2552,7 @@
    * { timeout, done }, never rejects. Uses a done callback when the function
    * declares one.
    */
-  function invokeCore(fn, args, usesDone, timeout, slot = running(), context = undefined, hook = false) {
+  const invokeCore = function __bunwasm_runtime__invokeCore(fn, args, usesDone, timeout, slot = running(), context = undefined, hook = false) {
     let settledResult;
     let resolvePromise;
     let timer = null;
@@ -2585,7 +2585,7 @@
     if (slot.blocked) whenStillPending(invocation, slot.blocked);
     if (invocation.settled) return settledResult;
     return new Promise((resolve) => { resolvePromise = resolve; });
-  }
+  };
 
   // The browser owns the microtask queue. Allow the reaction and completion to
   // run before counting a callback as waiting, while timers are still pending.
@@ -2599,18 +2599,18 @@
     check();
   }
 
-  function invokeHookCore(hook, slot) {
+  const invokeHookCore = function __bunwasm_runtime__invokeHookCore(hook, slot) {
     const timeout = hook.timeout === undefined ? options.timeout : hook.timeout;
     return invokeCore(hook.fn, [], hook.fn.length > 0, timeout, slot, hook.context, true);
-  }
+  };
 
-  function invokeHook(hook, slot) {
+  const invokeHook = function __bunwasm_runtime__invokeHook(hook, slot) {
     return Promise.resolve(invokeHookCore(hook, slot));
-  }
+  };
 
   // Runs hooks synchronously while they settle synchronously, avoiding an extra
   // microtask turn between synchronous beforeEach hooks and a test body.
-  function runHooksMaybeSync(hooks, slot) {
+  const runHooksMaybeSync = function __bunwasm_runtime__runHooksMaybeSync(hooks, slot) {
     for (let i = 0; i < hooks.length; i++) {
       const result = invokeHookCore(hooks[i], slot);
       if (result && typeof result.then === "function") {
@@ -2626,15 +2626,15 @@
       if (!result.ok) return result;
     }
     return { ok: true };
-  }
+  };
 
-  async function runHooks(hooks, slot) {
+  const runHooks = async function __bunwasm_runtime__runHooks(hooks, slot) {
     for (const hook of hooks) {
       const result = await invokeHook(hook, slot);
       if (!result.ok) return result;
     }
     return { ok: true };
-  }
+  };
 
   function scopeChain(scope) {
     const chain = [];
@@ -2689,7 +2689,7 @@
     return step !== undefined && step.kind === "test" && step.test.concurrent;
   }
 
-  async function runScope(scope, file) {
+  const runScope = async function __bunwasm_runtime__runScope(scope, file) {
     const steps = planScope(scope, file, []);
     let index = 0;
     while (index < steps.length) {
@@ -2704,20 +2704,20 @@
       else await runConcurrentGroup(steps.slice(index, end).map(entry => entry.test), file);
       index = end;
     }
-  }
+  };
 
-  async function runScopeHooks(step, index) {
+  const runScopeHooks = async function __bunwasm_runtime__runScopeHooks(step, index) {
     const result = await runHooks(step.scope[step.kind]);
     if (result.ok) return index + 1;
     reportHookFailure(step.scope, result);
     return step.kind === "beforeAll" ? step.skipTo : index + 1;
-  }
+  };
 
   // Bun's Execution.rs steps each test of a group until a hook or body really waits, then
   // starts the next one. Here a lane takes tests in order; whenever a lane's callback is still
   // pending after it returns, another lane starts, up to --max-concurrency lanes. Tests that
   // never wait therefore run one after another, in order.
-  function runConcurrentGroup(tests, file) {
+  const runConcurrentGroup = function __bunwasm_runtime__runConcurrentGroup(tests, file) {
     const limit = options.maxConcurrency > 0 ? Math.min(options.maxConcurrency, tests.length) : tests.length;
     let next = 0;
     let lanes = 0;
@@ -2741,7 +2741,7 @@
     }).finally(() => {
       concurrentGroups--;
     });
-  }
+  };
 
   // A failing beforeAll/afterAll is reported as an unnamed test of its scope.
   function reportHookFailure(scope, result) {
@@ -2749,7 +2749,7 @@
     reportResult(fake, failureFromResult(result, fake), 0);
   }
 
-  async function runTestNode(test, file) {
+  const runTestNode = async function __bunwasm_runtime__runTestNode(test, file) {
     if (!isSelected(test, file)) return;
     if (!labelMatches(test)) {
       summary.filtered++;
@@ -2763,7 +2763,7 @@
       writeErr(resultNote(failed.result));
     });
     reportResult(test, outcome.result, outcome.elapsed, outcome.expectCount, outcome.label);
-  }
+  };
 
   function* cleanupHooks(record, afterEach) {
     let afterIndex = 0;
@@ -2777,7 +2777,7 @@
     }
   }
 
-  async function executeTest(test, file) {
+  const executeTest = async function __bunwasm_runtime__executeTest(test, file) {
     const chain = scopeChain(test.parent);
     const record = { expectCount: 0, assertions: null, test, file, afterAll: [], finished: [] };
     const slot = running();
@@ -2787,8 +2787,8 @@
     // so synchronous hooks stay ahead of immediates they queue and the body starts in a
     // clean macrotask turn before promise continuations.
     const beforeEach = chain.flatMap((s) => s.beforeEach);
-    const runAttempt = () => {
-      const runBody = (beforeResult) => {
+    const runAttempt = function __bunwasm_runtime__runAttempt() {
+      const runBody = function __bunwasm_runtime__runBody(beforeResult) {
         if (!beforeResult.ok) return beforeResult;
         const timeout = test.timeout === undefined ? options.timeout : test.timeout;
         const bodyResult = invokeCore(test.fn, [], test.usesDone, timeout, slot, test.context);
@@ -2817,7 +2817,7 @@
     slot.test = null;
     const classified = test.failing && !after.ok && result.ok ? failureFromResult(after, test) : classify(test, result, record);
     return { result: classified, elapsed, expectCount: record.expectCount };
-  }
+  };
 
   function classify(test, result, record) {
     if (test.mode === "todo") return result.ok ? { status: "fail", note: "todoPassed" } : { status: "todo" };
@@ -3201,7 +3201,7 @@
     return new Promise(resolve => internal.realTimers.setImmediate(resolve));
   }
 
-  async function runFile(abs, cwd, last) {
+  const runFile = async function __bunwasm_runtime__runFile(abs, cwd, last) {
     const previousFile = activeFile;
     activeFile = {};
     try {
@@ -3209,7 +3209,7 @@
     } finally {
       activeFile = previousFile;
     }
-  }
+  };
 
   async function importPreloads(file, cwd) {
     if (preloads.length === 0 || preloadImport === "ready") return true;
@@ -3284,7 +3284,7 @@
     }
   }
 
-  async function runActiveFile(abs, cwd, last) {
+  const runActiveFile = async function __bunwasm_runtime__runActiveFile(abs, cwd, last) {
     summary.files++;
     const file = { root: createScope("", null, "run", false, options.concurrent), hasOnly: false, path: abs, snapshotCounts: new Map(), inlineWrites: new Map() };
     file.scope = file.root;
@@ -3303,9 +3303,9 @@
       if (last) await finishPreloads();
       flushFileSnapshots(file);
     }
-  }
+  };
 
-  async function run(args) {
+  const run = async function __bunwasm_runtime__run(args) {
     startTime = now();
     options.agent = isAgent();
     const bun = globalThis.Bun;
@@ -3324,7 +3324,7 @@
     for (let index = 0; index < state.files.length; index++) await runFile(state.files[index], cwd, index === state.files.length - 1);
     const filteredAll = printSummary();
     if (filteredAll || summary.fail > 0 || summary.errors > 0) globalThis.process.exitCode = 1;
-  }
+  };
 
   const exports = {
     test,
