@@ -34,7 +34,7 @@
     if (typeof message === "string" && message.length > lines.LONGEST_TEXT) throw tooLarge();
     try { return JSON.stringify(message); }
     catch (error) {
-      if (error instanceof Error && TOO_LONG_FOR_ENGINE.has(error.message)) throw tooLarge();
+      if (TOO_LONG_FOR_ENGINE.has((error as Error | null | undefined)?.message ?? "")) throw tooLarge();
       throw error;
     }
   }
