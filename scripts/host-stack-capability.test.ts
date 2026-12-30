@@ -136,10 +136,56 @@ test("native V8 CallSites preserve anonymous awaiters and distinguish program fr
   } finally { await browser.close(); }
 }, 30_000);
 
+test("a program's formatter gets the called function of the runtime and then its own, within the limit", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.addScriptTag({ content: initialize() });
+    await page.addScriptTag({ content: `function made() { return stackTest.runtime.withStackRoom(() => new RangeError("refused")); }
+      function alloc() { throw JSON.parse("1", made); }
+      function nested(run) { return [0].map(() => run())[0]; }
+//# sourceURL=bun-wasm:buffer` });
+    await page.addScriptTag({ content: `function caller() { alloc(); }
+      function outer() { caller(); }
+      function sites(limit, run) {
+        Error.stackTraceLimit = limit;
+        Error.prepareStackTrace = (_, sites) => sites.map(site => site.getFunctionName());
+        try { return run(); } catch (error) { return error.stack; }
+      }` });
+    const seen = await page.evaluate("[1, 2, 3].map(limit => sites(limit, outer)).concat([sites(3, () => nested(function listener() { return new Error().stack; }))])");
+    expect(seen).toEqual([["alloc"], ["alloc", "caller"], ["alloc", "caller", "outer"], ["listener", null, "map"]]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+const getters = `
+const saved = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+let calls = 0;
+function texts(get) {
+  Object.defineProperty(Error, "prepareStackTrace", { configurable: true, get });
+  const captured = {}; Error.captureStackTrace(captured);
+  return [new Error("read").stack, captured.stack].map(text => typeof text);
+}
+try {
+  return [texts(() => { calls++; return () => "getter"; }), texts(() => { calls++; return new Error("again").stack; }), texts(() => { calls++; throw new Error("getter"); }), calls];
+} finally { Object.defineProperty(Error, "prepareStackTrace", saved); }
+`;
+
+for (const [name, launcher] of Object.entries({ webkit, firefox })) {
+  test(`${name} never calls a getter on Error.prepareStackTrace, as Bun doesn't`, async () => {
+    const browser = await launcher.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.addScriptTag({ content: initialize() });
+      const text = ["string", "string"];
+      expect(await page.evaluate(`(function () {${getters}})()`)).toEqual([text, text, text, 0]);
+    } finally { await browser.close(); }
+  }, 30_000);
+}
+
 test("Node preserves a null-name anonymous awaiter whose enclosing position is 1:1", async () => {
   const script = `import { runInNewContext } from "node:vm";
     const context = {};
-    runInNewContext(${JSON.stringify(`(${factories.host_call_sites})({ programStackLimit: () => undefined,
+    runInNewContext(${JSON.stringify(`(${factories.host_call_sites})({ programStackLimit: () => undefined, isRuntimeCallSite: () => false, isNativeCallSite: () => false,
         callSiteLocation: site => ({ file: site.getFileName(), line: site.getLineNumber(), column: site.getColumnNumber() }) }); Error.prepareStackTrace = (_, sites) => sites;
       globalThis.leaf = async function leaf() { await 0; return new Error().stack; };`)}, context);
     const awaiter = runInNewContext("async () => await leaf()", context, { filename: "anonymous-await.js" });

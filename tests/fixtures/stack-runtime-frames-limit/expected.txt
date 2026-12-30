@@ -8,3 +8,7 @@ Error: deep
 Error: early
     at ./index.ts:38:19
 2 call sites
+limit 2: allocate
+limit 2: read
+limit 3: allocate
+limit 3: read
