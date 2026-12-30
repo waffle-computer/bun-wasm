@@ -1302,7 +1302,10 @@ class EngineHost {
     this.beforeExitRan = false;
     if (next === 0 || signalled) return this.schedule(0);
     this.newsListener?.listen(seenNews);
-    if (next > 0) this.schedule(next);
+    // A timer without a reference doesn't keep the loop alive, but comes due while something else does. Its
+    // own wake() is not enough: `schedule` drops that while the host waits for something earlier.
+    const untilTimer = next > 0 ? next : this.internal.untilNextTimer();
+    if (untilTimer > 0) this.schedule(untilTimer);
     return undefined;
   }
 

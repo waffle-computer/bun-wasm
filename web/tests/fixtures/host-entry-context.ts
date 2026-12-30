@@ -136,7 +136,7 @@ function hookHost(withoutRoot: boolean) {
     const internal = {
       native, builtinFactories: {}, require: () => ({}),
       pumpSignals() { run("signal"); return false; },
-      runTimers: () => -1,
+      runTimers: () => -1, untilNextTimer: () => -1,
       ioPending: () => (loop.io || loop.ioWaiting ? 1 : 0),
       pumpIo() { run("io"); return false; },
       emitBeforeExit() { run("beforeExit"); return false; },
