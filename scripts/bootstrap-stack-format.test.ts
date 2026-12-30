@@ -54,6 +54,7 @@ function callSite(position: Partial<Position> = {}) {
     isEval: () => value.eval,
     isNative: () => value.native,
     isConstructor: () => false,
+    isAsync: () => false,
     getEnclosingLineNumber: () => value.enclosingLine,
     getEnclosingColumnNumber: () => value.enclosingColumn,
   };

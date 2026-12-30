@@ -139,7 +139,8 @@ test("native V8 CallSites preserve anonymous awaiters and distinguish program fr
 test("Node preserves a null-name anonymous awaiter whose enclosing position is 1:1", async () => {
   const script = `import { runInNewContext } from "node:vm";
     const context = {};
-    runInNewContext(${JSON.stringify(`(${factories.host_call_sites})({}); Error.prepareStackTrace = (_, sites) => sites;
+    runInNewContext(${JSON.stringify(`(${factories.host_call_sites})({ programStackLimit: () => undefined,
+        callSiteLocation: site => ({ file: site.getFileName(), line: site.getLineNumber(), column: site.getColumnNumber() }) }); Error.prepareStackTrace = (_, sites) => sites;
       globalThis.leaf = async function leaf() { await 0; return new Error().stack; };`)}, context);
     const awaiter = runInNewContext("async () => await leaf()", context, { filename: "anonymous-await.js" });
     const sites = await awaiter();

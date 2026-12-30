@@ -449,10 +449,18 @@ declare namespace BunWasm {
     builtin(name: string): unknown;
     defineHidden(target: object, values: object): void;
     hasNativeStackTrace: boolean;
+    /** Whether the runtime makes the text of every error's stack, and not only of captured ones. */
+    formatsEveryStack: boolean;
     displayName?(file: string | null, isEval: boolean): string | null;
     pathToFileHref(path: string): string;
     require(name: "caller_origin"): () => string | null;
     mappedCallSites: WeakSet<object>;
+    /** Of the program's own source, before Bun's transpiler. */
+    callSiteLocation(site: StackCallSite): { file: string; line: number; column: number };
+    /** For an error that the runtime makes: keeps the program's frames when Error.stackTraceLimit is small. */
+    withStackRoom<Made extends Error>(make: () => Made): Made;
+    /** The program's limit when `error` was captured with more frames than that. */
+    programStackLimit(error: object): number | undefined;
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
     showRuntimeFrames(): boolean;

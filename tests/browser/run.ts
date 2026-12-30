@@ -42,6 +42,8 @@ const OPEN_MS = 60_000;
 const SHOWN_LINES = 60;
 
 const engine = values.browser;
+/** Safari doesn't start with an argument that it doesn't know. */
+const GC_ARGUMENTS = engine === "chromium" ? ["--js-flags=--expose-gc"] : [];
 if (!isEngine(engine)) throw new Error(`--browser is one of ${Object.keys(ENGINES).join(", ")}`);
 if (!values.programs) throw new Error("--programs is missing");
 const gone = unknownDifferences();
@@ -137,7 +139,7 @@ const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-fixtures-"));
 try {
   const url = await serveSite({ runtime: resolve(values.runtime), programs: resolve(values.programs), guests: resolve(values.guests) });
   await runAll(chosen.filter(({ name }) => !needsGc(name)), url, scratch, [], counts);
-  await runAll(chosen.filter(({ name }) => needsGc(name)), url, scratch, ["--js-flags=--expose-gc"], counts);
+  await runAll(chosen.filter(({ name }) => needsGc(name)), url, scratch, GC_ARGUMENTS, counts);
 } finally {
   await rm(scratch, { recursive: true });
 }

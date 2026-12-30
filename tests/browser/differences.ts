@@ -1,122 +1,68 @@
 /** Which cases can't pass in a browser because of its own engine, and why. The runner skips them there and prints the reason. */
 export interface Difference { readonly reason: string; readonly cases: readonly string[] }
 
+const CHROMIUM: readonly Difference[] = [
+  {
+    reason: "the stack of a Worker ends before Chromium's JSON.stringify or parser has gone through a few thousand levels",
+    cases: ["json-fast-iterative", "statement-records-semantics"],
+  },
+];
+
 const FIREFOX: readonly Difference[] = [
-  {
-    reason: "a full stack is an InternalError in Firefox, not a RangeError",
-    cases: [
-      "bound-call-dispatch",
-      "getter-dispatch",
-      "inspect-colors-and-custom",
-      "parser-error-preservation",
-      "parser-literal-overflow",
-      "proxy-get-forwarding",
-      "parser-reentry",
-      "require-chain-stack",
-      "require-esm-limit-recovery",
-      "stack-frame-storage",
-      "stack-getter-headroom",
-      "stack-getter-loop",
-      "stack-inline-calls",
-      "stack-loop-continuations",
-      "stack-native-call",
-      "stack-overflow",
-      "stack-overflow-console",
-      "statement-record-cap",
-      "statement-records-async-using",
-    ],
-  },
-  {
-    reason: "Firefox names functions and columns otherwise in a stack trace, and the trace has the runtime's own frames",
-    cases: [
-      "console-colors",
-      "error-stack-header",
-      "error-stack-reload",
-      "errors-rejection",
-      "errors-uncaught",
-      "prepared-source",
-      "process-memory-report",
-      "require-ts-stack-positions",
-      "stack-callsite-predicates",
-      "stack-callsite-string",
-      "stack-host-microtask",
-      "stack-runtime-frames",
-      "stack-statement-nesting",
-      "stack-tick-frame",
-      "test-async",
-      "test-bail",
-      "test-basic",
-      "test-colors",
-      "test-concurrent-uncaught",
-      "test-file-load-turn",
-      "test-filter-name",
-      "test-load-error",
-      "test-matchers-fail",
-      "test-mocks",
-      "test-rejection-before-all",
-      "test-rejection-listener-in-test",
-      "test-rejection-module-scope",
-      "test-uncaught-listener",
-      "ts-stack-trace",
-    ],
-  },
-  { reason: "Firefox doesn't tell the sourceURL of a calling script", cases: ["caller-source-origin-source-url"] },
-  { reason: "eval keeps an earlier value after an if without one in Firefox", cases: ["if-completion", "statement-spine-semantics"] },
+  { reason: "the stack of a Worker ends before Firefox's JSON.stringify has gone through 4096 levels", cases: ["json-fast-iterative"] },
+  { reason: "Firefox reads shared once more after invalid limits of a WebAssembly.Memory", cases: ["wasm-memory-invalid-limits"] },
+  { reason: "eval gives the value before an if that has none in Firefox, and undefined in Bun", cases: ["if-completion", "statement-spine-semantics"] },
 ];
 
 const WEBKIT: readonly Difference[] = [
   {
-    reason: "Safari's stack traces leave out names, files and lines, and have the runtime's own frames",
+    reason: "Safari writes error.stack by itself, with the runtime's frames and without a file or line for evaluated code",
     cases: [
       "bun-probe-tsx",
+      "callsite-frames",
       "console-colors",
       "error-stack-header",
       "error-stack-reload",
       "errors-rejection",
       "errors-uncaught",
-      "node-console",
       "process-memory-report",
       "promise-async-stacks",
       "require-ts-stack-positions",
       "runtime-typescript",
+      "stack-async-caller",
       "stack-callsite-predicates",
       "stack-callsite-string",
       "stack-host-microtask",
+      "stack-materialization",
       "stack-runtime-frames",
+      "stack-runtime-frames-limit",
+      "stack-spaced-names",
       "stack-statement-nesting",
       "stack-tick-frame",
       "structured-call-sites",
-      "test-async",
-      "test-bail",
-      "test-basic",
-      "test-colors",
-      "test-concurrent-uncaught",
-      "test-file-load-turn",
-      "test-filter-name",
       "test-load-error",
       "test-matchers-fail",
       "test-mocks",
-      "test-rejection-before-all",
-      "test-rejection-listener-in-test",
       "test-rejection-module-scope",
-      "test-uncaught-listener",
       "ts-stack-trace",
+      "virtual-filenames",
     ],
   },
   {
-    reason: "Safari doesn't always tell which file a call comes from",
+    reason: "Safari doesn't tell the file of evaluated code, so a call from there has no known caller",
     cases: ["caller-source-origin", "function-import", "function-import-review"],
   },
   { reason: "Safari's TextDecoderStream takes options that aren't an object", cases: ["runtime-ts-streams"] },
+  { reason: "Safari's parser doesn't come back from 200,000 nested literals", cases: ["parser-literal-overflow", "stack-getter-headroom"] },
   {
-    reason: "Safari ends the page or takes minutes when a script fills the stack like this",
-    cases: ["parser-literal-overflow", "stack-getter-headroom", "statement-records-async-using"],
+    reason: "Safari takes seconds for 300 nested blocks with an await using, where others take 25 ms, and gigabytes for more",
+    cases: ["statement-records-async-using", "statement-records-semantics"],
   },
 ];
 
 export const byCase = (differences: readonly Difference[]): Map<string, string> =>
   new Map(differences.flatMap(({ reason, cases }) => cases.map((name): [string, string] => [name, reason])));
-const DIFFERENCES = new Map([["firefox", byCase(FIREFOX)], ["webkit", byCase(WEBKIT)]]);
+const DIFFERENCES = new Map([["chromium", byCase(CHROMIUM)], ["firefox", byCase(FIREFOX)], ["webkit", byCase(WEBKIT)]]);
 
 export const differenceIn = (browser: string, name: string): string | undefined => DIFFERENCES.get(browser)?.get(name);
 /** Every case that a table names. */

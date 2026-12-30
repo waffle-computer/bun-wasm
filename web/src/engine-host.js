@@ -60,6 +60,8 @@ const nativeQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
 const nativeEval = globalThis.eval;
 const nativeEncodeURIComponent = globalThis.encodeURIComponent;
 const uncurryThis = Function.prototype.bind.bind(Function.prototype.call);
+// Where this script and its page come from, as a stack trace names them.
+const hostOrigin = /https?:\/\/[^/\s]+\//.exec(new Error("address").stack ?? "")?.[0];
 const nativeMapSet = uncurryThis(Map.prototype.set);
 const nativeStringSlice = uncurryThis(String.prototype.slice);
 const nativeStringIndexOf = uncurryThis(String.prototype.indexOf);
@@ -386,14 +388,16 @@ function wasmCaller(exports, onWasmCallTrap) {
       throw error;
     }
     const value = result();
-    if (status !== 0) throw nativeError(value);
+    if (status !== 0) throw caller.withStackRoom(() => nativeError(value));
     return value;
   }
   function describe() {
     exports.bunwasm_describe();
     return result();
   }
-  return { call, describe };
+  // The runtime's own takes its place once it has started.
+  const caller = { call, describe, withStackRoom: make => make() };
+  return caller;
 }
 
 const ERRORS = { Error, TypeError, RangeError, SyntaxError };
@@ -534,6 +538,7 @@ class EngineHost {
       return this.exit(70);
     }
     this.internal = internal;
+    this.wasm.withStackRoom = internal.withStackRoom;
     this.attachIoHooks(internal);
     this.stackPrograms = internal.hasNativeStackTrace
       ? createStackPrograms(bytes => native.hash("sha256", bytes)) : undefined;
@@ -543,6 +548,11 @@ class EngineHost {
     // own modules on the Node test host, internal or public: with async context
     // on, Node runs a host microtask through AsyncResource.runInAsyncScope
     // (node:async_hooks). A guest's builtins are the runtime's, never node: files.
+    // A text stack doesn't tell a script that the program evaluated under an address of its own
+    // (`//# sourceURL=https://…`), so there only this page's addresses are the host's.
+    const isHostAddress = internal.hasNativeStackTrace || !hostOrigin
+      ? file => /^(blob:|data:|file:|https?:|node:)/.test(file)
+      : file => /^(blob:|data:|node:)/.test(file) || file.startsWith(hostOrigin);
     internal.displayName = (file, evalFrame = false) => {
       if (typeof file !== "string") return file;
       const generated = native.preparedSourceName(file);
@@ -551,7 +561,7 @@ class EngineHost {
       const path = this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
       if (path) return path;
       if (evalFrame) return file;
-      return /^(blob:|data:|file:|https?:|node:)/.test(file) ? `bun-wasm:host` : file;
+      return isHostAddress(file) ? `bun-wasm:host` : file;
     };
     this.installGlobals();
     this.wrapPromiseJobs();
@@ -710,7 +720,16 @@ class EngineHost {
   // Indirect eval: global scope, sloppy unless the code says otherwise; the
   // sourceURL names the file in stack traces.
   evalAt(code, filename) {
-    return nativeEval(`${code}\n//# sourceURL=${filename}`);
+    return nativeEval(`${code}\n//# sourceURL=${this.scriptAddress(filename)}`);
+  }
+
+  // V8 ignores a sourceURL with white space or a quote in it, and Firefox cuts it there and at a NUL.
+  // Such a name gets an address that displayName turns back.
+  scriptAddress(filename) {
+    if (!/[\s"'\0]/.test(filename)) return filename;
+    const address = `bunwasm:file:${nativeEncodeURIComponent(filename)}`;
+    nativeMapSet(this.paths, address, filename);
+    return address;
   }
 
   /**
