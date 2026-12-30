@@ -26,15 +26,18 @@ export interface TestProgram {
 export interface TestProcess {
   readonly pid: number;
   readonly identity: symbol;
-  /** Connects a program to the page. Each one after the first is what an `exec` starts. */
-  run(): TestProgram;
+  /**
+   * Connects a program to the page. Each one after the first is what an `exec` starts. WebKit can't stop one that computes in
+   * WebAssembly of its own, so the page never hears that it `endsWhenKilled`.
+   */
+  run(options?: { endsWhenKilled?: boolean }): TestProgram;
 }
 
 /** A page, and processes whose programs it gets from the kernel. */
 export function testKernel(cleanup: Set<() => void>) {
   const connect = shareObjects();
   let nextPid = 100;
-  function run(pid: number, process: symbol, parent: symbol): TestProgram {
+  function run(pid: number, process: symbol, parent: symbol, endsWhenKilled = true): TestProgram {
     const { port1, port2 } = new MessageChannel(), life = new AbortController();
     let wasKilled = false;
     function end() {
@@ -42,13 +45,13 @@ export function testKernel(cleanup: Set<() => void>) {
       port2.close();
     }
     cleanup.add(end);
-    connect({ pid, process, parent, port: port1, ended: life.signal, kill() { wasKilled = true; end(); } } satisfies ConnectedProgram);
+    connect({ pid, process, parent, port: port1, ended: life.signal, kill() { wasKilled = true; if (endsWhenKilled) end(); } } satisfies ConnectedProgram);
     return { port: port2, get wasKilled() { return wasKilled; }, say: message => port2.postMessage(message), end };
   }
   return {
     start(parent?: TestProcess): TestProcess {
       const pid = nextPid++, identity = Symbol(`process ${pid}`), parentIdentity = parent?.identity ?? Symbol("shell");
-      return { pid, identity, run: () => run(pid, identity, parentIdentity) };
+      return { pid, identity, run: ({ endsWhenKilled } = {}) => run(pid, identity, parentIdentity, endsWhenKilled) };
     },
   };
 }
@@ -58,9 +61,10 @@ const EAGAIN = -6;
 function pipe() {
   const chunks: Uint8Array[] = [];
   let hasWriter = true;
-  let room = () => Infinity;
+  let room = () => Infinity, see = (_bytes: Uint8Array) => {};
   return {
     write(bytes: Uint8Array) {
+      see(bytes);
       const taken = Math.min(room(), bytes.length);
       if (taken === 0) return EAGAIN;
       chunks.push(bytes.slice(0, taken));
@@ -68,6 +72,8 @@ function pipe() {
     },
     /** How many bytes a write may put in. */
     limit(bytes: () => number) { room = bytes; },
+    /** Hears what every write brings, taken or not. */
+    watch(watcher: (bytes: Uint8Array) => void) { see = watcher; },
     read: () => chunks.shift() ?? (hasWriter ? EAGAIN : 0),
     close() { hasWriter = false; },
     /** Takes what is in it, as if it hadn't been written yet. */
@@ -104,6 +110,13 @@ export function workerPair(cleanup: Set<() => void>, workerData: unknown = null,
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
   return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
+}
+
+/** What a port says about messages that it couldn't read. */
+export function errors(port: SourcePort): unknown[] {
+  const list: unknown[] = [];
+  port.on("messageerror", error => list.push(error));
+  return list;
 }
 
 /** Messages of a port in the order in which they were delivered. */

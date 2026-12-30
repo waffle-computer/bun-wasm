@@ -19,7 +19,7 @@ interface PortsRuntime {
   receiveMessageOnPort(port: SourcePort): { message: unknown } | undefined;
   initialize(): void;
   getEnvironmentData(key: unknown): unknown;
-  BroadcastChannel: new(name: string) => { postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
+  BroadcastChannel: new(name: string) => { onmessage: ((event: MessageEvent) => unknown) | null; postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
   parentPort: SourcePort;
   workerData: SourcePort;
   __fixtureShutdown(): void;
@@ -188,7 +188,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: 
   const modules = new Map<string, unknown>([
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],
-    ["worker_channel", { open: (_input: number, _output: number, link?: ObjectLink) => typeof options.channel === "function" ? options.channel(link) : options.channel }], ["process_warning", { configure() {} }], ["poll", factory("poll")()],
+    ["worker_channel", { open: (_input: number, _output: number, link?: ObjectLink) => typeof options.channel === "function" ? options.channel(link) : options.channel }], ["process_warning", { configure() {}, emitWarning() {} }], ["poll", factory("poll")()],
     ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, native: runtimeNative }).create(hooks); return codec; } }],
   ]);
   const lifecycle: Pick<BunWasm.Internal, "workerStartup" | "workerErrorData" | "clonePorts" | "workerExit"> = {};

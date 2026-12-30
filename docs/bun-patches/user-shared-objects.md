@@ -20,8 +20,12 @@ the page can give one Worker what another one has.
 - **An `exec` keeps the process**, but not what ran in it. Only the first program of a process can be a worker, and
   what runs there later gets and sends nothing.
 - **When a sender is killed**, the page says so after what it has got from it. A message whose objects are lost
-  becomes a `messageerror` of its port, and the ones behind it come as they should. A worker whose parent was killed
-  before it connected hears that at once. So it ends, and doesn't wait for the shared memory of its `workerData`.
+  becomes a `messageerror` of its port, and the ones behind it come as they should.
+- **A worker ends with its program.** A thread can't outlive its process, but a process outlives its parent. So a worker
+  says to the page that it is one, before its script runs. When the kernel says that its parent has ended, however that was,
+  the page ends the worker with the `kill()` of the kernel's `connect`. That works while the worker computes or stands still,
+  and its own workers go with it in the same step. A worker whose parent has ended already when it connects is ended at once.
+  Children that don't say that they are workers go on. Only a program itself can say it, so nobody can end another one.
 - **A post has two halves.** First the message becomes text and what it takes along is given away. Both can fail, and
   then nobody has heard of the message and the sender still has everything. Only after that it goes out and gets its number.
   Chromium and Firefox detach the first buffers of a list before they refuse a later one that belongs to a WebAssembly
@@ -70,7 +74,7 @@ leaves the message where it is.
 `scripts/worker-shared-objects.test.ts` has the page, the ports and the runtime's own modules together: other
 families, `exec`, ends, floods and order. `worker-wasm-objects.test.ts` is about the text, and
 `worker-shared-startup.test.ts` about `workerData`. `worker-port-transfers.test.ts` is about posts that are refused and
-ports that nobody gets. In the browser run `worker-shared-default`, `worker-port-transfers`, `shared-buffer-workers`, `worker-shared-sync`, `worker-shared-waiting`, `worker-shared-ends` and `worker-wasm` of
+ports that nobody gets. In the browser run `worker-shared-default`, `worker-ends-with-program`, `worker-port-transfers`, `shared-buffer-workers`, `worker-shared-sync`, `worker-shared-waiting`, `worker-shared-ends` and `worker-wasm` of
 `tests/fixtures/`.
 
 `worker-shared-sync/index.ts` has `runCallSync` of `esbuild-wasm@0.25.12`, `lib/main.js`, line 1939. Only types were

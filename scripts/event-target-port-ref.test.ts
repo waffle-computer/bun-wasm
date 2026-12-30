@@ -103,6 +103,34 @@ test("moved and closed wrappers cannot acquire refs, receiving wrappers start au
   } finally { runInContext("cleanup();", source.context); }
 });
 
+for (const kind of ["automatic", "ref", "unref"]) test(`a transfer that is refused keeps the reference of a port (${kind})`, () => {
+  const source = eventTargetPortSource();
+  Object.assign(source.context, { kind, DOMException });
+  try {
+    runInContext(`
+      const { port1, port2: port } = new ports.MessageChannel(), other = new ports.MessageChannel(), listener = () => {};
+      port.on('message', listener);
+      if (kind !== 'automatic') port[kind]();
+      const before = port.hasRef();
+      assert(before === (kind !== 'unref'), 'reference before');
+      const buffer = new ArrayBuffer(8);
+      internal.native.transferArrayBuffers = () => { throw new Error('The engine keeps this buffer'); };
+      let refused = false;
+      try { other.port1.postMessage(port, [port, buffer]); } catch (error) { assert(error.name === 'DataCloneError', String(error)); refused = true; }
+      internal.native.transferArrayBuffers = () => {};
+      assert(refused, 'the transfer went through');
+      assert(port.hasRef() === before, 'reference after');
+      // What was chosen still holds when the listeners change, and only the automatic one follows them.
+      port.off('message', listener);
+      assert(port.hasRef() === (kind === 'ref'), 'without a listener');
+      port.on('message', listener);
+      assert(port.hasRef() === before, 'with a listener again');
+      other.port1.postMessage(port, [port, buffer]);
+      assert(!port.hasRef(), 'moved');
+    `, source.context);
+  } finally { runInContext("cleanup();", source.context); }
+});
+
 test("trusted forwarder identity survives a committed insertion error", () => {
   const source = eventTargetPortSource();
   try {

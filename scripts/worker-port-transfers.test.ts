@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
-import { received, tick, until, workerPair } from "./fixtures/shared-objects/programs";
+import { errors, received, tick, until, workerPair } from "./fixtures/shared-objects/programs";
 
 // What a post takes along is given away when it is sent, and not when the post throws. A port that nobody gets is closed.
 
@@ -18,11 +18,6 @@ function closed(port: SourcePort) {
   let isClosed = false;
   port.addEventListener("close", () => { isClosed = true; });
   return () => isClosed;
-}
-function errors(port: SourcePort) {
-  const list: unknown[] = [];
-  port.on("messageerror", error => list.push(error));
-  return list;
 }
 /** The parent has forgotten every port but those of the start, and nothing waits for one. */
 async function expectNothingLeft({ parent, pump }: Pair) {
@@ -62,7 +57,7 @@ test("a message that is too long for a text sends nothing either", async () => {
   const messages = received(child.parentPort), { port1, port2 } = new parent.MessageChannel(), plain = new ArrayBuffer(8);
   const { stringify } = JSON;
   JSON.stringify = () => { throw new RangeError("Invalid string length"); };
-  try { expect(() => toChild.postMessage({ plain, port: port2 }, [plain, port2])).toThrow(RangeError); }
+  try { expect(() => toChild.postMessage({ plain, port: port2 }, [plain, port2])).toThrow("too large"); }
   finally { JSON.stringify = stringify; }
   expect(plain.byteLength).toBe(8);
   port2.postMessage("still here");
@@ -128,6 +123,36 @@ for (const [end, when] of [["this", "closes"], ["this", "has closed"], ["the oth
   port1.postMessage({ plain, port: inner.port2 }, [plain, inner.port2]);
   expect(plain.byteLength).toBe(0);
   expect(() => port1.postMessage(() => {})).toThrow("cannot be cloned");
+  await until(isClosed, pair.pump);
+  await expectNothingLeft(pair);
+});
+
+test("a port that is closed by the handler of a message still gets those that were there, with ports that work", async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel();
+  const inner = new pair.parent.MessageChannel(), late = new pair.parent.MessageChannel(), after = new pair.parent.MessageChannel();
+  const seen: unknown[] = [], replies = [inner, late].map(channel => received(channel.port1)), isAfterClosed = closed(after.port1);
+  port2.on("message", message => {
+    seen.push(typeof message);
+    if (typeof message !== "string") { (message as SourcePort).postMessage("answer"); return; }
+    if (seen.length > 1) return;
+    port1.postMessage(late.port2, [late.port2]);
+    port2.close();
+    port1.postMessage(after.port2, [after.port2]);
+  });
+  port1.postMessage("first");
+  port1.postMessage(inner.port2, [inner.port2]);
+  port1.postMessage("last");
+  await until(() => replies.every(list => list.length === 1) && isAfterClosed(), pair.pump);
+  expect([seen, replies]).toEqual([["string", "object", "string", "object"], [["answer"], ["answer"]]]);
+});
+
+for (const when of ["is open", "closes"] as const) test(`the other end can go along with a post when the channel ${when}, and only this end can't`, async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel(), plain = new ArrayBuffer(8), isClosed = closed(port1);
+  if (when === "closes") port1.close();
+  expect(() => port1.postMessage(plain, [port1, plain])).toThrow(expect.objectContaining({ name: "DataCloneError" }));
+  expect(plain.byteLength).toBe(8);
+  port1.postMessage(plain, [port2, plain]);
+  expect(plain.byteLength).toBe(0);
   await until(isClosed, pair.pump);
   await expectNothingLeft(pair);
 });

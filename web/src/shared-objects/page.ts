@@ -1,7 +1,7 @@
 /**
  * The page's part of shared memory in `worker_threads`. A worker is a child process of its program, and the page
- * hands shared objects from one to the other. Who is whose child only the kernel says. What a program says can be
- * a lie, because its scripts have the port too.
+ * hands shared objects from one to the other, and ends the workers of a program that is over. Who is whose child only
+ * the kernel says. What a program says can be a lie, because its scripts have the port too.
  */
 import { type Bundle, PARENT, type ReadyBuffers, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.js";
 
@@ -34,13 +34,13 @@ class Member {
   private readonly waiting = new Map<number, Parcel[]>();
   private counter: Int32Array | undefined;
   private unanswered = 0;
-  private hasEnded = false;
+  hasEnded = false;
+  /** A worker is a thread to its program, and none of those is left when the program is over. Other children go on. */
+  private isWorker = false;
 
   constructor(private readonly program: ConnectedProgram, private parent: Member | undefined, private readonly answerSoon: (member: Member) => void) {
     program.port.onmessage = ({ data }: MessageEvent<unknown>) => this.receive(data);
-    if (parent) parent.adopt(this);
-    // A worker whose parent is gone already would wait for the shared memory in its `workerData`.
-    else this.orphan();
+    parent?.adopt(this);
   }
 
   answer(): void {
@@ -52,6 +52,7 @@ class Member {
   }
 
   end(): void {
+    if (this.hasEnded) return;
     this.hasEnded = true;
     this.program.port.close();
     this.waiting.clear();
@@ -75,9 +76,24 @@ class Member {
     this.deliver(pid, { objects: null });
   }
 
+  /**
+   * Its own workers go first, in the same step. To hear of its end can take seconds in Chromium, and in WebKit a script that
+   * computes in WebAssembly never lets the page know.
+   */
+  private kill(): void {
+    this.end();
+    this.program.kill();
+  }
+
   private orphan(): void {
     this.parent = undefined;
-    this.deliver(PARENT, { objects: null });
+    if (this.isWorker) this.kill();
+  }
+
+  /** Its parent can be gone before it says this, and even before it has connected. */
+  private endWithParent(): void {
+    this.isWorker = true;
+    if (!this.parent) this.kill();
   }
 
   private deliver(from: number, parcel: Parcel): void {
@@ -91,11 +107,12 @@ class Member {
     this.unanswered++;
     // Bun waits for answers. What doesn't would fill the page's memory.
     if (this.unanswered > UNANSWERED_LIMIT) {
-      this.program.kill();
+      this.kill();
       return;
     }
     if (typeof message !== "object" || message === null || !("kind" in message)) return;
     if (message.kind === Sent.Counter && "word" in message) this.countIn(message.word);
+    if (message.kind === Sent.Worker) this.endWithParent();
     if (message.kind === Sent.Objects && "to" in message && "objects" in message && areSharedObjects(message.objects)) this.pass(message.to, { objects: message.objects });
     if (message.kind === Sent.Ready && "to" in message && "ready" in message && areReadyBuffers(message.ready)) this.pass(message.to, { ready: message.ready });
     if (message.kind === Sent.Gone && "worker" in message && typeof message.worker === "number") this.waiting.delete(message.worker);
@@ -143,9 +160,9 @@ export function shareObjects(): (program: ConnectedProgram) => void {
   const answerSoon = laterTasks();
   return program => {
     // An `exec` keeps the process. What runs in it from then on is nobody's worker.
-    const isFirst = !started.has(program.process);
+    const isFirst = !started.has(program.process), parent = members.get(program.parent);
     started.add(program.process);
-    const member = new Member(program, isFirst ? members.get(program.parent) : undefined, answerSoon);
+    const member = new Member(program, isFirst && !parent?.hasEnded ? parent : undefined, answerSoon);
     members.set(program.process, member);
     program.ended.addEventListener("abort", () => {
       if (members.get(program.process) === member) members.delete(program.process);
