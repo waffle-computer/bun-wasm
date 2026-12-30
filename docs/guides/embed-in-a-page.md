@@ -46,6 +46,20 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
+### The runner needs a policy
+
+The JavaScript of a package runs in the Worker of `runner.js`. A script can always write `import()`, so without a policy it can read what your site answers to the visitor, login included, and send it elsewhere. Only your server can prevent that. Send this header with `/runner.js`, and with no other file:
+
+```http
+Content-Security-Policy: script-src https://example.com/bun-adapter.js blob: 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'none'
+```
+
+- **Put the full address of your adapter in place of `https://example.com/bun-adapter.js`.** If your bundler has split it into several files, name each of them, with spaces between them. `'self'` isn't enough: a script could then load every module of your site.
+- **Leave the rest as it is.** Bun needs it for modules, `eval` and Wasm. Its own requests don't go through this Worker, so `fetch` in a program works as before.
+- **Look at the answer of your server**, not only at its settings: `curl -I https://example.com/runner.js`.
+
+If the address is wrong, Bun doesn't start, see [Troubleshooting](../troubleshooting.md#bun-doesnt-start-and-the-shell-says-126). Waffle's [adapter guide](https://github.com/waffle-computer/kernel/blob/main/docs/guides/program-adapters.md#send-this-header-with-the-runner) explains each part. For our own pages `scripts/runner-policy.ts` writes the header.
+
 ## Install Bun
 
 ```ts

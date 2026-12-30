@@ -36,6 +36,7 @@ export const Served = {
   Tools: "/guests/bun-tools",
   Fixtures: "/fixtures/",
   Servers: "/servers.tar",
+  Private: "/private.js",
 } as const;
 
 export const Program = { Bun: "/usr/bin/bun", Shell: "/bin/sh" } as const;

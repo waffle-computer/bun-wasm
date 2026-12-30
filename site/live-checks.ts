@@ -2,6 +2,7 @@
 // the edge has dropped the old copy, so each check compares the plain URLs with this build's bytes.
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
+import { POLICY_HEADER, runnerHeaders } from "../scripts/runner-policy";
 import { handlePreviewOriginRequest, type PreviewOriginAsset } from "../web/src/preview-origin/host";
 import { RELAY_PATH, SW_PATH } from "../web/src/preview-origin/protocol";
 
@@ -64,15 +65,18 @@ const addressOf = (name: string): string => name.replace(/(^|\/)index\.html$/, "
 
 async function siteFile(name: string, { folder, at, waitMs }: BuiltSite): Promise<void> {
   const want = await builtFile(join(folder, name));
+  const policy = runnerHeaders(`/${name}`, at)[POLICY_HEADER] ?? null;
   await settle(name, async () => {
     // A redirect is a failure: the gate must prove this origin itself serves the build.
     const response = await fetch(`${at}/${addressOf(name)}`, { redirect: "manual", signal: AbortSignal.timeout(FETCH_MS) });
     const got = await response.bytes();
-    return response.ok && Buffer.compare(got, want) === 0 ? undefined : `still stale (HTTP ${response.status})`;
+    if (!response.ok || Buffer.compare(got, want) !== 0) return `still stale (HTTP ${response.status})`;
+    const sent = response.headers.get(POLICY_HEADER);
+    return sent === policy ? undefined : `has the policy ${sent}, not ${policy}`;
   }, waitMs);
 }
 
-/** Waits until the site origin serves this build's files at their plain URLs. Answers how many there are. */
+/** Waits until the site origin serves this build's files at their plain URLs, and the runner alone with its policy. Answers how many there are. */
 export async function waitForSite(site: BuiltSite = { folder: dist, at: origin }): Promise<number> {
   const files = siteFiles(site.folder);
   // Bounded batches finish quickly without flooding the edge.

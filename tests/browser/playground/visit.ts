@@ -1,8 +1,9 @@
 /** One visitor with a browser profile of their own, and the tabs that they open. */
-import type { BrowserContext, FrameLocator, Locator, Page } from "playwright";
+import type { BrowserContext, Locator, Page } from "playwright";
 import type { Playground } from "../../../web/src/playground/playground.ts";
 import type { Shell } from "../../../web/src/playground/shell.ts";
 import { terminalText, withQuery } from "../visitors.ts";
+import { DOCKED, Previewed } from "./previewed.ts";
 
 /** What the page gives to its console. */
 interface PageHandle {
@@ -25,7 +26,7 @@ export class Tab {
   readonly run: Locator;
   readonly status: Locator;
   readonly preview: Locator;
-  readonly previewPage: FrameLocator;
+  readonly previewPage: Previewed;
   readonly problems: string[] = [];
 
   constructor(readonly page: Page) {
@@ -34,7 +35,7 @@ export class Tab {
     this.run = page.locator("#run");
     this.status = page.locator("#status");
     this.preview = page.locator(".preview-dock");
-    this.previewPage = page.frameLocator(".preview-dock iframe");
+    this.previewPage = new Previewed(page, DOCKED);
   }
 
   async ready(): Promise<this> {

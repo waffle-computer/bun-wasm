@@ -40,6 +40,10 @@ The command exists in native Bun and not here. [Compatibility](compatibility.md#
 
 The runtime loads its Workers, `/wafflify.wasm` and the programs of the system from the root of the site, and Bun's adapter from the address that you gave to `installBun`. Look in the browser's network panel for a file that was not found. [Embed bun-wasm in a page](guides/embed-in-a-page.md#serve-the-files) lists them.
 
+## Bun doesn't start, and the shell says 126
+
+The runner couldn't load Bun's adapter. Either the file isn't at the address that you gave to `installBun`, or the policy that your server sends with `/runner.js` names another address. The browser's console says which, and the option `onError` of `createRuntime()` hears of it too. The policy needs the full address, with the same host and port as in the page. [Embed bun-wasm in a page](guides/embed-in-a-page.md#the-runner-needs-a-policy) has it.
+
 ## A deep recursion ends the program with a wasm trap
 
 A host stack overflow traps, and no `catch` runs. Safari gives workers a 512 KiB stack, so it hits this first. [Stack overflow in wasm](stack-limits.md) has the guarded and unguarded paths per engine.

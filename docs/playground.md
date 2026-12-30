@@ -19,6 +19,7 @@ bun run preview                  # http://127.0.0.1:4173
 | `WAFFLE_PROGRAMS` | The folder with the system's programs (`bash`, `ls`, …) and their `manifest.json` | `dist/programs` |
 | `BUN_WASM_APP_OUT` | Where the page is written | `web/dist` |
 | `BUN_WASM_PREVIEW_ORIGIN` | The domain for previews ([preview origins](preview-origins.md)) | `localhost`, for a page on this computer |
+| `BUN_WASM_SITE` | The address where a host for plain files has the page, like `https://example.com`. The runner's policy in `_headers` names it | `http://localhost:4173` |
 
 Without `bun-tools.wasm` the page is built too, and `bun check`, `bun lint` and `bun fmt` say that they are missing.
 
@@ -27,6 +28,9 @@ The page can lie on any host for plain files, under these conditions:
 - It sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them the
   browser gives the page no shared memory, and the runtime doesn't start.
 - `worker.js`, `lane-worker.js`, `programs/` and the runtime's other files lie at the root of the site.
+- `runner.js` has its [policy](guides/embed-in-a-page.md#the-runner-needs-a-policy). The build writes it into `_headers` for
+  the address in `BUN_WASM_SITE`. A host that doesn't read that file needs it in its own settings. `bun run preview` sends
+  one for the address that you open.
 - If it sends a Content-Security-Policy, `script-src` allows `blob:`, which the module loader needs.
 - For previews it needs a second address: a domain where every name under it leads to a host that answers as
   [Hosting](preview-origins.md#hosting) says, with a certificate for `*.<domain>`. On your own computer

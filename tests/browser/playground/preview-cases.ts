@@ -2,12 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import type { RootPreviews } from "../../../web/src/preview-origin/root-previews.ts";
-import { Previewed } from "./previewed.ts";
+import { DOCKED, LINKED, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
-const DOCKED = ".preview-dock iframe";
-/** The page of a link to a preview has one frame that is seen, and one that works for it. */
-const LINKED = "iframe:not([aria-hidden])";
 interface Echo { readonly cookie: string; readonly host: string; readonly origin: string | null }
 
 /** Runs in the previewed page. */
@@ -36,7 +33,7 @@ async function openLink(visit: Visit, link: string): Promise<Previewed> {
 
 /** Does what a browser does with a worker that had no request for a while. Only Chromium has a call for it. */
 async function stopWorkers({ page }: Tab, port: number): Promise<void> {
-  if (page.context().browser()!.browserType().name() !== "chromium")
+  if (page.context().browser()?.browserType().name() !== "chromium")
     return page.evaluate(at => (globalThis.playground as unknown as { previews: RootPreviews }).previews.dropAttachment(at), port);
   const browser = await page.context().newCDPSession(page);
   await browser.send("ServiceWorker.enable");
@@ -134,7 +131,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     await preview.shows("h1", "/dashboard");
     // The address of the tab goes along, so its reload comes back there too.
     await preview.page.waitForFunction(() => new URL(new URLSearchParams(location.search).get("url")!).pathname === "/dashboard");
-    await preview.page.reload();
+    await preview.reload();
     await preview.shows("h1", "/dashboard");
     assert.equal((await preview.tells(asked, "/api/asked")).filter(line => line === "one /dashboard").length, 2);
   },
@@ -155,7 +152,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
       socket.onerror = () => fail(new Error("the socket failed"));
     }));
     await stopWorkers(tab, 3000);
-    await second.page.reload();
+    await second.reload();
     await second.shows("#name", "one");
     // The socket goes past the worker, so it is still the same.
     const answer = await first.tells(() => new Promise<string>(done => {

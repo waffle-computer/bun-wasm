@@ -1,4 +1,5 @@
 /** A page that a server of the shell sends, seen from the frame that shows it. */
+import { join } from "node:path";
 import type { Page } from "playwright";
 
 interface Answer { readonly value?: unknown; readonly error?: string }
@@ -6,6 +7,13 @@ interface Answer { readonly value?: unknown; readonly error?: string }
 const ANSWER_MS = 3000;
 const PAUSE_MS = 100;
 const WAIT_MS = 60_000;
+
+/** The frame of the preview above the terminal. */
+export const DOCKED = ".preview-dock iframe";
+/** The page of a link to a preview has one frame that is seen, and one that works for it. */
+export const LINKED = "iframe:not([aria-hidden])";
+/** `servers/probe.js` for a page that has no file beside it. No character of it means anything in a template literal. */
+export const PROBE = `<script src="data:text/javascript;base64,${Buffer.from(await Bun.file(join(import.meta.dir, "servers/probe.js")).bytes()).toString("base64")}"></script>`;
 
 /** Runs in the page that shows the preview. */
 function ask({ selector, code, ms }: { selector: string; code: string; ms: number }): Promise<Answer> {
@@ -24,6 +32,12 @@ function ask({ selector, code, ms }: { selector: string; code: string; ms: numbe
   });
 }
 
+/**
+ * Playwright loses a page of Firefox that is isolated and has a frame of another site: its mouse doesn't reach the frame, and
+ * no question about the page gets an answer after it loads again. Firefox itself does both.
+ */
+const isLostByDriver = (page: Page): boolean => page.context().browser()?.browserType().name() === "firefox";
+
 export class Previewed {
   /** `selector` finds the frame in `page`. The server's page has `servers/probe.js`. */
   constructor(readonly page: Page, private readonly selector: string) {}
@@ -40,11 +54,26 @@ export class Previewed {
     }
     throw new Error(`The previewed page never tells what was asked: ${code.slice(0, 200)}\nlast answer: ${JSON.stringify(last)}`);
   }
+  /** Waits until the page has this text somewhere. */
+  async says(text: string): Promise<void> {
+    await this.tells(() => document.body.innerText, undefined, shown => shown.includes(text));
+  }
   async shows(selector: string, text: string): Promise<void> {
     await this.tells(query => document.querySelector(query)?.textContent ?? "", selector, shown => shown === text);
   }
-  /** Clicks an element with the mouse, as a person does. */
+  /** Loads the tab again from the address that it has now. */
+  async reload(): Promise<void> {
+    if (!isLostByDriver(this.page)) return void await this.page.reload();
+    const address = await this.page.evaluate(() => location.href);
+    await this.page.goto("about:blank");
+    await this.page.goto(address);
+  }
+  /** Clicks an element with the mouse, as a person does. In Firefox the page clicks it. */
   async click(selector: string): Promise<void> {
+    if (isLostByDriver(this.page)) {
+      await this.tells(query => document.querySelector<HTMLElement>(query)!.click(), selector);
+      return;
+    }
     await this.page.bringToFront();
     const { x, y } = await this.tells(query => {
       const box = document.querySelector(query)!.getBoundingClientRect();

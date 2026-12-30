@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { templates } from "../sandbox/src/template-catalog";
 import { RUNTIME_FILES } from "../scripts/runtime-files";
 import { brotliQuality } from "../scripts/stage-guest-wasm";
+import { origin } from "./live-checks";
 
 const root = resolve(import.meta.dir, "..");
 const out = join(import.meta.dir, "dist");
@@ -37,6 +38,7 @@ process.env.BUN_WASM_KEEP_NAMES = "0";
 // defaulted, so a shell that exported another preview domain cannot point the site at someone else's hosts.
 const previewWorker = Bun.JSONC.parse(await Bun.file(join(import.meta.dir, "wrangler.preview.jsonc")).text()) as { vars: { PREVIEW_DOMAIN: string } };
 process.env.BUN_WASM_PREVIEW_ORIGIN = previewWorker.vars.PREVIEW_DOMAIN;
+process.env.BUN_WASM_SITE = origin;
 // Quality 11 is about 13% smaller than the quick default (scripts/stage-guest-wasm.ts). Both apps
 // stage the same guests, so they share one cache.
 const compressionCache = mkdtempSync(join(tmpdir(), "bun-wasm-site-brotli-"));
