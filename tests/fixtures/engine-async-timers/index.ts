@@ -9,10 +9,12 @@ Promise.resolve().then(() => log.push("promise"));
 process.nextTick(() => log.push("nextTick"));
 log.push("sync");
 
+// An interval counts from when it last ran, so on a busy computer it may fall behind the timeouts.
+const intervals: string[] = [];
 let ticks = 0;
 const iv = setInterval(() => {
   ticks++;
-  log.push(`interval ${ticks}`);
+  intervals.push(`interval ${ticks}`);
   if (ticks === 3) clearInterval(iv);
 }, 7);
 
@@ -27,7 +29,7 @@ async function worker(name: string, ms: number) {
   log.push(`all ${results.join(",")}`);
   const raced = await Promise.race([new Promise((r) => setTimeout(() => r("slow"), 50)), new Promise((r) => setTimeout(() => r("fast"), 1))]);
   log.push(`race ${raced}`);
-  setTimeout(() => {
-    console.log(log.join("\n"));
-  }, 60);
+  while (ticks < 3) await Bun.sleep(5);
+  await Bun.sleep(30);
+  console.log(log.concat(intervals).join("\n"));
 })();
