@@ -767,6 +767,9 @@
     // ref'd one is pending later.
     return timerQueue.length ? Math.max(0.01, timerQueue[0]._when - now) : 1000;
   };
+  // The delay in ms until the next timer, with a reference or without, or -1 when there is none. A loop
+  // that something else keeps alive waits for this one after runTimers has answered -1.
+  internal.untilNextTimer = () => timerQueue.length ? Math.max(0.01, timerQueue[0]._when - native.now()) : -1;
   internal.pendingIo = 0;
   internal.messagePortRefs = new Set();
   internal.loopState = () => ({

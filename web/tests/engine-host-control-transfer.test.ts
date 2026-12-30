@@ -145,6 +145,7 @@ function runImmediateUnwindFixture(
     messagePortRefs: new Set(),
     handleUncaught(error: unknown) { f.errors.push(error); return true; },
     runTimers: () => -1,
+    untilNextTimer: () => -1,
   };
   runInNewContext(
     `(function(internal, native, immediates) {
@@ -280,6 +281,7 @@ function tickHostHarness(extraContext: Record<string, unknown> = {}) {
   host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
   const baseInternal = {
     pumpSignals: () => false,
+    untilNextTimer: () => -1,
     ioPending: () => 0,
     pumpIo: () => false,
     runTicks() {

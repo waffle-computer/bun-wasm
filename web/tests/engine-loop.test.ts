@@ -14,9 +14,9 @@ const EngineHost = runInNewContext(source + "\nEngineHost;", {
   createScriptEvaluation: () => ({}), hostCrypto: () => undefined, transferArrayBuffers: undefined, isWasmMemoryBuffer: undefined,
 });
 
-interface Turn { next?: number; pendingAsync?: number; io?: number }
+interface Turn { next?: number; untilTimer?: number; pendingAsync?: number; io?: number }
 
-function engine({ next = -1, pendingAsync = 0, io = 0 }: Turn) {
+function engine({ next = -1, untilTimer = next, pendingAsync = 0, io = 0 }: Turn) {
   const order: string[] = [];
   const delays: number[] = [];
   const waits: number[] = [];
@@ -35,6 +35,7 @@ function engine({ next = -1, pendingAsync = 0, io = 0 }: Turn) {
       workerStartup: { cancel() { order.push("cancel"); } },
       pumpSignals() { order.push("signals"); return false; },
       runTimers() { order.push("timers"); return next; },
+      untilNextTimer: () => untilTimer,
       ioPending: () => io,
       pumpIo(force: boolean) { order.push(`io ${force}`); return false; },
     },
@@ -58,6 +59,20 @@ for (const turn of [{ io: 1 }, { pendingAsync: 1 }]) test(`an idle turn waits fo
   expect(waits).toEqual([0]);
   expect(delays).toEqual([]);
   expect(finished()).toBe(0);
+});
+
+for (const turn of [{ io: 1 }, { pendingAsync: 1 }]) test(`a turn waits for a timer without a reference too with ${JSON.stringify(turn)}`, () => {
+  const { host, delays, waits } = engine({ ...turn, untilTimer: 40 });
+  host.pump();
+  expect(waits).toEqual([0]);
+  expect(delays).toEqual([40]);
+});
+
+test("a timer without a reference doesn't keep the loop alive", () => {
+  const { host, delays, finished } = engine({ untilTimer: 40 });
+  host.pump();
+  expect(delays).toEqual([]);
+  expect(finished()).toBe(1);
 });
 
 test("a turn with a later timer waits for the news and the timer, whole", () => {
