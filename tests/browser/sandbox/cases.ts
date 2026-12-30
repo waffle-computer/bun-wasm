@@ -115,7 +115,7 @@ const others: Readonly<Record<string, Case>> = {
     const tab = await visit.open("vite-vue");
     assert.ok(await tab.has("/home/user/vite-vue/node_modules"));
     await tab.page.evaluate(() => {
-      navigator.storage.estimate = () => Promise.resolve({ quota: 1, usage: 1 });
+      StorageManager.prototype.estimate = () => Promise.resolve({ quota: 1, usage: 1 });
     });
     await tab.page.route(/registry\.npmjs\.org/, route => route.abort());
     await tab.page.locator("#template").selectOption("hono");
