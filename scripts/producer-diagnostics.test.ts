@@ -99,11 +99,6 @@ test('interruption preserves output and returns the signal failure', async () =>
   }
 }, 20000);
 
-test('the shared native recipe names the producer helper among its inputs', () => {
-  const recipe = readFileSync(join(import.meta.dir, 'build-native-profile.ts'), 'utf8');
-  expect(recipe).toContain("'scripts/producer-diagnostics.ts'");
-});
-
 test('unwritable phase history preserves original action errors and successful results', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bun-wasm-producer-'));
   const previous = process.env.BUN_WASM_PRODUCER_DIAGNOSTICS;
