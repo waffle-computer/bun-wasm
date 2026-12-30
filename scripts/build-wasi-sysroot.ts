@@ -25,7 +25,7 @@ async function overlayDigest(sysroot: string): Promise<string> {
   for (const overlay of OVERLAYS) {
     const folder = join(sysroot, overlay);
     if (!await exists(folder)) throw new Error(`Missing C++ part of the sysroot: ${folder}`);
-    const names = Array.from(new Bun.Glob("**/*").scanSync({ cwd: folder, dot: true, followSymlinks: true })).sort();
+    const names = Array.from(new Bun.Glob("**/*").scanSync({ cwd: folder, dot: true, followSymlinks: true })).toSorted();
     for (const name of names) digest.update(`${overlay}/${name}\0${await hash(join(folder, name))}\n`);
   }
   return digest.digest("hex");
