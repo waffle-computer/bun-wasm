@@ -6,7 +6,8 @@ import { waffleNativeInputs } from "./waffle-release-inputs";
 import { LIBC, LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_TARGET, localLibrary, pinnedLibrary, type SysrootReceipt } from "./wasi-library";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OVERLAYS = ["include/c++", `include/${WASI_TARGET}/noeh`, `lib/${WASI_TARGET}/noeh`];
+/** The SDK has one set of C++ headers. The guests link the library that has no exceptions. */
+const OVERLAYS = ["include/c++", `lib/${WASI_TARGET}/noeh`];
 /** Every guest links these (env.sh). A library without them is too old. */
 const LINKED_OBJECTS = ["waffle-process.o", "waffle-sockets.o", "waffle-locks.o"].map(name => `lib/${WASI_TARGET}/${name}`);
 const hash = async (path: string) => new Bun.CryptoHasher("sha256").update(await Bun.file(path).bytes()).digest("hex");

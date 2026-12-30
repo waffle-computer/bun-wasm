@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildWasiSysroot, wasiSysrootInputs, type SysrootOptions } from "../../scripts/build-wasi-sysroot.ts";
 
-const OVERLAYS = ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"];
+const OVERLAYS = ["include/c++", "lib/wasm32-wasip1/noeh"];
 const LIBRARY = "lib/wasm32-wasip1";
 const OBJECTS = ["waffle-process.o", "waffle-sockets.o", "waffle-locks.o"];
 const pin = (digit: string) => JSON.stringify({ commit: digit.repeat(40) });
