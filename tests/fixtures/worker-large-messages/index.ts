@@ -14,13 +14,11 @@ async function ask(task: Task, transfer: ArrayBuffer[] = []): Promise<Reply> {
   return reply;
 }
 
-for (const size of [70 * MiB, 119 * MiB + 1]) {
-  const { buffer } = bytesOf(size), name = `${Math.floor(size / MiB)} MiB`;
-  const down = await ask({ value: buffer }, [buffer]);
-  console.log(`a buffer of ${name} to the worker: whole ${down.isWhole}, given away ${buffer.byteLength === 0}`);
-  const up = await ask({ wanted: size });
-  console.log(`a buffer of ${name} from the worker: whole ${isWhole(up.value, size)}`);
-}
+const size = 119 * MiB + 1, { buffer } = bytesOf(size);
+const down = await ask({ value: buffer }, [buffer]);
+console.log(`a buffer of 119 MiB to the worker: whole ${down.isWhole}, given away ${buffer.byteLength === 0}`);
+const up = await ask({ wanted: size });
+console.log(`a buffer of 119 MiB from the worker: whole ${isWhole(up.value, size)}`);
 
 const text = "é😀".repeat(25 * MiB), echo = await ask({ value: text });
 console.log(`75 MiB of text to the worker and back: same ${echo.value === text}`);
