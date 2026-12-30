@@ -119,7 +119,9 @@ function defineStackWithNullPrototype(fields: PropertyDescriptor): { stack?: unk
 }
 
 const originalTokens = {
-  stack_trace: "56fe9866efc10ed7586e5986cbbc4d7fae9d8af25cca6dd9f16039bc14f40dc8",
+  // Re-pinned for Firefox's stack accessor and InternalError, the program's stack limit, and
+  // a formatter that is read from its data descriptor.
+  stack_trace: "aa68b7f2f1c4ebd5c1d74ea597d80294d3266f1b2d86ce4b936133f70208ef55",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
   bun_builtins: "341a3728030e1f67d86136785317e332213bab8e0ba90b35f0cb65c74c7bc6fa",
@@ -160,7 +162,7 @@ test("emitted parsed CallSites keep true names and pass only the anonymous prese
       { name: "anonymous", file: "/same.ts", line: 1, column: 2 },
     ];
     (${emit("stack_trace")})({
-      primordials: { Boolean }, native: {}, mappedCallSites: new WeakSet(), defineHidden: Object.assign,
+      primordials: { Boolean }, native: {}, mappedCallSites: new WeakSet(), programStackLimit: () => undefined, defineHidden: Object.assign,
       require: () => ({ parseStack: () => records }),
       formatCallSite: (site, identity, anonymous) => JSON.stringify([site.getFunctionName(), identity, anonymous]),
     });
@@ -179,6 +181,8 @@ test("stack descriptor records use null prototypes", () => {
   const records = stackDescriptorRecords(source);
   expect(records).toEqual([
     { target: "target", properties: ["__proto__", "value", "writable", "configurable", "enumerable"], nullPrototype: true },
+    // Spreads the browser's own descriptor, whose fields are all its own.
+    { target: "Error.prototype", properties: ["<computed>", "get"], nullPrototype: false },
     { target: "target", properties: ["__proto__", "configurable", "enumerable", "get", "set"], nullPrototype: true },
   ]);
 });

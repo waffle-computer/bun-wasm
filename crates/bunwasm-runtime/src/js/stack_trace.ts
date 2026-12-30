@@ -1,5 +1,6 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
+  const NativeError = Error;
   const capture = Error.captureStackTrace;
   const defaultPrepare = Error.prepareStackTrace;
   const formatted = new WeakMap<object, unknown>();
@@ -73,14 +74,19 @@
     return [internal.stackHeader(target)].concat(lines(sites, false)).join("\n");
   }
 
+  // As in Bun, only a value on the realm's own Error counts. A getter there isn't called.
+  function programPrepare(): unknown {
+    return Object.getOwnPropertyDescriptor(NativeError, "prepareStackTrace")?.value;
+  }
+
   function formatStack(target: object, raw: unknown) {
     if (formatted.has(target)) return formatted.get(target);
-    const prepare = Error.prepareStackTrace;
+    const prepare = programPrepare();
     if (formatting || typeof prepare !== "function" || prepare === defaultPrepare) return store(target, defaultText(target, raw));
     formatting = true;
     let value;
     try {
-      value = Reflect.apply(prepare, Error, [target, callSites(target, raw)]);
+      value = Reflect.apply(prepare, NativeError, [target, callSites(target, raw)]);
     } finally {
       formatting = false;
     }
