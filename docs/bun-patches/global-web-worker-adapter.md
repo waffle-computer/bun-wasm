@@ -9,7 +9,8 @@ duplicates, detached buffers, marked objects and WebAssembly memory. Callable
 iterables and callable options bags participate in WebIDL object conversion. Rejections
 match host Bun 1.4.2 error classes and messages before serialization or detachment.
 The host engine exposes the existing memory-buffer classifier from the original
-TypeScript adapter in `web/src/buffer-transfer.ts` for this boundary check.
+TypeScript adapter in `web/src/buffer-transfer.ts` for this boundary check. It knows the buffers that
+`buffer`, `toFixedLengthBuffer()` and `toResizableBuffer()` of a memory return.
 It wraps the separate-guest execution, clone, port, reference and termination
 contracts in `worker_threads.ts`. Port packets retain transferred ports for
 web events while Node listeners and synchronous receives still return the data. `web.js` installs the constructor and blob URL

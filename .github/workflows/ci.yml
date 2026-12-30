@@ -518,6 +518,9 @@ jobs:
           bun scripts/ci-install.ts --cwd web --frozen-lockfile --ignore-scripts
           bun web/build.ts
           bun tests/browser/playground/run.ts --browser ${{ matrix.browser }}
+      - name: Install a coding agent in it, and let that run a command and edit a file
+        if: matrix.browser == 'chromium'
+        run: bun tests/browser/pi/run.ts
       - name: Use its previews at a public name
         if: matrix.browser == 'chromium'
         run: bun tests/browser/playground/run.ts --public server preview http origin

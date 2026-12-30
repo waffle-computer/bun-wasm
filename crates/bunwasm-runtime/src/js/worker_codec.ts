@@ -125,6 +125,7 @@
             closing: snapshot.closing, closed: snapshot.closed };
           return ["port", meta, queue];
         }
+        if (internal.isMarkedAsUncloneable?.(object)) throw cloneError();
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
         if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");
@@ -183,11 +184,10 @@
       const graph: Graph = copyShared && objects.length ? { root, nodes, objects: copyShared(objects) } : { root, nodes };
       let phase: "prepared" | "committed" | "aborted" = "prepared";
       function abort() { phase = "aborted"; }
-      function commit(deliver?: () => void) {
+      /** Gives away what is transferred. Nothing may be sent before this, because it can refuse. */
+      function commit() {
         if (phase !== "prepared") throw cloneError("Worker transfer is no longer prepared");
         try {
-          validateTransfers();
-          deliver?.();
           validateTransfers(); detachBuffers();
           for (const plan of ports.values()) plan.commit();
           phase = "committed";

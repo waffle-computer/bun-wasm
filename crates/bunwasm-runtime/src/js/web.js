@@ -1668,6 +1668,8 @@
       }
       return void (maxSize >>> 0);
     },
+    // Bun's jsPerformancePrototypeFunction_markResourceTiming keeps nothing either, and may be called without a receiver.
+    markResourceTiming() {},
     toJSON: () => ({ timeOrigin: performance.timeOrigin }),
     eventLoopUtilization: () => ({ idle: 0, active: 0, utilization: 0 }),
     timerify: (fn) => fn,

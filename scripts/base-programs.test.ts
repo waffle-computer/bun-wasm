@@ -11,7 +11,8 @@ const sha256 = (bytes: string) => createHash("sha256").update(bytes).digest("hex
 const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-base-programs-"));
 afterAll(() => rm(scratch, { recursive: true }));
 
-const cat = { id: "cat", path: "/usr/bin/cat", aliases: ["/bin/cat"], wasm: "coreutils-cat.wasm" };
+const prepared = { output: { sha256: sha256("cat") } };
+const cat = { id: "cat", path: "/usr/bin/cat", aliases: ["/bin/cat"], wasm: "coreutils-cat.wasm", prepared };
 const family = (name: string, program: typeof cat, bytes: string) => ({ name, waffleHostInterface, programs: [program], artifacts: [{ filename: program.wasm, sha256: sha256(bytes) }] });
 const catalog = JSON.stringify({ families: [family("coreutils", cat, "cat"), family("jq", { ...cat, id: "jq", wasm: "jq.wasm" }, "jq")] });
 const files = new Map([["catalog.json", catalog], ["coreutils-cat.wasm", "cat"], ["jq.wasm", "jq"]]);
@@ -24,7 +25,7 @@ const from = (served: ReadonlyMap<string, string>) => async (url: string) => {
 test("writes the chosen programs and the list that a page reads", async () => {
   const output = join(scratch, "chosen");
   await fetchBasePrograms(output, release, from(files));
-  expect(await Bun.file(join(output, "manifest.json")).json()).toEqual({ programs: [{ id: "cat", path: "/usr/bin/cat", aliases: ["/bin/cat"] }] });
+  expect(await Bun.file(join(output, "manifest.json")).json()).toEqual({ programs: [{ id: "cat", path: "/usr/bin/cat", aliases: ["/bin/cat"], prepared }] });
   expect(await Bun.file(join(output, "cat.wasm")).text()).toBe("cat");
   expect(existsSync(join(output, "jq.wasm"))).toBe(false);
 });
@@ -77,9 +78,9 @@ test("refuses a local build for another host interface", async () => {
 test("brings the files along that a program goes on in after fork, and says where they are", async () => {
   const folder = join(scratch, "forking"), output = join(scratch, "with copies");
   const copies = ["bash.fork.wasm", "bash.fork-rest.wasm"], names = ["bash.wasm"].concat(copies);
-  await build(folder, "bash", { id: "bash", path: "/usr/bin/bash", aliases: [], wasm: "bash.wasm", copies: copies.map(wasm => ({ wasm })) }, names);
+  await build(folder, "bash", { id: "bash", path: "/usr/bin/bash", aliases: [], wasm: "bash.wasm", prepared, copies: copies.map(wasm => ({ wasm })) }, names);
   await copyBasePrograms(output, folder, ["bash"]);
   const { programs } = await Bun.file(join(output, "manifest.json")).json();
-  expect(programs).toEqual([{ id: "bash", path: "/usr/bin/bash", aliases: [], copies }]);
+  expect(programs).toEqual([{ id: "bash", path: "/usr/bin/bash", aliases: [], prepared, copies }]);
   for (const name of names) expect(await Bun.file(join(output, name)).text()).toBe(name);
 });

@@ -77,6 +77,16 @@ test("registers Bun behind its adapter, with its other names and the programs be
   expect(Array.from(sockets)).toEqual([SOCKET]);
 });
 
+test("loads Bun at once when the page asks for it, and nothing else", async () => {
+  const preloads = async (preload?: boolean) => {
+    const { runtime, programs } = runtimeWith();
+    await installBun(runtime, { adapter, programs: programsOf(), preload });
+    return Array.from(programs.values(), one => one.preload ?? false);
+  };
+  expect(await preloads()).toEqual([false, false, false]);
+  expect(await preloads(true)).toEqual([true, false, false]);
+});
+
 test("takes everything away again, and can be installed anew", async () => {
   const { runtime, adapters, programs, names, sockets } = runtimeWith();
   for (let round = 0; round < 2; round++) {

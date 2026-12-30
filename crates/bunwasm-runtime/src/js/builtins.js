@@ -383,7 +383,7 @@
 
   function moduleModule() {
     const builtinModules = Object.keys(reg)
-      .filter((id) => id.startsWith("node:") && id !== "node:stream/iter")
+      .filter((id) => id.startsWith("node:") && id !== "node:stream/iter" && id !== "node:test")
       .map((id) => id.slice(5));
     function createRequire(filename) {
       let path = filename instanceof URL || String(filename).startsWith("file:") ? internal.require("node_url").fileURLToPath(filename) : String(filename);
@@ -395,7 +395,7 @@
       builtinModules,
       createRequire,
       isBuiltin: (name) => {
-        if (name === "stream/iter" || name === "node:stream/iter") return false;
+        if (name === "stream/iter" || name === "node:stream/iter" || name === "test") return false;
         return Object.prototype.hasOwnProperty.call(reg, name.startsWith("node:") ? name : "node:" + name) || name === "bun" || name.startsWith("bun:");
       },
       _cache: internal.moduleCache,
@@ -407,6 +407,7 @@
       syncBuiltinESMExports() {},
       findSourceMap: () => undefined,
       SourceMap: class SourceMap {},
+      ...internal.require("module_compile_cache"),
       Module,
     });
     return Module;

@@ -22,14 +22,16 @@
         "scripts/ci-report.ts",
         "scripts/page-sizes.ts",
         "tests/browser/page.ts",
-        "tests/browser/{playground,sandbox}/run.ts"
+        "tests/browser/{pi,playground,sandbox}/run.ts",
+        "tests/browser/pi/native.ts",
+        "tests/browser/pi/home/provider.ts"
       ],
       "project": [
         "src/**/*.ts",
         "scripts/**/*.{ts,mts,mjs,js}",
         "tests/package/**/*.ts",
         "tests/browser/*.ts",
-        "tests/browser/{playground,sandbox}/*.ts"
+        "tests/browser/{pi,playground,sandbox}/*.ts"
       ],
       "ignoreDependencies": [
         "^oxlint$",

@@ -11,18 +11,18 @@ import type { Callback, CursorWriter } from "./fixtures/stdio-cursor-contract";
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
 
-type Writer = CursorWriter & EventEmitter & { fd: number; writable: boolean; isTTY: boolean };
+type Writer = CursorWriter & EventEmitter & { fd: number; writable: boolean; isTTY: boolean; columns?: number; rows?: number; getWindowSize(): unknown[] };
 const scratch = mkdtempSync(join(tmpdir(), "bun-wasm-stdio-cursor-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const output = join(scratch, "process.js");
 const strip = Bun.spawnSync(["node", join(import.meta.dir, "transpile-runtime.ts"),
   new URL("../crates/bunwasm-runtime/src/js/process.ts", import.meta.url).pathname, output]);
 assert.equal(strip.exitCode, 0, strip.stderr.toString());
-const factory: (internal: object) => { stdout: Writer; stderr: Writer; env: Record<string, unknown> } = runInNewContext(readFileSync(output, "utf8"));
+const factory: (internal: object) => EventEmitter & { stdout: Writer; stderr: Writer; env: Record<string, unknown> } = runInNewContext(readFileSync(output, "utf8"));
 
 function runtime(tty: boolean) {
   const output: [number, string | Uint8Array, boolean | undefined][] = [];
-  const state: { failure: Error | null; reads: number; ttyReads: number } = { failure: null, reads: 0, ttyReads: 0 };
+  const state: { failure: Error | null; reads: number; ttyReads: number; size: [number, number] | number } = { failure: null, reads: 0, ttyReads: 0, size: [33, 12] };
   function write(fd: number, chunk: string | Uint8Array, flush?: boolean) {
     if (state.failure) throw state.failure;
     output.push([fd, chunk, flush]);
@@ -32,6 +32,7 @@ function runtime(tty: boolean) {
     native: {
       platformInfo: {}, env: () => ({}), argv: () => [], execArgv: () => [], processIdentity: () => [48, 7], execPath: () => "/bin/bun", signalDisposition: () => 0,
       isatty() { state.ttyReads++; return tty; },
+      terminalSize: () => state.size,
       readStdin() { state.reads++; return new Uint8Array(); },
       writeStdout: (chunk: string | Uint8Array, flush?: boolean) => write(1, chunk, flush),
       writeStderr: (chunk: string | Uint8Array, flush?: boolean) => write(2, chunk, flush),
@@ -46,6 +47,29 @@ function runtime(tty: boolean) {
   };
   return { guest: factory(internal), output, state };
 }
+
+test("a terminal says its size, and when that changes", () => {
+  const { guest, state } = runtime(true);
+  guest.env.COLUMNS = "99";
+  const { stdout } = guest;
+  expect(stdout.getWindowSize()).toEqual([33, 12]);
+  let changes = 0;
+  stdout.on("resize", () => { changes++; });
+  guest.emit("SIGWINCH", "SIGWINCH");
+  expect(changes).toBe(0);
+  state.size = [20, 12];
+  guest.emit("SIGWINCH", "SIGWINCH");
+  expect([changes, stdout.columns, stdout.rows]).toEqual([1, 20, 12]);
+  // Whatever goes wrong, the last size stays.
+  state.size = -25;
+  guest.emit("SIGWINCH", "SIGWINCH");
+  expect([changes, stdout.columns]).toEqual([1, 20]);
+});
+
+test("a stream that is no terminal has no size", () => {
+  const { guest } = runtime(false);
+  expect([guest.stdout.columns, guest.stdout.rows, guest.listenerCount("SIGWINCH")]).toEqual([undefined, undefined, 0]);
+});
 
 for (const tty of [true, false]) {
   test(`stdio cursor methods delegate bytes, callbacks and boolean results, tty=${tty}`, () => {

@@ -2,9 +2,10 @@
  * What a page with the runtime and Bun asks its server for, beside its own script: the runtime's Workers, modules and programs,
  * and the JavaScript that Bun brings along. All of it lies at the root of the site, so a page starts its runtime with `files: "/"`.
  */
-import { copyFile, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BunPlugin } from "bun";
+import type { ListedProgram } from "./base-programs";
 import { localKit } from "./local-kit";
 import { ADAPTER_SCRIPTS, RUNNER } from "./runner-policy";
 import { sha256, writeGuestTwins } from "./stage-guest-wasm";
@@ -84,17 +85,34 @@ async function writeProgram(from: string, to: string): Promise<void> {
   await writeGuestTwins(to, bytes, sha256(bytes));
 }
 
-/** Writes all of it into the folder of a built site. `programs` has the programs of the system and their list. */
-export async function writeRuntimeFiles(site: string, { runtime, programs }: { readonly runtime: string; readonly programs: string }): Promise<void> {
+/** Every terminal needs it. */
+const FIRST_PROGRAMS: ReadonlySet<string> = new Set(["bash"]);
+
+/** A start waits for all programs in the runtime's list, so that has only the first ones. The page registers the later ones. */
+export function splitPrograms(listed: readonly ListedProgram[]): Record<"first" | "later", readonly ListedProgram[]> {
+  const unprepared = listed.find(({ prepared }) => !prepared);
+  if (unprepared) throw new Error(`The list has no receipt for ${unprepared.id}: write it again with scripts/base-programs.ts`);
+  const isFirst = ({ id }: ListedProgram): boolean => FIRST_PROGRAMS.has(id);
+  return { first: listed.filter(isFirst), later: listed.filter(program => !isFirst(program)) };
+}
+
+/**
+ * Writes all of it into the folder of a built site. `programs` has the programs of the system and their list.
+ * Answers those that the page has to register.
+ */
+export async function writeRuntimeFiles(site: string, { runtime, programs }: { readonly runtime: string; readonly programs: string }): Promise<readonly ListedProgram[]> {
   const list = join(programs, PROGRAM_LIST);
   if (!await Bun.file(list).exists()) throw new Error(`${list} is missing: a system needs its programs`);
   await mkdir(join(site, PROGRAMS), { recursive: true });
-  await copyFile(list, join(site, PROGRAMS, PROGRAM_LIST));
+  const { programs: listed } = await Bun.file(list).json() as { programs: readonly ListedProgram[] };
+  const { first, later } = splitPrograms(listed);
+  await Bun.write(join(site, PROGRAMS, PROGRAM_LIST), JSON.stringify({ programs: first }));
   const scripts = await runtimeScripts({ runtime, minify: true });
   const names = Array.from(new Bun.Glob("*.wasm").scanSync(programs));
   await settleAll(names.map(name => writeProgram(join(programs, name), join(site, PROGRAMS, name)))
     .concat(Array.from(scripts, async ([name, script]) => void await Bun.write(join(site, name), script)))
     .concat(Object.entries(MODULES).map(([name, source]) => writeProgram(join(runtime, source), join(site, name)))));
+  return later;
 }
 
 /** The runtime of the local kit, or the one that the app in this folder has installed. */

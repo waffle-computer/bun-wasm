@@ -28,6 +28,10 @@ The page can lie on any host for plain files, under these conditions:
 - It sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them the
   browser gives the page no shared memory, and the runtime doesn't start.
 - `worker.js`, `lane-worker.js`, `programs/` and the runtime's other files lie at the root of the site.
+- `programs/manifest.json` of the built page has only `bash`, because a start waits for every program in that list. The page
+  registers the others, and each is downloaded when somebody first runs it. A page that was open while a new build was
+  published may have to be loaded again for that, as for `bun install`. Saved files stay in a workspace
+  that the browser keeps. With `?mode=memory` a reload deletes everything, so copy your work out first.
 - `runner.js` has its [policy](guides/embed-in-a-page.md#the-runner-needs-a-policy). The build writes it into `_headers` for
   the address in `BUN_WASM_SITE`. A host that doesn't read that file needs it in its own settings. `bun run preview` sends
   one for the address that you open.
@@ -76,6 +80,9 @@ bun tests/browser/playground/run.ts --browser webkit files   # those with "files
 ```
 
 They use the built page as a visitor does. Each case has a browser profile of its own.
+
+`bun tests/browser/pi/run.ts` installs Pi, a coding agent from npm, in the same page and works with it: a program
+beside it stands in for the model. `bun tests/browser/pi/native.ts` does the same with Bun on Linux, to compare.
 
 ## Where things are
 

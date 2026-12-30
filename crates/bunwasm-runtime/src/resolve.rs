@@ -98,6 +98,9 @@ pub const NODE_BUILTINS: &[&str] = &[
     "zlib",
 ];
 
+/// Found only as `node:test`. The bare name belongs to a package, as in Bun and Node.
+const PREFIX_ONLY: &str = "test";
+
 const BUN_BUILTINS: &[&str] = &[
     "bun",
     "bun:jsc",
@@ -118,6 +121,9 @@ const BUN_BUILTINS: &[&str] = &[
 pub fn builtin_name(spec: &str) -> Option<String> {
     if spec.starts_with("bun:plugin:") || BUN_BUILTINS.contains(&spec) {
         return Some(spec.to_owned());
+    }
+    if spec == PREFIX_ONLY {
+        return None;
     }
     let bare = spec.strip_prefix("node:").unwrap_or(spec);
     NODE_BUILTINS
@@ -775,6 +781,8 @@ mod tests {
         assert_eq!(builtin_name("node:fs"), Some("node:fs".into()));
         assert_eq!(builtin_name("bun:test"), Some("bun:test".into()));
         assert_eq!(builtin_name("lodash"), None);
+        assert_eq!(builtin_name("node:test"), Some("node:test".into()));
+        assert_eq!(builtin_name("test"), None);
     }
 }
 

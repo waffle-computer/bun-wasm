@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { PreparedReceipt } from "../src/program-files";
 import { waffleHostInterface } from "../package.json" with { type: "json" };
 import release from "./base-programs.json" with { type: "json" };
 
@@ -24,6 +25,7 @@ interface CatalogProgram {
   readonly path: string;
   readonly aliases: readonly string[];
   readonly wasm: string;
+  readonly prepared: PreparedReceipt;
   /** Files of their own that the program goes on in after `fork`. */
   readonly copies?: readonly { readonly wasm: string }[];
 }
@@ -34,6 +36,10 @@ interface CatalogFamily {
   readonly artifacts: readonly { readonly filename: string; readonly sha256: string }[];
 }
 export interface ProgramRelease { readonly tag: string; readonly sha256: string; readonly families: readonly string[] }
+/** A program in the list. Its file lies beside the list, as `<id>.wasm`. */
+export interface ListedProgram extends Pick<CatalogProgram, "id" | "path" | "aliases" | "prepared"> {
+  readonly copies?: readonly string[];
+}
 type Download = (url: string) => Promise<Response>;
 
 const download: Download = url => fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
@@ -74,8 +80,8 @@ async function writePrograms(output: string, chosen: readonly ChosenFamily[], ge
     void await Bun.write(join(output, name), await verified(family.base + file, digestOf(family, file), get));
   await Promise.all(chosen.flatMap(family => family.programs.flatMap(({ id, wasm, copies = [] }) =>
     [save(family, wasm, `${id}.wasm`)].concat(copies.map(copy => save(family, copy.wasm, copy.wasm))))));
-  const programs = chosen.flatMap(family => family.programs.map(({ id, path, aliases, copies = [] }) =>
-    ({ id, path, aliases, ...(copies.length ? { copies: copies.map(({ wasm }) => wasm) } : {}) })));
+  const programs = chosen.flatMap(family => family.programs.map(({ id, path, aliases, prepared, copies = [] }): ListedProgram =>
+    ({ id, path, aliases, prepared, ...(copies.length ? { copies: copies.map(({ wasm }) => wasm) } : {}) })));
   await Bun.write(join(output, MANIFEST), JSON.stringify({ programs }, null, 2) + "\n");
 }
 

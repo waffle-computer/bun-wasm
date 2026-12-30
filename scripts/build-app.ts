@@ -92,11 +92,11 @@ export async function buildApp({ folder, templates }: App): Promise<void> {
   brotliQuality();
   await rm(out, { recursive: true, force: true });
   const page = await buildPage(folder, out, runtime);
-  const [published, builds] = await settleAll<unknown>([
+  const [published, builds, later] = await settleAll<unknown>([
     publishPrograms(out), publishTemplates(templates, out), writeRuntimeFiles(out, { runtime, programs }), writePreviewOriginAssets(out),
     writeHostRules(out),
   ]);
-  const startup = `${previewOriginStartup()}globalThis.__bunwasmPrograms=${literal(published)};globalThis.__bunwasmBuilds=${literal(builds)}`;
+  const startup = `${previewOriginStartup()}globalThis.__bunwasmPrograms=${literal(published)};globalThis.__bunwasmBuilds=${literal(builds)};globalThis.__bunwasmSystemPrograms=${literal(later)}`;
   const html = await Bun.file(join(folder, "index.html")).text();
   await Bun.write(join(out, "index.html"), html
     .replace("<head>", `<head><script>${startup}</script>`)

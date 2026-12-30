@@ -29,6 +29,8 @@ Programs that Bun runs are not checks in this sense. A folder in `tests/fixtures
 on the kernel in a page. CI does so in Chromium, Firefox and WebKit, in the jobs
 `Programs in a page`. A new program needs no manifest. The checks that open the playground and the
 sandbox lie in `tests/browser/playground/` and `tests/browser/sandbox/`, with runners of their own.
+`tests/browser/pi/` opens the playground too, and works there with Pi, a coding agent from npm.
+`bun tests/browser/pi/native.ts` runs the same session with Bun on Linux.
 
 ## Checks that wait
 
