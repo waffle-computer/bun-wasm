@@ -10,6 +10,7 @@ const CHROMIUM: readonly Difference[] = [
 
 const FIREFOX: readonly Difference[] = [
   { reason: "the stack of a Worker ends before Firefox's JSON.stringify has gone through 4096 levels", cases: ["json-fast-iterative"] },
+  { reason: "Firefox reads shared once more after invalid limits of a WebAssembly.Memory", cases: ["wasm-memory-invalid-limits"] },
   { reason: "eval gives the value before an if that has none in Firefox, and undefined in Bun", cases: ["if-completion", "statement-spine-semantics"] },
 ];
 
