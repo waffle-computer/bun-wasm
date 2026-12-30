@@ -84,10 +84,10 @@ function stub(path: string, output: string): void {
 }
 function fixture(root: string, pinned: boolean): void {
   const tools = join(root, "wasm-tools");
-  mkdirSync(join(tools, "wasi-sdk"), { recursive: true });
-  writeFileSync(join(tools, "wasi-sdk/VERSION"), "34.0\n");
-  for (const name of ["clang", "clang++", "llvm-ar", "llvm-nm", "llvm-ranlib"]) stub(join(tools, "wasi-sdk/bin", name), `${name} version 21 (wasi-sdk)`);
-  for (const overlay of ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk/share/wasi-sysroot", overlay), { recursive: true });
+  mkdirSync(join(tools, "wasi-sdk-35"), { recursive: true });
+  writeFileSync(join(tools, "wasi-sdk-35/VERSION"), "35.0+m\n");
+  for (const name of ["clang", "clang++", "llvm-ar", "llvm-nm", "llvm-ranlib"]) stub(join(tools, "wasi-sdk-35/bin", name), `${name} version 21 (wasi-sdk)`);
+  for (const overlay of ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk-35/share/wasi-sysroot", overlay), { recursive: true });
   stub(join(tools, "binaryen/bin/wasm-opt"), "wasm-opt version 133 (version_133)");
   mkdirSync(join(tools, "bun-wasm-sysroot-patched"), { recursive: true });
   writeFileSync(join(tools, "bun-wasm-sysroot-patched/bun-wasm-sysroot.json"), '{"receipt":true}');
@@ -99,11 +99,6 @@ function fixture(root: string, pinned: boolean): void {
     stub(join(tools, "cmake/bin/cmake"), "cmake version 4.4.5");
     stub(join(tools, "ninja/ninja"), "1.13.2");
   }
-  mkdirSync(join(root, "waffle/scripts"), { recursive: true });
-  mkdirSync(join(root, "waffle/patches/wasi-libc"), { recursive: true });
-  writeFileSync(join(root, "waffle/scripts/build-wasi-libc.sh"), "exit 0\n");
-  writeFileSync(join(root, "waffle/patches/wasi-libc/preopen-scan.patch"), "patch\n");
-  writeFileSync(join(root, "waffle/patches/wasi-libc/command-cwd-startup.patch"), "cwd-patch\n");
 }
 function job(root: string, image: string, script: string) {
   const env: Record<string, string> = {
@@ -119,7 +114,6 @@ function job(root: string, image: string, script: string) {
 // that failed in hosted run 41803538617 decides these cases.
 const produce = 'source yarr/common.sh; copy_yarr_config_inputs; mkdir -p "$(dirname "$YARR_INPUTS_STAMP")"; yarr_inputs_hash > "$YARR_INPUTS_STAMP"';
 const consume = 'source yarr/common.sh; [[ "$(yarr_inputs_hash)" == "$(cat "$YARR_INPUTS_STAMP")" ]] && echo inputs-match; check_yarr_inputs_stamp';
-const sysroot = `source env.sh; bun -e 'const { wasiSysrootInputs } = await import(process.cwd() + "/scripts/build-wasi-sysroot.ts"); const inputs = await wasiSysrootInputs({ waffle: process.env.FIXTURE + "/waffle", sdk: process.env.WASI_SDK_PATH }); console.log(JSON.stringify(inputs.tools.slice(4)))'`;
 const inputsError = "was built from different YARR inputs";
 
 for (const pinned of [false, true]) {
@@ -140,16 +134,5 @@ for (const pinned of [false, true]) {
     expect(other.stdout).not.toContain("inputs-match");
     expect(other.status).toBe(1);
     expect(other.stderr).toContain(inputsError);
-  }));
-
-  test(`the real sysroot receipt inputs ${pinned ? "match" : "differ"} across runner images ${pinned ? "with" : "without"} pinned CMake and Ninja`, () => withRoot(root => {
-    fixture(root, pinned);
-    const [newer, older] = ["image-new", "image-old"].map(image => {
-      const result = job(root, image, sysroot);
-      expect(result.status, result.stderr).toBe(0);
-      return result.stdout.trim();
-    });
-    if (pinned) expect(older).toBe(newer!);
-    else expect(older).not.toBe(newer!);
   }));
 }

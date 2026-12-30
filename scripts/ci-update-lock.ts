@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { releaseCacheKey, releaseDownload } from "./ci-release-download";
 import { runBunInstall } from "./ci-install";
@@ -12,16 +11,7 @@ import { lockedReleasePackages, rebindReleaseLocations } from "./ci-stage-releas
 type InputArchive = { manifest: Record<string, unknown>; integrity: string; archive: string };
 type ResolverInput = InputArchive & ({ kind: "release" } | { kind: "git"; resolution: string; archiveId: string });
 const releasePattern = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[^/]+\/[^/]+$/;
-const bashNpmArchivePattern = /^https:\/\/registry\.npmjs\.org\/bash-web\/-\/bash-web-\d+\.\d+\.\d+\.tgz$/;
 const gitPattern = /^(?:git\+https:\/\/github\.com\/|github:)([\w.-]+)\/([\w.-]+?)(?:\.git)?#([\da-f]{7,40})$/;
-
-interface BashWebReleaseRecord {
-  url: string;
-  sha256: string;
-  bytes: number;
-  version: string;
-  sourceCommit: string;
-}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid package metadata");
@@ -33,46 +23,20 @@ function dependencySpecs(manifest: Record<string, unknown>, root = false): strin
   return fields.flatMap(field => manifest[field] ? Object.values(object(manifest[field])).filter((value): value is string => typeof value === "string") : []);
 }
 
-async function loadBashWebReleaseRecord(directory: string): Promise<BashWebReleaseRecord | null> {
-  let current = resolve(directory);
-  for (let depth = 0; depth < 4; depth++) {
-    const candidate = join(current, "scripts", "bash-web-release-inputs.json");
-    if (existsSync(candidate)) {
-      const parsed = JSON.parse(await readFile(candidate, "utf8")) as Partial<BashWebReleaseRecord>;
-      if (
-        typeof parsed.url === "string" &&
-        typeof parsed.sha256 === "string" &&
-        typeof parsed.bytes === "number" &&
-        typeof parsed.version === "string" &&
-        typeof parsed.sourceCommit === "string"
-      ) {
-        return parsed as BashWebReleaseRecord;
-      }
-      throw new Error("Invalid scripts/bash-web-release-inputs.json");
-    }
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  return null;
-}
-
 async function discoverInputs(
-  directory: string,
   manifest: Record<string, unknown>,
   lock: string,
   scratch: string,
   download: typeof releaseDownload,
 ) {
   const pins = new Map(lockedReleasePackages(lock).map(pin => [pin.url, pin.integrity]));
-  const bashRecord = await loadBashWebReleaseRecord(directory);
   const pending = dependencySpecs(manifest, true).concat(Array.from(pins.keys()));
   const seen = new Set<string>();
   const inputs = new Map<string, ResolverInput>();
   for (const spec of pending) {
     if (seen.has(spec)) continue;
     seen.add(spec);
-    const metadata = await sourceMetadata(spec, scratch, pins, bashRecord, inputs, download);
+    const metadata = await sourceMetadata(spec, scratch, pins, inputs, download);
     if (metadata) pending.push(...dependencySpecs(metadata));
   }
   return inputs;
@@ -82,26 +46,17 @@ async function sourceMetadata(
   spec: string,
   scratch: string,
   pins: ReadonlyMap<string, string>,
-  bashRecord: BashWebReleaseRecord | null,
   inputs: Map<string, ResolverInput>,
   download: typeof releaseDownload,
 ): Promise<Record<string, unknown> | undefined> {
   const git = gitPattern.exec(spec);
-  const isBashNpm = bashNpmArchivePattern.test(spec);
-  if (!git && !releasePattern.test(spec) && !isBashNpm) return undefined;
+  if (!git && !releasePattern.test(spec)) return undefined;
   const url = git ? `https://codeload.github.com/${git[1]}/${git[2]}/legacy.tar.gz/${git[3]}` : spec;
   const response = await download(url);
   if (!response.ok) throw new Error(`Package source metadata failed: HTTP ${response.status}`);
   const bytes = await response.bytes();
   const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
   if (pins.has(spec) && pins.get(spec) !== integrity) throw new Error("Locked release integrity mismatch");
-  if (isBashNpm && !pins.has(spec)) {
-    if (!bashRecord) throw new Error("Missing scripts/bash-web-release-inputs.json for new bash-web npm archive");
-    const actualSha256 = createHash("sha256").update(bytes).digest("hex");
-    if (spec !== bashRecord.url || actualSha256 !== bashRecord.sha256 || bytes.byteLength !== bashRecord.bytes) {
-      throw new Error("New bash-web npm archive does not match scripts/bash-web-release-inputs.json");
-    }
-  }
   const archive = join(scratch, `${releaseCacheKey(spec)}.tgz`);
   await writeFile(archive, bytes);
   const prefix = git ? execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).split("\n")[0]!.replace(/\/$/, "") : "package";
@@ -172,7 +127,7 @@ function requestedGitRevision(name: string, before: string, after: unknown, root
 }
 
 function requestedWaffleVersion(name: string, after: unknown, root: Record<string, unknown>, manifest: Record<string, unknown>): boolean {
-  if (name !== "@waffle-os/base" && name !== "@waffle-os/relay" && name !== "@waffle-os/runtime" && name !== "waffle") return false;
+  if (name !== "@waffle-os/runtime" && name !== "waffle") return false;
   if (!Array.isArray(after)) return false;
   for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {
     const previous = object(root[field] ?? {})[name];
@@ -451,7 +406,6 @@ export async function updateReleaseLock(directory: string, download = releaseDow
   try {
     const metadata = object(JSON.parse(manifest.toString()));
     const inputs = await discoverInputs(
-      directory,
       metadata,
       lock.toString(),
       scratch,

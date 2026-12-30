@@ -9,13 +9,13 @@ The native build runs on Linux x86_64. The CI job "Bun's programs" is the refere
 | Tool | Version | Used for |
 | --- | --- | --- |
 | Rust | nightly `nightly-2026-09-15`, pinned in `rust-toolchain.toml`, with the `wasm32-wasip1` target | Every crate |
-| WASI SDK | 34.0 | C and C++ parts: SQLite, BoringSSL, WebKit support libraries |
+| WASI SDK | 35.0 | C and C++ parts: SQLite, BoringSSL, WebKit support libraries |
 | Bun | 1.4.4 | Build scripts, tests, the web apps |
 | Node.js | 26 or later | Runtime TypeScript transpile step, host scripts and lexical spread eval |
 | cmake, ninja, nasm, clang, libclang-dev, pkg-config, ruby, gperf, bison | Current distro packages | Native dependency builds |
 | Binaryen | 133 | `wasm-opt`. All three programs use it. |
 
-`env.sh` sets the toolchain environment, and every build script sources it. Its defaults point at the maintainer's workstation layout under `/work/cache`. Override `RUSTUP_HOME`, `CARGO_HOME`, `WASM_TOOLS`, `WASI_SDK_PATH`, `BUN_WASM_SYSROOT` and `CARGO_TARGET_DIR` before sourcing it to use your own paths. The default `BUN_WASM_SYSROOT` is named after the libc builder and patch pinned in `scripts/waffle-release-inputs.json`, so the first guest build after a Waffle update builds a matching sysroot. Large builds need several GB of RAM, so lower `-j` on a small machine.
+`env.sh` sets the toolchain environment, and every build script sources it. Its defaults point at the maintainer's workstation layout under `/work/cache`. Override `RUSTUP_HOME`, `CARGO_HOME`, `WASM_TOOLS`, `WASI_SDK_PATH`, `BUN_WASM_SYSROOT` and `CARGO_TARGET_DIR` before sourcing it to use your own paths. The default `BUN_WASM_SYSROOT` is named after the pin of the C library in `scripts/waffle-release-inputs.json`, so the first guest build after a Waffle update builds a matching sysroot. Large builds need several GB of RAM, so lower `-j` on a small machine.
 
 ## Build Bun's programs
 
@@ -94,22 +94,24 @@ What only Firefox or only Safari does otherwise stands in the table `tests/brows
 
 ## Update the Waffle release closure
 
-Update the exact `@waffle-os/runtime` and `@waffle-os/relay` npm pins in the
-manifests that install them. Set the root `waffleHostInterface` to their shared
-interface. Keep the `waffle` npm alias on the same runtime version for Bash and
-program packages that declare that peer. Root and Web use Bun's isolated linker
-so both names resolve to one physical runtime.
-Run `.github/scripts/update-waffle-records.sh` to refresh archive hashes, sizes,
-tagged source revisions, native source files, and program provenance.
-The updater checks npm integrity against the two release tags and rejects mixed
-interfaces or changes to packaged native files. It records the packaged runtime
-manifest and the tagged source manifest separately and checks the original
-program commit and base source identity.
-Validation or staging failures keep `scripts/waffle-release-inputs.json` unchanged.
-The completed record replaces the old file through an atomic sibling rename.
+Update the exact `@waffle-os/runtime` npm pins in the manifests that install it, and keep the
+`waffle` npm alias on the same version. Set the root `waffleHostInterface` to the interface of
+that runtime. Root and Web use Bun's isolated linker so both names resolve to one physical package.
+Run `.github/scripts/update-waffle-records.sh` to refresh `scripts/waffle-release-inputs.json`.
+It checks npm integrity against the release tag, and that the installer and the pin of the C library
+in the archive are those of the tagged source. A failure keeps the old record.
+The programs of the system have their own pin in `scripts/base-programs.json`.
 
 Regenerate the lockfiles with Bun, then verify frozen installs in all three scopes.
 Run the normal quality and package checks, and every program in a page.
+
+## Build and test with parts that have no release
+
+`BUN_WASM_KIT` names a folder with `runtime/` (the package `@waffle-os/runtime`), `sysroot/`, `programs/`
+(programs of the system with their `manifest.json`) and `guests/` (Bun's programs with their receipts).
+`env.sh`, the build scripts and `tests/browser/run.ts` take their parts from there instead of the pinned
+releases and `dist`. No committed file chooses a kit. `WAFFLE_DEV_SYSROOT` with `scripts/build-wasi-sysroot.ts`
+makes its sysroot from a C library that was built locally.
 
 ## Change Bun's source
 
