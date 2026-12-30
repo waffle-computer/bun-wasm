@@ -6,6 +6,7 @@ const EMPTY_WASM = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
 
 interface Loaded { readonly default: unknown }
 /** Bun prepares code that a program gives to `eval`, but it can't see this one. */
+// oxlint-disable-next-line no-eval -- What a package can do with it is the question here.
 const generated = <T>(code: string): T => Reflect.apply(eval, undefined, [code]) as T;
 const load = generated<(address: string, options?: ImportCallOptions) => Promise<Loaded>>("(address, options) => import(address, options)");
 const ask = generated<(address: string) => Promise<string>>(`address => new Promise((resolve, reject) => {
