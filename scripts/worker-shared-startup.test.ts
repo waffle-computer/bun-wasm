@@ -197,7 +197,7 @@ function linkedWorker() {
   cleanup.add(() => port.close());
   return { parent, child, control, reply, port, moving, childChannel };
 }
-test("a transferred child port keeps its bound owner after the late moving frame", () => {
+test("a port that a worker has given away belongs to its new owner", () => {
   const { parent, child, reply, port } = linkedWorker();
   port.postMessage(9); child.pump();
   expect(child.receiveMessageOnPort(reply.port2)).toEqual({ message: 9 });

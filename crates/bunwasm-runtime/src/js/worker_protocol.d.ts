@@ -27,6 +27,8 @@ declare namespace BunWasm {
     nodes: WorkerNode[];
     /** Those that nodes name by number. They go beside the text of the message, never in it. */
     objects?: readonly SharedObject[];
+    /** The root and the nodes as JSON, when a post has made that already. */
+    text?: string;
   }
   /** The graph of a message inside another one: which of the outer one's objects are its own. */
   interface PackedGraph { root: number; nodes: WorkerNode[]; packed?: [first: number, count: number]; }
@@ -47,7 +49,7 @@ declare namespace BunWasm {
   type ObjectLink = import("../../../../web/src/shared-objects/program").ObjectLink;
   type SharedObjects = import("../../../../web/src/shared-objects/program").SharedObjects;
   interface WorkerCodec {
-    prepare(value: unknown, transfer?: unknown, forbidden?: readonly string[]): { graph: WorkerGraph; commit(deliver?: () => void): void; abort(): void };
+    prepare(value: unknown, transfer?: unknown, forbidden?: readonly string[]): { graph: WorkerGraph; commit(): void; abort(): void };
     encode(value: unknown, transfer?: unknown, forbidden?: readonly string[]): WorkerGraph;
     decode(value: unknown): unknown;
   }

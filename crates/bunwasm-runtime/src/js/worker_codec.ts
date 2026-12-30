@@ -184,11 +184,10 @@
       const graph: Graph = copyShared && objects.length ? { root, nodes, objects: copyShared(objects) } : { root, nodes };
       let phase: "prepared" | "committed" | "aborted" = "prepared";
       function abort() { phase = "aborted"; }
-      function commit(deliver?: () => void) {
+      /** Gives away what is transferred. Nothing may be sent before this, because it can refuse. */
+      function commit() {
         if (phase !== "prepared") throw cloneError("Worker transfer is no longer prepared");
         try {
-          validateTransfers();
-          deliver?.();
           validateTransfers(); detachBuffers();
           for (const plan of ports.values()) plan.commit();
           phase = "committed";

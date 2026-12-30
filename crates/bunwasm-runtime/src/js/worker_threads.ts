@@ -119,31 +119,49 @@
   function own(snapshot: Omit<Snapshot, "queue">, owner: Route | null, origin: Route, ready = true) {
     const previous = owners.get(snapshot.id);
     if (previous && previous.version > snapshot.version) return;
-    // Legacy delivery can claim the new owner before the sender's moving frame arrives.
-    if (previous?.version === snapshot.version && previous.owner !== null && owner === null) return;
     owners.set(snapshot.id, { owner, origin, version: snapshot.version, peer: snapshot.peer, sent: snapshot.sent, ready });
-    if (!owner || !ready) return;
-    const waiting = pending.get(snapshot.id) || [];
-    pending.delete(snapshot.id);
-    for (const packet of waiting) routePacket(packet);
+    if (owner && ready) for (const packet of takeWaiting(snapshot.id)) routePacket(packet);
+  }
+  function takeWaiting(id: string) {
+    const waiting = pending.get(id) || [];
+    pending.delete(id);
+    return waiting;
   }
   function snapshotRecord(value: unknown): Omit<Snapshot, "queue"> {
     const item = record(value);
     if (typeof item.id !== "string" || item.peer !== null && typeof item.peer !== "string" || typeof item.version !== "number" || typeof item.sent !== "number" || typeof item.received !== "number" || !Array.isArray(item.pending) || item.closing !== null && typeof item.closing !== "number" || typeof item.closed !== "boolean") throw new Error("Invalid port ownership record");
     return { id: item.id, peer: item.peer, version: item.version, sent: item.sent, received: item.received, pending: [], closing: item.closing, closed: item.closed };
   }
+  /** The ports that go along with a message, and with the messages that wait in one of those. */
+  function carriedPorts(graph: unknown): Omit<Snapshot, "queue">[] {
+    const { nodes } = record(graph);
+    if (!Array.isArray(nodes)) throw new Error("Invalid worker graph");
+    const ports = nodes.filter(node => Array.isArray(node) && node[0] === "port").map(node => node[1] as Snapshot);
+    return ports.flatMap(port => [snapshotRecord(port)].concat(port.pending.flatMap(([, waiting]) => carriedPorts(waiting))));
+  }
   function claimTransferred(graph: unknown, owner: Route, ready: boolean) {
-    const value = record(graph);
-    if (!Array.isArray(value.nodes)) throw new Error("Invalid worker graph");
-    for (const node of value.nodes) {
-      if (!Array.isArray(node) || node[0] !== "port") continue;
-      own(snapshotRecord(node[1]), owner, owner, ready);
-    }
+    for (const snapshot of carriedPorts(graph)) own(snapshot, owner, owner, ready);
+  }
+  /**
+   * For a message that nobody gets. Its ports have left their old owner, and there is no new one. A version is one
+   * transfer of a port, so one that has moved on since, or that never left, isn't meant.
+   */
+  function retire(graph: unknown) {
+    const ports = carriedPorts(graph).map(({ id, version }) => ({ id, version }));
+    if (ports.length) root({ kind: "retire", ports });
+  }
+  function forgetPort(id: string) {
+    owners.delete(id);
+    for (const packet of takeWaiting(id)) if (packet.kind === "port-data") retire(packet.graph);
+  }
+  function closePort(id: string, { peer, sent }: { peer: string | null; sent: number }) {
+    if (peer) routePacket({ kind: "port-close", id: peer, sequence: sent });
+    forgetPort(id);
   }
   function routePacket(body: Record<string, unknown>) {
     if (typeof body.id !== "string") return;
     const endpoint = owners.get(body.id);
-    if (!endpoint) return;
+    if (!endpoint) { if (body.kind === "port-data") retire(body.graph); return; }
     if (!endpoint.owner || !endpoint.ready) {
       const packets = pending.get(body.id) || [];
       packets.push(body); pending.set(body.id, packets); return;
@@ -162,7 +180,14 @@
         }
         routePacket(body); return;
       }
-      case "closed": if (typeof body.id === "string") { owners.delete(body.id); pending.delete(body.id); } return;
+      case "closed": if (typeof body.id === "string") forgetPort(body.id); return;
+      case "retire": {
+        for (const { id, version } of body.ports as { id: string; version: number }[]) {
+          const endpoint = owners.get(id);
+          if (endpoint?.version === version) closePort(id, endpoint);
+        }
+        return;
+      }
       case "member": {
         const path = parseRoute(body.path);
         if (typeof body.group !== "string") throw new Error("Invalid environment group");
@@ -184,9 +209,7 @@
         const path = parseRoute(body.path);
         for (const [key, member] of members) if (hasPrefix(member.route, path)) members.delete(key);
         for (const [id, endpoint] of owners) {
-          if (!hasPrefix(endpoint.owner || endpoint.origin, path)) continue;
-          if (endpoint.peer) routePacket({ kind: "port-close", id: endpoint.peer, sequence: endpoint.sent });
-          owners.delete(id); pending.delete(id);
+          if (hasPrefix(endpoint.owner || endpoint.origin, path)) closePort(id, endpoint);
         }
         return;
       }
@@ -269,7 +292,6 @@
       this.#state = { id: value.id, peer: value.peer, version: value.version, sent: value.sent, received: value.received, queue: value.queue,
         pending: new Map(value.pending), peerClosing: value.closing,
         phase: value.closed ? "closed" : "open", batch: null, started: false, scheduled: 0, turn: 0 };
-      localPorts.set(value.id, this);
       EventEmitter.call(this);
       internal.eventTargets.observe(this, type => { if (type === "message") this.#messageChanged(); });
       super.addEventListener("message", this.#messageBridge);
@@ -293,7 +315,9 @@
         queue: state.queue.slice(), pending: Array.from(state.pending), closing: state.peerClosing, closed: state.phase === "closed" };
     }
     #bind() {
-      const { queue: _queue, ...snapshot } = this.#snapshot(); root({ kind: "bind", snapshot, owner: route });
+      const { queue: _queue, ...snapshot } = this.#snapshot();
+      localPorts.set(snapshot.id, this);
+      root({ kind: "bind", snapshot, owner: route });
     }
     static #restore(snapshot: Snapshot) {
       return new MessagePort(token, snapshot);
@@ -332,7 +356,7 @@
     }
     static #receivePacket(port: MessagePort, kind: string, sequence: number, graph: unknown, defer = false) {
       const state = port.#state;
-      if (!state || state.phase === "closed") return;
+      if (!state || state.phase === "closed") { if (kind === "port-data") retire(graph); return; }
       if (kind === "port-close") {
         state.peerClosing = Math.max(state.peerClosing ?? 0, sequence); port.#accept(); return;
       }
@@ -354,7 +378,10 @@
       const graph = state.pending.get(state.received);
       if (!graph || state.phase === "closed") return false;
       try { state.queue.push(messagePacket(codec.decode(graph))); }
-      catch (error) { internal.realTimers.setImmediate(() => this.dispatchEvent(new MessageEvent("messageerror", { data: error }))); }
+      catch (error) {
+        retire(graph);
+        internal.realTimers.setImmediate(() => this.dispatchEvent(new MessageEvent("messageerror", { data: error })));
+      }
       state.pending.delete(state.received++);
       return true;
     }
@@ -454,15 +481,19 @@
     postMessage(value: unknown, transfer?: unknown) {
       if (!arguments.length) throw Object.assign(new TypeError("Not enough arguments to MessagePort.postMessage"), { code: "ERR_MISSING_ARGS" });
       const state = this.#state;
-      if (!state || state.phase !== "open" || !state.peer) return;
-      const other = localPorts.get(state.peer);
+      const peer = state?.phase === "open" ? state.peer : null;
+      const other = peer ? localPorts.get(peer) : undefined;
       const list = transfers(transfer);
       const packet = { data: value, ports: list.filter(item => item instanceof MessagePort) };
-      const plan = codec.prepare(packet, list, [state.id, state.peer]);
-      const sequence = state.sent;
-      plan.commit(() => { if (!other) root({ kind: "port-data", id: state.peer, from: state.id, sequence, graph: plan.graph }); });
-      state.sent++;
-      if (other) portOps.receivePacket(other, "port-data", sequence, plan.graph);
+      const { graph, commit } = codec.prepare(packet, list, state?.peer ? [state.id, state.peer] : []);
+      // Both of these can throw, and until they are over nobody has heard of this message.
+      if (peer && !other) graph.text = JSON.stringify({ root: graph.root, nodes: graph.nodes });
+      commit();
+      // A closed port sends nothing, but what goes along is given away all the same.
+      if (!state || !peer) { retire(graph); return; }
+      const sequence = state.sent++;
+      if (other) portOps.receivePacket(other, "port-data", sequence, graph);
+      else root({ kind: "port-data", id: peer, from: state.id, sequence, graph });
     }
 
     #schedule() {
@@ -477,12 +508,7 @@
       state.batch = batch;
       this.#deliverBatch(state, batch);
     }
-    /**
-     * A delivery step that finds the port's state taken off it stops the batch for good. The
-     * port has moved, or a post that carried it is about to be rolled back: `restore` then
-     * schedules the messages still queued, in order, and none is delivered twice because each
-     * left the queue as it was dispatched. A batch left set here would block that for ever.
-     */
+    /** The port has moved since the last step, and has taken along what was still queued. */
     #stopBatch(state: PortState) { state.batch = null; state.scheduled = 0; }
     #deliverBatch(state: PortState, batch: DeliveryBatch) {
       if (this.#state !== state) { this.#stopBatch(state); return; }
@@ -534,14 +560,14 @@
       const state = this.#state;
       if (!state || state.phase !== "open") return;
       state.phase = "closing";
-      MessagePort.#closeQueuedPorts(state.queue);
-      state.queue = []; state.pending.clear(); this.unref();
+      MessagePort.#dropMessages(state); this.unref();
       if (!state.batch) this.#scheduleLocalClose(state);
     }
-    static #closeQueuedPorts(queue: unknown[]) {
-      for (const value of queue) {
-        for (const port of messagePacket(value).ports) port.#beginClose();
-      }
+    /** The messages that nobody has read, with the ports in them. */
+    static #dropMessages(state: PortState) {
+      for (const port of state.queue.flatMap(value => messagePacket(value).ports)) port.#beginClose();
+      for (const graph of state.pending.values()) retire(graph);
+      state.queue = []; state.pending.clear();
     }
     #finishLocalClose(state: PortState) {
       if (this.#state !== state || state.phase === "closed") return;
@@ -556,7 +582,7 @@
       const state = this.#value();
       if (state.phase === "closed") return;
       state.phase = "closed";
-      state.queue = []; state.pending.clear(); this.unref(); localPorts.delete(state.id);
+      MessagePort.#dropMessages(state); this.unref(); localPorts.delete(state.id);
       root({ kind: "closed", id: state.id });
       internal.realTimers.setImmediate(() => this.#finishClose(state));
     }
@@ -809,7 +835,7 @@
       internal.realTimers.setImmediate(() => { this.#scheduled = false; this.#pump(); });
     }
     get threadId() { return this.#exited ? -1 : this.#path.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0); }
-    postMessage(value: unknown, transfer?: unknown) { this.#port.postMessage(value, transfer); }
+    postMessage(value: unknown, transfer?: unknown) { if (!this.#exited) this.#port.postMessage(value, transfer); }
     ref() { this.#child.ref(); const actor = children.get(this.#id); if (actor) actor.ref = true; return this; }
     unref() { this.#child.unref(); const actor = children.get(this.#id); if (actor) actor.ref = false; return this; }
     terminate() {

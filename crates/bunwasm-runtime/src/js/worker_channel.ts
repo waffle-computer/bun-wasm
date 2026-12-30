@@ -114,13 +114,15 @@
     }
     function enqueue(frame: BunWasm.WorkerFrame) {
       const graph = frame.body?.graph as BunWasm.WorkerGraph | undefined;
-      const objects = graph?.objects;
-      if (!graph || !objects) { outgoing.push(JSON.stringify(frame) + "\n"); return; }
-      if (!link) throw new DOMException("The object cannot be cloned", "DataCloneError");
-      const body = { ...frame.body, graph: { root: graph.root, nodes: graph.nodes } }, numbers = link.numbersOf(objects);
-      const text = JSON.stringify({ ...frame, ...numbers ? { numbers } : { objects: objects.length }, body }) + "\n";
-      if (!numbers) link.send(objects);
-      outgoing.push(text);
+      if (!graph) { outgoing.push(JSON.stringify(frame) + "\n"); return; }
+      const { objects, text = JSON.stringify({ root: graph.root, nodes: graph.nodes }) } = graph;
+      if (objects && !link) throw new DOMException("The object cannot be cloned", "DataCloneError");
+      const numbers = objects && link!.numbersOf(objects);
+      const { body, ...rest } = frame;
+      // The body is the last member, and the graph is the last one of the body.
+      const head = JSON.stringify({ ...rest, objects: numbers ? undefined : objects?.length, numbers, body: { ...body, graph: undefined } });
+      if (objects && !numbers) link!.send(objects);
+      outgoing.push(`${head.slice(0, -2)},"graph":${text}}}\n`);
     }
     /** Undefined while they are on their way, and null when they were lost. */
     function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {

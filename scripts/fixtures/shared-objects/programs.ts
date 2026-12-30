@@ -1,6 +1,7 @@
 import { type ConnectedProgram, shareObjects } from "../../../web/src/shared-objects/page";
 import { type ObjectPort, openObjectPort } from "../../../web/src/shared-objects/program";
 import type { FromProgram } from "../../../web/src/shared-objects/protocol";
+import type { Channel } from "./runtime-types";
 import { sourceChannel, sourcePorts, type SourcePort, type TransferHooks } from "./source-runtime";
 
 /** Long enough for messages that are under way between two ports of this thread. */
@@ -98,10 +99,11 @@ export function workerPair(cleanup: Set<() => void>, workerData: unknown = null,
   plan.commit();
   if (plan.graph.objects) link.send(plan.graph.objects);
   parent.__fixtureChild(sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), link), plan.graph);
-  const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, channel: own => sourceChannel(pipeNatives(downward, upward), own) });
+  let childChannel!: Channel;
+  const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
-  return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
+  return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
 }
 
 /** Messages of a port in the order in which they were delivered. */
