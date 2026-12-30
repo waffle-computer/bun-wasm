@@ -20,7 +20,8 @@ the page can give one Worker what another one has.
 - **An `exec` keeps the process**, but not what ran in it. Only the first program of a process can be a worker, and
   what runs there later gets and sends nothing.
 - **When a sender is killed**, the page says so after what it has got from it. A message whose objects are lost
-  becomes a `messageerror` of its port, and the ones behind it come as they should.
+  becomes a `messageerror` of its port, and the ones behind it come as they should. A worker whose parent was killed
+  before it connected hears that at once. So it ends, and doesn't wait for the shared memory of its `workerData`.
 - **Nobody can fill the page's memory.** The page counts the messages of a program, and Bun waits before it has more
   than 64 without an answer. A program that doesn't wait is killed. Before a program ends, it waits until the page
   has everything, because Firefox can lose messages of a Worker that is gone.

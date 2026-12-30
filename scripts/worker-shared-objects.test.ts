@@ -20,6 +20,8 @@ function buffer(first = 0) {
   return value;
 }
 const first = (objects: readonly unknown[] | null | undefined) => new Int32Array(objects?.[0] as SharedArrayBuffer)[0];
+/** What a program hears whose parent isn't there, or not any more. */
+const NO_PARENT = { from: PARENT, objects: null };
 /** What the page has handed to a program, as its port gets it. */
 function heard(port: MessagePort) {
   const messages: { from: number; objects: SharedArrayBuffer[] | null }[] = [];
@@ -62,7 +64,8 @@ test("nothing gets to a program of another family, to a brother or to a grandchi
   await tick();
   const lateMessages = heard(late.run().port);
   await tick();
-  expect(messages).toEqual([[{ from: PARENT, objects: [expect.any(SharedArrayBuffer)] }], [], [], []]);
+  // The brother's parent never connects, and what started the other family is no program of the page.
+  expect(messages).toEqual([[{ from: PARENT, objects: [expect.any(SharedArrayBuffer)] }], [NO_PARENT], [NO_PARENT], []]);
   expect(lateMessages).toEqual([]);
 });
 
@@ -107,7 +110,7 @@ test("after an exec a process is nobody's worker, whoever of the two did it", as
   parentProgram.say({ kind: Sent.Objects, to: worker.pid, objects: [buffer()] });
   next.say({ kind: Sent.Objects, to: PARENT, objects: [buffer()] });
   await tick();
-  expect(nextMessages).toEqual([]);
+  expect(nextMessages).toEqual([NO_PARENT]);
   expect(link.next()).toBeNull();
 
   const other = kernel.start(parent), otherMessages = heard(other.run().port);
@@ -115,7 +118,7 @@ test("after an exec a process is nobody's worker, whoever of the two did it", as
   parentProgram.end();
   const second = parent.run(), secondMessages = heard(second.port);
   await tick();
-  expect(otherMessages).toEqual([{ from: PARENT, objects: null }]);
+  expect(otherMessages).toEqual([NO_PARENT]);
   second.say({ kind: Sent.Objects, to: other.pid, objects: [buffer()] });
   await tick();
   expect(otherMessages).toHaveLength(1);
@@ -124,7 +127,19 @@ test("after an exec a process is nobody's worker, whoever of the two did it", as
   second.say({ kind: Sent.Objects, to: child.pid, objects: [buffer(8)] });
   await tick();
   expect(childMessages.map(({ objects }) => first(objects))).toEqual([8]);
-  expect(secondMessages).toEqual([]);
+  expect(secondMessages).toEqual([NO_PARENT]);
+});
+
+test("a worker whose parent was killed before it connected hears that nothing comes", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), parentProgram = parent.run();
+  openObjectPort(parentProgram.port).linkToWorker(worker.pid).send([buffer()]);
+  await tick();
+  parentProgram.end();
+  await tick();
+  const objects = openObjectPort(worker.run().port);
+  // Bun takes the link later than the first message can come.
+  await tick();
+  expect(objects.linkToParent().next()).toBeNull();
 });
 
 test("a worker that is killed leaves what it sent, and then the end", async () => {
@@ -175,6 +190,7 @@ test("a program that doesn't wait for the page is killed, and one that does may 
   await exited;
   expect(program.wasKilled).toBe(false);
   await tick();
+  expect(messages.shift()).toEqual(NO_PARENT);
   expect(messages.map(({ objects }) => first(objects))).toEqual(Array.from({ length: count }, (_, index) => index));
 });
 

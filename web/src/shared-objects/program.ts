@@ -76,10 +76,12 @@ export function openObjectPort(port: MessagePort): ObjectPort {
       },
     };
   }
+  // It is there before the first message can come.
+  const parent = link(PARENT);
   const objects: ObjectPort = {
     onNews() {},
     copy: values => clone(values),
-    linkToParent: () => link(PARENT),
+    linkToParent: () => parent,
     linkToWorker: link,
     settle: () => waitForAnswers(0),
   };

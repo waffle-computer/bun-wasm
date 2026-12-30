@@ -29,8 +29,10 @@ class Member {
   private hasEnded = false;
 
   constructor(private readonly program: ConnectedProgram, private parent: Member | undefined, private readonly answerSoon: (member: Member) => void) {
-    parent?.adopt(this);
     program.port.onmessage = ({ data }: MessageEvent<unknown>) => this.receive(data);
+    if (parent) parent.adopt(this);
+    // A worker whose parent is gone already would wait for the shared memory in its `workerData`.
+    else this.orphan();
   }
 
   answer(): void {
