@@ -52,10 +52,8 @@ const WEBKIT: readonly Difference[] = [
     cases: ["caller-source-origin", "function-import", "function-import-review"],
   },
   { reason: "Safari's TextDecoderStream takes options that aren't an object", cases: ["runtime-ts-streams"] },
-  {
-    reason: "Safari ends the page or takes minutes when a script fills the stack like this",
-    cases: ["parser-literal-overflow", "stack-getter-headroom", "statement-records-async-using"],
-  },
+  { reason: "Safari's parser doesn't come back from 200,000 nested literals", cases: ["parser-literal-overflow", "stack-getter-headroom"] },
+  { reason: "Safari takes six seconds for 300 nested blocks with an await using, where others take 25 ms", cases: ["statement-records-async-using"] },
 ];
 
 export const byCase = (differences: readonly Difference[]): Map<string, string> =>
