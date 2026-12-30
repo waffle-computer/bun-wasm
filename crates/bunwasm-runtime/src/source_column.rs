@@ -231,7 +231,10 @@ fn new_and_space(bytes: &[u8]) -> usize {
     let Some(rest) = bytes[..bytes.len().min(MAX_NEW_BYTES)].strip_prefix(b"new") else {
         return 0;
     };
-    let space = rest.iter().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
+    let space = rest
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
     if space == 0 { 0 } else { b"new".len() + space }
 }
 
@@ -269,10 +272,18 @@ mod tests {
         }
         if units[column - 1] != u16::from(b'(') {
             let rest: Vec<u16> = units[column - 1..].iter().copied().take(64).collect();
-            let spaces = |from: &[u16]| from.iter().take_while(|&&unit| unit == 0x20 || unit == 9).count();
+            let spaces = |from: &[u16]| {
+                from.iter()
+                    .take_while(|&&unit| unit == 0x20 || unit == 9)
+                    .count()
+            };
             let is_new = rest.starts_with(&[0x6e, 0x65, 0x77]);
             let space = if is_new { spaces(&rest[3..]) } else { 0 };
-            return if space == 0 { column } else { column + 3 + space };
+            return if space == 0 {
+                column
+            } else {
+                column + 3 + space
+            };
         }
         let word = |unit: u16| {
             u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
