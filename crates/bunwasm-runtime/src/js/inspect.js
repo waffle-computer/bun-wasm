@@ -1540,18 +1540,23 @@
     const frames = [];
     // Firefox goes on with the calls of an earlier turn, and marks the first of them: `async*` where
     // an async function was called, and `setTimeout handler*` or `promise callback*` for others.
+    // It doesn't tell which of the calls behind that one were awaited.
     let earlier = false;
+    let awaiting = false;
     for (const raw of stack.split("\n")) {
       const line = raw.trim();
       const cause = line.startsWith("at ") ? null : /^([\w ]+)\*/.exec(line);
       if (cause && cause[1] !== "async") break;
       earlier ||= cause !== null;
-      if (earlier && !cause) continue;
+      awaiting ||= cause !== null;
+      if (earlier && !awaiting) continue;
+      // The mark of a frame of the runtime goes to the program's function that called it.
       const frame = parseFrameLine(cause ? line.slice(cause[0].length) : line);
       if (!frame) continue;
-      if (!cause) frames.push(frame);
+      if (!earlier) frames.push(frame);
       // Bun names the functions that wait for the one that failed, and no module among them.
       else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
+      awaiting = false;
     }
     return withoutBlindFrames(frames);
   }
@@ -1607,7 +1612,8 @@
     const generated = native.preparedSourceName(source) !== undefined;
     const url = source.startsWith("bunwasm:hot:") ? source : typeof internal.displayName === "function" ? internal.displayName(source) : source;
     // The runtime's own scripts, and the script of its host, which has a web address.
-    if (url.startsWith("bun-wasm:")) return name === "processTicksAndRejections" ? parseFrameLine(`at ${internal.tickPassFrame}`) : null;
+    if (url.startsWith("bun-wasm:") && name === "processTicksAndRejections") return parseFrameLine(`at ${internal.tickPassFrame}`);
+    if (url.startsWith("bun-wasm:") && !internal.showRuntimeFrames?.()) return null;
     let [file, lineNo, column] = [url, line, col];
     const mapped = typeof internal.mapPosition === "function" ? internal.mapPosition(generated ? source : file, lineNo, column) : undefined;
     if (mapped) [lineNo, column] = mapped;

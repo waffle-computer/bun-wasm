@@ -135,6 +135,11 @@ test("a Firefox stack keeps the functions that await the failed one, and no name
   ]);
 });
 
+test("the mark of a runtime's frame in Firefox goes to the function that called it", () => {
+  const text = "readFile@bun-wasm:node_fs:1:1\nasync*readFile@bun-wasm:node_fs:2:1\nload@/index.js:4:1\nmain@/index.js:5:1\n";
+  expect(inspector({ getSourceLine: () => "call();" }).parseStack(text)).toEqual([{ name: "async load", file: "/index.js", line: 4, column: 1 }]);
+});
+
 test("a Safari stack leaves out the frames without a file that say nothing or lie outside the program", () => {
   const stack = inspector({ getSourceLine: () => "call();" });
   const names = (text: string) => stack.parseStack(text).map(({ name }) => name);
