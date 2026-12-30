@@ -3,8 +3,8 @@
   type Prepared = BunWasm.PreparedSource;
   type RawPrepared = Omit<Prepared, "edits" | "columns"> & { edits: number[]; columns: number[] };
   const native = internal.native;
-  const hooks = native.engine === "host" && native.contextHooks;
-  const version = native.engine === "host" ? native.prepareVersion : 6;
+  const hooks = native.contextHooks;
+  const version = native.prepareVersion;
   function threadId(): number {
     const config: unknown = JSON.parse(process.env?.BUNWASM_WORKER_INIT || "null");
     if (!config || typeof config !== "object" || !("route" in config) || !Array.isArray(config.route)) return 0;
@@ -14,7 +14,7 @@
   const budget = 16 * 1024 * 1024;
   const maxEntry = 4 * 1024 * 1024;
   const cache = new Map<string, { bytes: number; values: Prepared[] }>();
-  const columns = native.engine === "host" ? native.preparedColumns : new Map<string, BunWasm.PreparedColumns>();
+  const columns = native.preparedColumns;
   const counters = { prepared: 0, skippedByAbsence: 0, cacheHits: 0, fallbacks: 0, unhookedAwaitUsing: 0, spreadEval: 0 };
   let bytes = 0;
   let columnBytes = 0;
@@ -28,16 +28,8 @@
     "} finally { __bunwasm_caught(__bunwasm_s, __bunwasm_s = 0); } ",
     " } finally { __bunwasm_exited(__bunwasm_c); } }", "{ try { __bunwasm_entered(__bunwasm_c); ",
     "} finally { __bunwasm_caught(__bunwasm_s, __bunwasm_s = 0); } }", "__bunwasm_evalArg(eval, ", "", ", \"eval-indirect\")",
-    "__bunwasm_evalSpread(eval, ", "return ",
+    "__bunwasm_evalSpread(eval, ",
   ];
-  // Kinds past `text` name the context script's hygienic scope parameter (prepare.rs SCOPE_*).
-  function scoped(kind: number, scope: string | undefined, replaced: string): string {
-    if (scope === undefined) throw new Error(`source preparation kind ${kind} has no scope`);
-    if (kind === 20) return `${scope}.`;
-    if (kind === 21) return `${scope}_typeof.`;
-    if (kind === 22) return `(0, ${scope}.`;
-    return `["${replaced}"]: ${scope}.${replaced}`;
-  }
   function hasWork(source: string): boolean {
     return source.includes("await") || source.includes("yield") || source.includes("eval") || source.includes("\\u") || source.includes("import");
   }
@@ -114,7 +106,7 @@
       const unchanged = source.slice(previous, at);
       advance(mapping, unchanged);
       const kind = edits[index + 2];
-      const inserted = kind === 16 ? replacement : kind < text.length ? text[kind] : scoped(kind, value.scope, source.slice(at, at + edits[index + 1]));
+      const inserted = kind === 16 ? replacement : text[kind];
       mapping.columns.push(mapping.position.line, mapping.position.column, inserted.length - edits[index + 1]);
       result += unchanged + inserted;
       mapping.position.column += inserted.length;
@@ -143,16 +135,8 @@
     trace(origin, name, source.length, prepared.values, prepared.hit, start, goal);
     return apply(source, prepared.values[0], name);
   }
-  function prepareContextScript(source: string, name: string): string {
-    const start = performance.now();
-    const prepared = records(source, "vm-context", () => [compact(JSON.parse(native.prepareSource(parseable(source), "vm-context")))]);
-    trace("vm-context", name, source.length, prepared.values, prepared.hit, start, "vm-context");
-    const value = prepared.values[0];
-    if (value.fallback !== null) throw new SyntaxError(value.fallback);
-    return `(function (${value.scope}, ${value.scope}_typeof) {\n${apply(source, value, name)}\n})`;
-  }
   function constructorSource(args: string[], name: string | undefined, table: number[]): string[] {
-    if (native.engine !== "host" || args.length === 0) return args;
+    if (args.length === 0) return args;
     const display = sourceName(args[args.length - 1], name) ?? "<anonymous>";
     if (native.preparedSourceName(display) !== undefined) return args;
     const identity = native.preparedSourceURL(version, display, table, name ?? display);
@@ -173,22 +157,11 @@
       else if (index > 0) advance(mapping, ",");
       result.push(apply(source, prepared.values[index], name, mapping));
     }
-    if (native.engine !== "host" && prepared.values.some(value => value.edits.length > 0 || !value.alreadyPrepared)) {
-      register(sourceName(args[args.length - 1], name), mapping.columns);
-    }
     return constructorSource(result, name, mapping.columns);
   }
 
   function correctPosition(name: string, line: number, column: number): number {
-    if (native.engine === "host") return native.correctPreparedColumn(name, line, column);
-    const table = columns.get(name)?.columns;
-    if (!table) return column;
-    let correction = 0;
-    for (let index = 0; index < table.length; index += 3) {
-      if (table[index] !== line || table[index + 1] >= column) continue;
-      correction += Math.min(table[index + 2], column - table[index + 1]);
-    }
-    return column - correction;
+    return native.correctPreparedColumn(name, line, column);
   }
   function prepareEvalArgument(source: unknown, origin: string): unknown {
     if (typeof source !== "string") return source;
@@ -204,7 +177,6 @@
   }
   internal.prepareText = prepareText;
   internal.prepareFunctionArgs = prepareFunctionArgs;
-  internal.prepareContextScript = prepareContextScript;
   internal.preparedColumns = columns;
   internal.preparation = { counters, version, realm, correctPosition, cacheBytes: () => bytes, columnBytes: () => columnBytes };
   if (hooks) {
@@ -218,6 +190,6 @@
       if (callee !== NativeEval) return source;
       return prepareEvalSpread(source as Iterable<unknown>, origin);
     });
-  } else if (native.engine === "host") internal.defineGlobal("__bunwasm_evalArg", (_callee: unknown, source: unknown) => source);
+  } else internal.defineGlobal("__bunwasm_evalArg", (_callee: unknown, source: unknown) => source);
   return { prepareText, prepareFunctionArgs };
 })

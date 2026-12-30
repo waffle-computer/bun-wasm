@@ -11,7 +11,7 @@ const FIREFOX: readonly Difference[] = [
       "parser-error-preservation",
       "parser-literal-overflow",
       "proxy-get-forwarding",
-      "quickjs-parser-reentry",
+      "parser-reentry",
       "require-chain-stack",
       "require-esm-limit-recovery",
       "stack-frame-storage",

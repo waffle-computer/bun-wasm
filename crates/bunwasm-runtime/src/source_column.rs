@@ -1,16 +1,6 @@
-//! Stack-frame column fixups that read one source line where it is stored.
+//! Map an opening parenthesis to the start of its callee without copying the
+//! entire source line into JavaScript. Columns are 1-based UTF-16 offsets.
 //!
-//! `src/js/inspect.js` moves an engine's reported column to the one Bun prints: JSC reports a
-//! call at its open paren and SpiderMonkey reports a constructor call at `new`. Both only look at
-//! a few characters around the column, but the rule used to receive the whole line as a
-//! JavaScript string. A minified bundle keeps its code on one line (Next's compiled
-//! `@vercel/nft` has a 126,000-character line), so every frame copied that line into the engine,
-//! and reading `error.stack` dominated `next build` on JSC. These rules run on the stored line
-//! instead and return only the column. `inspect.js` keeps the same rules over text for sources
-//! that live in JavaScript (hot-run modules) and for hosts without this native.
-//!
-//! Columns are 1-based UTF-16 code-unit offsets, as in stack text. Each rule matches the
-//! JavaScript it replaces exactly, including a column outside the line, which stays unchanged.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,43 +12,16 @@ const CHECKPOINT_STRIDE: usize = 128;
 /// Maximum number of recently indexed files retained per `source_generation`.
 const MAX_CACHED_SOURCES: usize = 8;
 
-/// The column rules `sourceColumn` applies.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rule {
-    /// JSC: a column at `(` moves to the start of the identifier just before it.
-    Callee,
-    /// SpiderMonkey: a column at `new` followed by spaces or tabs and an identifier moves past
-    /// the keyword and the spaces.
-    Constructor,
-}
-
-impl Rule {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            "callee" => Some(Self::Callee),
-            "constructor" => Some(Self::Constructor),
-            _ => None,
-        }
-    }
-}
-
 /// The column Bun prints for `column` (1-based) on `line`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn apply(rule: Rule, line: &str, column: usize) -> usize {
+#[cfg(test)]
+pub(crate) fn apply(line: &str, column: usize) -> usize {
     let Some(unit) = column.checked_sub(1) else {
         return column;
     };
     let Some(offset) = byte_offset(line, unit) else {
         return column;
     };
-    apply_at_offset(rule, line.as_bytes(), offset, column)
-}
-
-fn apply_at_offset(rule: Rule, bytes: &[u8], offset: usize, column: usize) -> usize {
-    match rule {
-        Rule::Callee => callee(bytes, offset, column),
-        Rule::Constructor => constructor(&bytes[offset..], column),
-    }
+    callee(line.as_bytes(), offset, column)
 }
 
 /// Cached line boundaries and lazy per-line UTF-16 checkpoints for one loaded source.
@@ -85,7 +48,6 @@ impl SourceIndex {
     pub(crate) fn apply_column(
         &mut self,
         text: &str,
-        rule: Rule,
         line_index: usize,
         column: usize,
     ) -> Option<usize> {
@@ -105,7 +67,7 @@ impl SourceIndex {
         let Some(offset) = offset else {
             return Some(column);
         };
-        Some(apply_at_offset(rule, line.as_bytes(), offset, column))
+        Some(callee(line.as_bytes(), offset, column))
     }
 }
 
@@ -261,24 +223,6 @@ fn callee(bytes: &[u8], offset: usize, column: usize) -> usize {
     if name == 0 { column } else { column - name }
 }
 
-/// `/^new[ \t]+(?=[$A-Z_a-z])/` at the column; on a match the column moves past it.
-fn constructor(rest: &[u8], column: usize) -> usize {
-    let Some(after) = rest.strip_prefix(b"new") else {
-        return column;
-    };
-    let spaces = after
-        .iter()
-        .take_while(|&&byte| byte == b' ' || byte == b'\t')
-        .count();
-    let starts_name = after
-        .get(spaces)
-        .is_some_and(|&byte| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$');
-    if spaces == 0 || !starts_name {
-        return column;
-    }
-    column + 3 + spaces
-}
-
 /// The byte offset of UTF-16 code unit `unit` in `line`. None when `unit` is past the last
 /// unit or falls on the second unit of a surrogate pair, where JavaScript would read a lone
 /// surrogate that matches no rule.
@@ -325,26 +269,6 @@ mod tests {
         }
     }
 
-    fn constructor_js(text: &str, column: usize) -> usize {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        if column == 0 || column - 1 > units.len() {
-            return column;
-        }
-        let rest = String::from_utf16_lossy(&units[column - 1..]);
-        let Some(after) = rest.strip_prefix("new") else {
-            return column;
-        };
-        let spaces = after
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .count();
-        let next = after[spaces..].chars().next();
-        if spaces == 0 || !next.is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$') {
-            return column;
-        }
-        column + 3 + spaces
-    }
-
     const LINES: &[&str] = &[
         "  invoke(",
         "  throw new Error(\"async failure\");",
@@ -366,14 +290,9 @@ mod tests {
             let units = line.encode_utf16().count();
             for column in 0..=units + 2 {
                 assert_eq!(
-                    apply(Rule::Callee, line, column),
+                    apply(line, column),
                     callee_js(line, column),
                     "callee {line:?} {column}"
-                );
-                assert_eq!(
-                    apply(Rule::Constructor, line, column),
-                    constructor_js(line, column),
-                    "constructor {line:?} {column}"
                 );
             }
         }
@@ -381,18 +300,14 @@ mod tests {
 
     #[test]
     fn rules_move_columns_as_bun_prints_them() {
-        assert_eq!(apply(Rule::Callee, "  invoke(", 9), 3);
-        assert_eq!(apply(Rule::Callee, "  (x)", 3), 3);
-        assert_eq!(apply(Rule::Constructor, "  throw new Error(\"x\");", 9), 13);
-        assert_eq!(apply(Rule::Constructor, "  throw newer();", 9), 9);
-        assert_eq!(Rule::parse("callee"), Some(Rule::Callee));
-        assert_eq!(Rule::parse("pastNew"), None);
+        assert_eq!(apply("  invoke(", 9), 3);
+        assert_eq!(apply("  (x)", 3), 3);
     }
 
     #[test]
     fn a_long_minified_line_is_read_in_place() {
         let line = format!("{};fail(1)", "x".repeat(130_000));
-        assert_eq!(apply(Rule::Callee, &line, 130_006), 130_002);
+        assert_eq!(apply(&line, 130_006), 130_002);
     }
 
     #[test]
@@ -445,14 +360,9 @@ mod tests {
             let units = line.encode_utf16().count();
             for column in 0..=units + 2 {
                 assert_eq!(
-                    index.apply_column(&line, Rule::Callee, 0, column),
+                    index.apply_column(&line, 0, column),
                     Some(callee_js(&line, column)),
                     "indexed callee col {column}"
-                );
-                assert_eq!(
-                    index.apply_column(&line, Rule::Constructor, 0, column),
-                    Some(constructor_js(&line, column)),
-                    "indexed constructor col {column}"
                 );
             }
             assert_eq!(index.utf16.len(), 1);
@@ -465,10 +375,7 @@ mod tests {
         let source = format!("'é';{}", "f();".repeat(calls));
         let mut index = SourceIndex::new(&source);
         for i in 0..calls {
-            assert_eq!(
-                index.apply_column(&source, Rule::Callee, 0, 6 + 4 * i),
-                Some(5 + 4 * i)
-            );
+            assert_eq!(index.apply_column(&source, 0, 6 + 4 * i), Some(5 + 4 * i));
         }
         assert_eq!(index.utf16.len(), 1);
     }

@@ -428,16 +428,16 @@
         return runWith(this.code, context, this.filename);
       }
     }
-    // Not a real separate realm: globals resolve through the context object
-    // first (`with`; Hermes has no `with`, see vm_context.ts), then fall back
-    // to this realm's globals.
+    // Look up globals on the context object first, then in this realm.
     function runWith(code, context, filename) {
       if (!("globalThis" in context) && Object.isExtensible(context)) {
         Object.defineProperty(context, "globalThis", { value: context, writable: true, configurable: true });
       }
-      if (native.engine === "hermes") return internal.require("vm_context").run(String(code), context, filename);
-      const runner = native.evalScript(`(function (__ctx, __code) { with (__ctx) { return eval(__code); } })`, filename);
-      return runner(context, internal.prepareText(String(code), "eval", "vm-context", filename));
+      // Resolve the evaluator outside the context. A property named eval must
+      // not intercept the call before the browser parses the script.
+      const bind = native.evalScript(`(function (__ctx) { with (__ctx) { return function (eval, __code) { return eval(__code); }; } })`, filename);
+      // oxlint-disable-next-line no-eval -- Direct eval must close over the supplied context and use the realm evaluator.
+      return bind(context)(eval, internal.prepareText(String(code), "eval", "vm-context", filename));
     }
     return {
       Script,
@@ -711,7 +711,7 @@
       fullGC: collectHeap,
       edenGC: collectHeap,
       heapSize: () => native.memoryUsage().heapUsed,
-      // Per-type cell counts come only from JSC; other engines report none.
+      // Browsers do not expose per-type cell counts.
       heapStats: () => ({
         heapSize: native.memoryUsage().heapUsed,
         heapCapacity: native.memoryUsage().heapTotal,
@@ -720,14 +720,13 @@
         protectedObjectCount: 0,
         globalObjectCount: 1,
         protectedGlobalObjectCount: 1,
-        objectTypeCounts: native.objectTypeCounts?.() ?? {},
+        objectTypeCounts: {},
         protectedObjectTypeCounts: {},
       }),
       // Bun's shape. A guest's resident memory is its linear memory, which never shrinks, so
       // the current size is also the peak, and all of it is committed.
       memoryUsage: () => {
-        const usage = native.linearMemoryBytes ? null : native.memoryUsage();
-        const current = usage ? usage.rss ?? usage.wasmCapacity ?? 0 : native.linearMemoryBytes();
+        const current = native.linearMemoryBytes();
         return { current, peak: current, currentCommit: current, peakCommit: current, pageFaults: 0 };
       },
       describe: (v) => String(v),

@@ -8,7 +8,7 @@ Class **Host feature**, **original adapter**. No Bun, Node or engine implementat
 
 `hot_revisions.ts` supplies a private synchronous committed-stamp subscription for later development clients. Each actual listener has a fresh instance token. Requests retain their own immutable committed stamp. Subscribers cannot change generations or obtain graphs. Failed, stale and canceled attempts publish nothing. Observer failures do not undo a server commit.
 
-The shared decoder maps raw graph-owned mappings through a stateless native call. Bootstrap formatting, inspect and the browser script-evaluation mapper preserve the raw hot identity until mapping and excerpt selection. Released identities never fall back to today's file maps or source. This changes no Engine trait, fixed split operation, native engine archive, Wasm memory-group contract or host watch ABI.
+The shared decoder maps raw graph-owned mappings through a stateless native call. Bootstrap formatting, inspect and the browser script-evaluation mapper preserve the raw hot identity until mapping and excerpt selection. Released identities never fall back to today's file maps or source.
 
 Feature-owned source checks cover parser semantics, session isolation, graph preparation, watcher recovery, error retention, stale commits, cancellation, request leases and revision subscriptions. The native CLI fixture uses real filesystem edits and HTTP requests. Source checks alone do not qualify a guest or browser. The server gate is distinct from browser document updates.
 

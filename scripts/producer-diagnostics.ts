@@ -16,7 +16,7 @@ function waitForChild(child: ChildProcess): Promise<number> {
   });
 }
 
-export function producerEvent(phase: string, event: string): void {
+function producerEvent(phase: string, event: string): void {
   const started = Number(process.env.BUN_WASM_PRODUCER_STARTED_MS ??= String(Date.now()));
   const line = `${new Date().toISOString()} elapsed_ms=${Date.now() - started} phase=${phase} ${event}\n`;
   process.stdout.write(line);

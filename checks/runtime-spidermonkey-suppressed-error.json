@@ -1,5 +1,0 @@
-{
-  "owner": "runtime",
-  "path": "scripts/spidermonkey-suppressed-error.test.ts",
-  "waiting": "It needs the build for SpiderMonkey, whose host doesn't run on this kernel."
-}

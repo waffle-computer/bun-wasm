@@ -1,1 +1,1 @@
-Checks guest linear memory rather than native Bun process memory.
+The guest reports Wasm memory pages through its internal testing module.

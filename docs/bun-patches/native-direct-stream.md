@@ -31,35 +31,4 @@ retained in the October 26, 2026 product-matrix report. Browser tests exercise
 this adapter through the real runtime factory loader. They do not establish
 an application pass or qualify a guest artifact.
 
-QuickJS and JSC in wasm use the generated streams polyfill instead of a native
-`ReadableStream`, and rejected `type: "direct"`. Production TanStack Start servers
-built with Nitro's `bun` preset failed at ReactDOM's first render. The build
-writes the host's `directSource` into the runtime module `direct_stream`. The
-polyfill constructor uses it with its own default controller (see
-[WHATWG reader lock errors](whatwg-reader-lock-errors.md)), so both hosts share
-one implementation. The polyfill has already converted the strategy and reads
-`pull` and `cancel` during its dictionary conversion; `directSource` reads
-`pull`, `cancel` and `close` once more when it is created. `scripts/direct-stream.test.ts`
-runs the generated polyfill and module under Bun for writes, pressure, cancel,
-producer errors and the other stream types.
-
-The readable dispatch facade is an ordinary lazy own-property dictionary, not a
-Proxy passed into the native constructor. It still tests `type` only when native
-conversion requests it, after the native strategy reads, and preserves repeated
-reads and exceptional getters. Callable members (`start`, `pull`, `cancel`) are
-bound to the original wrapped source object when materialized as own data
-properties on the facade so ordinary stream callbacks still observe `this ===
-source`. The strategy forwarding, direct sentinel, controller algorithm and
-portable `directSource` implementation are unchanged. This is the original
-dictionary adapter correction described in [Native browser stream completion](native-browser-stream-completion.md#lazy-readable-source-dictionaries),
-not a copied or patched WebKit implementation.
-
-On Node.js 24+ hosts, `native-stream-state.ts` leaves
-the native `ReadableStream` constructor unwrapped so native stream reflection checks
-keep the original global constructor, while browser hosts mark their installed
-`ReadableStream` adapter with `Symbol.for("bunwasm.nativeDirectStreamAdapter")`
-and `engine-host.js` sets `native.hasDirectStreams`. When that is false on a host
-engine, `stream_context.ts` delegates
-`new ReadableStream({ type: "direct", ... })` inside the guest wrapper to
-`direct_stream.constructNativeReadable`, which wraps `directSource` in the same
-lazy-dictionary constructor path exported from `web/src/native-direct-stream.ts`.
+The browser uses `web/src/native-direct-stream.ts`. The generated `direct_stream` factory exposes the same construction code to the runtime.

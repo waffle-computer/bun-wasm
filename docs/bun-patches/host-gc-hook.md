@@ -17,21 +17,5 @@ collector is available, `EngineHost.schedulePostTurnGc` schedules one deduplicat
 (`EngineHostOptions.asyncContext.runRoot`, backed by `AsyncLocalStorage.snapshot()` in
 `web/scripts/async-context.ts`) so the timer cannot retain an active guest `AsyncLocalStorage`
 store and runs collection in a later turn once `KeepDuringJob` clears.
-`EngineHostOptions.gc` lets the Node host pass a collector exposed
-under a private V8 startup flag (`--expose-gc-as=__bunwasm_v8_gc` in `scripts/bun-suite.py`),
-leaving `globalThis.gc` configurable for Bun's `test/harness.ts` while fixture runs opt into
-`--expose-gc` via their `expose-gc` marker in `scripts/test.sh`. Product hosts leave `gc` and
-`yieldAfterGc` unset and keep their existing scheduling unchanged. No upstream implementation
-is copied.
 
-
-## Classification
-
-| Patch or source | Class | Change |
-| --- | --- | --- |
-| [`web/src/engine-host.js`, GC hook](#host-gc-hook) | Host feature | Capture host GC before guest code replaces globals; optional `gc` hook, `yieldAfterGc` one-shot timeout yield, and root-context deduplicated unref'd post-turn follow-up collection for `KeepDuringJob`-pinned `WeakRef` targets. Original adapter. |
-| [`web/scripts/node-host.ts`, `web/scripts/async-context.ts`, `scripts/bun-suite.py`](#host-gc-hook) | Host feature | Forward `--expose-gc-as=__bunwasm_v8_gc` collector, `yieldAfterGc: true`, and `AsyncLocalStorage.snapshot()` `runRoot` from the Node fixture host; pass `--expose-gc-as=__bunwasm_v8_gc` at Node startup in `bun-suite.py`. |
-
-[Parent context](bun-patch-series.md).
-
-[Ledger scope and pinned revisions](scope.md).
+The browser runner starts Chromium with `--js-flags=--expose-gc` for fixtures carrying the `expose-gc` marker. In normal use, browsers control when to collect garbage.

@@ -3,17 +3,8 @@
   require(name: "buffer"): { Buffer: BunWasm.BufferConstructor };
   builtin(name: "node:util/types"): { isAnyArrayBuffer(value: unknown): boolean };
   builtin(name: "node:zlib"): { constants: object };
-  native: { readonly engine: "quickjs" | "jsc" | "host" };
 }) {
   "use strict";
-  type WebStreamState = {
-    _state?: string;
-    _disturbed?: boolean;
-    _closeRequest?: unknown;
-    _inFlightCloseRequest?: unknown;
-    _readableStreamController?: { error(reason: unknown): void };
-    _writableStreamController?: { error(reason: unknown): void };
-  };
   type WebStreamConstructor = { readonly prototype: object };
   type WritableState = { closeEmitted?: boolean; emitClose?: boolean; autoDestroy?: boolean };
   type TerminalWritable = {
@@ -49,34 +40,8 @@
   const closedKey = Symbol.for("nodejs.webstream.isClosedPromise");
   const errorKey = Symbol.for("nodejs.webstream.controllerErrorFunction");
 
-  function unsupportedState(): Error & { code?: string } {
-    const error: Error & { code?: string } = new Error("This host does not expose an unlocked Web Stream's closed promise");
-    error.code = "ERR_NOT_SUPPORTED_IN_WASM";
-    return error;
-  }
-
-  function installWebState(Ctor: WebStreamConstructor, readable: boolean) {
-    if (internal.native.engine === "host") {
-      if (!(closedKey in Ctor.prototype) || !(errorKey in Ctor.prototype)) throw new Error("The host native-stream bridge is missing");
-      return;
-    }
-    if (!(closedKey in Ctor.prototype)) throw new Error("The portable Web Stream completion hooks are missing");
-    if (!(errorKey in Ctor.prototype)) Object.defineProperty(Ctor.prototype, errorKey, { get(this: WebStreamState): (reason: unknown) => void {
-      const controller = this._readableStreamController || this._writableStreamController;
-      if (!controller) throw unsupportedState();
-      return reason => controller.error(reason);
-    } });
-    const stateName = readable ? "readable" : "writable";
-    const symbols: Record<string, (stream: WebStreamState) => unknown> = {
-      "nodejs.stream.destroyed": stream => stream._state !== stateName,
-      "nodejs.stream.errored": stream => stream._state === "errored" || stream._state === "erroring",
-      ["nodejs.stream." + stateName]: stream => stream._state === stateName && (readable || !stream._closeRequest && !stream._inFlightCloseRequest),
-    };
-    if (readable) symbols["nodejs.stream.disturbed"] = stream => stream._disturbed;
-    for (const [name, get] of Object.entries(symbols)) {
-      const key = Symbol.for(name);
-      if (!(key in Ctor.prototype)) Object.defineProperty(Ctor.prototype, key, { get(this: WebStreamState) { return get(this); } });
-    }
+  function installWebState(Ctor: WebStreamConstructor) {
+    if (!(closedKey in Ctor.prototype) || !(errorKey in Ctor.prototype)) throw new Error("The host native-stream bridge is missing");
   }
 
   function brand(Ctor: WebStreamConstructor): (value: unknown) => boolean {
@@ -141,8 +106,8 @@
 
   return {
     create<Bundle extends StreamBundle>(bundle: Bundle): StreamBindings<Bundle> {
-      installWebState(streams.ReadableStream, true);
-      installWebState(streams.WritableStream, false);
+      installWebState(streams.ReadableStream);
+      installWebState(streams.WritableStream);
       const typed: object = Object.getPrototypeOf(Uint8Array.prototype);
       const get: (key: string) => (value: object) => unknown = key => value => Reflect.apply(Object.getOwnPropertyDescriptor(typed, key)!.get!, value, []);
       const types = internal.builtin("node:util/types");

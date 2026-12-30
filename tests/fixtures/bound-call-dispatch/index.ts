@@ -1,8 +1,4 @@
-// What a call of a bound function must mean however the engine makes it. JavaScriptCore on wasm
-// calls the target of a bound function inside its running interpreter loop when bytecode calls
-// it, and from C++ when C++ calls it (docs/bun-patches/jsc-bound-call-dispatch.md). Each call route
-// a bytecode call can take reaches the bound function: first call, linked, polymorphic, closure,
-// spread, apply and tail call.
+// Test first and repeated bound calls, polymorphic targets, closures, spread, apply and tail calls.
 // Run as a guest TypeScript entry; the Function inputs deliberately build JavaScript.
 function check(name: string, actual: unknown, expected: unknown): void {
   const same = Object.is(actual, expected);

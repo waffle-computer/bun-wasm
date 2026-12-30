@@ -13,8 +13,7 @@ const actions = {
   plain() { let d = 0; const f = () => (++d === n ? 0 : 1 + f()); f(); },
   call() { let d = 0; const f = () => (++d === n ? 0 : 1 + f.call(null)); f(); },
   getter() { let d = 0; const o = { get v() { return ++d === n ? 0 : 1 + o.v; } }; void o.v; },
-  // The same getter read through a key the compiler cannot see, so JSC calls it from C++
-  // (docs/stack-limits.md): `getter` no longer measures that reentry there.
+  // Read through a computed key as well as a static one.
   computedgetter() { let d = 0; const key = ['v'][0]; const o = { get v() { return ++d === n ? 0 : 1 + o[key]; } }; void o[key]; },
   proxy() { let d = 0; const p = new Proxy({}, { get() { return ++d === n ? 0 : 1 + p.v; } }); void p.v; },
   json() { JSON.stringify(deepObject(), (k, v) => v); },
@@ -25,7 +24,7 @@ const actions = {
   proxychain() { let p = { v: 1 }; for (let i = 0; i < n; i++) p = new Proxy(p, {}); void p.v; },
   bound() { let f = function () { return 1; }; for (let i = 0; i < n; i++) f = f.bind(null); f(); },
   // A function recursing through a bound copy of itself with two bound arguments, as Babel's
-  // printer calls `printMethod.bind(this, node, parent)` (docs/bun-patches/jsc-bound-call-dispatch.md).
+  // printer calls `printMethod.bind(this, node, parent)`.
   boundcall() { let d = 0; const f = function (a, b) { return ++d === n ? a - b : 1 + g(); }; const g = f.bind(null, 1, 1); g(); },
   join() { String(deepArray()); },
   flat() { deepArray().flat(Infinity); },
@@ -116,7 +115,7 @@ const chains = {
   Block: (depth) => '{'.repeat(depth) + '}'.repeat(depth),
   Call: (depth) => 'var f = function (v) { return v; };\nreturn ' + 'f('.repeat(depth) + '0' + ')'.repeat(depth) + ';',
   Function: (depth) => 'return ' + '(function () { return '.repeat(depth) + '0' + '; })'.repeat(depth) + ';',
-  // An unbraced loop body is a new statement per level: JSC still parses it by recursion.
+  // An unbraced loop body is a new statement per level.
   While: (depth) => 'while (0) '.repeat(depth) + ';',
 };
 const chainModes = {};
@@ -209,9 +208,6 @@ actions.chainWorker = async () => {
 actions.promise = async () => { let d = 0; const f = () => (++d === n ? 0 : 1 + f()); await Promise.resolve().then(f); };
 actions.async = async () => { let d = 0; const f = async () => { if (++d < n) await f(); }; await f(); };
 (async () => {
-  // What this guest was given, so a measurement can record the settings that were in effect.
-  const { BUN_WASM_STACK_KIB: budget = null, BUN_WASM_JSC_PARSER_RESERVE: parserReserve = null } = process.env;
-  console.log('settings', JSON.stringify({ budget, parserReserve }));
   try { await actions[mode](); console.log('completed', mode, n); }
   catch (error) { console.log('caught', mode, error.name, n, error.message); }
   console.log('continued');

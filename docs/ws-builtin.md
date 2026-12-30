@@ -2,8 +2,7 @@
 
 Bun provides `ws` even when an installed project does not depend on the npm
 package. Vite selects that import through `import.meta.require("ws")` when
-`process.versions.bun` is present. The runtime now supplies that builtin on
-QuickJS, JavaScriptCore and the browser engine.
+`process.versions.bun` is present. The runtime supplies that builtin in the Worker.
 
 It exports the unchanged published ws 8.18.3 implementation. WebSocket clients
 and servers use the existing Node HTTP upgrade and TCP sockets. They can

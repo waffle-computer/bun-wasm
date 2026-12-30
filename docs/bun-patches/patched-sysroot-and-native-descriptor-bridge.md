@@ -29,13 +29,12 @@ and refuses stale or caller-owned outputs. Reuse verifies the SDK overlay target
 when two SDK directories have identical VERSION files. It symlinks only
 unchanged SDK C++ headers and noeh libraries; CRT, libc and emulation archives come from the
 patched sysroot. Every guest and native C/C++ consumer receives that sysroot explicitly, while
-Rust self-contained libc remains disabled. The JSC/ICU side uses the same receipt boundary:
-`jsc/build-icu.sh` fingerprints the ICU source, wasi-sdk VERSION, patched sysroot receipt, compiler
+Rust self-contained libc remains disabled. The Yarr and ICU side uses the same receipt boundary:
+`yarr/build-icu.sh` fingerprints the ICU source, wasi-sdk VERSION, patched sysroot receipt, compiler
 versions, effective host compiler commands and paths, compiler/include/linker environment, and build
 script before accepting an existing cache; a failed compiler probe or missing or mismatched receipt on a
-nonempty cache is an error rather than a silent reuse of older libc inputs. `jsc/common.sh` extends
-the JSC prebuild fingerprint with that receipt and the effective toolchain, and `scripts/build-bun-jsc.sh`
-requires the matching stamp before linking a guest. Each guest build also checks that the clean
+nonempty cache is an error rather than a silent reuse of older libc inputs. `yarr/common.sh` extends
+the Yarr input fingerprint with that receipt and the effective toolchain. Each guest build also checks that the clean
 imported Bun tree matches the checked-in patch series before compilation. Its final optimized Wasm
 gets the shared [guest build receipt](../guest-build-receipts.md), recording the vendor commit/tree,
 patched-sysroot receipt hash and exact artifact hash/size. The build refuses a source or input-receipt
@@ -76,7 +75,7 @@ primitive makes earlier undrained writes visible without consuming the caller-ow
 A matching concurrent marker is shared; unrelated page failures remain available to the caller's
 explicit drain in either request ordering. The formerly expected-failing libc controls are now
 strict successes in that earlier descriptor-bridge validation: all 18 scenarios passed
-without retries in each of Chromium, Firefox and WebKit for browser, QuickJS and JSC artifacts.
+without retries in each of Chromium, Firefox and WebKit for browser, the browser artifacts.
 This supersedes the historical expected-failure notes for earlier pins below and above.
 
 The earlier descriptor-bridge validation captured host intrinsics and shared-view identities. Its measured
@@ -90,7 +89,7 @@ or a pre-import fixture observer; no production mutable hook or export was added
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| [Patched sysroot, native descriptor bridge and JSC receipts](#patched-sysroot-and-native-descriptor-bridge) | Port | Consume Waffle's wasi-libc preopen-scan patch through its installed builder, keep inherited WASI descriptors in the runtime's real fd namespace with shared offsets, and reject stale ICU/JSC inputs through exact receipts. |
+| [Patched sysroot, native descriptor bridge and Yarr inputs](#patched-sysroot-and-native-descriptor-bridge) | Port | Consume Waffle's wasi-libc preopen-scan patch through its installed builder, keep inherited WASI descriptors in the runtime's real fd namespace with shared offsets, and reject stale ICU/JSC inputs through exact receipts. |
 
 [Ledger scope and pinned revisions](scope.md).
 

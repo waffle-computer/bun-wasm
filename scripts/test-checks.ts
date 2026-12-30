@@ -182,7 +182,6 @@ const heavyTestFiles = [
   "scripts/ci-changes.test.ts",
   "scripts/quality-probes.test.ts",
   "scripts/runtime-js-controls.test.ts",
-  "scripts/spidermonkey-filenames.test.ts",
   "scripts/update-waffle-records.test.ts",
   "scripts/runtime-types.test.ts",
 ];

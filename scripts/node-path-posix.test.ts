@@ -96,7 +96,7 @@ test("join, resolve and relative match native Bun on sampled pairs", () => {
   compare("resolve");
 });
 
-// Recorded from the previous native guest (QuickJS, base 972a04f46) with a
+// Recorded from the guest at 972a04f46 with a
 // relative cwd of ".": a result that splits a surrogate pair was an error.
 test("relative rejects a split surrogate pair from well-formed inputs", () => {
   const original = process.cwd;

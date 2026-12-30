@@ -54,6 +54,6 @@ alive while stdout is still being written.
 | --- | --- | --- |
 | `crates/bunwasm-runtime/src/js/bootstrap.js`, `Timeout` and `Immediate` | Host feature | Original `_destroyed`, `_idleStart`, `hasRef`, `refresh` and string id behavior, and the promisify accessors. |
 | `crates/bunwasm-runtime/src/js/timer_promises.ts` | Host feature | Original protected abort listener registration. |
-| `tests/fixtures/node-timer-internals/`, `checks/native-node-timer-internals.json` | Host feature | Original fixture with native Bun 1.4.4 output, run on QuickJS, JSC and Browser. |
+| `tests/fixtures/node-timer-internals/`, `checks/native-node-timer-internals.json` | Host feature | Original fixture with native Bun 1.4.4 output, run on the browser. |
 
 [Ledger scope and pinned revisions](scope.md).

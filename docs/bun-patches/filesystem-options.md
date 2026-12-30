@@ -10,7 +10,7 @@ Opens pass `O_SYNC` and `O_DSYNC` to the system, whose writes then return once t
 
 Explicit `fsyncSync`, `fdatasyncSync`, `promises.fdatasync`, and `FileHandle.sync`/`datasync` call `fsync` and `fdatasync`, attaching `fd` to `fdatasync` errors to match Bun. For a standard stream, what was printed goes first, and a stream that is no file answers `EINVAL`. Closing a stdio descriptor flushes buffered output and detaches it from startup stdio routing, so later opens can reuse fd `0..=2`. Descriptor APIs (`close`, `write`, `ftruncate`, `fchmod`, `fchown`, and numeric-fd `readFile`/`writeFile`) validate integer bounds (`0..=2147483647`) before any syscall so fractional values such as `3.5` throw `ERR_OUT_OF_RANGE` rather than truncating to the root preopen descriptor; `fchmodSync` and `fchownSync` validate open descriptors via `fstat` and report `EBADF` with their own `syscall` name.
 
-`readFileSync`/`readFile`/`promises.readFile` pass caller open flags to `native.readFile`, creating files for flags such as `a+`, `as+`, `w+`, and `wx+` and raising `EBADF` (with no `path`) for write-only flags. `copyFile` preserves caller-supplied `dest` paths in error objects and `'src' -> 'dest'` messages, and checks `(dev, ino)` before opening the destination when `COPYFILE_EXCL` is unset so copying a file onto itself or a hard link to itself is a no-op instead of truncating it. `rm` and `rmdir` inspect `symlink_metadata` on the slash-trimmed target before removing: trailing slashes on symlinks (including dangling links) or non-directories fail with `ENOTDIR` even under `force: true` without deleting the link or referent, directories without `recursive: true` fail with `ERR_FS_EISDIR`, and `rmdir(..., { recursive: true })` shares `rm`'s recursive removal path. The `fs-fdatasync-and-fds` and `fs-rm-errors` fixtures verify these contracts against native Bun 1.4.4 across QuickJS, JSC, and Browser.
+`readFileSync`/`readFile`/`promises.readFile` pass caller open flags to `native.readFile`, creating files for flags such as `a+`, `as+`, `w+`, and `wx+` and raising `EBADF` (with no `path`) for write-only flags. `copyFile` preserves caller-supplied `dest` paths in error objects and `'src' -> 'dest'` messages, and checks `(dev, ino)` before opening the destination when `COPYFILE_EXCL` is unset so copying a file onto itself or a hard link to itself is a no-op instead of truncating it. `rm` and `rmdir` inspect `symlink_metadata` on the slash-trimmed target before removing: trailing slashes on symlinks (including dangling links) or non-directories fail with `ENOTDIR` even under `force: true` without deleting the link or referent, directories without `recursive: true` fail with `ERR_FS_EISDIR`, and `rmdir(..., { recursive: true })` shares `rm`'s recursive removal path. The `fs-fdatasync-and-fds` and `fs-rm-errors` fixtures verify these contracts against native Bun 1.4.4 across the browser.
 
 Bigint stat calls serialize integer metadata with `Val::BigUint` before any float conversion. Timestamp nanoseconds and integer milliseconds use decimal strings across the engine-neutral boundary, then `makeStats` turns them into BigInts. This also represents negative timestamps and timestamps outside a 64-bit nanosecond range. Dates convert milliseconds to numbers only for the Date API. Normal Stats retain numeric fields and omit nanoseconds; their `*Ms` values add whole seconds times 1000 to the nanoseconds over a million, as Bun's `Stat.rs` `to_time_ms_f64` does, so a time stored as 1700000000.25 s reads 1700000000250 rather than the 1700000000249.9998 a single division of the nanosecond count gives. Each path stat serializes one metadata snapshot: Unix uses `std::fs::Metadata` and its metadata extensions; WASI uses one libc `stat` or `lstat` result. Descriptor serialization likewise takes fields from one snapshot and retains the existing process-host FIFO mode correction. WASI has no birth timestamp, so it remains zero rather than being inferred from another filesystem call.
 
@@ -52,8 +52,8 @@ native Bun stores it. A time past that range (from about 2554, such as 1e15 s or
 further (ext4 stops in 2486), as the kernel clamps it for native Bun. The Browser fixture host (Node's
 WASI) stores only whole seconds when setting times, and Waffle sets only the
 modification time, at millisecond precision. The `fs-utimes` fixture compares
-whole-second times and errors with native Bun 1.4.4 on all three engines;
-`fs-utimes-fractions` compares sub-second times on QuickJS and JSC.
+whole-second times and errors with native Bun 1.4.4 in the browser;
+`fs-utimes-fractions` compares sub-second times on the browser.
 
 The reference contracts are Node's `lib/fs.js`, `lib/internal/fs/utils.js` and `lib/internal/fs/cp/{cp,cp-sync}.js` at Node v24.22.1, and Bun 1.4.4's public filesystem APIs, observed as executable controls rather than copied source. Supplied reproductions audited bun-wasm `72d1394484dcd64b051f63f230ad70bfaf2769ae`; this change starts at `114b84c3a7b0f9c57df5e2daff5aa9d4d645ea3f`.
 
@@ -75,9 +75,7 @@ The stat accessor-order and materialization-order source tests preserve both
 `bigint` reads, the original catch, flag/code read order and eager Error
 construction, including inherited property setters. The `fs-stat-missing`
 guest fixture checks fresh errors, getter-thrown identity and deferred callback
-and promise delivery. The direct split error writer is documented separately
-in [Native error reply encoding](native-error-encoding.md); it changes no stat
-option handling or JavaScript Error construction.
+and promise delivery.
 
 Open flags and file modes are validated as Node's `stringToFlags`, `validateInt32`
 and `parseFileMode` (`lib/internal/fs/utils.js`, `lib/internal/validators.js`) do,

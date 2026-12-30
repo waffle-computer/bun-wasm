@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
@@ -32,7 +32,7 @@ const jobSteps = (id: string) => steps(record(expandedJobs[id]).steps);
 const writers = caches.filter(({ step }) => step.uses !== "actions/cache/restore@v4");
 
 function allows(step: Record<string, unknown>, event: string, ref: string, hit = "false", changed = "true"): boolean {
-  const values: Record<string, string> = { "github.event_name": event, "github.ref": ref, "inputs.cache-hit": hit, "inputs.sysroot": "build", "inputs.shared-native": "true", "inputs.jsc": "true", "inputs.mode": "native", "inputs.cargo-matched": "", "steps.native-seed.outputs.cargo-matched": "", "steps.budget.outputs.fits": "true", "steps.publish.outcome": "success" };
+  const values: Record<string, string> = { "github.event_name": event, "github.ref": ref, "inputs.cache-hit": hit, "inputs.sysroot": "build", "inputs.shared-native": "true", "inputs.yarr": "true", "inputs.mode": "native", "inputs.cargo-matched": "", "steps.native-seed.outputs.cargo-matched": "", "steps.budget.outputs.fits": "true", "steps.publish.outcome": "success" };
   // A YAML boolean such as `if: false` keeps its value; a missing condition always runs.
   const condition: unknown = step.if ?? "true";
   const expression = (typeof condition === "string" ? condition : JSON.stringify(condition)).replace(/^\$\{\{\s*|\s*\}\}$/g, "")

@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, test } from "bun:test";
 
 function record(value: unknown): Record<string, unknown> {
@@ -25,15 +25,15 @@ function cacheKey(step: Record<string, unknown>): string {
 }
 
 const caches = steps.filter(step => typeof step.uses === "string" && step.uses.startsWith("actions/cache"));
-const heavy = caches.filter(step => /^(?:native-|jsc-prebuild-)/.test(cacheKey(step)));
+const heavy = caches.filter(step => /^(?:native-|yarr-prebuild-)/.test(cacheKey(step)));
 const saves = heavy.filter(step => step.uses === "actions/cache/save@v4");
 const healthy: Record<string, string> = {
-  "inputs.jsc": "true",
+  "inputs.yarr": "true",
   "github.event_name": "push", "github.ref": "refs/heads/main",
-  "steps.sources-cache.outputs.cache-hit": "false", "steps.jsc-prebuild-cache.outputs.cache-hit": "false",
+  "steps.sources-cache.outputs.cache-hit": "false", "steps.yarr-prebuild-cache.outputs.cache-hit": "false",
   "steps.native-cargo-cache.outputs.cache-hit": "false", "steps.native-cargo-cache.outputs.cache-matched-key": "",
   "steps.native-cache.outputs.cache-hit": "false",
-  "steps.native-producers.outputs.native-ready": "true", "steps.jsc-producer.outputs.jsc-ready": "true",
+  "steps.native-producers.outputs.native-ready": "true", "steps.yarr-producer.outputs.yarr-ready": "true",
   "steps.tls-artifact.outputs.tls-sha256": "a".repeat(64),
 };
 

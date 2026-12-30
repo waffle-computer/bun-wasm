@@ -154,14 +154,15 @@ for (const engine of ["bun", "node"]) {
   });
 }
 
-// A guest engine reports no rss of its own; its linear memory is its resident memory.
-for (const [usage, rss] of [[{ rss: null, wasmCapacity: 131072 }, 131072], [{ rss: 2048, wasmCapacity: 131072 }, 2048]] as const) test(`derived process memory uses ${usage.rss === null ? "the linear memory" : "a known RSS"}`, () => {
+for (const heapUsed of [0, 2048]) test(`process memory reads the guest size with a reported heap of ${heapUsed}`, () => {
+  const rss = 131072;
+  const usage = { rss: heapUsed, heapUsed, heapTotal: heapUsed, external: 0, arrayBuffers: 0 };
   const internal = {
     primordials: { Boolean },
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [49, 7], execPath: () => "/bin/bun",
-      signalDisposition() { return 0; }, memoryUsage: () => usage,
+      signalDisposition() { return 0; }, memoryUsage: () => usage, linearMemoryBytes: () => rss,
     },
     require(name: string) {
       if (name === "events") return function EventEmitter() {};
@@ -178,5 +179,6 @@ for (const [usage, rss] of [[{ rss: null, wasmCapacity: 131072 }, 131072], [{ rs
   assert(resources !== null && typeof resources === "object");
   expect(Reflect.get(resources, "maxRSS")).toBe(rss / 1024);
   expect(Reflect.get(process, "availableMemory")()).toBe(4294967296 - rss);
+  expect(Reflect.get(process, "memoryUsage")()).toEqual({ ...usage, rss });
   expect(Reflect.get(process, "memoryUsage").rss()).toBe(rss);
 });

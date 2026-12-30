@@ -30,4 +30,4 @@ the weak kinds, so it is wider than jest-get-type's. The adapter checks those
 kinds with `instanceof` where Bun reads the JSC cell type, so an
 `Object.create(Map.prototype)` object fails here and passes in Bun.
 
-The `test-object-value-matchers` fixture covers these rules on every engine.
+The `test-object-value-matchers` fixture covers these rules in the browser.

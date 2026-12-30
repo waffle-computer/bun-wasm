@@ -1,1 +1,0 @@
-The ballast is JavaScript buffers, which are the page's own memory and never fill the program's linear memory.

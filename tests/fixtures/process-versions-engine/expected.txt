@@ -1,4 +1,1 @@
-names the running engine: true
-names no other engine: true
-real version: true
-node, bun: string string
+Worker reports Bun and Node without inventing a browser version

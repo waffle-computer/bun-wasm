@@ -1,5 +1,5 @@
 name: Native production setup
-description: Shared pinned tools, verified sysroot, and optional verified JSC prebuild
+description: Shared pinned tools, verified sysroot, and optional verified YARR prebuild
 inputs:
   mode:
     description: native runs formatting and EncodedSlice checks; seed prepares build sources
@@ -7,8 +7,8 @@ inputs:
   node-version:
     description: Exact host Node version
     required: true
-  jsc:
-    description: Restore or build and verify the ordinary JSC prebuild
+  yarr:
+    description: Restore or build and verify the ordinary YARR prebuild
     default: 'false'
   cache-scope:
     description: Existing reader namespace, retaining each original writer identity
@@ -20,9 +20,9 @@ outputs:
   native-inputs:
     description: Effective native toolchain and verified sysroot
     value: ${{ steps.native-inputs.outputs.hash }}
-  jsc-inputs:
-    description: Effective JSC prebuild inputs
-    value: ${{ steps.jsc-inputs.outputs.hash }}
+  yarr-inputs:
+    description: Effective YARR prebuild inputs
+    value: ${{ steps.yarr-inputs.outputs.hash }}
   object-key:
     description: Existing compiler object writer key
     value: ${{ steps.rust-objects.outputs.cache-primary-key }}
@@ -56,13 +56,11 @@ runs:
         path: ${{ env.RUSTUP_HOME }}
         key: rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
     # Install everything rust-toolchain.toml lists, so the saved toolchain is complete.
-    # Otherwise rustup re-downloads rust-src on first use, and its new timestamps
-    # rebuild std for the QuickJS engine's -Zbuild-std target every run.
     - uses: dtolnay/rust-toolchain@nightly
       with:
         toolchain: nightly-2026-09-15
-        components: rust-src, rustfmt, clippy
-        targets: wasm32-wasip1, wasm32-wasip1-threads, wasm32-unknown-unknown
+        components: rustfmt, clippy
+        targets: wasm32-wasip1
     - name: Save completed rustup-cache setup
       if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rustup-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
@@ -84,7 +82,7 @@ runs:
         sudo bash "$GITHUB_WORKSPACE/.github/scripts/apt-main-archive.sh"
         sudo apt-get update
         sudo apt-get install -y cmake ninja-build nasm clang libclang-dev pkg-config ruby gperf bison
-    # The JSC stamp and sysroot receipt fingerprint CMake and Ninja, and jobs of one run can
+    # The YARR stamp and sysroot receipt fingerprint CMake and Ninja, and jobs of one run can
     # land on different runner images. Every producer and consumer uses the same pinned bytes.
     - uses: actions/cache/restore@v4
       id: build-tools-cache
@@ -286,88 +284,87 @@ runs:
       with:
         path: ${{ env.WASM_TOOLS }}/bun-wasm-sysroot-patched
         key: ${{ steps.sysroot-cache.outputs.cache-primary-key }}
-    - name: Configure private JSC build paths
-      if: inputs.jsc == 'true'
+    - name: Configure private YARR build paths
+      if: inputs.yarr == 'true'
       shell: setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}
       run: |
-        echo "JSC_BUILD_DIR=$RUNNER_TEMP/jsc/prebuild" >> "$GITHUB_ENV"
-        echo "JSC_ENGINE_BUILD_DIR=$RUNNER_TEMP/jsc/engine" >> "$GITHUB_ENV"
-    - name: Identify JSC prebuild inputs
-      id: jsc-inputs
-      if: inputs.jsc == 'true'
+        echo "YARR_BUILD_DIR=$RUNNER_TEMP/yarr/prebuild" >> "$GITHUB_ENV"
+    - name: Identify YARR prebuild inputs
+      id: yarr-inputs
+      if: inputs.yarr == 'true'
       env:
         JOBS: "2"
         CAGE: ""
       shell: setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}
       run: |
-        source jsc/common.sh
-        copy_jsc_config_inputs
-        inputs=$(jsc_inputs_hash)
+        source yarr/common.sh
+        copy_yarr_config_inputs
+        inputs=$(yarr_inputs_hash)
         echo "hash=$inputs" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@v4
-      id: jsc-prebuild-cache
-      if: inputs.jsc == 'true'
+      id: yarr-prebuild-cache
+      if: inputs.yarr == 'true'
       with:
-        path: ${{ runner.temp }}/jsc/prebuild
-        key: jsc-prebuild-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tools.outputs.hash }}-${{ steps.jsc-inputs.outputs.hash }}-${{ hashFiles('scripts/build-wasi-sysroot.ts') }}
+        path: ${{ runner.temp }}/yarr/prebuild
+        key: yarr-prebuild-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tools.outputs.hash }}-${{ steps.yarr-inputs.outputs.hash }}-${{ hashFiles('scripts/build-wasi-sysroot.ts') }}
         restore-keys: |
-          jsc-prebuild-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tools.outputs.hash }}-${{ steps.jsc-inputs.outputs.hash }}-
-    - name: Build or verify the JSC prebuild
-      id: jsc-producer
-      if: inputs.jsc == 'true'
+          yarr-prebuild-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.host-tools.outputs.hash }}-${{ steps.yarr-inputs.outputs.hash }}-
+    - name: Build or verify the YARR prebuild
+      id: yarr-producer
+      if: inputs.yarr == 'true'
       env:
-        CI_JSC_PREBUILD_HIT: ${{ steps.jsc-prebuild-cache.outputs.cache-matched-key != '' }}
+        CI_YARR_PREBUILD_HIT: ${{ steps.yarr-prebuild-cache.outputs.cache-matched-key != '' }}
       shell: setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}
       run: |
-        run_jsc_prebuild() {
+        run_yarr_prebuild() {
           source env.sh
           export JOBS=4 CAGE=
-          if [[ "$CI_JSC_PREBUILD_HIT" != 'true' ]]; then
-            bash scripts/build-jsc.sh
+          if [[ "$CI_YARR_PREBUILD_HIT" != 'true' ]]; then
+            bash scripts/build-yarr.sh
           fi
-          source jsc/common.sh
-          check_jsc_inputs_stamp
+          source yarr/common.sh
+          check_yarr_inputs_stamp
         }
-        jsc_pid=
-        jsc_completion=
-        jsc_log="$RUNNER_TEMP/jsc-prebuild.log"
+        yarr_pid=
+        yarr_completion=
+        yarr_log="$RUNNER_TEMP/yarr-prebuild.log"
         cleanup() {
           status=$?
           trap - EXIT INT TERM
           # $! also covers a signal between the fork and PID assignment.
-          jsc_pid=${jsc_pid:-${!:-}}
-          if [[ -n "$jsc_pid" ]]; then
-            kill -TERM -- "-$jsc_pid" 2>/dev/null || true
-            kill -KILL -- "-$jsc_pid" 2>/dev/null || true
-            wait "$jsc_pid" 2>/dev/null || true
+          yarr_pid=${yarr_pid:-${!:-}}
+          if [[ -n "$yarr_pid" ]]; then
+            kill -TERM -- "-$yarr_pid" 2>/dev/null || true
+            kill -KILL -- "-$yarr_pid" 2>/dev/null || true
+            wait "$yarr_pid" 2>/dev/null || true
           fi
-          if [[ -n "$jsc_completion" ]]; then rm -f -- "$jsc_completion" || true; fi
-          if [[ -f "$jsc_log" ]]; then cat "$jsc_log" || true; fi
+          if [[ -n "$yarr_completion" ]]; then rm -f -- "$yarr_completion" || true; fi
+          if [[ -f "$yarr_log" ]]; then cat "$yarr_log" || true; fi
           exit "$status"
         }
         trap cleanup EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
-        jsc_completion=$(mktemp "$RUNNER_TEMP/jsc-completion-XXXXXX")
+        yarr_completion=$(mktemp "$RUNNER_TEMP/yarr-completion-XXXXXX")
         # Only this child owns a process group; its descendants inherit it.
         set -m
         (
           set +m
           trap - EXIT INT TERM
-          run_jsc_prebuild
-          printf 'verified\n' > "$jsc_completion"
-        ) > "$jsc_log" 2>&1 &
-        jsc_pid=$!
+          run_yarr_prebuild
+          printf 'verified\n' > "$yarr_completion"
+        ) > "$yarr_log" 2>&1 &
+        yarr_pid=$!
         set +m
-        wait "$jsc_pid"
-        [[ "$(cat "$jsc_completion")" == verified ]]
-        echo "jsc-ready=true" >> "$GITHUB_OUTPUT"
-    - name: Save the JSC prebuild cache once per input revision
-      if: ${{ !cancelled() && inputs.jsc == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jsc-producer.outputs.jsc-ready == 'true' && steps.jsc-prebuild-cache.outputs.cache-hit != 'true' }}
+        wait "$yarr_pid"
+        [[ "$(cat "$yarr_completion")" == verified ]]
+        echo "yarr-ready=true" >> "$GITHUB_OUTPUT"
+    - name: Save the YARR prebuild cache once per input revision
+      if: ${{ !cancelled() && inputs.yarr == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.yarr-producer.outputs.yarr-ready == 'true' && steps.yarr-prebuild-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
-        path: ${{ runner.temp }}/jsc/prebuild
-        key: ${{ steps.jsc-prebuild-cache.outputs.cache-primary-key }}
+        path: ${{ runner.temp }}/yarr/prebuild
+        key: ${{ steps.yarr-prebuild-cache.outputs.cache-primary-key }}
     - name: Identify effective native build environment
       id: native-inputs
       shell: setpriv --inh-caps=-all --ambient-caps=-all bash --noprofile --norc -e -o pipefail {0}

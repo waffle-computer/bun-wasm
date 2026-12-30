@@ -1,11 +1,9 @@
-import { isSupportedPairedEngine, programKindForBuild, programProfile } from "../../scripts/engine-kind";
-import { quickjsPair } from "./quickjs-plan-fixture.ts";
 import { expect, test } from "bun:test";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { prepareGuestBuildInputs, verifyGuestBuildReceipt, verifyGuestCompanions, writeGuestBuildReceipt } from "../../scripts/guest-build-receipt.ts";
+import { prepareGuestBuildInputs, verifyGuestBuildReceipt, writeGuestBuildReceipt } from "../../scripts/guest-build-receipt.ts";
 import { guestBuilds, hash } from "../../scripts/guest-source-manifest.ts";
-import { fixtureGit, receiptCli, withCliReceiptFixture, withReceiptFixture, stageProgramFixture, fixtureReceipt, wasm } from "./guest-receipt-fixture.ts";
+import { fixtureGit, receiptCli, withCliReceiptFixture, withReceiptFixture, fixtureReceipt, wasm } from "./guest-receipt-fixture.ts";
 
 async function countCoreModules(core: Uint8Array, action: () => unknown): Promise<number> {
   const constructor = WebAssembly.Module;
@@ -27,25 +25,22 @@ async function countCoreModules(core: Uint8Array, action: () => unknown): Promis
 }
 
 test("guest receipt verification constructs its core module once", async () => {
-  const { core, side } = quickjsPair();
-  const receipt = fixtureReceipt(core, "quickjs", side);
+  const core = wasm;
+  const receipt = fixtureReceipt(core, "browser");
   const constructions = await countCoreModules(core, () => verifyGuestBuildReceipt(core, receipt));
   expect(constructions).toBe(1);
 });
 
-test("guest receipt composition constructs one core module per identity and verification", async () => {
-  await withReceiptFixture(async options => {
-    const selected = { ...options, build: "quickjs" } satisfies typeof options;
-    const artifact = join(options.repository, "dist", guestBuilds.quickjs.artifact);
-    await stageProgramFixture(selected, artifact, "quickjs");
+test("writing a receipt validates the artifact once", async () => {
+  await withReceiptFixture(async (selected, artifact) => {
     const inputs = await prepareGuestBuildInputs(selected);
     const core = await Bun.file(artifact).bytes();
     const constructions = await countCoreModules(core, () => writeGuestBuildReceipt(selected, artifact, inputs));
-    expect(constructions).toBe(2);
+    expect(constructions).toBe(1);
   });
 });
 
-test("guest receipt binds committed repository, selected engine, consumed inputs, tools and exact final bytes", async () => {
+test("guest receipt binds committed repository, build, consumed inputs, tools and exact final bytes", async () => {
   await withReceiptFixture(async (options, artifact) => {
     const inputs = await prepareGuestBuildInputs(options);
     const receipt = await writeGuestBuildReceipt(options, artifact, inputs);
@@ -58,12 +53,12 @@ test("guest receipt binds committed repository, selected engine, consumed inputs
     expect(receipt.sourceManifest.tools.find(tool => tool.name === "clang")?.version).toBe("fixture tool 1");
     expect(JSON.stringify(receipt)).not.toContain("secret.txt");
     expect(receipt.sourceManifest.omissions.length).toBeGreaterThan(0);
-    expect(receipt.program.core.artifactBytes).toBe(8);
+    expect(receipt.artifact.artifactBytes).toBe(8);
     expect(receipt.sysrootReceiptSha256).toBe(hash(await readFile(join(options.sysroot, "bun-wasm-sysroot.json"))));
     expect(await Bun.file(`${artifact}.build.json`).json()).toEqual(receipt);
     expect(() => verifyGuestBuildReceipt(wasm, receipt)).not.toThrow();
     expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, bunHead: "stale" })).toThrow("bunHead");
-    expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, program: { ...receipt.program, core: { ...receipt.program.core, artifactSha256: "0".repeat(64) } } })).toThrow("does not match");
+    expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, artifact: { ...receipt.artifact, artifactSha256: "0".repeat(64) } })).toThrow("does not match");
     expect(() => verifyGuestBuildReceipt(new Uint8Array([1]), receipt)).toThrow("does not match");
     expect(() => verifyGuestBuildReceipt(wasm, { ...receipt, sourceManifest: { ...receipt.sourceManifest, build: "pm" } })).toThrow("digest mismatch");
     const { sourceManifest: _, ...oldReceipt } = receipt;
@@ -74,7 +69,7 @@ test("guest receipt binds committed repository, selected engine, consumed inputs
 test("write command validation can pass its verified receipt as build inputs", async () => {
   await withReceiptFixture(async (options, artifact) => {
     const inputs = await prepareGuestBuildInputs(options);
-    const verified = { ...inputs, program: { kind: "single", core: { artifactSha256: hash(wasm), artifactBytes: wasm.byteLength } } };
+    const verified = { ...inputs, artifact: { artifactSha256: hash(wasm), artifactBytes: wasm.byteLength } };
     verifyGuestBuildReceipt(wasm, verified);
     await expect(writeGuestBuildReceipt(options, artifact, verified)).resolves.toEqual(verified);
   });
@@ -160,18 +155,15 @@ test("artifact/build mismatch is refused without creating a sidecar", async () =
 });
 
 
-for (const build of ["quickjs", "quickjs-minimal", "tools", "jsc"] as const) test(`receipt records the selected ${build} build without compiling it`, async () => {
+for (const build of ["pm", "tools"] as const) test(`receipt records the selected ${build} build without compiling it`, async () => {
   await withReceiptFixture(async options => {
     const selected = { ...options, build };
     const artifact = join(options.repository, "dist", guestBuilds[build].artifact);
-    const kind = programKindForBuild(build);
-    if (kind === "single") await writeFile(artifact, wasm);
-    else if (isSupportedPairedEngine(kind)) await stageProgramFixture(selected, artifact, kind);
-    else throw new Error(`Unsupported normal receipt fixture engine: ${kind}`);
+    await writeFile(artifact, wasm);
     const inputs = await prepareGuestBuildInputs(selected);
     const receipt = await writeGuestBuildReceipt(selected, artifact, inputs);
     expect(receipt.sourceManifest.build).toBe(build);
-    expect(receipt.sourceManifest.groups.some(group => group.name === "jsc-prebuild")).toBe(build === "jsc" || build === "tools");
+    expect(receipt.sourceManifest.groups.some(group => group.name === "yarr-prebuild")).toBe(build === "tools");
     expect(receipt.sourceManifest.groups.some(group => group.name === "boringssl")).toBe(true);
   });
 });
@@ -210,7 +202,7 @@ test("build start refuses a sysroot receipt that names a different installed lib
   });
 });
 
-for (const path of ["vendor/boringssl/crypto/input.c", "vendor/boringssl/ssl/handshake.cc", "jsc-build/webkit/Source/JavaScriptCore/yarr/YarrPattern.cpp", "jsc-build/webkit/Source/JavaScriptCore/runtime/OptionsList.h", "jsc-build/build/jsc/JavaScriptCore/DerivedSources/yarr/YarrCanonicalizeUnicode.cpp"]) test(`tools receipt binds directly consumed native source at ${path}`, async () => {
+for (const path of ["vendor/boringssl/crypto/input.c", "vendor/boringssl/ssl/handshake.cc", "yarr-build/webkit/Source/JavaScriptCore/yarr/YarrPattern.cpp", "yarr-build/webkit/Source/JavaScriptCore/runtime/OptionsList.h", "yarr-build/build/yarr/JavaScriptCore/DerivedSources/yarr/YarrCanonicalizeUnicode.cpp"]) test(`tools receipt binds directly consumed native source at ${path}`, async () => {
   await withReceiptFixture(async options => {
     const selected = { ...options, build: "tools" } as const;
     const artifact = join(options.repository, "dist", guestBuilds.tools.artifact);
@@ -220,45 +212,6 @@ for (const path of ["vendor/boringssl/crypto/input.c", "vendor/boringssl/ssl/han
     await expect(writeGuestBuildReceipt(selected, artifact, inputs)).rejects.toThrow("changed during the build");
   });
 });
-
-for (const build of ["quickjs", "quickjs-minimal", "jsc"] as const) test(`${build} receipt requires matching side identity, origin and bytes`, async () => {
-  await withReceiptFixture(async options => {
-    const selected = { ...options, build };
-    const kind = build === "jsc" ? "jsc" : "quickjs";
-    const directory = join(options.repository, "dist");
-    const artifact = join(directory, programProfile(kind).core);
-    const sidePath = join(directory, programProfile(kind).side);
-    const { core, side } = await stageProgramFixture(selected, artifact, kind);
-    const inputs = await prepareGuestBuildInputs(selected);
-    const receipt = await writeGuestBuildReceipt(selected, artifact, inputs);
-    if (receipt.program.kind === "single") throw new Error("Expected paired receipt");
-    expect(receipt.program.side).toEqual({ artifactSha256: hash(side), artifactBytes: side.length });
-    expect(() => verifyGuestBuildReceipt(core, { ...receipt, program: { kind, core: receipt.program.core } })).toThrow("companion fields");
-    expect(() => verifyGuestBuildReceipt(core, { ...receipt, program: { ...receipt.program, side: { artifactSha256: "bad", artifactBytes: 8 } } })).toThrow("artifact identity");
-    expect(() => verifyGuestBuildReceipt(core, { ...receipt, engineOrigin: undefined })).toThrow("program build receipt");
-    expect(() => verifyGuestBuildReceipt(core, { ...receipt, engineInputSha256: "0".repeat(64) })).toThrow("origin/input");
-    expect(await verifyGuestCompanions(receipt, directory)).toEqual(new Uint8Array(side));
-    await writeFile(sidePath, new Uint8Array(Array.from(side).concat([0, 2, 1, 120])));
-    await expect(verifyGuestCompanions(receipt, directory)).rejects.toThrow("artifact bytes");
-    await writeFile(sidePath, "not wasm");
-    await expect(verifyGuestCompanions(receipt, directory)).rejects.toThrow();
-    await rm(sidePath);
-    await expect(verifyGuestCompanions(receipt, directory)).rejects.toThrow(programProfile(kind).side);
-    await expect(writeGuestBuildReceipt(selected, artifact, inputs)).rejects.toThrow(programProfile(kind).side);
-  });
-});
-
-for (const retired of ["build", "program", "prebuild"]) test(`withdrawn Hermes ${retired} cannot enter a new guest receipt`, () => {
-  const receipt = fixtureReceipt(wasm, "browser");
-  if (retired === "build") Reflect.set(receipt.sourceManifest, "build", "hermes");
-  if (retired === "program") Reflect.set(receipt.program, "kind", "hermes");
-  if (retired === "prebuild") Reflect.set(receipt.sourceManifest, "groups", receipt.sourceManifest.groups.concat([
-    { name: "hermes-prebuild", files: [{ path: "wasi/lib/libhermesvm_bunwasm.a", sha256: "0".repeat(64), bytes: 1 }] },
-  ]));
-  Reflect.set(receipt, "sourceManifestSha256", hash(JSON.stringify(receipt.sourceManifest)));
-  expect(() => verifyGuestBuildReceipt(wasm, receipt)).toThrow();
-});
-
 
 test("linked TLS inputs cannot be omitted when their source directory is absent", async () => {
   await withReceiptFixture(async options => {

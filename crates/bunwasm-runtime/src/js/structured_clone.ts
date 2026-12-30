@@ -7,8 +7,6 @@ type StructuredCloneInternal = BunWasm.Internal & {
   isProxy?: (value: unknown) => boolean;
   clonePorts?: (value: unknown, options: { transfer: unknown[] }) => unknown;
   isMessagePort?: (value: unknown) => boolean;
-  isWasmMemoryBuffer?: (value: unknown) => boolean;
-  isWasmCapability?: (value: unknown) => boolean;
   native: BunWasm.Native & { transferArrayBuffers(buffers: unknown[]): void };
 };
 (function (internal: StructuredCloneInternal) {
@@ -185,7 +183,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
     }
 
     cloneObject(value: object): unknown {
-      if (internal.isWasmCapability?.(value)) throw dataCloneError();
+      if (value instanceof WebAssembly.Table || value instanceof WebAssembly.Global) throw dataCloneError();
       const special = this.cloneSpecial(value);
       if (special !== undefined) return this.remember(value, special);
       if (brand(mapSize, value)) return this.cloneMap(value as Map<unknown, unknown>);
@@ -248,7 +246,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
     const buffers = transferList(options);
     if (internal.clonePorts && buffers.some((item) => internal.isMessagePort!(item))) return internal.clonePorts(value, { transfer: buffers });
     const result = new Cloner().clone(value);
-    for (const buffer of buffers) if (internal.isWasmMemoryBuffer?.(buffer)) throw dataCloneError("WebAssembly memory is not transferable");
+    for (const buffer of buffers) if (internal.native.isWasmMemoryBuffer?.(buffer)) throw dataCloneError("WebAssembly memory is not transferable");
     try { internal.native.transferArrayBuffers(buffers); }
     catch { throw dataCloneError("ArrayBuffer is not detachable"); }
     return result;

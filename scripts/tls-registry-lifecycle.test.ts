@@ -8,7 +8,6 @@ function source(path: string): string {
 
 const runtime = source("crates/bunwasm-runtime/src/lib.rs");
 const natives = source("crates/bunwasm-runtime/src/natives.rs");
-const split = source("crates/bunwasm-runtime/src/split.rs");
 const tls = source("crates/bunwasm-runtime/src/tls.rs");
 const bindings = source("crates/bunwasm-runtime/src/tls/bindings.rs");
 const trust = source("crates/bunwasm-runtime/src/tls/trust.rs");
@@ -62,7 +61,6 @@ describe("process-owned TLS registry source contract", () => {
 
   test("terminal edges dispose without changing the normal browser handoff", () => {
     expect(runtime).toContain("self.dispose_tls();\n        self.directories.borrow_mut().close_all();");
-    expect(split).toContain("let code = run(1);\n    state.dispose_tls();");
     const exit = bootstrap.slice(fieldIndex(bootstrap, "function emitExit"), fieldIndex(bootstrap, "internal.emitExit = emitExit"));
     const dispose = fieldIndex(exit, "native.tlsDispose();");
     const cancel = exit.lastIndexOf("internal.cancelIoWaiters();", dispose);

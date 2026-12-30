@@ -63,7 +63,7 @@ separately in `0022-reexport-loader-selectors.md`.
 
 `import_requests.ts` normalizes dynamic specifiers and options synchronously inside
 a fresh import promise, before any deferred load. The bootstrap initializes the
-record loader's captured helper without adding a Hermes factory-native method.
+record loader's captured helper during initialization.
 Browser record graph preparation and linking both use import-only resolution.
 Default CommonJS resolution and the native module-host interface are unchanged.
 

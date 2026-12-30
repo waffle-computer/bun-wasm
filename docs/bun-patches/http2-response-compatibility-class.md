@@ -52,9 +52,6 @@ response-class boundary, not HTTP/2 transport or complete Astro compatibility.
 | [HTTP/2 response compatibility class](#http2-response-compatibility-class) | Port | Adapt Bun's response class, paired end-completion listeners and link-header validation to the existing Node stream implementation without JSC intrinsics. |
 | [HTTP/2 builtin registration](#http2-response-compatibility-class) | Host feature | Original factory registration exposes one shared response constructor through named, default and CommonJS exports. |
 
-The feature-owned `checks/native-astro-http2-response.json` registers the fixture
-under the existing blocking native gate. JSC retains its existing embedding gate
-and runs this fixture against the single shared JSC guest. The fixture path also
-selects that gate. Neither selection adds a build or weakens a receipt check.
+The browser fixture runs in the Worker.
 
 [Ledger scope and pinned revisions](scope.md).

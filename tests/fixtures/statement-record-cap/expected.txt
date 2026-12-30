@@ -12,4 +12,3 @@ record cap, function bare ifs: ok
 record cap, function bare ifs, 16-bit: ok
 record cap, arrow blocks: ok
 record cap, arrow blocks, 16-bit: ok
-negative controls: 9 of 9 broken contracts rejected, intact contract accepted

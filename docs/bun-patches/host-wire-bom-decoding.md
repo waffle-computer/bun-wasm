@@ -23,7 +23,7 @@ The initial wire/public decoder extraction came from PR102 at
 `dddc31daca46d7faeb1834d66039b3acb635128c`. PR172's consumer policy and streaming
 state correction follow its independent source review at
 `b4d7d206bd4eb7cb5681a8bcc329ec4326923896`; they are new source, not a claim of exact
-historical extraction. No Bun, Node, WebKit or QuickJS source is changed, so there
+historical extraction. No Bun, Node or WebKit source is changed, so there
 is no upstream source revision for these edits.
 
 `scripts/engine-host-wire.test.ts` evaluates actual wire reader/writer, codec,

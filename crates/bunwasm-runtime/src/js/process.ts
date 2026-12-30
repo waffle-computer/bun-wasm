@@ -81,29 +81,10 @@
     if (key === "") return true;
     const text = `${value as string}`;
     target[key] = text;
-    if (key === "TZ") timeZoneChanged(text);
     if (internal.workerEnvChange) internal.workerEnvChange(key, text);
     return true;
   }
-  // Node's RealEnvStore::Set and ::Delete reset the time zone on every TZ write, on the main
-  // thread only (a worker's env is a map), and so does Bun. Updates another thread made
-  // to a shared environment do not, as in Bun. Names over 31 characters are ignored, as in Bun.
   const envTarget = native.env();
-  const workerProcess = Object.hasOwn(envTarget, "BUNWASM_WORKER_INIT");
-  // The engine answers with the zone ID ICU resolved (GMT and Etc/UTC are UTC, EST5EDT is
-  // America/New_York), and the Intl fallback takes that ID rather than the raw name.
-  function applyTimeZone(zone: string | undefined) {
-    let resolved = native.setTimeZone?.(zone ?? "");
-    // QuickJS has no zones of its own: time_zone.ts gives it one zone's offsets from the Intl
-    // fallback's zone data, read natively without loading that data (1 to 2 ms).
-    if (resolved === undefined && native.setLocalTimeOffsets) resolved = internal.require("time_zone")(zone ?? "");
-    if (typeof resolved === "string") internal.setIntlTimeZone?.(resolved);
-  }
-  function timeZoneChanged(zone: string | undefined) {
-    if (!workerProcess && !internal.envFromPeer) applyTimeZone(zone);
-  }
-  // The zone a process or worker starts with applies to the Intl fallback as well as to local time.
-  if (typeof envTarget.TZ === "string") applyTimeZone(envTarget.TZ);
   function defineError(message: string) {
     return Object.assign(new TypeError(message), { code: "ERR_INVALID_OBJECT_DEFINE_PROPERTY" });
   }
@@ -116,7 +97,6 @@
     },
     deleteProperty(target, key) {
       delete target[key];
-      if (key === "TZ") timeZoneChanged(undefined);
       if (typeof key === "string" && internal.workerEnvChange) internal.workerEnvChange(key, undefined);
       return true;
     },
@@ -162,29 +142,12 @@
   }
   hrtime.bigint = () => BigInt(Math.floor(internal.fakeTimers?.elapsedNanoseconds ?? native.nanoseconds()));
 
-  // A guest's resident memory is the core's linear memory, which every engine shares (on the
-  // Browser engine too, whose JS heap is the page's). The core reads its size directly, without
-  // the engine's heap counters; where it cannot, the engine record's figures stand in.
-  function residentBytes(usage?: ReturnType<BunWasm.Native["memoryUsage"]>) {
-    const linear = native.linearMemoryBytes?.();
-    if (typeof linear === "number") return linear;
-    const record = usage ?? native.memoryUsage();
-    return record.rss ?? record.wasmCapacity ?? 0;
-  }
-  // Node's five counters, as numbers. The engine's own extras stay readable but are not
-  // enumerable, so the result compares and prints like Node's and Bun's.
+  // The process owns its Wasm memory. The Worker supplies the JavaScript heap counters.
   function memoryUsage() {
-    const usage = native.memoryUsage();
-    const result = {
-      rss: residentBytes(usage), heapTotal: usage.heapTotal ?? 0, heapUsed: usage.heapUsed ?? 0,
-      external: usage.external ?? 0, arrayBuffers: usage.arrayBuffers ?? 0,
-    };
-    for (const key of ["arrayBufferCount", "wasmCapacity", "failedAllocation"] as const) {
-      if (key in usage) Object.defineProperty(result, key, { value: usage[key], writable: true, configurable: true, enumerable: false });
-    }
-    return result;
+    const { heapTotal, heapUsed, external, arrayBuffers } = native.memoryUsage();
+    return { rss: native.linearMemoryBytes(), heapTotal, heapUsed, external, arrayBuffers };
   }
-  memoryUsage.rss = () => residentBytes();
+  memoryUsage.rss = () => native.linearMemoryBytes();
 
   // Bun's lazily built process properties (PropertyCallback): the first read or write leaves an
   // ordinary writable data property behind.
@@ -441,8 +404,6 @@
     versions: {
       node: NODE_VERSION,
       bun: info.version,
-      // Only the running engine names itself (quickjs, webkit, spidermonkey, hermes, or the
-      // Node host's v8), so `process.versions.quickjs` detects QuickJS and nothing else.
       ...(native.engineVersion ? { [native.engineVersion[0]]: native.engineVersion[1] } : {}),
       modules: "147",
       wasi: "preview1",

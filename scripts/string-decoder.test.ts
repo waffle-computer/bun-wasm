@@ -35,8 +35,8 @@ function loadStringDecoder(maxLength?: number) {
   };
 }
 
-function loadJscInternals(engine: string, stringIs8Bit?: (value: unknown) => boolean | undefined) {
-  const internal = { native: { engine, stringIs8Bit } };
+function loadJscInternals() {
+  const internal = { native: {} };
   return runInNewContext(emit("jsc_internals"), { Error, TypeError })(internal) as {
     isLatin1String(value: unknown): boolean;
     isUTF16String(value: unknown): boolean;
@@ -98,21 +98,8 @@ test("StringDecoder.text() preserves pending bytes and reads live intrinsic Data
   expect(coercions).toBe(1);
 });
 
-test("jscInternals delegates physical string width on engines that expose it and throws unsupported elsewhere", () => {
-  const jsc = loadJscInternals("jsc", (value) => {
-    if (typeof value !== "string") throw new TypeError("Expected a string");
-    return value === "8bit";
-  });
-  expect(jsc.isLatin1String("8bit")).toBe(true);
-  expect(jsc.isUTF16String("8bit")).toBe(false);
-  expect(jsc.isLatin1String("16bit-ascii")).toBe(false);
-  expect(jsc.isUTF16String("16bit-ascii")).toBe(true);
-  expect(() => jsc.isLatin1String(123)).toThrow("Expected a string");
-  expect(() => jsc.isUTF16String(null)).toThrow("Expected a string");
-
-  for (const engine of ["quickjs", "host"]) {
-    const unsupported = loadJscInternals(engine);
-    expect(() => unsupported.isLatin1String("abc")).toThrow(expect.objectContaining({ code: "ERR_UNSUPPORTED" }));
-    expect(() => unsupported.isUTF16String("abc")).toThrow(expect.objectContaining({ code: "ERR_UNSUPPORTED" }));
-  }
+test("jscInternals reports that the browser cannot expose physical string width", () => {
+  const unsupported = loadJscInternals();
+  expect(() => unsupported.isLatin1String("abc")).toThrow(expect.objectContaining({ code: "ERR_UNSUPPORTED" }));
+  expect(() => unsupported.isUTF16String("abc")).toThrow(expect.objectContaining({ code: "ERR_UNSUPPORTED" }));
 });

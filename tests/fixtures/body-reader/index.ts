@@ -1,4 +1,8 @@
-import { text, blob } from "node:stream/consumers";
+import consumers, { text, blob, arrayBuffer, buffer, json } from "node:stream/consumers";
+for (const [key, value] of Object.entries({ text, blob, arrayBuffer, buffer, json })) {
+  assert(Reflect.get(consumers, key) === value, key + " binding");
+}
+assert(await consumers.text(["Prisma ", "stdin"]) === "Prisma stdin", "consumer export");
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 function readerOnly<T>(source: UnderlyingDefaultSource<T>) {
   const stream = new ReadableStream<T>(source, { highWaterMark: 0 });

@@ -65,7 +65,7 @@
     const fail = iterator.throw.bind(iterator);
     type Result = IteratorResult<T | undefined, unknown>;
     let pending: Promise<Result> | undefined;
-    // QuickJS can strand requests queued behind a completed generator.
+    // Preserve the order of next, return and throw for concurrent callers.
     function enqueue(action: () => Promise<Result>) {
       const result = pending ? pending.then(action, action) : action();
       pending = result;

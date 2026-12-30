@@ -30,13 +30,7 @@ Class **Runtime behavior**. The behavioral reference is Bun at revision
 - `body_streams.ts` tees the runtime's own network bodies (fetch() responses and Bun.serve
   requests, marked in `net.js`) through a plain stream, so both branches get the same chunk
   objects as in Bun. The streams standard copies each chunk of a byte stream for the second
-  branch, and a byte stream the program made keeps that copy, as in Bun. The extra stream
-  costs one promise hop per chunk: reading both branches of a 64 MiB fetch() clone took about
-  13% longer on QuickJS in review.
-- `fetch_args.ts` marks a Request's own body used when fetch() refuses it for GET or HEAD, as
-  Bun does, so it cannot be sent again.
-- `bun_tcp.ts`: a Bun.connect() socket has `Symbol.dispose`, Bun's alias for `end()`.
-- `web.js` lets a GET or HEAD Request carry a body, as Bun does. `fetch_args.ts` still rejects
+  branch, and a byte stream the program made keeps that copy, as in Bun. `fetch_args.ts` still rejects
   sending one, including a Request's own non-empty body, with Bun's
   `fetch() request with GET/HEAD method cannot have body.`
 - `fetch_args.ts` makes Bun's early checks on an `s3://` fetch, in Bun's order: a stream body

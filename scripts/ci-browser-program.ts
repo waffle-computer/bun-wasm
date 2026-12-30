@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { artifactIdentity, verifyGuestBuildReceipt, verifyGuestCompanions } from "./guest-build-receipt.ts";
+import { artifactIdentity, verifyGuestBuildReceipt } from "./guest-build-receipt.ts";
 import { git, guestBuilds } from "./guest-source-manifest.ts";
-import type { ProgramInputSnapshot } from "./guest-core-receipt.ts";
+import type { SourceManifest } from "./guest-source-manifest.ts";
 import { isPreparedReceipt } from "../src/program-files.ts";
 import { preparedPath, readPrepared } from "./prepared-receipt.ts";
 import { writeProgramDelivery } from "./ci-program-delivery.ts";
 import { assertShippedGuestHasNoNames } from "./wasm-name-sections.ts";
 
-type Source = ProgramInputSnapshot["source"];
+type Source = SourceManifest["source"];
 const BUILDS = ["browser", "tools", "pm"] as const;
 
 export type BrowserProgram = Awaited<ReturnType<typeof verifyBrowserProgram>>;
@@ -25,8 +25,6 @@ export async function verifyBrowserProgram(directory: string, source: Source) {
     verifyGuestBuildReceipt(bytes, receipt);
     assert.equal(receipt.sourceManifest.build, build, `Standard ${build} recipe required`);
     assert.deepEqual(receipt.sourceManifest.source, source, `${build} source mismatch`);
-    assert.equal(receipt.profile, undefined, `${build} split profile required`);
-    await verifyGuestCompanions(receipt, directory);
     programs.push({ build, name, ...artifactIdentity(bytes), source: receipt.sourceManifest.source,
       inputs: { bunHead: receipt.bunHead, bunTree: receipt.bunTree, sysrootReceiptSha256: receipt.sysrootReceiptSha256 } });
     files.push({ name, bytes }, { name: `${name}.build.json`, bytes: receiptBytes });
@@ -35,7 +33,7 @@ export async function verifyBrowserProgram(directory: string, source: Source) {
     files.push({ name: preparedPath(name), bytes: new TextEncoder().encode(`${JSON.stringify(prepared)}\n`) });
   }
   for (const program of programs.slice(1)) assert.deepEqual(programs[0]?.inputs, program.inputs, "The programs were built from different sources of Bun or another sysroot");
-  return { files, delivery: { schema: 1, profile: "split", source, programs, files: files.map(file => ({ name: file.name, ...artifactIdentity(file.bytes) })) } };
+  return { files, delivery: { schema: 1, source, programs, files: files.map(file => ({ name: file.name, ...artifactIdentity(file.bytes) })) } };
 }
 
 export async function exportBrowserProgram(directory: string, output: string, source: Source): Promise<void> {

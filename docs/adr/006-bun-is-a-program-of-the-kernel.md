@@ -26,7 +26,7 @@ answers on a Unix socket, and the JavaScript that runs scripts on the Worker's o
 - **Keep the calls in the host and let the kernel provide them.** Every call would have two owners, and
   a program next to Bun would still see other processes and sockets than Bun does.
 - **Let the page fetch for the program through the adapter.** It is faster for one program, but
-  `bun install` has no adapter, and the other engines have none either.
+  `bun install` has no adapter.
 - **Start Bun's own code from the page, without a file.** Then a shell can't start it, and nor can Bun.
 
 ## Consequences

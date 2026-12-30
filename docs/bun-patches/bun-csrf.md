@@ -12,4 +12,4 @@ Verification follows `lib.rs`: drop one trailing NUL; for hex, reject an odd len
 
 The JavaScript side reads options as `csrf_jsc.rs` does, from any object including a function with properties: encodings `base64`, `base64url` and `hex` in any case, algorithms `blake2b256`, `blake2b512`, `sha256`, `sha384`, `sha512` and `sha512-256` with BoringSSL's `sha-*` spellings, durations as integers from 0 to 2^53 - 1, and string secrets and session ids, with Bun's messages for each rejection.
 
-`cargo test -p bunwasm-runtime csrf` covers the formats, tampering, NUL and whitespace handling and the default secret. `tests/fixtures/bun-probe-utils` compares replaced globals, every option rejection and the decoding cases with native Bun on every engine.
+`cargo test -p bunwasm-runtime csrf` covers the formats, tampering, NUL and whitespace handling and the default secret. `tests/fixtures/bun-probe-utils` compares replaced globals, every option rejection and the decoding cases with native Bun in the browser.

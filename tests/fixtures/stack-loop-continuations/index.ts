@@ -1,15 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-function quickjsDepth(): number {
-  try { new Function("let let = 1"); } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    if (error.message === "'let' is not a valid lexical identifier") return 5000;
-    if (error.message.includes("Cannot use 'let' as an identifier name") || error.message === "let is disallowed as a lexically bound name") return 200;
-    throw new Error("Unrecognized parser fingerprint", { cause: error });
-  }
-  throw new Error("Invalid lexical declaration was accepted");
-}
-
 function visit(n: number, a?: number, b?: number): number {
   return n === 0 ? Number(a === undefined && b === undefined) : 1 + visit.call(null, n - 1);
 }
@@ -74,12 +64,8 @@ function reduceChecks(depth: number): void {
 if (process.argv[2] === "run") {
   main(Number(process.argv[3]));
 } else {
-  const depth = quickjsDepth();
-  for (const budget of ["32", "36"]) {
-    const env = depth === 5000 ? { ...process.env, BUN_WASM_STACK_KIB: budget } : process.env;
-    const child = spawnSync(process.execPath, [__filename, "run", String(depth)], { env, encoding: "utf8" });
-    process.stdout.write(child.stdout);
-    process.stderr.write(child.stderr);
-    if (child.status !== 0) throw new Error(`CALL child exited ${child.status}`);
-  }
+  const child = spawnSync(process.execPath, [__filename, "run", "200"], { encoding: "utf8" });
+  process.stdout.write(child.stdout);
+  process.stderr.write(child.stderr);
+  if (child.status !== 0) throw new Error(`CALL child exited ${child.status}`);
 }

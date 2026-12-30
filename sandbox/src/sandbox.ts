@@ -4,7 +4,6 @@ import type { Terminal } from "@xterm/xterm";
 import type { Runtime } from "waffle";
 import { Editor, followFiles } from "../../web/src/editor";
 import { HOME } from "../../web/src/examples";
-import { Engine, isEngine, isInThisBuild } from "../../web/src/playground/engines";
 import { type PreviewOriginConfig, previewHostEnv, resolvePreviewOriginConfig } from "../../web/src/preview-origin/protocol";
 import { errorText, measureStartup } from "../../web/src/startup";
 import { createTerminal, openTerminal } from "../../web/src/terminal-mount";
@@ -31,7 +30,6 @@ async function isAlmostFull(): Promise<boolean> {
 
 /** The sandbox page: a project made from a template, its dev server, and the preview beside the editor. */
 export class Sandbox extends TypedEventTarget<{ change: Event }> {
-  readonly engine: Engine;
   template: Template;
   term: Terminal | undefined;
   editor: Editor | undefined;
@@ -65,9 +63,6 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
     super();
     const params = new URLSearchParams(search);
     this.template = selectTemplate(params.get("template"));
-    const engine = params.get("engine") ?? Engine.Browser;
-    if (!isEngine(engine)) throw new TypeError(`Unknown Bun engine: ${engine}`);
-    this.engine = engine;
     this.isKept = params.get("mode") !== "memory";
     this.workspace = new Workspace({
       name: this.isKept ? NAME : undefined,
@@ -95,9 +90,7 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
     this.term = createTerminal();
     this.term.loadAddon(this.fit);
     this.changed();
-    if (isInThisBuild(this.engine)) return this.workspace.start();
-    this.isBroken = true;
-    this.say(`The engine ${this.engine} is not in this build.`, "error");
+    this.workspace.start();
   }
 
   openTerminal(term: Terminal, node: HTMLElement, signal: AbortSignal): void {
@@ -113,13 +106,6 @@ export class Sandbox extends TypedEventTarget<{ change: Event }> {
   // What the visitor asks for
 
   async open(file: string): Promise<void> { await this.editor?.open(`${this.folder}/${file}`); }
-
-  chooseEngine(engine: string): void {
-    const next = new URL(location.href);
-    if (engine === Engine.Browser) next.searchParams.delete("engine");
-    else next.searchParams.set("engine", engine);
-    location.assign(next);
-  }
 
   /** Stops the dev server, and starts that of another project. */
   chooseTemplate(id: string): Promise<void> {

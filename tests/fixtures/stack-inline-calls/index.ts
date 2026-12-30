@@ -1,27 +1,4 @@
-// Ordinary functions calling ordinary functions is how most JavaScript nests: a parser's
-// recursive descent, a tree walk, a chain of small helpers. On QuickJS those calls run inside
-// one interpreter activation and take no native stack, so they must go far deeper than the
-// 32 and 36 KiB stack budgets browsers off V8 pass could ever hold natively
-// (docs/stack-limits.md), and unbounded recursion must still end in a RangeError the program
-// can catch. Where QuickJS's own parser compiles the source, the children run with those
-// budgets and a depth no native budget of that size reaches; other engines keep the budget
-// they were started with, run a modest depth, and only have to produce the same output.
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
-
-// process.versions is shared by the engines. Recognise measured parser errors and fail
-// closed if that identity changes, rather than silently exempting a QuickJS regression.
-function quickjsParser(): boolean {
-  // oxlint-disable-next-line no-eval -- The compiler under test is the runtime's evaluator.
-  try { (0, eval)("let let = 1"); } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    if (error.message === "'let' is not a valid lexical identifier") return true;
-    if (error.message === "Unexpected keyword 'let'. Cannot use 'let' as an identifier name for a LexicalDeclaration." ||
-        error.message === "let is disallowed as a lexically bound name" || error.message === "a lexical declaration can't define a 'let' binding") return false;
-    throw new Error("Unrecognized parser fingerprint", { cause: error });
-  }
-  throw new Error("Invalid lexical declaration was accepted");
-}
-
 function direct(n: number): number { return n === 0 ? 0 : 1 + direct(n - 1); }
 function even(n: number): number { return n === 0 ? 0 : 1 + odd(n - 1); }
 function odd(n: number): number { return 1 + even(n - 1); }
@@ -68,12 +45,8 @@ function main(depth: number): void {
 if (process.argv[2] === "run") {
   main(Number(process.argv[3]));
 } else {
-  const quickjs = quickjsParser();
-  for (const budget of quickjs ? ["32", "36"] : [undefined, undefined]) {
-    const env = budget ? { ...process.env, BUN_WASM_STACK_KIB: budget } : process.env;
-    const child = spawnSync(process.execPath, [__filename, "run", quickjs ? "5000" : "200"], { env, encoding: "utf8" });
-    process.stdout.write(child.stdout);
-    process.stderr.write(child.stderr);
-    if (child.status !== 0) throw new Error(`inline calls child exited ${child.status}`);
-  }
+  const child = spawnSync(process.execPath, [__filename, "run", "200"], { encoding: "utf8" });
+  process.stdout.write(child.stdout);
+  process.stderr.write(child.stderr);
+  if (child.status !== 0) throw new Error(`inline calls child exited ${child.status}`);
 }

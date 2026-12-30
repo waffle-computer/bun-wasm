@@ -1,8 +1,8 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { ProgramInputSnapshot } from "./guest-core-receipt.ts";
+import type { SourceManifest } from "./guest-source-manifest.ts";
 
-export async function writeProgramDelivery(output: string, files: readonly { name: string; bytes: Uint8Array }[], delivery: { source: ProgramInputSnapshot["source"] }): Promise<void> {
+export async function writeProgramDelivery(output: string, files: readonly { name: string; bytes: Uint8Array }[], delivery: { source: SourceManifest["source"] }): Promise<void> {
   await mkdir(output);
   try {
     for (const file of files) await Bun.write(join(output, file.name), file.bytes);

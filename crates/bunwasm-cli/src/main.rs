@@ -37,24 +37,12 @@ Not available in bun.wasm: upgrade.
 ";
 
 fn transpiler() -> Box<dyn Transpiler> {
-    #[cfg(feature = "bun-transpiler")]
-    {
-        Box::new(bun_transpiler::BunTranspiler)
-    }
-    #[cfg(not(feature = "bun-transpiler"))]
-    {
-        Box::new(bunwasm_runtime::PassthroughTranspiler)
-    }
+    Box::new(bun_transpiler::BunTranspiler)
 }
 
-#[cfg(feature = "bun-transpiler")]
 mod bun_transpiler {
     use bunwasm_runtime::{Loader, RecordError, Transpiled, Transpiler};
     use bunwasm_transpiler::Loader as BunLoader;
-
-    /// The browser engine (feature engine-host) runs on a host JS engine
-    /// without AsyncContext: `await`s get hooks that carry AsyncLocalStorage.
-    const AWAIT_HOOKS: bool = cfg!(feature = "engine-host");
 
     /// A registration record and its mappings back to the registered source.
     fn record(
@@ -110,11 +98,10 @@ mod bun_transpiler {
 
     fn preserve_source(source: &str, loader: BunLoader) -> bool {
         loader == BunLoader::Js
-            && !(AWAIT_HOOKS
-                && (source.contains("await")
-                    || source.contains("yield")
-                    || source.contains("eval")
-                    || source.contains("\\u")))
+            && !(source.contains("await")
+                || source.contains("yield")
+                || source.contains("eval")
+                || source.contains("\\u"))
     }
 
     fn runtime_output(out: bunwasm_transpiler::Transpiled) -> Transpiled {
@@ -171,11 +158,7 @@ mod bun_transpiler {
         }
 
         fn hooks_version(&self) -> u32 {
-            if AWAIT_HOOKS {
-                bunwasm_transpiler::HOOKS_VERSION
-            } else {
-                0
-            }
+            bunwasm_transpiler::HOOKS_VERSION
         }
 
         fn parse_data(
@@ -223,11 +206,7 @@ mod bun_transpiler {
                 return Ok(Transpiled {
                     code: source.to_owned(),
                     mappings: None,
-                    imports: if AWAIT_HOOKS {
-                        self.module_imports(source, path)?
-                    } else {
-                        Vec::new()
-                    },
+                    imports: self.module_imports(source, path)?,
                     module_kind: Some(if path.ends_with(".mjs") {
                         ModuleKind::Esm
                     } else {
@@ -235,7 +214,7 @@ mod bun_transpiler {
                     }),
                 });
             }
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, || {
+            let out = bunwasm_transpiler::with_await_hooks(true, || {
                 bunwasm_transpiler::transpile_with_source_map(source, path, loader, preserve_source)
             })?;
             Ok(runtime_output(out))
@@ -250,13 +229,13 @@ mod bun_transpiler {
         ) -> Result<Transpiled, RecordError> {
             use bunwasm_runtime::import_requests::{ImportMode, ImportRequest};
             let loader = compiler_loader(loader);
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, || {
+            let out = bunwasm_transpiler::with_await_hooks(true, || {
                 bunwasm_transpiler::prepare_module(
                     source,
                     path,
                     loader,
                     preserve_source(source, loader),
-                    !AWAIT_HOOKS,
+                    false,
                     &mut |specifier| {
                         intern(ImportRequest {
                             specifier,
@@ -299,7 +278,6 @@ mod bun_transpiler {
         /// --format=cjs --target=bun --external '*' --sourcemap=inline`.
         /// Imports become `require()` calls read through live getters. No
         /// outdir: with one, the bundler writes the files itself.
-        #[cfg(feature = "bun-build")]
         fn esm_to_cjs(&self, path: &str) -> Result<Transpiled, String> {
             use bunwasm_build::{BuildArgs, Format, SourceMap, Target};
             let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
@@ -316,13 +294,8 @@ mod bun_transpiler {
             };
             let bundle = || bunwasm_build::build(&args);
             let namespace = || bunwasm_transpiler::with_require_esm_namespace(&meta, bundle);
-            let compile = || {
-                if AWAIT_HOOKS {
-                    return bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
-                }
-                namespace()
-            };
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, compile)
+            let compile = || bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
+            let out = bunwasm_transpiler::with_await_hooks(true, compile)
                 .map_err(|log| log.trim_end().to_owned())?;
             let code = out
                 .stdout
@@ -358,7 +331,6 @@ mod bun_transpiler {
             })
         }
 
-        #[cfg(feature = "bun-build")]
         fn build(
             &self,
             request: &bunwasm_runtime::BuildRequest,
@@ -366,12 +338,10 @@ mod bun_transpiler {
             build(request)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_open(&self, path: &str) -> Result<bunwasm_runtime::DevServerResult, String> {
             bunwasm_build::dev_server::open(path).map(dev_server_result)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_rebuild(
             &self,
             id: u32,
@@ -380,12 +350,10 @@ mod bun_transpiler {
             bunwasm_build::dev_server::rebuild(id, changed).map(dev_server_result)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_close(&self, id: u32) {
             bunwasm_build::dev_server::close(id);
         }
 
-        #[cfg(feature = "bun-build")]
         fn color(
             &self,
             input: bunwasm_runtime::ColorInput<'_>,
@@ -406,7 +374,6 @@ mod bun_transpiler {
             })
         }
 
-        #[cfg(feature = "bun-build")]
         fn markdown(
             &self,
             request: &bunwasm_runtime::MarkdownRequest<'_>,
@@ -425,7 +392,6 @@ mod bun_transpiler {
         }
     }
 
-    #[cfg(feature = "bun-build")]
     fn dev_server_result(
         output: bunwasm_build::dev_server::Output,
     ) -> bunwasm_runtime::DevServerResult {
@@ -452,7 +418,6 @@ mod bun_transpiler {
     /// `Bun.build`: the options map onto `bun build`'s flags. Without an
     /// `outdir` nothing is written: the outputs only come back in memory,
     /// named `./<name>.js` like native Bun's.
-    #[cfg(feature = "bun-build")]
     pub(super) fn build(
         request: &bunwasm_runtime::BuildRequest,
     ) -> Result<bunwasm_runtime::BuildResult, String> {
@@ -566,7 +531,6 @@ mod bun_transpiler {
         })
     }
 
-    #[cfg(feature = "bun-build")]
     fn base64_decode(text: &str) -> Option<String> {
         let mut out = Vec::with_capacity(text.len() * 3 / 4);
         let (mut acc, mut bits) = (0u32, 0u32);
@@ -593,7 +557,6 @@ mod bun_transpiler {
 
     /// The string value of `"key"` in a JSON object (source map fields have
     /// no nesting before `mappings`, and VLQ needs no unescaping).
-    #[cfg(feature = "bun-build")]
     fn json_string_field(json: &str, key: &str) -> Option<String> {
         let at = json.find(&format!("\"{key}\""))? + key.len() + 2;
         let rest = json[at..]
@@ -605,18 +568,10 @@ mod bun_transpiler {
     }
 }
 
-#[cfg(feature = "bun-build")]
 mod build_command;
 
-#[cfg(feature = "bun-build")]
 fn build(args: Vec<String>) -> i32 {
     build_command::run(args)
-}
-
-#[cfg(not(feature = "bun-build"))]
-fn build(_: Vec<String>) -> i32 {
-    eprintln!("error: this bun.wasm was built without the bundler (feature bun-build)");
-    1
 }
 
 mod tool_args;
@@ -1242,13 +1197,11 @@ fn parse_command_with_flags(
 }
 
 // Referenced so the linker keeps the host-engine exports (docs/engine-browser.md).
-#[cfg(feature = "engine-host")]
 #[used]
 static KEEP_HOST_ENGINE: [extern "C" fn() -> i32; 2] = [
     bunwasm_runtime::engine_host::bunwasm_ready,
     bunwasm_runtime::engine_host::bunwasm_describe,
 ];
-#[cfg(feature = "engine-host")]
 #[used]
 static KEEP_HOST_CALL: (
     extern "C" fn(u32) -> *mut u8,

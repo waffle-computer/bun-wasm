@@ -129,19 +129,20 @@ test("stream internals preserve state lookup and adapter forwarding", () => {
   expect(Object.keys(internals.modules)).toEqual(["internal/webstreams/adapters", "internal/webstreams/util"]);
 });
 
-function portableConstructor() {
-  class Portable {
+function streamConstructor() {
+  class TestStream {
+    get [Symbol.for("nodejs.webstream.controllerErrorFunction")]() { return () => {}; }
     get locked() {
-      if (!(this instanceof Portable)) throw new TypeError("Invalid receiver");
+      if (!(this instanceof TestStream)) throw new TypeError("Invalid receiver");
       return false;
     }
   }
-  return Portable;
+  return TestStream;
 }
 
-test("stream bindings preserve portable state, brands, and promise helpers", async () => {
-  const Readable = portableConstructor();
-  const Writable = portableConstructor();
+test("stream bindings preserve native brands, and promise helpers", async () => {
+  const Readable = streamConstructor();
+  const Writable = streamConstructor();
   const closedKey = Symbol.for("nodejs.webstream.isClosedPromise");
   for (const Ctor of [Readable, Writable]) Object.defineProperty(Ctor.prototype, closedKey, { get() { return Promise.resolve(); } });
   const eos = Object.assign(() => {}, { kEosNodeSynchronousCallback: Symbol("sync") });
@@ -150,11 +151,8 @@ test("stream bindings preserve portable state, brands, and promise helpers", asy
   const bindings = factory({
     require: (name: string) => name === "streams" ? { ReadableStream: Readable, WritableStream: Writable } : { Buffer },
     builtin: (name: string) => name === "node:zlib" ? { constants: { Z_OK: 0 } } : { isAnyArrayBuffer: (value: unknown) => value instanceof ArrayBuffer },
-    native: { engine: "quickjs" },
   }).create(bundle);
   const readable = new Readable();
-  Reflect.set(readable, "_state", "readable");
-  expect(Reflect.get(readable, Symbol.for("nodejs.stream.readable"))).toBe(true);
   expect(bindings.isReadableStream(readable)).toBe(true);
   expect(bindings.isReadableStream(null)).toBe(false);
   expect(bindings.isWritableStream(undefined)).toBe(false);
@@ -172,8 +170,8 @@ test("stream bindings preserve portable state, brands, and promise helpers", asy
 });
 
 test("destroy hooks and terminal writable cleanup keep their callback behavior", () => {
-  const Readable = portableConstructor();
-  const Writable = portableConstructor();
+  const Readable = streamConstructor();
+  const Writable = streamConstructor();
   const closedKey = Symbol.for("nodejs.webstream.isClosedPromise");
   for (const Ctor of [Readable, Writable]) Object.defineProperty(Ctor.prototype, closedKey, { value: true });
   const eos = Object.assign(() => {}, { kEosNodeSynchronousCallback: Symbol("sync") });
@@ -182,7 +180,6 @@ test("destroy hooks and terminal writable cleanup keep their callback behavior",
   const bindings = factory({
     require: (name: string) => name === "streams" ? { ReadableStream: Readable, WritableStream: Writable } : { Buffer },
     builtin: () => ({ constants: {}, isAnyArrayBuffer: () => false }),
-    native: { engine: "quickjs" },
   }).create(bundle);
   const listeners = new Map<string, Set<(...args: never[]) => void>>();
   const node = {

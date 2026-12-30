@@ -9,24 +9,11 @@ description = "The `bun` binary for wasm32-wasip1"
 name = "bun"
 path = "src/main.rs"
 
-[features]
-default = ["engine-split", "bun-transpiler", "bun-build"]
-# The command core is engine-independent; QuickJS or JavaScriptCore is linked
-# as the selected side program by its producer.
-engine-split = ["bunwasm-runtime/engine-split"]
-# The host's JS engine (bun-browser.wasm, scripts/build-bun-browser.sh).
-engine-host = ["bunwasm-runtime/engine-host", "bun-transpiler"]
-# Bun's real transpiler (crates/bunwasm-transpiler) for .ts/.tsx/.jsx/.toml.
-# Without it only plain JavaScript runs.
-bun-transpiler = ["dep:bunwasm-transpiler"]
-# `bun build`: Bun's bundler (crates/bunwasm-build).
-bun-build = ["dep:bunwasm-build"]
-
 [dependencies]
 bunwasm-process = { path = "../bunwasm-process" }
-bunwasm-runtime = { path = "../bunwasm-runtime", default-features = false }
-bunwasm-transpiler = { path = "../bunwasm-transpiler", optional = true }
-bunwasm-build = { path = "../bunwasm-build", optional = true }
+bunwasm-runtime = { path = "../bunwasm-runtime" }
+bunwasm-transpiler = { path = "../bunwasm-transpiler" }
+bunwasm-build = { path = "../bunwasm-build" }
 
 
 [target.'cfg(target_os = "wasi")'.dependencies]

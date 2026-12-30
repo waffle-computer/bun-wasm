@@ -14,16 +14,16 @@ Start with [Getting started](getting-started.md). Everything else is one click f
 
 ## Understand
 
-- [Project overview](project-overview.md): what runs, the architecture diagram, performance and status.
-- [Architecture](concepts/architecture.md): the layers, the engines, the system below.
+- [Project overview](project-overview.md): what runs, the programs a page loads and their limitations.
+- [Architecture](concepts/architecture.md): the Worker, Bun and the kernel.
 - [Upstream vs. ours](upstream-vs-ours.md): what compiles directly from `vendor/bun`, what is maintained locally, and the phased upstream cutover plan.
-- [Decision records](adr/001-three-engines-behind-one-runtime.md): why the code has its shape. [001 engines](adr/001-three-engines-behind-one-runtime.md), [002 host slots](adr/002-host-functions-installed-in-the-function-table.md), [003 processes](adr/003-processes-run-on-the-waffle-process-abi.md), [004 guest artifacts](adr/004-guests-live-outside-the-package.md), [005 patching Bun](adr/005-patch-bun-minimally-and-keep-a-ledger.md), [006 a program of the kernel](adr/006-bun-is-a-program-of-the-kernel.md).
+- [Decision records](adr/), including [Bun as a kernel program](adr/006-bun-is-a-program-of-the-kernel.md).
 
 ## Look up
 
 Status and measurements:
 
-- [Compatibility](compatibility.md): commands, engines, the framework matrix, Bun's test suite.
+- [Compatibility](compatibility.md): commands, browser tests and known differences.
 - [Limits](limits.md), [Memory ceiling](memory-ceiling.md): memory, stack, threads, processes, network, filesystem, browsers.
 
 Interfaces:
@@ -49,10 +49,10 @@ Provenance:
 ## Contribute
 
 - [Code quality](code-quality.md), [Browser command deadlines](browser-deadlines.md)
-- [JavaScriptCore for wasm32-wasip1](jsc-build.md), [A portable backend for Bun's Rust host functions](bun-jsc-backend.md), [Runtime TypeScript](runtime-typescript.md)
+- [A portable backend for Bun's Rust host functions](bun-jsc-backend.md), [Runtime TypeScript](runtime-typescript.md)
 - [Guest build receipts](guest-build-receipts.md), [Publish Bun's programs](program-publishing.md)
 
 ## Results of earlier versions
 
-- [`app-matrix/`](app-matrix/README.md): real projects on the native launcher and the engines inside Wasm.
-- [`bun-test-suite/`](bun-test-suite/README.md): Bun's upstream tests against each engine.
+- [`app-matrix/`](app-matrix/README.md): historical project runs.
+- [`bun-test-suite/`](bun-test-suite/README.md): historical upstream test runs.

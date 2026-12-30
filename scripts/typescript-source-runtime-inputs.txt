@@ -220,10 +220,6 @@ tests/fixtures/import-text-html/ordinary.cjs
 tests/fixtures/import-text-html/reexports.mjs
 tests/fixtures/import-text-html/side-effect.mjs
 tests/fixtures/import-text-html/throwing.mjs
-tests/fixtures/jsc-array-root-gc/index.js
-tests/fixtures/jsc-native-uncaught-fallback/index.js
-tests/fixtures/jsc-native-uncaught-object/index.js
-tests/fixtures/jsc-native-uncaught-primitive/index.js
 tests/fixtures/memory-grow/index.js
 tests/fixtures/module-meta-commonjs/arity.cjs
 tests/fixtures/module-meta-commonjs/index.mjs
@@ -483,8 +479,6 @@ tests/fixtures/worker-execution/preload.cjs
 tests/fixtures/worker-node-executable/child.mjs
 tests/fixtures/worker-node-executable/index.mjs
 tests/fixtures/worker-node-executable/worker.cjs
-tests/hermes/fixtures/next-jest-worker/processChild.js
-tests/hermes/fixtures/next-jest-worker/threadChild.js
 tests/stack-depth.js
 tests/transpiler-hooks/expected.mjs
 tests/transpiler-hooks/input.mjs

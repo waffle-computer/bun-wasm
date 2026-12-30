@@ -1,5 +1,4 @@
-// ES modules as registration records, for engines without a native module loader
-// (Hermes) and for the browser engine's workers, whose import cycles cannot use
+// A Worker loads cyclic graphs as records because it cannot create circular
 // native module URLs. Each module arrives as a registration record
 // (bunwasm-transpiler's register.rs): its requests, imports and re-exports as
 // data, and its body as a generator whose first two steps register export
@@ -84,7 +83,6 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   const { toStringTag, iterator: iteratorSymbol, asyncIterator: asyncIteratorSymbol } = Symbol;
   const { dispose: disposeSymbol, asyncDispose: asyncDisposeSymbol } = Symbol as unknown as { dispose: symbol; asyncDispose: symbol };
   const NativeTypeError = TypeError;
-  // Hermes has no `using` and no SuppressedError.
   const { SuppressedError: NativeSuppressedError } = globalThis as { SuppressedError?: new (error: unknown, suppressed: unknown, message: string) => Error };
   // oxlint-disable-next-line no-eval -- A module's `arguments` is resolved in the global scope (ModuleApi.ga).
   const globalEval = eval;
@@ -122,15 +120,6 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   }
 
   function capability(): Capability {
-    const owned = native.owned;
-    if (owned !== undefined) {
-      const promise = owned.create<void>();
-      return {
-        promise,
-        resolve: () => owned.resolve(promise, undefined),
-        reject: error => owned.reject(promise, error),
-      };
-    }
     let resolve!: () => void;
     let reject!: (error: unknown) => void;
     const promise = new NativePromise<void>((res, rej) => {
@@ -814,22 +803,6 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     }
   }
 
-  function requireModule(specifier: string, referrer: string): Promise<object> {
-    const owned = native.owned!;
-    const bridge = owned.create<object>();
-    let mod: Mod;
-    let source: Promise<void>;
-    try {
-      if (!active()) return bridge;
-      mod = loadGraph(added => load(specifier, referrer, added));
-      source = evaluate(mod);
-    } catch (error) {
-      if (error !== EXITED && active()) owned.reject(bridge, error);
-      return bridge;
-    }
-    owned.forward(source, () => namespaceOf(mod), bridge);
-    return bridge;
-  }
 
   const api = {
     // The engine's `import_module`: loads, links and starts evaluating now.
@@ -842,7 +815,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     dynamicImport,
     newSession,
   };
-  return native.owned === undefined ? api : { ...api, requireModule };
+  return api;
   }
   return newSession(native, installHook !== false);
 })

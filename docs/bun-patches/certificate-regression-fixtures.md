@@ -9,7 +9,7 @@ The PEM bytes are unchanged. `alt-0-cert.pem` is named `escaped-san.pem`, and
 `info-2-cert.pem` is named `unknown-access.pem` locally.
 They are public test data, including a test private key. The standalone TypeScript fixture
 is original and checks the real wasm parser, certificate names, fingerprints, signatures,
-KeyObjects, issuer checks and legacy fields on every engine.
+KeyObjects, issuer checks and legacy fields in the browser.
 
 
 ## Classification

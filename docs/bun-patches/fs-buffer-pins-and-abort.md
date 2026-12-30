@@ -14,7 +14,7 @@ Bun pins the bytes an fs call reads until the call completes: the data of `write
 a pinned ArrayBuffer: `ArrayBuffer::transferTo` in
 `Source/JavaScriptCore/runtime/ArrayBuffer.cpp` copies a non-detachable buffer
 instead, so `transfer()` and `transferToFixedLength()` return a copy and the
-original stays attached. QuickJS, the JSC guest and the browser host engine have
+original stays attached. The browser can have
 no such pins, so `fs_buffer_pins.ts` counts pins per ArrayBuffer in a WeakMap
 and replaces those two prototype methods. A pinned buffer gets a copy; any other
 buffer reaches the original method. JavaScript has no way to make a buffer
@@ -31,9 +31,7 @@ its result, so the buffer is detachable again by the time the callback or
 promise reaction runs. The replacement methods are installed when the module
 first loads, which is the first callback or promise fs call given bytes. A call
 whose path and data hold no bytes allocates nothing for pins and runs the same
-delivery closure as before. On QuickJS, 100,000 promise `readFile` and callback
-`write` calls take about 2% more CPU than on main, the same difference a control
-loop over unchanged code shows between the two builds.
+delivery closure as before.
 
 Bun reads a byte path when the call starts (`PathLike::from_js` copies a
 resizable buffer at once). `readFileSync`, `writeFileSync` and `mkdirSync` now
@@ -71,5 +69,4 @@ AbortError itself match Bun.
 
 The `fs-buffer-pins` and `fs-abort-signal` fixtures compare these behaviors with
 native Bun 1.4.4. Run them with
-`scripts/test.sh --engine quickjs fs-buffer-pins fs-abort-signal` (and `jsc`,
-`browser`).
+`bun tests/browser/run.ts --programs dist/programs fs-buffer-pins fs-abort-signal`.

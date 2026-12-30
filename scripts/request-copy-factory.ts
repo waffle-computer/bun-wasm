@@ -5,8 +5,7 @@ import { mimeTypeInterned } from "./mime-types-stub";
 
 const directory = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 
-export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
-  const engine = kind === "native" ? "host" : "quickjs";
+export function requestCopyFactory() {
   const context = { Uint8Array, ArrayBuffer, SharedArrayBuffer, TypeError, RangeError, Error, queueMicrotask, TextEncoder, TextDecoder, Request };
   const transpiler = new Bun.Transpiler({ loader: "ts" });
   function factory(name: string, extension = "ts") {
@@ -14,11 +13,11 @@ export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
     const code = extension === "ts" ? transpiler.transformSync(`globalThis.factory = ${source}`) : source;
     return runInNewContext(code, context);
   }
-  const streams: Pick<typeof globalThis, "ReadableStream" | "TransformStream"> = kind === "native" ? { ReadableStream, TransformStream } : factory("streams_polyfill", "js")();
+  const streams: Pick<typeof globalThis, "ReadableStream" | "TransformStream"> = { ReadableStream, TransformStream };
   Object.assign(context, streams);
   const modules = new Map<string, unknown>([
     ["text_decoder", TextDecoder],
-    ["streams", streams], ["body_streams", factory("body_streams")({ primordials: { Boolean }, native: { engine, PlatformRequest: kind === "native" ? Request : undefined } })],
+    ["streams", streams], ["body_streams", factory("body_streams")({ primordials: { Boolean }, native: { PlatformRequest: Request } })],
     ["url_search_params", factory("url_search_params")()], ["web_brand", () => {}],
     ["url_errors", factory("url_errors")()], ["url_pairs", factory("url_pairs")()],
     ["websocket", { clientClass: () => class {} }],
@@ -35,7 +34,7 @@ export function requestCopyFactory(kind: "polyfill" | "native" = "polyfill") {
     concatBytes: (chunks: Uint8Array[]) => Buffer.concat(chunks),
     realTimers: { setImmediate },
     native: {
-      engine, platformInfo: { version: "fixture", arch: "fixture" },
+      platformInfo: { version: "fixture", arch: "fixture" },
       timeOrigin: () => 0,
       utf8Encode: (text: string) => new TextEncoder().encode(text),
       mimeTypeInterned,

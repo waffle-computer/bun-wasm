@@ -1,6 +1,6 @@
 //! The wasm32 linear-memory maximum of every Bun guest (docs/memory-ceiling.md).
 //! `max-memory.txt` is its one authority; this file is its only Rust reader, shared by the
-//! guest build scripts and the native host through `#[path]`.
+//! guest build scripts through `#[path]`.
 
 /// Bytes: a whole number of pages, at most 2 GiB. Above that, browser hosts would see
 /// addresses as negative i32 values (docs/memory-ceiling.md, stage 3).
@@ -9,7 +9,6 @@ pub const MAX_MEMORY_BYTES: u64 = parse(include_str!("max-memory.txt"));
 const LIMIT: u64 = 1 << 31;
 
 /// One line of decimal bytes, a page multiple in (0, 2 GiB]. Anything else fails the build.
-/// The one parser of every memory authority file (`group_address_space.rs` reads its own).
 pub const fn parse(text: &str) -> u64 {
     let bytes = text.as_bytes();
     assert!(

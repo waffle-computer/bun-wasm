@@ -9,18 +9,11 @@ console.log("platform:", process.platform);
 console.log("version prefix:", process.version.startsWith("v"), typeof process.versions.bun);
 console.log("types:", typeof process.pid, typeof process.hrtime(), typeof process.hrtime.bigint(), typeof process.uptime());
 const mem = process.memoryUsage();
-const { arrayBufferCount, wasmCapacity, failedAllocation, ...base } = mem;
-console.log("memoryUsage keys:", Object.keys(base).sort().join(","));
+console.log("memoryUsage keys:", Object.keys(mem).sort().join(","));
 function counter(value: unknown): boolean {
   return value === null || typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
-console.log("memoryUsage base values:", Object.values(base).every(counter));
-console.log("memoryUsage extensions:",
-  (arrayBufferCount === undefined || counter(arrayBufferCount)) &&
-  (wasmCapacity === undefined || wasmCapacity === null || typeof wasmCapacity === "number" &&
-    Number.isSafeInteger(wasmCapacity) && wasmCapacity > 0 && wasmCapacity % 65536 === 0) &&
-  (failedAllocation === undefined || failedAllocation === null ||
-    counter(failedAllocation.size) && typeof failedAllocation.category === "string" && failedAllocation.category.length > 0));
+console.log("memoryUsage base values:", Object.values(mem).every(counter));
 const [s, ns] = process.hrtime();
 console.log("hrtime:", Number.isInteger(s), Number.isInteger(ns));
 process.stdout.write("stdout.write works\n");

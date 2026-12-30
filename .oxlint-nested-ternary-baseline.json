@@ -33,9 +33,6 @@
       "c55d3a6dae702495",
       "e902dd8d1941210f"
     ],
-    "crates/bunwasm-runtime/src/js/caller_origin.ts": [
-      "9e1c5446a6c8a2e4"
-    ],
     "crates/bunwasm-runtime/src/js/child_ipc.ts": [
       "85b7d76574e7837c"
     ],
@@ -133,9 +130,6 @@
       "3ff5b3cad6679e49",
       "bb8c69fbd7c767af"
     ],
-    "crates/bunwasm-runtime/src/js/source_prepare.ts": [
-      "c34377015c4275c1"
-    ],
     "crates/bunwasm-runtime/src/js/spawn.ts": [
       "9a30bbf4354b14b2",
       "b17f28c3c003014a"
@@ -157,9 +151,6 @@
     "crates/bunwasm-runtime/src/js/web_worker.ts": [
       "6f8e004a24c626ad",
       "ff965c820bb47679"
-    ],
-    "crates/bunwasm-runtime/src/js/webassembly.ts": [
-      "21e9e41ed495b46a"
     ],
     "crates/bunwasm-runtime/src/js/websocket.ts": [
       "2888da2968b2a271",
@@ -213,14 +204,6 @@
     "scripts/generate-crypto-vectors.mjs": [
       "f94341d0108d5b1d"
     ],
-    "scripts/guest-core-receipt.ts": [
-      "0fd3d37d1869659d"
-    ],
-    "scripts/guest-source-manifest.ts": [
-      "3587f77a8877cf08",
-      "9be01e86ea23bbf5",
-      "e19e7b399b1f2007"
-    ],
     "scripts/package-scripts.test.ts": [
       "750d9d5a424d20f2"
     ],
@@ -229,9 +212,6 @@
     ],
     "scripts/rolldown-memory-browser.ts": [
       "176a68485b2240a9"
-    ],
-    "scripts/runtime-emission.test.ts": [
-      "b670f64605fe176d"
     ],
     "scripts/runtime-events.test.ts": [
       "172a957479c5a8f9",
@@ -251,28 +231,12 @@
       "e9db286aaf3936c8",
       "ec863940b11fb14f"
     ],
-    "scripts/spidermonkey-side-core-receipt.ts": [
-      "43b184eb7238d826"
-    ],
-    "scripts/stream-polyfill-node-hooks.ts": [
-      "1201084ad13e1338"
-    ],
     "scripts/test-checks.test.ts": [
       "260ac28a5802e0e7"
     ],
     "scripts/wasm-size-breakdown.ts": [
       "6f61427427b0678b",
       "b20bc8a0ec88863d"
-    ],
-    "spidermonkey/native-profile.ts": [
-      "1204c0e37032f373"
-    ],
-    "tests/package/quickjs-plan-fixture.ts": [
-      "e6aee9d654dde59b"
-    ],
-    "tests/wasm-tables/client.ts": [
-      "7e3a73bde10bec06",
-      "8784aeef9dc618fc"
     ],
     "web/serve.ts": [
       "98f311ea91a878a8"

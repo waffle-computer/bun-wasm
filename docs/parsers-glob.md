@@ -1,7 +1,7 @@
 # Data parsers and glob
 
 The `parsers-glob` branch exposes Bun's glob matcher and walker, data parsers,
-and serialization APIs on all three engines. No vendored Bun source or tests
+and serialization APIs in the browser. No vendored Bun source or tests
 change. The upstream revision is `4ceda2c2868d3a7703c7737ddd9de7244ec384df`.
 
 ## Implementation
@@ -94,9 +94,7 @@ stream progress remain iterative in JS.
 - Subprocess checks remain blocked by `Bun.spawn`. Representative files are
   `glob/leak.test.ts`, `glob/path-length.test.ts`, JSON5 parser isolation
   tests, and TOML robustness tests.
-- Two TOML stringify tests use Europe/Berlin time-zone data. The QuickJS
-  Intl shim lacks that data, so the Temporal polyfill cannot give their
-  native results. TOML's own four literal date/time types, including numeric
+- Two TOML stringify tests use Europe/Berlin time-zone data. The browser supplies the time zone. TOML's own four literal date/time types, including numeric
   offsets and nanosecond precision, pass the conformance corpus.
 - Import attributes that request a loader different from the extension
   still use the runtime's existing import behavior. The matching `.toml`,
@@ -105,5 +103,4 @@ stream progress remain iterative in JS.
   structured diagnostic position. `Bun.build` currently supplies no
   `position.lineText` for that case. This is a build-diagnostic gap.
 - `regression/issue/yaml-parse-syntax-error.test.ts` passes its YAML checks,
-  then compares the engine's ordinary `JSON.parse` error wording. QuickJS
-  does not use native Bun's `JSON Parse error` prefix.
+  then compares the engine's ordinary `JSON.parse` error wording. The prefix varies by browser.

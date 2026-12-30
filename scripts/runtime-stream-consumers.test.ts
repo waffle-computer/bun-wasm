@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { runInContext } from "node:vm";
 import { prepareSourceRuntime, runOwned, SOURCE_BUILD_HANG_CAP_MS, sourceModuleTools, sourceRuntime } from "./fixtures/stream-consumers-runtime";
 import { consumptionControls } from "./fixtures/stream-consumers-control";
@@ -32,19 +31,9 @@ test("stream consumers resolves through public require and import metadata with 
   expect(Object.keys(consumers).toSorted()).toEqual(["arrayBuffer", "blob", "buffer", "bytes", "json", "text"]);
   for (const value of Object.values(consumers)) expect(typeof value).toBe("function");
   expect(source.emitted.get("stream_consumers")).toContain("async function text(");
-  expect(tools("builtin", ["stream/consumers", "node:stream/consumers"]).trim().split("\n"))
+  expect(tools(["stream/consumers", "node:stream/consumers"]).trim().split("\n"))
     .toEqual(["node:stream/consumers", "node:stream/consumers"]);
-  const key = `stream-consumers-${process.pid}`;
-  const path = join(scratch, "consumers.mjs");
-  const value = `globalThis[${JSON.stringify(key)}]`;
-  writeFileSync(path, `import.meta.m = { value: ${value}, default: ${value} };\n${tools("wrapper", Object.keys(consumers))}`);
-  Object.defineProperty(globalThis, key, { value: consumers, configurable: true });
-  try {
-    const imported = await import(pathToFileURL(path).href);
-    expect(imported.default).toBe(consumers);
-    for (const name of Object.keys(consumers)) expect(imported[name]).toBe(Reflect.get(consumers, name));
-    expect(await imported.text(["Prisma ", "stdin"])).toBe("Prisma stdin");
-  } finally { Reflect.deleteProperty(globalThis, key); }
+  expect(await consumers.text(["Prisma ", "stdin"])).toBe("Prisma stdin");
 });
 
 test("stream consumers regression is selected by CI and local runtime checks", () => {

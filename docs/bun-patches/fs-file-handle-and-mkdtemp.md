@@ -50,4 +50,4 @@ libuv error in Bun's order, and `getErrorMap`, which returns a new map on each c
 `errname` does not validate its argument, as in Bun.
 
 The fixtures `tests/fixtures/fs-mkdtemp` and `tests/fixtures/fs-file-handle-streams`
-cover these against native Bun output on QuickJS, JavaScriptCore and the browser engine.
+cover these against native Bun output on the browser.

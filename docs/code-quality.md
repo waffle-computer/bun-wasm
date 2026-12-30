@@ -30,7 +30,7 @@ editors and type-aware lint find the owning project for any file.
 `tsconfig.tooling.json` covers host tests and tools outside the other projects,
 and `quality:types` checks it. `tsconfig.guest.json` gives type information to
 lint, but `tsc` does not check it. It covers programs that run inside the guest
-or against injected harness globals, the dormant Hermes tools, and sandbox template
+or against injected harness globals, and sandbox template
 sources whose framework packages are not installed at the root.
 The quality negative controls still rerun individual gates with invalid input.
 Those are required failure checks, not duplicate successful coverage.
@@ -38,7 +38,7 @@ Those are required failure checks, not duplicate successful coverage.
 The same always-on job is the sole owner of the lightweight CMake preflight suite.
 It runs independently of native selection, so changes to its tests, timeout helper,
 shell entry points, shared helpers or shim inputs cannot skip the suite. These
-checks configure tiny fixtures; they do not build JSC, BoringSSL or Rust.
+checks configure tiny fixtures; they do not build WebKit, BoringSSL or Rust.
 
 The CMake suite detects real native C/C++ compilers once, backs up that fixture,
 and restores it at the same absolute path after each case. Every case still runs
@@ -69,21 +69,10 @@ Then these jobs run:
 - **`Runtime`** runs the checks that need Rust or the WASI SDK, see
   [Feature-owned check discovery](check-discovery.md).
 
-`Bun's programs` restores or builds [JavaScriptCore's libraries](ci-jsc-cache.md), because
-the linter in the tools uses its regular expressions. The hosts of QuickJS, JavaScriptCore
-and SpiderMonkey don't run on this kernel, so no job builds or tests Bun with them.
-
-The owner withdrew Hermes publication on November 1, 2026. Its native VM, side,
-embedding, and app gates are retired rather than recorded as passing. The
-`quality-no-hermes-publication.json` check rejects its return to shipped selectors
-or publication contracts. Generic formatting and source-integrity scans still cover
-retained source, but normal Clippy and workspace tests exclude the two dormant
-Hermes crates. Their old synthetic probes now live under `hermes/`, outside
-normal check discovery.
+The linter needs WebKit's regular expression implementation. CI caches [Yarr and its dependencies](bun-patches/webkit-platform-hunks.md) and checks source, compiler and archive identities before reuse.
 
 Host Clippy covers all test/example targets once. Host tests run once, in release
-mode, including integration and documentation tests. Both WASI feature graphs
-remain checked; their features are not interchangeable. All Clippy commands use
+mode, including integration and documentation tests. The WASI check uses the same compiler and bundler as the shipped CLI. All Clippy commands use
 `--no-deps` so upstream dependencies compile but do not become lint targets.
 
 The native job keeps `CARGO_TARGET_DIR` at the explicitly cached workspace
@@ -100,8 +89,7 @@ restores timestamps only for unchanged files and directories under the owned
 source/build-input roots, including the `tests/` files the runtime embeds.
 Changed, added or renamed inputs get a fresh time. It runs again right after the
 WASI lint probe, which rewrites a source file. The rustup cache holds every
-`rust-toolchain.toml` component, so rust-src keeps its timestamps and the QuickJS
-engine's `-Zbuild-std` target stays fresh.
+`rust-toolchain.toml` component.
 This keeps a fresh checkout from rebuilding every embedded runtime or C archive,
 without hiding real edits. Symlinks are fingerprinted without modifying targets.
 Rustup, Bun downloads, pinned upstream sources, the fixed WASI SDK and the patched
@@ -143,7 +131,7 @@ private executor is configured.
   Unqualified browser-global `name` is forbidden, so a renamed local cannot
   silently capture `window.name` inside a callback.
   Guest fixtures deliberately testing invalid input under `tests/fixtures`,
-  `tests/build` and `tests/jsc` are not host source. Intentional classic-script
+  Guest fixture files are not host source. Intentional classic-script
   factory evaluation and ABI-specific operations have local explained exceptions.
 - Unknot 0.1.2 (`quality:structure` via `scripts/quality-structure.ts`) checks module
   structure across `src/` and `web/src/` in one unified graph (configured in `.unknot.json`
@@ -172,14 +160,12 @@ private executor is configured.
   trivial getter/forwarder matches. jscpd itself omits test functions from its
   structural analysis; exact matching still includes the configured tests.
 - Rust uses `nightly-2026-09-15`, the existing pinned Bun toolchain. Every authored
-  Rust file under `crates/` is formatted, then all 14 workspace crates and all host
+  Rust file under `crates/` is formatted, then all workspace crates and all host
   targets get Clippy with `-D warnings`, locked workspace tests, and
   cargo-machete 0.9.2. Tests run in release mode. No whole authored crate is excluded. These are native-host
   default-feature checks.
 - `quality:wasi` runs locked production Clippy on `wasm32-wasip1` with
-  `-D warnings`, once with QuickJS defaults and once with the browser build's
-  `engine-host,bun-transpiler,bun-build` features and no defaults. Both commands
-  explicitly select the ten authored production crates: CLI, runtime, build,
+  `-D warnings`, selecting the ten authored production crates: CLI, runtime, build,
   glue, POSIX, semver, crypto-sys, transpiler, the engine-independent bun-jsc
   shim and its host proc-macro. Dependencies alone are not
   Clippy primary packages. WASI SDK 34.0 is required. The quality environment
@@ -193,12 +179,6 @@ private executor is configured.
   handlers stop its Cargo process group before restoration. A compile-only gate
   cannot satisfy this control.
 
-The WASI JSC engine and lint/format tools are not included in that target check.
-Their build scripts require generated WebKit headers, JSC archives and a Yarr
-compile database from `scripts/build-jsc.sh`. A stock WASI SDK cannot provide
-those artifacts. Their host workspace code remains checked, but this is not a
-claim of full WASI JSC/tools coverage. Run their existing supported build scripts
-with the matching JSC build inputs to verify that separate configuration.
 
 ## Upstream boundaries
 
@@ -207,13 +187,13 @@ They compile as dependencies but do not inherit our formatting/Clippy policy.
 Bun's own rustc deny settings remain active. Patch 0013 fixes WASI cfg gaps and
 allows only `dead_code` on named native poller/watcher items unused on WASI.
 There is no crate-wide warning cap or new authored-source lint suppression.
-Unchanged dependency warnings, such as Wasmi's, remain visible.
+Unchanged dependency warnings remain visible.
 Three unchanged Bun graph modules included with `#[path]` are explicitly marked
 at their inclusion sites. Authored graph facades, Rust adapters and JS polyfills
 remain checked. rustfmt uses an explicit owned file list and `skip_children=true`
 so following those module paths cannot reformat Bun's source.
 
-The generated bundles `temporal.js`, `streams_polyfill.js`, `node_stream_core.js`,
+The generated bundles `temporal.js`, `node_stream_core.js`,
 `ws_builtin.js` and `bun_console_constructor.js`, plus generated guest metadata,
 are excluded from lint/clone scans. Their generators and authored wrappers stay
 covered. See [the source ledger](bun-patches.md) for provenance.
@@ -287,10 +267,10 @@ Cargo config, SDK and job configuration, upstream pins and patches, native C/C++
 sources and build scripts, and sysroot inputs. The workflow itself is hashed so
 an SDK pin or compiler-command change cannot select an incompatible v2 target.
 Host build tools means the `--version` output of the compilers, CMake, Ninja,
-Make, NASM, pkg-config, the JSC code generators (Ruby, Perl, Python, gperf,
+Make, NASM, pkg-config, WebKit code generators (Ruby, Perl, Python, gperf,
 Bison), glibc and libclang. The runner image version is not part of any Rust
 key: image updates change many unrelated packages, and keying on them forced a
-cold JSC and Cargo rebuild (about 48 minutes) on every image rollout.
+cold WebKit and Cargo rebuild on every image rollout.
 `Cargo.*` stays in the exact-key suffix. Cargo validates manifest, dependency,
 feature, profile, and Rust source fingerprints after a compatible prefix restore.
 The existing input-time check restores timestamps only for unchanged content.

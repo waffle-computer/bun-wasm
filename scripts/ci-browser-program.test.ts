@@ -1,13 +1,13 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureReceipt, wasm } from "../tests/package/guest-receipt-fixture.ts";
-import { appendCustomSection } from "./engine-kind.ts";
+import { appendCustomSection } from "../tests/package/wasm-section.ts";
 import { exportBrowserProgram, verifyBrowserProgram } from "./ci-browser-program.ts";
 import { needsPrograms } from "./ci-changes.ts";
-import { record } from "./guest-core-receipt.ts";
+import { record } from "./guest-build-receipt.ts";
 import { hash } from "./guest-source-manifest.ts";
 import { discoverChecks } from "./test-checks.ts";
 import { writeProgramDelivery } from "./ci-program-delivery.ts";
@@ -103,7 +103,7 @@ test("one job builds Bun's programs, and the pages of every browser run those by
   const recipe = await Bun.file(new URL("./build-bun-browser.sh", import.meta.url)).text();
   expect(recipe).toContain('guest-build-receipt.ts" inputs browser');
   expect(recipe).toContain('"$GUEST_CARGO" build --locked');
-  expect(recipe).toContain("--features engine-host,bun-transpiler,bun-build");
+  expect(recipe).toContain("-p bunwasm-cli");
   expect(recipe).toContain('wasm-opt "${guest_optimize[@]}"');
   expect(recipe).toContain('guest-build-receipt.ts" write "$root/dist/bun-browser.wasm"');
   for (const path of ["scripts/build-bun-browser.sh", "scripts/ci-browser-program.ts", "scripts/ci-program-delivery.ts"]) expect(needsPrograms([path])).toBe(true);

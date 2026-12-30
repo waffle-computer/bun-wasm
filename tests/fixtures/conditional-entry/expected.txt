@@ -1,0 +1,6 @@
+choice 42
+exec ["--conditions=custom","--conditions","second-custom"]
+arguments true ["user-arg"]
+choice 0
+exec []
+arguments true ["control"]

@@ -9,4 +9,4 @@
 
 `Bun.markdown.html(text, options)` and `Bun.markdown.ansi(text, theme)` render with Bun's own `bun_md` crate, which the bundler already links, so the guest grows only by the glue. The runtime reads the options in TypeScript the way `parse_options` does (the compound `autolinks` and `headings` options, then every boolean option by camelCase or snake_case name; like JSC's `is_object`, a function counts as an options object) and passes them to the bundler crate through the `Transpiler` trait, like `Bun.build`. A guest built without the bundler reports that `Bun.markdown` needs it.
 
-`render(text, callbacks)` and `react(text, components)` call into JavaScript for every node and are not ported yet; they throw `ERR_NOT_SUPPORTED_IN_WASM`. `tests/fixtures/bun-probe-utils` compares HTML (tables, strikethrough, heading ids) and plain ANSI output with native Bun on every engine.
+`render(text, callbacks)` and `react(text, components)` call into JavaScript for every node and are not ported yet; they throw `ERR_NOT_SUPPORTED_IN_WASM`. `tests/fixtures/bun-probe-utils` compares HTML (tables, strikethrough, heading ids) and plain ANSI output with native Bun in the browser.

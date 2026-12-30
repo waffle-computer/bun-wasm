@@ -1,7 +1,6 @@
-// Every visible string of the playground showcase (demo bar, engine note, compatibility line,
+// Every visible string of the playground showcase (demo bar, compatibility line,
 // docked preview). Copy edits happen here; components only read these values.
 
-import type { Engine } from "./engines";
 
 export const copy = {
   demoBarLabel: "Run in this tab",
@@ -16,25 +15,7 @@ export const copy = {
     shell: { label: "Bun.$", title: "Run shell globs, pipes, argument escaping, .json(), and exit codes" },
     file: { label: "Bun.file", title: "Write and read text and JSON with Bun.write on the persistent browser filesystem" },
   },
-  engineLabel: "Engine",
-  engineTitle: "Choose the JavaScript engine. Switching reloads the page.",
-  /** Option text in the engine picker. */
-  engineOptions: {
-    browser: "Browser (native)",
-    quickjs: "QuickJS (9 MB)",
-    jsc: "JSC (43 MB)",
-    spidermonkey: "SpiderMonkey (experimental)",
-  } satisfies Record<Engine, string>,
-  /** One line under the demos naming what runs the code right now. */
-  engineNotes: {
-    browser: "This page's own JavaScript engine runs Bun's runtime, with the toolchain in Wasm.",
-    quickjs: "QuickJS runs in Wasm.",
-    jsc: "JavaScriptCore, Bun's own engine, compiled to Wasm with no JIT.",
-    spidermonkey: "SpiderMonkey runs in Wasm.",
-  } satisfies Record<Engine, string>,
   compat: {
-    text: "Framework matrix: 208 of 208 pass.",
-    title: "13 frameworks across 4 engines and 4 browsers: Chrome, Firefox, desktop Safari, and iPhone Safari on the iOS simulator. All 208 passed every phase from install to cleanup, measured 2026-11-23.",
     linkText: "Compatibility",
     href: "https://github.com/waffle-computer/bun-wasm/blob/main/docs/compatibility.md",
   },

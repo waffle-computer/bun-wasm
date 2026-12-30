@@ -2,9 +2,6 @@
   "extends": "./tsconfig.scripts.json",
   "include": [
     "tests/async-context-runtime/**/*",
-    "tests/hermes/**/*",
-    "tests/jsc-embedding/**/*",
-    "hermes/*.ts",
     ".internal/reproducers/**/*",
     "sandbox/template/**/*",
     "sandbox/template-angular/preview.ts",
@@ -16,9 +13,7 @@
     "sandbox/template-vite-svelte/**/*",
     "sandbox/template-vite-vue/**/*",
     "examples/vinext-probe/**/*",
-    "tests/wasm-tables/contract.ts",
-    "tests/wasm-tables/corrections.ts",
-    "tests/wasm-tables/lifetime.ts"
+    "tests/fixtures/wasm-tables/*.ts"
   ],
   "exclude": [
     "**/node_modules/**",

@@ -19,10 +19,7 @@ Bun 1.4.4 also keep running such a timer without yielding. Microtasks still
 drain between callback turns. Before entering callbacks, the scheduler also drains
 pending handled signals and yields to the job queue when a handler ran, at most
 once before letting I/O and callbacks progress. This bound prevents a handler
-that resends its signal from a microtask from starving callbacks. JSC can
-execute the entry module during the job drain, after Rust's initial signal poll;
-without this checkpoint a signal received during synchronous sleep ran after the
-next immediate. The checkpoint stays outside engine interruption callbacks and
+that resends its signal from a microtask from starving callbacks. The checkpoint stays outside engine interruption callbacks and
 preserves the existing I/O phase. This uses the existing signal and I/O interfaces
 and adds no host ABI slot.
 

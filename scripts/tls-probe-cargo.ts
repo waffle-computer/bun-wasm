@@ -84,10 +84,9 @@ export async function inspectCryptoOutput(context: TlsContext, abi: TlsAbi, buil
   assert.equal(cache.get("CMAKE_BUILD_TYPE"), "MinSizeRel");
   assert.equal(cache.get("OPENSSL_NO_ASM"), "1");
   assert.equal(cache.get("BUILD_TESTING"), "OFF");
-  assert.equal(readFileSync(join(directory, "bunwasm-program-profile"), "utf8"), "split");
   const wasi = abi === "wasm32-wasip1";
   assert.equal(cache.get("CMAKE_SYSROOT") ?? "", wasi ? context.sysroot : "");
-  if (wasi) assert.equal(realpathSync(cache.get("CMAKE_TOOLCHAIN_FILE") ?? ""), realpathSync(join(context.workspace, "jsc/wasi-jsc.cmake")), "foreign WASI toolchain");
+  if (wasi) assert.equal(realpathSync(cache.get("CMAKE_TOOLCHAIN_FILE") ?? ""), realpathSync(join(context.workspace, "scripts/wasi.cmake")), "foreign WASI toolchain");
   else assert.ok(!cache.get("CMAKE_TOOLCHAIN_FILE"), "native output has a foreign toolchain");
   const c = context.tools[wasi ? "clang" : "cc"]?.path;
   const cxx = context.tools[wasi ? "cxx" : "hostCxx"]?.path;
@@ -97,7 +96,7 @@ export async function inspectCryptoOutput(context: TlsContext, abi: TlsAbi, buil
   const version = join(directory, "CMakeFiles", metadata[0]!);
   const system = readFileSync(join(version, "CMakeSystem.cmake"), "utf8");
   assert.ok(system.includes(`set(CMAKE_SYSTEM_NAME "${wasi ? "WASI" : "Linux"}")`), "CMake ABI differs from invocation");
-  const files = ["CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja", "bunwasm-program-profile"].map(path => join(directory, path)).concat([join(version, "CMakeSystem.cmake")]);
+  const files = ["CMakeCache.txt", "build.ninja", "CMakeFiles/rules.ninja"].map(path => join(directory, path)).concat([join(version, "CMakeSystem.cmake")]);
   for (const [language, compiler] of [["C", c], ["CXX", cxx]]) {
     const cachedCompiler = cache.get(`CMAKE_${language}_COMPILER`);
     if (cachedCompiler !== undefined) assert.equal(realpathSync(cachedCompiler), compiler);

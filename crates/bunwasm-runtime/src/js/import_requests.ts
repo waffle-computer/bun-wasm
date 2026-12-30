@@ -58,17 +58,5 @@
   if (initialize !== undefined) initialize(imports);
   delete globalThis.__bunwasm_initializeImportRequests;
   internal.defineGlobal("__bunwasm_importRequests", imports);
-  if (native.engine === "host") return imports;
-  internal.defineGlobal("__bunwasm_dynamicImport", (from: string) => (specifier: unknown, options?: unknown) =>
-    imports.request(specifier, options, (text, selected, resolve, reject) => {
-      const name = imports.resolve(text, from, selected);
-      // Both reactions are attached here; the derived promise is unused.
-      const load = (): void => { void apply(then, native.importModule(name), [resolve, reject]); };
-      // An async mock.module() factory settles before its module loads (bun_test.js).
-      const mocked = internal.mockImportReady?.(name);
-      // Both reactions are attached here; the derived promise is unused.
-      if (mocked) void apply(then, mocked, [load, reject]);
-      else load();
-    }));
   return imports;
 })

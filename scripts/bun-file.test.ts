@@ -159,10 +159,10 @@ async function streamText(stream: ReadableStream<Uint8Array>) {
   return text;
 }
 
-for (const { engine, consumer } of ["host", "polyfill"].flatMap(engine => ["text", "stream"].map(consumer => ({ engine, consumer })))) {
-  test.each(rangeCases)(`${engine} ${consumer} normalizes $label before I/O`, async (range) => {
+for (const consumer of ["text", "stream"]) {
+  test.each(rangeCases)(`${consumer} normalizes $label before I/O`, async (range) => {
     const path = fixture();
-    const { api, reads, wholeReads, opens, closes } = adapter(engine === "host" ? ReadableStream : polyfillStream());
+    const { api, reads, wholeReads, opens, closes } = adapter(ReadableStream);
     const file = api.file(path).slice(range.start, range.end);
     const text = consumer === "text" ? await file.text() : await streamText(file.stream());
     expect(text).toBe(range.text);
@@ -210,34 +210,27 @@ test("closed descriptor errors propagate and owned stream failures release resou
   expect(opens).toEqual(closes);
 });
 
-function polyfillStream(): typeof ReadableStream {
-  const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/streams_polyfill.js", import.meta.url), "utf8");
-  return runInNewContext(source, { Uint8Array, ArrayBuffer, DataView, structuredClone, queueMicrotask })().ReadableStream;
-}
-
-for (const engine of ["host", "polyfill"]) {
-  test(`${engine} stream keeps exact byte ranges, EOF, repeated reads and borrowed fd positions`, async () => {
-    const path = fixture("0123456789".repeat(20_000));
-    const fd = open(path);
-    readSync(fd, new Uint8Array(3));
-    const { api, reads, closes } = adapter(engine === "host" ? ReadableStream : polyfillStream());
-    const range = api.file(fd).slice(17, 140_003);
-    for (let repeat = 0; repeat < 2; repeat++) {
-      const reader = range.stream().getReader();
-      let text = "";
-      for (let result = await reader.read(); !result.done; result = await reader.read()) {
-        text += new TextDecoder().decode(result.value);
-      }
-      expect(text).toBe(readFileSync(path, "utf8").slice(17, 140_003));
+test(`stream keeps exact byte ranges, EOF, repeated reads and borrowed fd positions`, async () => {
+  const path = fixture("0123456789".repeat(20_000));
+  const fd = open(path);
+  readSync(fd, new Uint8Array(3));
+  const { api, reads, closes } = adapter(ReadableStream);
+  const range = api.file(fd).slice(17, 140_003);
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const reader = range.stream().getReader();
+    let text = "";
+    for (let result = await reader.read(); !result.done; result = await reader.read()) {
+      text += new TextDecoder().decode(result.value);
     }
-    expect(reads.every(r => r.position >= 17 && r.position + r.length <= 140_003)).toBe(true);
-    expect(reads.every(r => r.length <= 64 * 1024)).toBe(true);
-    const byte = new Uint8Array(1);
-    readSync(fd, byte);
-    expect(new TextDecoder().decode(byte)).toBe("3");
-    expect(closes).not.toContain(fd);
-  });
-}
+    expect(text).toBe(readFileSync(path, "utf8").slice(17, 140_003));
+  }
+  expect(reads.every(r => r.position >= 17 && r.position + r.length <= 140_003)).toBe(true);
+  expect(reads.every(r => r.length <= 64 * 1024)).toBe(true);
+  const byte = new Uint8Array(1);
+  readSync(fd, byte);
+  expect(new TextDecoder().decode(byte)).toBe("3");
+  expect(closes).not.toContain(fd);
+});
 
 test("empty and past-EOF ranges do not read bytes; cancelling before demand does not open a file", async () => {
   const { api, reads, opens, closes } = adapter();
@@ -263,16 +256,14 @@ test("invalid numeric descriptors reject before I/O instead of truncating or bec
   expect(opens).toEqual([]);
 });
 
-for (const engine of ["host", "polyfill"]) {
-  test(`${engine} BYOB reader completes its EOF request and releases owned descriptors`, async () => {
-    const { api, opens, closes } = adapter(engine === "host" ? ReadableStream : polyfillStream());
-    const reader = api.file(fixture()).stream().getReader({ mode: "byob" });
-    try {
-      const first = await reader.read(new Uint8Array(12));
-      expect(new TextDecoder().decode(first.value)).toBe("abcdef");
-      const eof = await reader.read(new Uint8Array(12));
-      expect(eof.done).toBe(true);
-      expect(opens).toEqual(closes);
-    } finally { await reader.cancel(); }
-  }, 1000);
-}
+test(`BYOB reader completes its EOF request and releases owned descriptors`, async () => {
+  const { api, opens, closes } = adapter(ReadableStream);
+  const reader = api.file(fixture()).stream().getReader({ mode: "byob" });
+  try {
+    const first = await reader.read(new Uint8Array(12));
+    expect(new TextDecoder().decode(first.value)).toBe("abcdef");
+    const eof = await reader.read(new Uint8Array(12));
+    expect(eof.done).toBe(true);
+    expect(opens).toEqual(closes);
+  } finally { await reader.cancel(); }
+}, 1000);

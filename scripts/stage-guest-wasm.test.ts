@@ -50,7 +50,7 @@ test("Brotli quality defaults to the quick setting and accepts only Brotli's own
 test("an invalid quality fails before any twin is written", async () => {
   const root = await scratch();
   process.env.BUN_WASM_BROTLI_QUALITY = "12";
-  await expect(writeTwins(join(root, "out/bun.wasm"))).rejects.toThrow("BUN_WASM_BROTLI_QUALITY");
+  await expect(writeTwins(join(root, "out/bun-browser.wasm"))).rejects.toThrow("BUN_WASM_BROTLI_QUALITY");
   expect(existsSync(join(root, "out"))).toBe(false);
 });
 
@@ -60,12 +60,12 @@ for (const failing of [".gz", ".br"]) test(`a failed ${failing} write leaves no 
   const started: string[] = [];
   const write = async (path: string, bytes: Uint8Array) => {
     started.push(path);
-    if (path.includes(`bun.wasm${failing}.`)) throw new Error(`disk full at ${failing}`);
+    if (path.includes(`bun-browser.wasm${failing}.`)) throw new Error(`disk full at ${failing}`);
     // The other writer finishes later, so cleanup must wait for it.
     await Bun.sleep(20);
     await writeFile(path, bytes);
   };
-  await expect(writeTwins(join(out, "bun.wasm"), write)).rejects.toThrow(`disk full at ${failing}`);
+  await expect(writeTwins(join(out, "bun-browser.wasm"), write)).rejects.toThrow(`disk full at ${failing}`);
   expect(started).toHaveLength(2);
   expect(await readdir(out)).toEqual([]);
 });
@@ -77,11 +77,11 @@ test("a failed guest in a concurrent batch is reported only after the other writ
   const slow = async (path: string, bytes: Uint8Array) => { await Bun.sleep(50); await writeFile(path, bytes); finished = true; };
   const failing = async () => { throw new Error("staging failed"); };
   await expect(settleAll([
-    writeTwins(join(out, "bun.wasm"), slow),
-    writeTwins(join(out, "quickjs.wasm"), failing),
+    writeTwins(join(out, "bun-browser.wasm"), slow),
+    writeTwins(join(out, "bun-pm.wasm"), failing),
   ])).rejects.toThrow("staging failed");
   expect(finished).toBe(true);
-  expect((await readdir(out)).toSorted()).toEqual(["bun.wasm.br", "bun.wasm.gz"]);
+  expect((await readdir(out)).toSorted()).toEqual(["bun-browser.wasm.br", "bun-browser.wasm.gz"]);
 });
 
 test("the compression cache reuses a twin by input digest and quality and leaves no temporary files", async () => {
@@ -89,17 +89,17 @@ test("the compression cache reuses a twin by input digest and quality and leaves
   const cache = join(root, "cache");
   process.env.BUN_WASM_COMPRESSION_CACHE = cache;
   process.env.BUN_WASM_BROTLI_QUALITY = "4";
-  await writeTwins(join(root, "first/bun.wasm"));
+  await writeTwins(join(root, "first/bun-browser.wasm"));
   const entry = join(cache, `${sha256(guest)}.q4.br`);
   expect(await readdir(cache)).toEqual([`${sha256(guest)}.q4.br`]);
-  expect(await readFile(entry)).toEqual(await readFile(join(root, "first/bun.wasm.br")));
+  expect(await readFile(entry)).toEqual(await readFile(join(root, "first/bun-browser.wasm.br")));
   // A marked entry proves the second build reads the cache instead of compressing again.
   await writeFile(entry, "cached twin");
-  await writeTwins(join(root, "second/bun.wasm"));
-  expect(await readFile(join(root, "second/bun.wasm.br"), "utf8")).toBe("cached twin");
+  await writeTwins(join(root, "second/bun-browser.wasm"));
+  expect(await readFile(join(root, "second/bun-browser.wasm.br"), "utf8")).toBe("cached twin");
   // Another quality is another entry.
   process.env.BUN_WASM_BROTLI_QUALITY = "3";
-  await writeTwins(join(root, "third/bun.wasm"));
-  expect(new Uint8Array(brotliDecompressSync(await readFile(join(root, "third/bun.wasm.br"))))).toEqual(guest);
+  await writeTwins(join(root, "third/bun-browser.wasm"));
+  expect(new Uint8Array(brotliDecompressSync(await readFile(join(root, "third/bun-browser.wasm.br"))))).toEqual(guest);
   expect((await readdir(cache)).toSorted()).toEqual([`${sha256(guest)}.q3.br`, `${sha256(guest)}.q4.br`]);
 });

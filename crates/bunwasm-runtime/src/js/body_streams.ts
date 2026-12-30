@@ -40,7 +40,7 @@
     if (sharedIterator) Object.defineProperty(Stream.prototype, "values", { value: Reflect.get(Stream.prototype, Symbol.asyncIterator) });
     else wrapMethod(Stream.prototype, "values", disturbUnlocked);
   }
-  if (internal.native.engine === "host") trackHostDisturbance();
+  trackHostDisturbance();
   const bodies = new WeakMap<ReadableStream<unknown>, Uint8Array>();
   // The type of the Blob behind a stream over its bytes, which a body built from the stream keeps.
   const types = new WeakMap<ReadableStream<unknown>, string>();

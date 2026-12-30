@@ -1,3 +1,4 @@
+import { bootstrapFailure } from "./bootstrap-failure.ts";
 import { installNativeWasmLifetime } from "./native-wasm-lifetime.ts";
 import { createScriptEvaluation } from "./script-evaluation.ts";
 import { createStackPrograms } from "./stack-programs.ts";
@@ -21,7 +22,7 @@ const { Boolean } = globalThis;
 
 // The host engine (docs/engine-browser.md): run bun-wasm's runtime on the JS engine of
 // whatever runs this file (a browser Web Worker: V8 or JavaScriptCore with JIT; Node for
-// headless tests). bun-browser.wasm (cargo feature engine-host) keeps doing what is real Bun:
+// headless tests). bun-browser.wasm keeps doing what is real Bun:
 // transpiling, module resolution, `bun build`, sqlite, and every Rust native. This file:
 //
 // - calls those natives through the wasm's exports (arguments and results in a small binary
@@ -533,7 +534,7 @@ class EngineHost {
       internal = factory(native);
     } catch (err) {
       if (this.transfer(err)) return;
-      this.writeErr(`bun-wasm: bootstrap failed: ${err && err.stack ? err.stack : err}\n`);
+      this.writeErr(`bun-wasm: bootstrap failed: ${bootstrapFailure(err)}\n`);
       return this.exit(70);
     }
     this.internal = internal;
@@ -596,7 +597,6 @@ class EngineHost {
     native.hasDirectStreams = Boolean(
       globalThis.ReadableStream && Object.prototype.hasOwnProperty.call(globalThis.ReadableStream, Symbol.for("bunwasm.nativeDirectStreamAdapter")),
     );
-    native.engine = "host";
     // Name the host's engine only where the host reports it: Node's real V8 version.
     // Browser workers expose no engine version, so they add no key.
     const hostV8 = globalThis.process?.versions?.v8;

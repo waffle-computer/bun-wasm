@@ -21,4 +21,4 @@ compare`, and a non-object argument throws `Expected 2 objects to match`.
 
 `toMatchObject` keeps its own implementation in `bun_test.js`; this module
 serves only `Bun.deepMatch`. The `test-bun-deep-match` fixture covers these
-rules on every engine.
+rules in the browser.

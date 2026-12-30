@@ -70,7 +70,7 @@ test("rejects Symbols and malformed options without coercing attribute values", 
   expect((await normalized(imports, "page", { with: { other: "ignored", type: "unknown" } })).mode).toBe("inferred");
 });
 
-test("a record factory created before bootstrap initializes without a new Hermes native method", async () => {
+test("a record factory created before bootstrap initializes with the browser request hooks", async () => {
   const context = vm.createContext({});
   const loaderText = readFileSync(new URL("../crates/bunwasm-runtime/src/js/esm_loader.ts", import.meta.url), "utf8");
   const loaderCode = new Bun.Transpiler({ loader: "ts" }).transformSync(loaderText.replace("(function (", "globalThis.factory = (function ("));
@@ -86,21 +86,20 @@ test("a record factory created before bootstrap initializes without a new Hermes
   const resolved: string[][] = [];
   initialize({
     native: {
-      engine: "hermes",
       resolveImport(specifier: string, referrer: string, mode: string) { resolved.push([specifier, referrer, mode]); return "bunwasm:text:0"; },
       importModule: (name: string) => loader.importName(name),
     },
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   });
   const first = loader.dynamicImport("./page.html", "/entry.mjs", { with: { type: "text" } });
-  const second = vm.runInContext('__bunwasm_dynamicImport("/entry.mjs")("./page.html", { with: { type: "text" } })', context);
+  const second = loader.dynamicImport("./page.html", "/entry.mjs", { with: { type: "text" } });
   expect(first).not.toBe(second);
   expect(await first).toBe(await second);
   expect((await first).default).toBe("text");
   expect(resolved).toEqual([["./page.html", "/entry.mjs", "text"], ["./page.html", "/entry.mjs", "text"]]);
 });
 
-test("native import hooks ignore lexical globalThis bindings, including JSC", async () => {
+test("native import hooks ignore lexical globalThis bindings", async () => {
   const context = vm.createContext({});
   const functionSource = readFileSync(new URL("../crates/bunwasm-runtime/src/js/function.ts", import.meta.url), "utf8");
   const factory = vm.runInContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.functionFactory = ${functionSource}`), context);
@@ -109,7 +108,7 @@ test("native import hooks ignore lexical globalThis bindings, including JSC", as
     calls.push([from, specifier, options]);
     return Promise.resolve(specifier);
   };
-  factory({ native: { engine: "jsc" } });
+  factory({ defineGlobal() {}, require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => null }) }) });
   const result = vm.runInContext(`
     const globalThis = {};
     (function(globalThis) {

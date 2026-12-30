@@ -36,7 +36,7 @@
   const Stream = streams.ReadableStream;
   // On browser hosts, native-stream-state.ts installs a marked ReadableStream wrapper that
   // already adapts type: "direct". On Node hosts it leaves ReadableStream unwrapped, so adapt here.
-  const adaptHostDirect = internal.native.engine === "host" && !internal.native.hasDirectStreams;
+  const adaptHostDirect = !internal.native.hasDirectStreams;
   const ReadableStream: typeof globalThis.ReadableStream = new Proxy(Stream, {
     construct(target, args: unknown[], newTarget: Function): object {
       const source = args[0];

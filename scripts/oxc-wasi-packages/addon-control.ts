@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { addons, object, type Addon } from "./config.ts";
 import { digest } from "./acquire.ts";
-import { wasmMemoryLimits } from "../engine-kind.ts";
+import { wasmMemoryLimits } from "../wasm-memory.ts";
 
 function callable(record: Record<string, unknown>, name: string) {
   const fn = record[name];

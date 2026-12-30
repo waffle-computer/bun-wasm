@@ -16,15 +16,15 @@ Hello, Bun!
 Hello, WebAssembly.
 ```
 
-In the 2026-11-23 [compatibility matrix](docs/compatibility.md) on Bun 1.4.4 guests, all 13 frameworks install, start, update on edit and build across Chrome, Firefox, desktop Safari and iPhone Safari in the iOS simulator, on four JavaScript engines.
+Next.js in development can lose request data in the browser engine. If a layout suspends while Next resolves metadata, the page can resume without its `AsyncLocalStorage` store and throw E696. There is no workaround. See [Compatibility](docs/compatibility.md).
 
 ## Embed it
 
-bun-wasm registers `bun`, `bunx`, `node` and `nodejs` on a [Waffle](https://github.com/waffle-computer/kernel) runtime that your page owns, and downloads Bun when a program first needs it. Scripts run on the browser's own JavaScript engine: V8 in Chrome, SpiderMonkey in Firefox and JavaScriptCore in Safari. See [Embed bun-wasm in a page](docs/guides/embed-in-a-page.md).
+bun-wasm registers `bun`, `bunx`, `node` and `nodejs` on a [Waffle](https://github.com/waffle-computer/kernel) runtime that your page owns, and downloads Bun when a program first needs it. Scripts run on the browser's own JavaScript engine. See [Embed bun-wasm in a page](docs/guides/embed-in-a-page.md).
 
 ## Links
 
-- [Project overview](docs/project-overview.md) and [Upstream vs. ours](docs/upstream-vs-ours.md) cover architecture, upstream Bun reuse, engines and status.
+- [Project overview](docs/project-overview.md) and [Upstream vs. ours](docs/upstream-vs-ours.md) cover architecture, upstream Bun reuse and status.
 - [Getting started](docs/getting-started.md)
 - [All documentation](docs/README.md)
 - [Development](docs/development.md)

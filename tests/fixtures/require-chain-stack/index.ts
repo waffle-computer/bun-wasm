@@ -1,6 +1,3 @@
-// A chain of CommonJS modules that each require the next has to load inside the 32 KiB
-// QuickJS stack budget a browser off V8 passes (docs/stack-limits.md). The child runs with that
-// budget. Engines that ignore it, and native Bun, load the same chain with room to spare.
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -67,7 +64,7 @@ function expectHookOverflow(filename: string): void {
 if (process.argv[2] === "load") {
   loadChains();
 } else {
-  const child = spawnSync(process.execPath, [__filename, "load"], { env: { ...process.env, BUN_WASM_STACK_KIB: "32" }, encoding: "utf8" });
+  const child = spawnSync(process.execPath, [__filename, "load"], { encoding: "utf8" });
   process.stdout.write(child.stdout);
   process.stderr.write(child.stderr);
   if (child.status !== 0) throw new Error(`chain child exited ${child.status}`);

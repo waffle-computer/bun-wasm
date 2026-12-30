@@ -6,8 +6,7 @@ HTTP responses over sockets so raw header names, duplicate fields, trailers and
 EOF remain available. HTTPS upgrades without a caller-supplied TLS connection
 fail with `ERR_TLS_NOT_SUPPORTED` because the socket ABI has no TLS transport.
 
-The controls use Node v26.7.0. The original fixtures run under QuickJS, JSC and the
-browser engine. No upstream test or framework source is changed.
+The controls use Node v26.7.0. The browser fixtures exercise the Worker. No upstream test or framework source is changed.
 
 | Path | Regression coverage |
 | --- | --- |

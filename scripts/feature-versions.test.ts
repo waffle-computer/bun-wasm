@@ -48,10 +48,10 @@ test("a new workspace crate in Cargo.lock is not version churn, a changed one is
   lock('[[package]]\nname = "bunwasm-runtime"\nversion = "0.0.61"\n');
   git(cwd, "add", "."); git(cwd, "commit", "-qm", "base");
   const base = git(cwd, "rev-parse", "HEAD");
-  lock('[[package]]\nname = "bunwasm-hermes"\nversion = "0.0.61"\n[[package]]\nname = "bunwasm-runtime"\nversion = "0.0.61"\n');
+  lock('[[package]]\nname = "bunwasm-tools"\nversion = "0.0.61"\n[[package]]\nname = "bunwasm-runtime"\nversion = "0.0.61"\n');
   git(cwd, "commit", "-qam", "new crate");
   expect(verifyFeatureVersions(base, git(cwd, "rev-parse", "HEAD"), cwd)).toEqual(["Cargo.lock"]);
-  lock('[[package]]\nname = "bunwasm-hermes"\nversion = "0.0.62"\n[[package]]\nname = "bunwasm-runtime"\nversion = "0.0.62"\n');
+  lock('[[package]]\nname = "bunwasm-tools"\nversion = "0.0.62"\n[[package]]\nname = "bunwasm-runtime"\nversion = "0.0.62"\n');
   git(cwd, "commit", "-qam", "bump");
   expect(() => verifyFeatureVersions(base, git(cwd, "rev-parse", "HEAD"), cwd)).toThrow("Feature PR changes version records");
 });

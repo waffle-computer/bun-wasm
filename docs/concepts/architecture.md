@@ -13,15 +13,11 @@ flowchart TB
       net["Sockets"]
     end
     subgraph worker["Worker of one process"]
-      hostjs["browser engine: V8, SpiderMonkey or JSC with JIT, outside Wasm"]
+      hostjs["JavaScript in the browser Worker"]
       subgraph guest["bun, wasm32-wasip1"]
         cli["bunwasm-cli: run, test, build; package commands go to bun-pm"]
         bunrs["Bun's Rust crates: transpiler, bundler, resolver, semver, parsers"]
         rt["bunwasm-runtime: module loader, event loop, Bun APIs, node modules, web APIs"]
-        trait["Engine trait"]
-        qjs["QuickJS-ng side module"]
-        jsc["JavaScriptCore side module, interpreter only"]
-        sm["SpiderMonkey side module, experimental"]
         libc["Waffle's C library"]
       end
     end
@@ -29,20 +25,18 @@ flowchart TB
   page --> waffle
   cli --> bunrs
   cli --> rt
-  rt --> trait
-  trait --> qjs & jsc & sm
-  rt -.->|"browser-engine build"| hostjs
+  rt <-->|"arguments and results"| hostjs
   bunrs --> libc
   rt --> libc
   libc --> procs & fs & net
   net -->|"/run/bun/fetch.sock"| fetches
 ```
 
-The guest box is either one Wasm module for the `browser` engine, or a core module paired with an engine side module for the in-Wasm engines. Everything outside it is the kernel's and the page's job.
+Scripts and runtime modules run in the Worker. The guest exports calls for the adapter to invoke, including module resolution, compilation and file access.
 
 ## What is Bun's and what is ours
 
-The architectural goal is to compile and reuse as much of upstream `vendor/bun` as possible without sacrificing browser cold-start speed or Wasm size. Speed and size come from platform boundaries (browser native JIT by default, lazy optional engines and tool/package-manager binaries, browser `fetch()`, and the Waffle kernel), not from maintaining custom reimplementations of Bun's Rust or JavaScript logic. See [Upstream vs. ours](../upstream-vs-ours.md) for the full subsystem inventory and cutover plan.
+The architectural goal is to compile and reuse as much of upstream `vendor/bun` as possible without sacrificing browser cold-start speed or Wasm size. Speed and size come from platform boundaries (the browser JIT, separate installer and tools binaries, browser `fetch()`, and the Waffle kernel), not from maintaining custom reimplementations of Bun's Rust or JavaScript logic. See [Upstream vs. ours](../upstream-vs-ours.md) for the full subsystem inventory and cutover plan.
 
 Two kinds of code sit in the guest today.
 
@@ -52,20 +46,9 @@ The runtime is ours. `crates/bunwasm-runtime` implements the module loader, even
 
 That split gives a rule of thumb for bugs. Syntax, bundling and resolution behave like Bun because they are Bun. Everything else behaves like Bun to the degree our runtime matches it, measured in [Compatibility](../compatibility.md).
 
-## One runtime, four engines
+## Script execution
 
-The runtime talks to JavaScript through the `Engine` trait in `crates/bunwasm-runtime/src/engine.rs`. Four implementations exist, each with its own guest build. The three in-Wasm engines ship as a Bun core module plus an engine side module that links into the core's memory at load time:
-
-- `quickjs` runs JS on QuickJS-ng inside Wasm, using `bun.wasm` and `quickjs.wasm`.
-- `jsc` runs JS on JavaScriptCore without JIT inside Wasm, using `bun-jsc.wasm` and `jsc-engine.wasm`.
-- `spidermonkey` runs JS on SpiderMonkey inside Wasm, using `bun-spidermonkey.wasm` and `spidermonkey-engine.wasm`.
-- `browser` leaves the JS engine out of Wasm and runs JS on the worker's own engine with JIT, using `bun-browser.wasm`.
-
-A page runs the `browser` engine. The other three wait until the kernel can load a program made of two modules. All four passed the 2026-11-23 framework matrix; see [Compatibility](../compatibility.md#frameworks-in-the-browser).
-
-Bun's engine is JavaScriptCore, so running Bun's own runtime on it is the obvious first thought. Two facts block that path. JavaScriptCore cannot JIT inside Wasm, so it runs as an interpreter, and Bun's C++ bindings depend on JavaScriptCore internals and assume a 64-bit address space. A spike showed a single-threaded port of the real runtime was feasible but huge, so we started on QuickJS instead. JavaScriptCore runs our runtime through the `Engine` trait as an interpreter and does not use Bun's C++ bindings. See [ADR 001](../adr/001-three-engines-behind-one-runtime.md).
-
-The `browser` engine takes the opposite tradeoff. It leaves the JS engine out of Wasm and runs user code plus the runtime's JavaScript on the engine the worker already has: V8 in Chromium and Node, SpiderMonkey in Firefox, JavaScriptCore with JIT in Safari. The Wasm guest keeps argument parsing, resolution, the transpiler, the bundler, SQLite and the filesystem. It runs with JIT and is the least faithful of the four, because promise state, `AsyncLocalStorage` and import cycles need workarounds; see [The browser engine](../engine-browser.md).
+The Worker calls the exports in `engine_host.rs`. It keeps JavaScript objects, promises and the module cache in the browser heap. Plain arguments, results and errors cross the boundary in a binary format. [The browser engine](../engine-browser.md) describes the loader and event loop.
 
 ## The system below
 
@@ -91,10 +74,8 @@ The package borrows the page's Waffle `Runtime` and never creates or disposes it
 ## Where things live
 
 - `crates/bunwasm-cli`: the `bun` binary: argument parsing, and wires the transpiler into the runtime.
-- `crates/bunwasm-runtime`: runtime, `Engine` trait, host-engine glue, `bun x` runner and JS polyfills.
-- `crates/bunwasm-engine-quickjs`, `bunwasm-engine-jsc`, `bunwasm-engine-spidermonkey`: engine side modules behind the `Engine` trait.
+- `crates/bunwasm-runtime`: runtime and browser bindings, `bun x` runner and JS polyfills.
 - `crates/bunwasm-transpiler`, `bunwasm-build`: Bun's transpiler and bundler behind small APIs.
-- `crates/bunwasm-jsc`, `bunwasm-spidermonkey`: JavaScriptCore and SpiderMonkey builds and C APIs.
 - `crates/bunwasm-process`, `bunwasm-net`: child processes, signals, waiting, sockets and HTTP over the C library.
 - `crates/bunwasm-pm`: lazy package-manager and workspace-runner guest (`bun-pm.wasm`) compiling upstream `bun_install`, `filter_arg`, `filter_run`, and `multi_run`.
 - `crates/bunwasm-tools`: lint and format guest (`bun-tools.wasm`).
@@ -104,4 +85,4 @@ The package borrows the page's Waffle `Runtime` and never creates or disposes it
 - `sandbox/`: multi-framework dev-server sandbox.
 - `site/`: deploys the sandbox and playground to bun.waffleos.dev.
 - `patches/bun/`: the patch series for `oven-sh/bun`.
-- `tests/`: end-to-end fixtures, run on QuickJS, JSC and the browser engine.
+- `tests/`: end-to-end fixtures in Chromium, Firefox and WebKit.

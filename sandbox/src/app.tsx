@@ -5,8 +5,6 @@ import { PreviewPane } from "./preview-pane";
 import type { Sandbox } from "./sandbox";
 import { TerminalPane } from "./terminal-pane";
 import { templates } from "./template-catalog";
-import { type Engine, isInThisBuild } from "../../web/src/playground/engines";
-import { copy } from "../../web/src/playground/showcase-copy";
 import { SiteBrand, SiteNav } from "../../web/src/site-header";
 
 type Props = { sandbox: Sandbox };
@@ -30,7 +28,6 @@ function ResetIcon() {
   );
 }
 
-const ENGINE_OPTIONS = Object.entries(copy.engineOptions) as [Engine, string][];
 
 export function App(handle: Handle<Props>) {
   const { sandbox } = handle.props;
@@ -51,7 +48,6 @@ export function App(handle: Handle<Props>) {
 function Header(handle: Handle<Props>) {
   const { sandbox } = handle.props;
   const chooseTemplate = on<HTMLSelectElement>("change", event => void sandbox.chooseTemplate(event.currentTarget.value));
-  const chooseEngine = on<HTMLSelectElement>("change", event => sandbox.chooseEngine(event.currentTarget.value));
   const reset = on<HTMLButtonElement>("click", () => {
     if (!confirm(`Reset ${sandbox.template.label} to its template? All your changes in this project will be deleted.`)) return;
     void sandbox.reset();
@@ -70,16 +66,10 @@ function Header(handle: Handle<Props>) {
         <SiteBrand />
         <SiteNav current="sandbox" sandboxHref="./" playgroundHref="./playground/?demo=serve" />
         <span id="status" role="status" aria-live="polite" data-kind={status.kind}>{status.text}</span>
-        <label class="engine template-choice">
+        <label class="template-choice">
           <span class="label">Template</span>
           <select id="template" aria-label="App template" title="App template" disabled={locked} mix={chooseTemplate}>
             {templates.map(template => <option value={template.id} selected={sandbox.template.id === template.id}>{template.label}</option>)}
-          </select>
-        </label>
-        <label class="engine">
-          <span class="label">Engine</span>
-          <select id="engine" aria-label="JavaScript engine" title="JavaScript engine (loads the page again)" mix={chooseEngine}>
-            {ENGINE_OPTIONS.map(([value, label]) => <option value={value} selected={value === sandbox.engine} disabled={!isInThisBuild(value)}>{label}</option>)}
           </select>
         </label>
         {sandbox.isUnreadable

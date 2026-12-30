@@ -1,8 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 
-// The browser host's direct source (web/src/native-direct-stream.ts) is also the
-// portable engines' runtime module `direct_stream`, used by the streams polyfill.
+// Embed the browser adapter for Bun's direct streams.
 const [source, destination] = process.argv.slice(2);
 if (!source || !destination) throw new Error("Usage: node scripts/generate-direct-stream.ts <native-direct-stream.ts> <output.js>");
 const stripped = stripTypeScriptTypes(readFileSync(source, "utf8"));

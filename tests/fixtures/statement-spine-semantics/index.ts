@@ -1,8 +1,4 @@
-// Blocks and `if` statements keep their meaning while JSC emits a nest of them in one loop instead
-// of one native call per level, and `using` blocks open and close their disposal scope from that
-// loop (docs/bun-patches/jsc-statement-spine.md). Completion values, folded `break` and `continue`,
-// abrupt completion through `finally`, and `using` disposal order and errors must match native Bun
-// on every engine. Every body reaches the engine as a string, so Bun's transpiler never rewrites it.
+// Compare completion, control flow and disposal in generated bodies with native Bun.
 type Log = string[];
 type Resource = { [Symbol.dispose]?: () => void; [Symbol.asyncDispose]?: () => Promise<void> };
 

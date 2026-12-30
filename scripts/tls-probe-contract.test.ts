@@ -73,7 +73,7 @@ test("host and WASI object ABIs cannot stand in for each other", async () => {
   } finally { f.remove(); }
 });
 
-for (const field of ["upstream", "repository", "sysrootInputs", "sdkInputs", "head", "attempt", "hostTools", "profile", "rustToolchain"] as const) test(`trusted handoff rejects changed ${field}`, async () => {
+for (const field of ["upstream", "repository", "sysrootInputs", "sdkInputs", "head", "attempt", "hostTools", "rustToolchain"] as const) test(`trusted handoff rejects changed ${field}`, async () => {
   const f = await tlsFixture();
   try {
     const handoff = await fixtureHandoff(f.context);
@@ -159,13 +159,12 @@ test("Cargo test JSON after compilation remains visible", () => {
 });
 
 
-for (const change of ["source", "compiler", "sysroot", "flags", "profile", "metadata"]) test(`producer rejects changed CMake ${change}`, async () => {
+for (const change of ["source", "compiler", "sysroot", "flags", "metadata"]) test(`producer rejects changed CMake ${change}`, async () => {
   const f = await tlsFixture();
   try {
     const build = await fixtureCrypto(f.context, "wasm32-wasip1");
     const directory = join(build.outDir, "boringssl");
     const cache = join(directory, "CMakeCache.txt");
-    if (change === "profile") writeFileSync(join(directory, "bunwasm-program-profile"), "shared-group");
     if (change === "metadata") rmSync(join(directory, "CMakeFiles/4.4.4/CMakeCCompiler.cmake"));
     if (change === "compiler") writeFileSync(join(directory, "CMakeFiles/4.4.4/CMakeCCompiler.cmake"), 'set(CMAKE_C_COMPILER "/foreign/compiler")\n');
     const key = { source: "CMAKE_HOME_DIRECTORY", sysroot: "CMAKE_SYSROOT", flags: "CMAKE_CXX_FLAGS" };
@@ -301,7 +300,7 @@ for (const language of ["C", "CXX"]) test(`WASI rejects conflicting cached ${lan
 
 // Run 41815007941: the producer and consumer runner images listed the same scripts/tls-probe*.ts
 // bytes in different directory orders, so identical sources got different repository digests.
-const repositoryInputs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "env.sh", "crates/bunwasm-crypto-sys", "jsc/wasi-jsc.cmake", "scripts/check-cmake-cache.cmake", "tests/native/tls-probe.cpp", "scripts/quality-command.ts", "scripts/quality-rust.ts", "scripts/quality-wasi.ts", "scripts/src/program-profile.ts", "checks/native-probe-tls.json"];
+const repositoryInputs = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "env.sh", "crates/bunwasm-crypto-sys", "scripts/wasi.cmake", "scripts/check-cmake-cache.cmake", "tests/native/tls-probe.cpp", "scripts/quality-command.ts", "scripts/quality-rust.ts", "scripts/quality-wasi.ts", "checks/native-probe-tls.json"];
 function repositoryCopy(root: string, probes: readonly string[]): string {
   const repo = join(import.meta.dir, "..");
   for (const path of repositoryInputs) cpSync(join(repo, path), join(root, path), { recursive: true });

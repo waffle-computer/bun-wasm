@@ -1,0 +1,5 @@
+--conditions=custom
+--conditions
+second-custom
+./index.ts
+user-arg

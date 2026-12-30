@@ -1,6 +1,0 @@
-{
-  "owner": "runtime",
-  "isolation": "process",
-  "path": "scripts/spidermonkey-module-evaluation-info.test.ts",
-  "waiting": "It needs the build for SpiderMonkey, whose host doesn't run on this kernel."
-}

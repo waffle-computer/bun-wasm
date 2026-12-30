@@ -16,18 +16,11 @@ revision. It does not claim to evaluate JavaScript macros. These hooks make
 workspace examples and test binaries link rather than excluding them from the
 quality gate. They do not add an upstream patch.
 
-The quality gate runs strict target Clippy for the supported QuickJS and
-browser-engine CLI builds for `wasm32-wasip1` with WASI SDK 34.0. It explicitly
-selects every authored production dependency and denies warnings without the
-build environment's cap. A temporary Clippy-only violation in the actual WASI
-POSIX library must fail before its original bytes are restored. This original
-wiring does not claim that JSC/tools can build without their generated
-WebKit/Yarr prerequisites. The same change removes two unused original graph
+WASI Clippy checks the authored Rust dependencies. The tools guest needs the generated Yarr inputs. The same change removes two unused original graph
 facade methods, the now-stable C variadic feature attribute, and two needless
 borrows in the browser-engine paths. Shared tool parsing returns its existing
 three results as a tuple, so detecting a subcommand does not require retaining
 an unread named payload type or a dead-code exemption.
-
 
 ## Classification
 

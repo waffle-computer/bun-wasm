@@ -1,1 +1,1 @@
-Browser-native shared Wasm transfer gate: web/tests/browser-wasm-transfer.ts
+The child checks shared memory, module transfer, cross-worker aliases and an emnapi worker handshake.

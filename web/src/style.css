@@ -142,7 +142,6 @@ button {
 .control,
 .segmented button,
 .site-nav a.nav,
-#engine,
 #template,
 #file-select {
   transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -152,7 +151,7 @@ button {
   transform: scale(0.97);
 }
 
-:is(#run, #start-fresh, #new-file, .copy-terminal, .tab, .demo, .control, .segmented button, .site-nav a.nav, #engine, #template, #file-select):focus-visible {
+:is(#run, #start-fresh, #new-file, .copy-terminal, .tab, .demo, .control, .segmented button, .site-nav a.nav, #template, #file-select):focus-visible {
   outline: 2px solid var(--run);
   outline-offset: 2px;
 }
@@ -163,7 +162,7 @@ button {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(#start-fresh, .copy-terminal, .control, #engine, #template, #file-select):hover:not(:disabled) {
+  :is(#start-fresh, .copy-terminal, .control, #template, #file-select):hover:not(:disabled) {
     border-color: var(--dim);
   }
 
@@ -395,7 +394,6 @@ main {
 }
 
 /* Pickers size to their text, within limits, and end with an ellipsis when cut. */
-#engine,
 #template {
   flex: none;
   field-sizing: content;
@@ -412,7 +410,6 @@ main {
   white-space: nowrap;
 }
 
-#engine,
 #template,
 #file-select {
   appearance: none;
@@ -731,7 +728,6 @@ main {
     width: 100%;
   }
 
-  #engine,
   #template {
     min-width: 0;
     max-width: 100%;
@@ -801,19 +797,6 @@ main {
   .segmented button {
     min-height: 40px;
     padding: 0 4px;
-  }
-
-  .pane-switch .engine-field {
-    flex: 0 1 44%;
-  }
-
-  .pane-switch .engine-field .label {
-    display: none;
-  }
-
-  .pane-switch #engine {
-    flex: 1;
-    width: 100%;
   }
 
   .preview-dock .bar .control,
@@ -910,7 +893,6 @@ main {
 
 @media (forced-colors: active) {
   #template,
-  #engine,
   #file-select {
     appearance: auto;
     -webkit-appearance: auto;

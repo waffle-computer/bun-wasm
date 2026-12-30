@@ -1,1 +1,0 @@
-Checks loops in SpiderMonkey's interpreter. The stack of a page's Worker is smaller than its depths (docs/engine-browser.md).

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$root/env.sh"
+source "$root/yarr/common.sh"
 cd "$root"
 bun "$root/scripts/build-wasi-sysroot.ts"
+check_yarr_inputs_stamp
 export CARGO_TARGET_DIR="${TOOLS_CARGO_TARGET_DIR:-${CARGO_TARGET_DIR}-tools}"
 guest_environment=$(bun "$root/scripts/guest-build-receipt.ts" environment)
 eval "$guest_environment"

@@ -11,12 +11,13 @@ const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/node_fs.js
 
 // Run the production adapter with a counted, short-reading native boundary. All
 // state is fixture-owned memory; no process, descriptor, file or timer survives.
-function fixture(bytes = "abcdefgh", limit = Infinity, mode: number | null = 0o100000, failAt = Infinity) {
+function fixture(bytes = "abcdefgh", limit = Infinity, mode: number | null = 0o100000, failAt = Infinity, array = Uint8Array) {
+  const contents = Buffer.from(bytes);
   const reads: [number, number, number][] = [];
   const immediate: (() => void)[] = [];
   const closed = new Set<number>();
   let cursor = 0;
-  const factory = runInNewContext(source, { Uint8Array, ArrayBuffer, DataView, URL });
+  const factory = runInNewContext(source, { Uint8Array: array, ArrayBuffer, DataView, URL });
   const { fs } = factory({
     primordials: { Boolean },
     native: {
@@ -31,7 +32,7 @@ function fixture(bytes = "abcdefgh", limit = Infinity, mode: number | null = 0o1
         if (reads.length === failAt) throw Object.assign(new Error("read EIO"), { code: "EIO" });
         if (closed.has(fd)) throw Object.assign(new Error("read EBADF"), { code: "EBADF" });
         const start = position < 0 ? cursor : position;
-        const chunk = Buffer.from(bytes).subarray(start, start + Math.min(length, limit));
+        const chunk = contents.subarray(start, start + Math.min(length, limit));
         if (position < 0) cursor += chunk.length;
         return chunk;
       },
@@ -275,3 +276,32 @@ async function checkOpenPipe(executable: string, sourcePath: string, firstSize: 
     await Promise.all([stdout, stderr]);
   }
 }
+
+test("regular reads borrow the destination and never copy it before requesting bounded pieces", () => {
+  const piece = 1 << 20;
+  const size = 40 * piece;
+  const target = Buffer.allocUnsafeSlow(size + 5);
+  const checked = new Proxy(Uint8Array, {
+    construct(type, args) {
+      if (args[0] === target) throw Error("whole destination copy");
+      return Reflect.construct(type, args);
+    },
+  });
+  const runtime = fixture("x".repeat(size), Infinity, 0o100000, Infinity, checked);
+  expect(() => new checked(target)).toThrow("whole destination copy");
+  expect(runtime.reads).toHaveLength(0);
+  expect(runtime.fs.readSync(7, target, 0, target.length, 0)).toBe(size);
+  const cursor = Buffer.alloc(3 * piece);
+  for (let i = 0; i < 2; i++) expect(runtime.fs.readSync(7, cursor, 0, cursor.length, null)).toBe(cursor.length);
+  const completed: unknown[] = [];
+  runtime.fs.read(7, target, 0, size, piece, (error: unknown, count: number, returned: unknown) => {
+    completed.push(error, count, returned === target);
+  });
+  expect(completed).toHaveLength(0);
+  runtime.flush();
+  expect(completed).toEqual([null, size - piece, true]);
+  const view = new DataView(target.buffer, target.byteOffset + 7, piece + 3);
+  expect(runtime.fs.readSync(7, view, 0, view.byteLength, 2 * piece)).toBe(view.byteLength);
+  expect(runtime.reads).toHaveLength(89);
+  expect(runtime.reads.every(([, length]) => length <= piece)).toBe(true);
+});

@@ -41,8 +41,10 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
 }
 
 test("a worker is told the limits it was started with", () => {
-  const launch = workerModule().launch({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
-  expect(JSON.parse(launch.env.BUNWASM_WORKER_INIT!)).toMatchObject({ resourceLimits: { maxOldGenerationSizeMb: 32 } });
+  const resourceLimits = { maxOldGenerationSizeMb: 32, stackSizeMb: 1 };
+  const launch = workerModule().launch({ resourceLimits });
+  expect(JSON.parse(launch.env.BUNWASM_WORKER_INIT!)).toMatchObject({ resourceLimits });
+  expect(new Set(Object.keys(launch.env))).toEqual(new Set(Object.keys(workerModule().launch().env)));
 });
 
 const operandCases = [
@@ -80,7 +82,7 @@ test("file workers pass conditions before the -- file operand and leave applicat
 
 // A process started as `node` reads every operand as a file, so `run` would name a module there.
 test("file workers of a node-started process mark the file with -- rather than run", () => {
-  const node = "/opt/bun/quickjs/bin/node";
+  const node = "/usr/bin/node";
   const parent = workerModule({}, [], node);
   const launch = parent.launch({ eval: false, execArgv: [] }, "./worker.cjs");
   expect(launch.argv).toEqual([node, "--", "/worker.cjs"]);
