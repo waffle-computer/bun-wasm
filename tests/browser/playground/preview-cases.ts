@@ -131,7 +131,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     await preview.shows("h1", "/dashboard");
     // The address of the tab goes along, so its reload comes back there too.
     await preview.page.waitForFunction(() => new URL(new URLSearchParams(location.search).get("url")!).pathname === "/dashboard");
-    await preview.page.reload();
+    await preview.reload();
     await preview.shows("h1", "/dashboard");
     assert.equal((await preview.tells(asked, "/api/asked")).filter(line => line === "one /dashboard").length, 2);
   },
@@ -152,7 +152,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
       socket.onerror = () => fail(new Error("the socket failed"));
     }));
     await stopWorkers(tab, 3000);
-    await second.page.reload();
+    await second.reload();
     await second.shows("#name", "one");
     // The socket goes past the worker, so it is still the same.
     const answer = await first.tells(() => new Promise<string>(done => {

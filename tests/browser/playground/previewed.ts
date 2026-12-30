@@ -32,6 +32,12 @@ function ask({ selector, code, ms }: { selector: string; code: string; ms: numbe
   });
 }
 
+/**
+ * Playwright loses a page of Firefox that is isolated and has a frame of another site: its mouse doesn't reach the frame, and
+ * no question about the page gets an answer after it loads again. Firefox itself does both.
+ */
+const isLostByDriver = (page: Page): boolean => page.context().browser()?.browserType().name() === "firefox";
+
 export class Previewed {
   /** `selector` finds the frame in `page`. The server's page has `servers/probe.js`. */
   constructor(readonly page: Page, private readonly selector: string) {}
@@ -55,8 +61,19 @@ export class Previewed {
   async shows(selector: string, text: string): Promise<void> {
     await this.tells(query => document.querySelector(query)?.textContent ?? "", selector, shown => shown === text);
   }
-  /** Clicks an element with the mouse, as a person does. */
+  /** Loads the tab again from the address that it has now. */
+  async reload(): Promise<void> {
+    if (!isLostByDriver(this.page)) return void await this.page.reload();
+    const address = await this.page.evaluate(() => location.href);
+    await this.page.goto("about:blank");
+    await this.page.goto(address);
+  }
+  /** Clicks an element with the mouse, as a person does. In Firefox the page clicks it. */
   async click(selector: string): Promise<void> {
+    if (isLostByDriver(this.page)) {
+      await this.tells(query => document.querySelector<HTMLElement>(query)!.click(), selector);
+      return;
+    }
     await this.page.bringToFront();
     const { x, y } = await this.tells(query => {
       const box = document.querySelector(query)!.getBoundingClientRect();
