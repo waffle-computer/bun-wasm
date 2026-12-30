@@ -35,7 +35,7 @@ async function pack(scratch: string): Promise<string[]> {
   return stdout.trim().split("\n");
 }
 
-const LICENSES = ["third_party/**/LICENSE*", "third_party/licenses/*", "third_party/intl/licenses/*", "crates/bunwasm-runtime/generated/builtins/LICENSE.md"];
+const LICENSES = ["third_party/**/LICENSE*", "third_party/licenses/*", "crates/bunwasm-runtime/generated/builtins/LICENSE.md"];
 const licenses = (): string[] => LICENSES.flatMap(pattern => {
   const found = Array.from(new Bun.Glob(pattern).scanSync(ROOT));
   if (found.length === 0) throw new Error(`No license is at ${pattern}`);
