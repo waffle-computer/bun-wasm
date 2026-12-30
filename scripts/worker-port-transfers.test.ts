@@ -132,6 +132,36 @@ for (const [end, when] of [["this", "closes"], ["this", "has closed"], ["the oth
   await expectNothingLeft(pair);
 });
 
+test("a port that is closed by the handler of a message still gets those that were there, with ports that work", async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel();
+  const inner = new pair.parent.MessageChannel(), late = new pair.parent.MessageChannel(), after = new pair.parent.MessageChannel();
+  const seen: unknown[] = [], replies = [inner, late].map(channel => received(channel.port1)), isAfterClosed = closed(after.port1);
+  port2.on("message", message => {
+    seen.push(typeof message);
+    if (typeof message !== "string") { (message as SourcePort).postMessage("answer"); return; }
+    if (seen.length > 1) return;
+    port1.postMessage(late.port2, [late.port2]);
+    port2.close();
+    port1.postMessage(after.port2, [after.port2]);
+  });
+  port1.postMessage("first");
+  port1.postMessage(inner.port2, [inner.port2]);
+  port1.postMessage("last");
+  await until(() => replies.every(list => list.length === 1) && isAfterClosed(), pair.pump);
+  expect([seen, replies]).toEqual([["string", "object", "string", "object"], [["answer"], ["answer"]]]);
+});
+
+for (const when of ["is open", "closes"] as const) test(`the other end can go along with a post when the channel ${when}, and only this end can't`, async () => {
+  const pair = workerPair(cleanup), { port1, port2 } = new pair.parent.MessageChannel(), plain = new ArrayBuffer(8), isClosed = closed(port1);
+  if (when === "closes") port1.close();
+  expect(() => port1.postMessage(plain, [port1, plain])).toThrow(expect.objectContaining({ name: "DataCloneError" }));
+  expect(plain.byteLength).toBe(8);
+  port1.postMessage(plain, [port2, plain]);
+  expect(plain.byteLength).toBe(0);
+  await until(isClosed, pair.pump);
+  await expectNothingLeft(pair);
+});
+
 test("ports in messages that wait for a port are closed with it", async () => {
   const pair = workerPair(cleanup), { parent, child, toChild, pump } = pair;
   const outer = new parent.MessageChannel(), inner = new parent.MessageChannel(), innermost = new parent.MessageChannel();

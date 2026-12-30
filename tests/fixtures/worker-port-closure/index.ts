@@ -52,6 +52,19 @@ assert.deepEqual(delivered, [1, 2]);
 batch.port1.close();
 console.log("closing inside a delivery preserves its current batch");
 
+const outer = new MessageChannel(), inner = new MessageChannel(), late = new MessageChannel();
+const answers = Promise.all([once(inner.port1, "message"), once(late.port1, "message")]);
+outer.port2.once("message", () => {
+  outer.port2.on("message", port => port.postMessage("answer"));
+  outer.port1.postMessage(late.port2, [late.port2]);
+  outer.port2.close();
+});
+outer.port1.postMessage("first");
+outer.port1.postMessage(inner.port2, [inner.port2]);
+assert.deepEqual(await answers, [["answer"], ["answer"]]);
+inner.port1.close(); late.port1.close();
+console.log("ports in the messages before that close work");
+
 const sequential = new MessageChannel();
 sequential.port1.postMessage(1);
 sequential.port1.postMessage(2);

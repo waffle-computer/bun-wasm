@@ -41,7 +41,7 @@
   }
   function create(hooks: BunWasm.WorkerCodecHooks): BunWasm.WorkerCodec {
     const copyShared = hooks.copyShared;
-    function prepare(value: unknown, transfer?: unknown, forbidden: readonly string[] = []) {
+    function prepare(value: unknown, transfer?: unknown, source?: string) {
       const processEnv = typeof internal.require === "function" ? internal.require("process").env : undefined;
       const list = transfer == null ? [] : transfer;
       if (typeof list !== "object" || !(Symbol.iterator in list)) throw new TypeError("transferList must be iterable");
@@ -71,7 +71,7 @@
         if (!hooks.isPort(item)) throw cloneError("Invalid transferable object");
         if (ports.has(item)) return;
         const plan = hooks.prepare(item);
-        if (forbidden.includes(plan.snapshot.id)) throw cloneError("Transfer list contains the source or destination port");
+        if (plan.snapshot.id === source) throw cloneError("Transfer list contains source port");
         ports.set(item, plan);
       }
       for (const item of items) {
@@ -292,8 +292,8 @@
       for (const port of restored) hooks.activate(port);
       return result;
     }
-    function encode(value: unknown, transfer?: unknown, forbidden?: readonly string[]) {
-      const plan = prepare(value, transfer, forbidden); plan.commit(); return plan.graph;
+    function encode(value: unknown, transfer?: unknown) {
+      const plan = prepare(value, transfer); plan.commit(); return plan.graph;
     }
     return { encode, decode, prepare };
   }

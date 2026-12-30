@@ -485,12 +485,13 @@
       const other = peer ? localPorts.get(peer) : undefined;
       const list = transfers(transfer);
       const packet = { data: value, ports: list.filter(item => item instanceof MessagePort) };
-      const { graph, commit } = codec.prepare(packet, list, state?.peer ? [state.id, state.peer] : []);
+      const { graph, commit } = codec.prepare(packet, list, state?.id);
       // Both of these can throw, and until they are over nobody has heard of this message.
       if (peer && !other) graph.text = JSON.stringify({ root: graph.root, nodes: graph.nodes });
       commit();
       // A closed port sends nothing, but what goes along is given away all the same.
       if (!state || !peer) { retire(graph); return; }
+      if (other && list.includes(other)) internal.require("process_warning").emitWarning(process, "The target port was posted to itself, and the communication channel was lost");
       const sequence = state.sent++;
       if (other) portOps.receivePacket(other, "port-data", sequence, graph);
       else root({ kind: "port-data", id: peer, from: state.id, sequence, graph });
@@ -560,6 +561,9 @@
       const state = this.#state;
       if (!state || state.phase !== "open") return;
       state.phase = "closing";
+      // Between two messages, those that are there already still come, and their ports have to work.
+      const { batch } = state;
+      if (batch) { batch.queue = state.queue; batch.remaining = state.queue.length; state.queue = []; }
       MessagePort.#dropMessages(state); this.unref();
       if (!state.batch) this.#scheduleLocalClose(state);
     }

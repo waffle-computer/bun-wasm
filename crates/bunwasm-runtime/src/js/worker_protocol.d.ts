@@ -49,8 +49,9 @@ declare namespace BunWasm {
   type ObjectLink = import("../../../../web/src/shared-objects/program").ObjectLink;
   type SharedObjects = import("../../../../web/src/shared-objects/program").SharedObjects;
   interface WorkerCodec {
-    prepare(value: unknown, transfer?: unknown, forbidden?: readonly string[]): { graph: WorkerGraph; commit(): void; abort(): void };
-    encode(value: unknown, transfer?: unknown, forbidden?: readonly string[]): WorkerGraph;
+    /** `source` is the port that posts it, which can't go along. */
+    prepare(value: unknown, transfer?: unknown, source?: string): { graph: WorkerGraph; commit(): void; abort(): void };
+    encode(value: unknown, transfer?: unknown): WorkerGraph;
     decode(value: unknown): unknown;
   }
   interface WorkerErrorData { graph: WorkerGraph; code: unknown; }

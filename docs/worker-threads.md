@@ -36,13 +36,16 @@ Ports queue cloned messages until `start()`, an `onmessage` handler, or a web or
 Node `message` listener starts delivery. Synchronous receive removes a queued message
 without emitting its event. Node event methods reuse the runtime's EventEmitter.
 Closing a port cancels future delivery tasks and drops its pending queue.
-A delivery batch already executing finishes before the close event, as in Node.
+When the handler of a message closes its port, the messages that are there already still come, and the ports in them
+work, as in Node and Bun.
 The close task disconnects the pair and emits `close` on both ends exactly once.
 Messages already sent to the open peer stay queued even if it has not started.
 Synchronous receives or later delivery drain that queue before the peer closes.
 A pending peer close schedules no polling tasks. Explicitly closing the peer
 discards its queue.
-The peer can still post a synchronously received message before disentangling.
+The peer can still post a synchronously received message before disentangling, as in Node. Bun 1.4.4 drops that one.
+A post can take along the other end of its own channel, and then the channel is lost and a warning says so. The port
+that posts can't go along.
 `receiveMessageOnPort` accepts both MessagePort and BroadcastChannel. For a
 BroadcastChannel it returns `undefined` without consuming queued messages, matching
 native Bun 1.4.2. Node 26.7.0 instead returns the queued broadcast message. Reference
