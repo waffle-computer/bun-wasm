@@ -12,8 +12,10 @@ function run({ number, signal, result, port }: Task) {
 parentPort!.once("message", (tasks: Int32Array) => {
   parentPort!.postMessage("ready");
   // It never goes back to its event loop.
-  for (let seen = 0; ; seen = Atomics.load(tasks, 0)) {
+  for (let seen = 0; ;) {
     Atomics.wait(tasks, 0, seen);
+    // Before it reads the messages. The other way round, a task that comes in between would count as seen.
+    seen = Atomics.load(tasks, 0);
     for (let entry = receiveMessageOnPort(parentPort!); entry; entry = receiveMessageOnPort(parentPort!)) run(entry.message);
   }
 });
