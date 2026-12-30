@@ -191,6 +191,15 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.page.locator('#tabs [title="/home/user/another.ts"]').waitFor();
   },
 
+  /** As an install does. The page may have only so many folders open at once. */
+  async "follows a program that makes thousands of folders"(visit) {
+    const tab = await visit.open("mode=memory");
+    assert.equal(await tab.submit("mkdir -p .bun/cache/{1..3000} node_modules/{1..3000} made/{1..3000} && echo last > made/last.txt"), 0);
+    await tab.lists(`${HOME}/made/last.txt`);
+    assert.doesNotMatch(await tab.screen(), /Error/);
+    assert.match(await tab.status.innerText(), /^Bun ready/);
+  },
+
   async "saves what is edited"(visit) {
     const tab = await visit.open();
     await tab.page.locator(".cm-content").click();

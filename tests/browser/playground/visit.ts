@@ -9,6 +9,7 @@ interface PageHandle {
   readonly fs: { readText(path: string): Promise<string | undefined>; writeFile(path: string, text: string): Promise<unknown> };
   readonly shell: Shell;
   readonly term: NonNullable<Playground["term"]>;
+  readonly editor: NonNullable<Playground["editor"]>;
 }
 declare global {
   var playground: PageHandle | undefined;
@@ -60,6 +61,8 @@ export class Tab {
       await this.page.waitForTimeout(100);
     }
   }
+  /** Resolves when the editor offers the file. */
+  async lists(path: string): Promise<void> { await this.page.waitForFunction(at => globalThis.playground!.editor.files.includes(at), path); }
   read(path: string): Promise<string | undefined> { return this.page.evaluate(at => globalThis.playground!.fs.readText(at), path); }
   async write(path: string, text: string): Promise<void> {
     await this.page.evaluate(async ([at, bytes]) => void await globalThis.playground!.fs.writeFile(at, bytes), [path, text] as const);
