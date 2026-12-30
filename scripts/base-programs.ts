@@ -17,7 +17,14 @@ const CATALOG = "catalog.json";
 const MANIFEST = "manifest.json";
 const DOWNLOAD_MS = 120_000;
 
-interface CatalogProgram { readonly id: string; readonly path: string; readonly aliases: readonly string[]; readonly wasm: string }
+interface CatalogProgram {
+  readonly id: string;
+  readonly path: string;
+  readonly aliases: readonly string[];
+  readonly wasm: string;
+  /** Files of their own that the program goes on in after `fork`. */
+  readonly copies?: readonly { readonly wasm: string }[];
+}
 interface CatalogFamily {
   readonly name: string;
   readonly programs: readonly CatalogProgram[];
@@ -57,9 +64,12 @@ async function writePrograms(output: string, base: string, bytes: Uint8Array, fa
   const catalog = JSON.parse(new TextDecoder().decode(bytes)) as { families: CatalogFamily[] };
   const chosen = families.map(name => familyOf(catalog.families, name));
   await mkdir(output, { recursive: true });
-  await Promise.all(chosen.flatMap(family => family.programs.map(async ({ id, wasm }) =>
-    Bun.write(join(output, `${id}.wasm`), await verified(base + wasm, digestOf(family, wasm), get)))));
-  const programs = chosen.flatMap(family => family.programs.map(({ id, path, aliases }) => ({ id, path, aliases })));
+  const save = async (family: CatalogFamily, file: string, name: string): Promise<void> =>
+    void await Bun.write(join(output, name), await verified(base + file, digestOf(family, file), get));
+  await Promise.all(chosen.flatMap(family => family.programs.flatMap(({ id, wasm, copies = [] }) =>
+    [save(family, wasm, `${id}.wasm`)].concat(copies.map(copy => save(family, copy.wasm, copy.wasm))))));
+  const programs = chosen.flatMap(family => family.programs.map(({ id, path, aliases, copies = [] }) =>
+    ({ id, path, aliases, ...(copies.length ? { copies: copies.map(({ wasm }) => wasm) } : {}) })));
   await Bun.write(join(output, MANIFEST), JSON.stringify({ programs }, null, 2) + "\n");
 }
 

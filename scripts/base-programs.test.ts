@@ -50,3 +50,20 @@ test("takes the programs of a folder, but only those that its catalog describes"
   await Bun.write(join(folder, "jq.wasm"), "another build");
   await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["jq"])).rejects.toThrow("has the digest");
 });
+
+test("brings the files along that a program goes on in after fork, and says where they are", async () => {
+  const folder = join(scratch, "forking"), output = join(scratch, "with copies");
+  const copies = [{ wasm: "bash.fork.wasm" }, { wasm: "bash.fork-rest.wasm" }];
+  const names = ["bash.wasm"].concat(copies.map(({ wasm }) => wasm));
+  const bash = {
+    name: "bash",
+    programs: [{ id: "bash", path: "/usr/bin/bash", aliases: [], wasm: "bash.wasm", copies }],
+    artifacts: names.map(filename => ({ filename, sha256: sha256(filename) })),
+  };
+  await Bun.write(join(folder, "catalog.json"), JSON.stringify({ families: [bash] }));
+  for (const name of names) await Bun.write(join(folder, name), name);
+  await copyBasePrograms(output, folder, ["bash"]);
+  const { programs } = await Bun.file(join(output, "manifest.json")).json();
+  expect(programs).toEqual([{ id: "bash", path: "/usr/bin/bash", aliases: [], copies: ["bash.fork.wasm", "bash.fork-rest.wasm"] }]);
+  for (const name of names) expect(await Bun.file(join(output, name)).text()).toBe(name);
+});
