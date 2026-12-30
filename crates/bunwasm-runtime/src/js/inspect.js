@@ -1553,7 +1553,17 @@
       // Bun names the functions that wait for the one that failed, and no module among them.
       else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
     }
-    return frames;
+    return withoutBlindFrames(frames);
+  }
+
+  // Safari gives no file or line for evaluated code: the runtime's scripts and CommonJS modules.
+  // Of those frames one without a name says nothing. The ones outside the last frame that is
+  // surely the program's, a module's or the top level of a CommonJS module, are the runtime's.
+  const NO_FILE = "<eval>";
+  function withoutBlindFrames(frames) {
+    if (!frames.some(({ file }) => file === NO_FILE)) return frames;
+    const end = frames.findLastIndex(({ name, file }) => file !== NO_FILE || name === "");
+    return frames.slice(0, end < 0 ? undefined : end + 1).filter(({ name, file }) => file !== NO_FILE || name !== "<anonymous>");
   }
 
   // A column rule runs where the source line is stored when the host offers
@@ -1586,7 +1596,7 @@
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
     if (m) return nativeFrame(m[1], m[2], Number(m[3]), Number(m[4]));
     const unlocated = /^(.*?)@$/.exec(line);
-    return unlocated ? nativeFrame(unlocated[1], "<eval>", 0, 0) : null;
+    return unlocated ? nativeFrame(unlocated[1], NO_FILE, 0, 0) : null;
   }
 
   // Firefox names a function without a name by what it is assigned to or where it is written, as in
