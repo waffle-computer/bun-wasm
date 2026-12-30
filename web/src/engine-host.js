@@ -1127,9 +1127,13 @@ class EngineHost {
     this.internal.rejectionsReported = () => new NativePromise(resolve => {
       marks.set(new NativePromise((_resolve, reject) => reject()), resolve);
     });
-    const onRejection = (reason, promise) => {
+    const isMark = promise => {
       const reported = marks.get(promise);
-      if (reported) return reported();
+      reported?.();
+      return reported !== undefined;
+    };
+    const onRejection = (reason, promise) => {
+      if (isMark(promise)) return;
       if (this.exited || reason instanceof ExitSignal) return;
       if (handledWhileReporting.has(promise)) return;
       if (this.transfer(reason)) return;
@@ -1148,6 +1152,12 @@ class EngineHost {
       nativeProcess.on("rejectionHandled", onHandled);
       nativeProcess.on("uncaughtException", (err) => this.uncaught(err));
     } else if (nativeAddEventListener) {
+      // Before every listener of the program, which must neither see a mark nor stop it.
+      nativeAddEventListener("unhandledrejection", (event) => {
+        if (!isMark(event.promise)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, { capture: true });
       nativeAddEventListener("unhandledrejection", (event) => {
         event.preventDefault();
         onRejection(event.reason, event.promise);

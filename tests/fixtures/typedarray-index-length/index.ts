@@ -60,8 +60,15 @@ assert.equal(target[0], 5);
 console.log("pass set from array-like length");
 
 assert.equal(fixed().transfer(3).byteLength, 3);
-// The buffer has that length already, so no engine fills 4 GiB.
-const large = () => new ArrayBuffer(2 ** 32 + 1);
+/** Has that length already where it may be so large, so that no engine fills 4 GiB. */
+function large(): ArrayBuffer {
+  try {
+    return new ArrayBuffer(2 ** 32 + 1);
+  } catch (error) {
+    assert(error instanceof RangeError);
+    return fixed();
+  }
+}
 wholeOrRefused(() => large().transfer(2 ** 32 + 1), "byteLength", 2 ** 32 + 1);
 wholeOrRefused(() => large().transferToFixedLength(2 ** 32 + 1), "byteLength", 2 ** 32 + 1);
 assert.throws(() => fixed().transfer(2 ** 53), RangeError);
