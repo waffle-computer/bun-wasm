@@ -3,6 +3,7 @@ import { test } from "./hang-cap.ts";
 import { cp, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { localLibrary } from "../../scripts/wasi-library.ts";
 import { buildWasiSysroot, wasiSysrootInputs, type SysrootOptions } from "../../scripts/build-wasi-sysroot.ts";
 
 const OVERLAYS = ["include/c++", "lib/wasm32-wasip1/noeh"];
@@ -208,3 +209,20 @@ for (const name of ["libc.a", "waffle-process.o", "waffle-sockets.o", "waffle-lo
   });
 });
 
+
+test("a local kit brings the C library along, unless another one is named", () => {
+  expect(localLibrary({})).toBeUndefined();
+  expect(localLibrary({ BUN_WASM_KIT: "/kit" })).toBe("/kit/sysroot");
+  expect(localLibrary({ BUN_WASM_KIT: "/kit", WAFFLE_DEV_SYSROOT: "/built" })).toBe("/built/wasm32-wasip1");
+});
+
+test("a sysroot is verified against its own library, as a build with a kit does it", async () => {
+  await fixture(async options => {
+    const built = join(options.output, "..", "library"), library = options.output;
+    await writeLibrary(built, "a library built here");
+    await buildWasiSysroot({ ...options, library: built });
+    await buildWasiSysroot({ ...options, library });
+    await writeFile(join(library, "bun-wasm-sysroot.json"), JSON.stringify({ ...await Bun.file(join(library, "bun-wasm-sysroot.json")).json(), sdkVersion: "another SDK" }));
+    await expect(buildWasiSysroot({ ...options, library })).rejects.toThrow("Sysroot inputs changed");
+  });
+});

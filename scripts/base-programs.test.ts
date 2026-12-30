@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waffleHostInterface } from "../package.json" with { type: "json" };
 import { copyBasePrograms, fetchBasePrograms } from "./base-programs.ts";
 
 const sha256 = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
@@ -41,12 +42,37 @@ for (const [name, served, given, message] of [
   });
 }
 
-test("takes the programs of a folder, but only those that its catalog describes", async () => {
+/** One family as build-recipes leaves it. The bytes of each file are its name. */
+async function build(folder: string, name: string, program: object, files: readonly string[], builtFor = waffleHostInterface): Promise<void> {
+  const publicFiles = files.map(filename => ({ filename, sha256: sha256(filename) }));
+  await Bun.write(join(folder, name, "evidence/manifest.json"), JSON.stringify({ waffleHostInterface: builtFor, programs: [program], publicFiles }));
+  for (const file of files) await Bun.write(join(folder, name, "public", file), file);
+}
+
+test("takes the programs of a local build, but only those that its manifests describe", async () => {
   const folder = join(scratch, "built"), output = join(scratch, "copied");
-  for (const [name, text] of files) await Bun.write(join(folder, name), text);
+  await build(folder, "coreutils", cat, [cat.wasm]);
+  await build(folder, "jq", { ...cat, id: "jq", wasm: "jq.wasm" }, ["jq.wasm"]);
   await copyBasePrograms(output, folder, ["coreutils", "jq"]);
   expect((await Bun.file(join(output, "manifest.json")).json()).programs).toHaveLength(2);
-  expect(await Bun.file(join(output, "jq.wasm")).text()).toBe("jq");
-  await Bun.write(join(folder, "jq.wasm"), "another build");
+  expect(await Bun.file(join(output, "cat.wasm")).text()).toBe(cat.wasm);
+  await Bun.write(join(folder, "jq/public/jq.wasm"), "another build");
   await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["jq"])).rejects.toThrow("has the digest");
+  await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["vim"])).rejects.toThrow("has no vim");
+});
+
+test("refuses a local build for another host interface", async () => {
+  const folder = join(scratch, "older");
+  await build(folder, "coreutils", cat, [cat.wasm], waffleHostInterface - 1);
+  await expect(copyBasePrograms(join(scratch, "from older"), folder, ["coreutils"])).rejects.toThrow("host interface");
+});
+
+test("brings the files along that a program goes on in after fork, and says where they are", async () => {
+  const folder = join(scratch, "forking"), output = join(scratch, "with copies");
+  const copies = ["bash.fork.wasm", "bash.fork-rest.wasm"], names = ["bash.wasm"].concat(copies);
+  await build(folder, "bash", { id: "bash", path: "/usr/bin/bash", aliases: [], wasm: "bash.wasm", copies: copies.map(wasm => ({ wasm })) }, names);
+  await copyBasePrograms(output, folder, ["bash"]);
+  const { programs } = await Bun.file(join(output, "manifest.json")).json();
+  expect(programs).toEqual([{ id: "bash", path: "/usr/bin/bash", aliases: [], copies }]);
+  for (const name of names) expect(await Bun.file(join(output, name)).text()).toBe(name);
 });

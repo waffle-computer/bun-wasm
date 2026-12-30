@@ -1,8 +1,10 @@
 /**
  * Which C library the guests link. Waffle publishes its library and names it in `scripts/wasi-libc.json` of the runtime's package.
  * WAFFLE_DEV_SYSROOT chooses a library that was built here instead: a folder with one folder per target, as Waffle's own tools expect it.
+ * A local kit has such a library in its sysroot, so what is built with the kit takes it from there.
  */
 import { join } from "node:path";
+import { localKit } from "./local-kit";
 
 export const WASI_TARGET = "wasm32-wasip1";
 export const LIBC = `lib/${WASI_TARGET}/libc.a`;
@@ -26,7 +28,7 @@ export function isSysrootReceipt(value: unknown): value is SysrootReceipt {
 }
 
 export function localLibrary(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.WAFFLE_DEV_SYSROOT ? join(env.WAFFLE_DEV_SYSROOT, WASI_TARGET) : undefined;
+  return env.WAFFLE_DEV_SYSROOT ? join(env.WAFFLE_DEV_SYSROOT, WASI_TARGET) : localKit(env)?.sysroot;
 }
 
 /** The commit that the runtime's package pins. */
