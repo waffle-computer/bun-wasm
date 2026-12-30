@@ -239,7 +239,7 @@ async function browserProducerFixture(fixture: Parameters<typeof receiptCli>[0])
   await writeFile(join(root, "scripts/build-wasi-sysroot.ts"), "export {};\n");
   await executable(join(root, "scripts/sync-crypto.sh"), "exit 0");
   await writeFile(join(root, "scripts/prepare-guest.ts"), "export {};\n");
-  await writeFile(join(root, "env.sh"), `export TMPDIR=${JSON.stringify(join(root, "private"))}\nguest_optimize=(-O2 -g)\n`);
+  await writeFile(join(root, "env.sh"), `export TMPDIR=${JSON.stringify(join(root, "private"))}\nguest_optimize=(-O2 -g)\nguest_output=${JSON.stringify(join(root, "dist"))}\n`);
   fixtureGit(root, "add", "scripts", "env.sh");
   fixtureGit(root, "commit", "-m", "synthetic browser producer, no compiler invocation");
   const raw = join(root, "private/target/wasm32-wasip1/release/bun.wasm");

@@ -114,6 +114,9 @@ Run the normal quality and package checks, and every program in a page.
 releases and `dist`. No committed file chooses a kit. `WAFFLE_DEV_SYSROOT` with `scripts/build-wasi-sysroot.ts`
 makes its sysroot from a C library that was built locally.
 
+`scripts/build-kit.sh` builds such a folder from commits. Its guests go into the kit and not into `dist`, and their receipts
+say that they link a local C library. A build for the public refuses a kit and guests with such a receipt.
+
 ## Change Bun's source
 
 `vendor/bun` is git-ignored and `scripts/sync-bun.sh` re-creates it. Make changes there as commits on the `wasm` branch, never as loose edits, because the sync script refuses a checkout with local changes.

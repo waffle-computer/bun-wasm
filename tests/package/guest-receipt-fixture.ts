@@ -3,6 +3,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } fro
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { guestBuilds, hash, type GuestBuild, type SourceOptions } from "../../scripts/guest-source-manifest.ts";
+import { sysrootDigest } from "../../scripts/wasi-library.ts";
 import type { GuestBuildReceipt } from "../../scripts/guest-build-receipt.ts";
 
 const receiptCliSources = ["guest-build-receipt.ts", "guest-source-manifest.ts", "wasm-memory.ts", "wasm-sections.ts", "waffle-release-inputs.ts", "waffle-release-inputs.json", "wasi-library.ts", "local-kit.ts", "ci-release-download.ts", "rustc-cache.sh", "wasm-name-sections.ts"];
@@ -18,7 +19,7 @@ export function fixtureReceipt(bytes: Uint8Array, build: GuestBuild): GuestBuild
     tools: ["rustc", "cargo", "bun", "node", "rust-lld", "clang", "clang++", "llvm-ar", "wasm-ld", "cmake", "ninja", "wasm-opt"].map(name => ({ name, path: `/fixture/${name}`, sha256: hash(name), version: "fixture only" })),
     omissions: ["Synthetic receipt for tiny utility tests, not build or publication evidence."],
   } satisfies GuestBuildReceipt["sourceManifest"];
-  const inputs = { bunHead: "a".repeat(40), bunTree: "b".repeat(40), sysrootReceiptSha256: hash("fixture"), sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) };
+  const inputs = { bunHead: "a".repeat(40), bunTree: "b".repeat(40), library: fixtureLibc, sysrootReceiptSha256: hash("fixture"), sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)) };
   return { ...inputs, artifact: artifactIdentity(bytes) };
 }
 
@@ -61,7 +62,7 @@ export async function withReceiptFixture<T>(run: (options: SourceOptions, artifa
     fixtureGit(root, "add", ".");
     fixtureGit(root, "commit", "-m", "pinned repository source");
     for (const path of ["sysroot/bun-wasm-sysroot.json", "sysroot/include/stdio.h", "sysroot/lib/wasm32-wasip1/libc.a", "sdk/VERSION", "sdk/lib/clang/builtins.a", "rustlib/libstd.rlib", "waffle/package.json", "waffle/scripts/build-wasi-libc.sh", "private/secret.txt"]) await put(root, path);
-    await put(root, "sysroot/bun-wasm-sysroot.json", JSON.stringify({ libc: fixtureLibc, sdkVersion: "fixture\n", overlaysSha256: hash("fixture\n"), libcSha256: hash("fixture\n") }));
+    await put(root, "sysroot/bun-wasm-sysroot.json", JSON.stringify({ libc: fixtureLibc, sdkVersion: "fixture\n", overlaysSha256: hash("fixture\n"), filesSha256: sysrootDigest(["include/stdio.h", "lib/wasm32-wasip1/libc.a"].map(path => ({ path, sha256: hash("fixture\n") }))) }));
     await put(root, "waffle/scripts/wasi-libc.json", JSON.stringify({ commit: fixtureLibc }));
     for (const path of ["CMakeLists.txt", "cmake/input.cmake", "include/openssl/evp.h", "crypto/input.c", "ssl/handshake.cc", "gen/sources.cmake", "third_party/input.h", "util/input.c", "decrepit/cfb/cfb.cc", "decrepit/blowfish/blowfish.cc", "decrepit/macros.h"]) await put(root, `vendor/boringssl/${path}`);
     await put(root, "fake-tool", "#!/bin/sh\nprintf 'fixture tool 1\\n'\n");
