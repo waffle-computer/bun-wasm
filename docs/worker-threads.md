@@ -27,7 +27,9 @@ exception.
 
 A worker ends with its program, and so do the workers that it started itself. It doesn't matter how the program ends, or
 whether the worker is busy or stands in `Atomics.wait`. A signal that kills the program at once has the same effect as
-`process.exit()`. Programs started with `Bun.spawn` or `child_process` go on, as elsewhere.
+`process.exit()`. Programs started with `Bun.spawn` or `child_process` go on, as elsewhere. WebKit has one exception: it
+can't stop a script that computes in WebAssembly of its own, so the workers of a program that is killed in the middle of
+that go on until the page is closed.
 
 `MessageChannel`, `MessagePort`, and `BroadcastChannel` work within and between
 guests. The global constructors match the module exports. Ports clone cycles,
@@ -61,6 +63,9 @@ A message to another thread goes there as text, with ArrayBuffers and Blobs as b
 `DataCloneError` at the post: nothing is sent, the transfer list stays with the sender, and the connection goes on. Native Bun
 and Node have no such limit. Neither have messages between two ports of one thread, and shared memory doesn't count, so
 a `SharedArrayBuffer` is the way for more.
+
+`workerData` has a lower limit, because it goes into the environment of the worker's process. As text it can have almost
+128 KiB, which is a buffer of about 95 KiB. With more, `new Worker` throws `E2BIG`. Send it as the first message instead.
 
 When a message can't be read, or comes to a port that is closed, the ports that it took along are closed too, and their
 other ends get `close`. A post through a closed port sends nothing, but it does give away what is in its transfer list,
