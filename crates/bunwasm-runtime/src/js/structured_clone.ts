@@ -84,6 +84,8 @@ type StructuredCloneInternal = BunWasm.Internal & {
   const setSize = getter(Set.prototype, "size");
   const dvBuffer = getter(DataView.prototype, "buffer");
   const regexpSource = getter(RegExp.prototype, "source");
+  const tableLength = getter(WebAssembly.Table.prototype, "length");
+  const globalValue = getter(WebAssembly.Global.prototype, "value");
 
   const isArrayBuffer = (v: unknown): v is ArrayBuffer => brand(abByteLength, v);
   const isSharedArrayBuffer = (v: unknown): v is SharedArrayBuffer => brand(sabByteLength, v);
@@ -184,7 +186,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
 
     cloneObject(value: object): unknown {
       if (internal.isMarkedAsUncloneable?.(value)) throw dataCloneError();
-      if (value instanceof WebAssembly.Table || value instanceof WebAssembly.Global) throw dataCloneError();
+      if (brand(tableLength, value) || brand(globalValue, value)) throw dataCloneError();
       const special = this.cloneSpecial(value);
       if (special !== undefined) return this.remember(value, special);
       if (brand(mapSize, value)) return this.cloneMap(value as Map<unknown, unknown>);

@@ -2,12 +2,10 @@
 
 The [sandbox cases](../tests/browser/sandbox/) install projects from npm, start their development servers and edit them in a browser. The [fixture runner](development.md#run-the-tests) compares program output and exit status in Chromium, Firefox and WebKit.
 
-The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run. Five of the 15 templates are skipped there, each with its reason:
+The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run. Two of the 15 templates are skipped there, each with its reason:
 
 | Template | Why |
 | --- | --- |
-| `vite-react`, `vanilla` | Vite 8 doesn't start, because workers can't share memory ([Limits](limits.md#threads)). Vite 7 works, for example in `vite-vue` |
-| `angular` | Its build shares memory with its workers too. `bun install` works |
 | `solidstart` | Its updates come from a second port of the server, which its preview can't reach |
 | `qwik` | Its page is empty after a click, with Bun on Linux too |
 

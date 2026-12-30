@@ -9,7 +9,8 @@
     "erasableSyntaxOnly": true,
     "allowJs": true,
     "checkJs": false,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
   "include": ["src/js/**/*"]
 }

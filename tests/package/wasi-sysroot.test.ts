@@ -55,7 +55,7 @@ test("sysroot setup joins the library with copies of the SDK's C++ parts, then v
     expect(receipt).toEqual({
       libc: "a".repeat(40), sdkVersion: "fake SDK for bootstrap tests\n",
       overlaysSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-      libcSha256: new Bun.CryptoHasher("sha256").update("fixture libc").digest("hex"),
+      filesSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     for (const path of OVERLAYS) {
       expect((await lstat(join(options.output, path))).isSymbolicLink()).toBe(false);
@@ -91,6 +91,12 @@ test("a local library takes the place of the pinned one and is told apart from i
     await expect(buildWasiSysroot(options)).rejects.toThrow("Sysroot inputs changed");
     await writeLibrary(library, "the next build of it");
     await expect(buildWasiSysroot(local)).rejects.toThrow("Sysroot inputs changed");
+    for (const name of OBJECTS) {
+      await writeLibrary(library, "a library built here");
+      await buildWasiSysroot(local);
+      await writeFile(join(library, LIBRARY, name), "the next build of this object");
+      await expect(buildWasiSysroot(local)).rejects.toThrow("Sysroot inputs changed");
+    }
     await cleanScratch(options);
   });
 });
@@ -105,6 +111,7 @@ test("reuse refuses another pin, another SDK and changed files, and never rewrit
       [join(options.sdk, "share/wasi-sysroot/include/c++/part"), "another C++ header"],
       [join(options.output, "include/c++/part"), "caller changed header"],
       [join(options.output, LIBRARY, "libc.a"), "caller changed libc"],
+      ...OBJECTS.map(name => [join(options.output, LIBRARY, name), "caller changed an object"] as const),
     ] as const;
     for (const [path, changed] of changes) {
       const original = await Bun.file(path).text();
@@ -115,6 +122,8 @@ test("reuse refuses another pin, another SDK and changed files, and never rewrit
     }
     expect(await Bun.file(join(options.output, "bun-wasm-sysroot.json")).text()).toBe(receipt);
     await buildWasiSysroot(options);
+    await rm(join(options.output, LIBRARY, "waffle-locks.o"));
+    await expect(buildWasiSysroot(options)).rejects.toThrow("Sysroot inputs changed");
     await cleanScratch(options);
   });
 });

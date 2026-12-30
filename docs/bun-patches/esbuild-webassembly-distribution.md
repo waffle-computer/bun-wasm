@@ -51,9 +51,9 @@ files `lib/main.js`, `bin/esbuild`, `wasm_exec_node.js`, `wasm_exec.js`, and
 The package owns that Go runtime revision. Our test fixtures and subprocess
 changes are original adapters, separate from those upstream files.
 
-The worker-thread adapter now loads and starts separate guests. SharedArrayBuffer
-cannot cross those guest boundaries yet, so esbuild's synchronous worker backend
-still needs that follow-up. No package-specific environment override is installed.
+esbuild's synchronous calls ask a worker and wait for it with `Atomics.wait`. That works over
+[shared memory between workers](user-shared-objects.md). No package-specific environment override is
+installed.
 
 Filesystem visibility does not depend on timestamp comparisons or host I/O
 polling: the shared service owns namespace changes and the allocator, and shared

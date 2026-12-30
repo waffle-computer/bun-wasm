@@ -11,10 +11,10 @@ package against that record before a build uses it.
 `scripts/build-wasi-sysroot.ts` runs the installer and adds what the WASI SDK has for C++: the headers,
 the target's own headers and the libraries without exceptions. They are copies, so the sysroot stays
 whole when its folder moves. The library needs WASI SDK 35. The receipt `bun-wasm-sysroot.json` has the
-library's commit, the SDK's VERSION, a digest of the C++ parts and the hash of `libc.a`. A second run
+library's commit, the SDK's VERSION, a digest of the C++ parts and one of every file beside it. A second run
 compares all of that with the package, the SDK and the files on disk, and refuses a difference. It never
 replaces an existing folder. Another version of the runtime with the same library reuses the sysroot.
-`--inputs` prints the digest of everything except `libc.a`, so CI can choose a cache before it restores one.
+`--inputs` prints the digest of what is known before the library is there, so CI can choose a cache before it restores one.
 The wrapper claims an atomic output lock and stages next to the destination.
 
 `WAFFLE_DEV_SYSROOT` names a folder with a library that was built locally, one folder per target, the

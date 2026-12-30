@@ -94,6 +94,9 @@ bridge between both sides ([Browser engine](engine-browser.md)).
 A script runs in the realm of its Worker, but the kernel leaves only the language, streams and a few
 harmless globals there. `fetch`, `WebSocket`, `Request` and the others are Bun's own.
 
+The adapter also has a port to the page, as `lane.port`. Only the objects that workers share go over it
+([Shared memory](worker-threads.md#shared-memory)). Everything else goes through system calls.
+
 ## File watches
 
 `fs.watch` is one `inotify` descriptor for each program, which the event loop watches like any other.

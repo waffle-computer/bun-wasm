@@ -1,6 +1,7 @@
 /** Runs fixtures as an app runs Bun: a runtime, `installBun()`, and commands. Each fixture gets a system of its own. */
 import { createRuntime, type Runtime } from "@waffle-os/runtime";
 import { type BunProgram, installBun } from "../../src/install-bun.js";
+import { ADAPTER_PATH } from "../../scripts/runner-policy.js";
 import { bytesOf, type FixtureOutcome, type FixturePlan, Program, Served, textOf } from "./plan.js";
 
 const OUTPUT_BYTES = 32 * 1024 * 1024;
@@ -70,7 +71,7 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
   await runtime.filesystem.ready();
   await runtime.filesystem.chmod("/", OPEN_FOLDER);
   await installBun(runtime, {
-    adapter: new URL(Served.Adapter, location.href),
+    adapter: new URL(ADAPTER_PATH, location.href),
     programs: { bun: await program(Served.Bun), packageManager: await program(Served.PackageManager), tools: await tools() },
   });
   const { folder } = plan;

@@ -29,6 +29,7 @@ interface CatalogProgram {
 }
 interface CatalogFamily {
   readonly name: string;
+  readonly waffleHostInterface: number;
   readonly programs: readonly CatalogProgram[];
   readonly artifacts: readonly { readonly filename: string; readonly sha256: string }[];
 }
@@ -55,6 +56,12 @@ interface ChosenFamily extends CatalogFamily {
   readonly base: string;
 }
 
+function chosenFamily(family: CatalogFamily, base: string): ChosenFamily {
+  const { name, waffleHostInterface: built } = family;
+  if (built !== waffleHostInterface) throw new Error(`${name} was built for host interface ${built}, not ${waffleHostInterface}`);
+  return { ...family, base };
+}
+
 function digestOf({ name, artifacts }: CatalogFamily, file: string): string {
   const artifact = artifacts.find(({ filename }) => filename === file);
   if (!artifact) throw new Error(`${name} has no ${file}`);
@@ -78,7 +85,7 @@ export async function fetchBasePrograms(output: string, { tag, sha256, families 
   const chosen = families.map(name => {
     const family = catalog.families.find(one => one.name === name);
     if (!family) throw new Error(`The release has no ${name}`);
-    return { ...family, base };
+    return chosenFamily(family, base);
   });
   await writePrograms(output, chosen, get);
 }
@@ -93,9 +100,8 @@ interface BuiltFamily {
 async function builtFamily(folder: string, name: string): Promise<ChosenFamily> {
   const file = Bun.file(join(folder, name, BUILT_MANIFEST));
   if (!await file.exists()) throw new Error(`${folder} has no ${name}`);
-  const { waffleHostInterface: built, programs, publicFiles } = await file.json() as BuiltFamily;
-  if (built !== waffleHostInterface) throw new Error(`${name} was built for host interface ${built}, not ${waffleHostInterface}`);
-  return { name, programs, artifacts: publicFiles, base: `${pathToFileURL(join(folder, name, "public")).href}/` };
+  const { publicFiles, ...built } = await file.json() as BuiltFamily;
+  return chosenFamily({ ...built, name, artifacts: publicFiles }, `${pathToFileURL(join(folder, name, "public")).href}/`);
 }
 
 export async function copyBasePrograms(output: string, folder: string, families: readonly string[] = release.families): Promise<void> {

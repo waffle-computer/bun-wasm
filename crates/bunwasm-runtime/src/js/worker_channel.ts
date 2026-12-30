@@ -39,11 +39,18 @@
   const poll = internal.require("poll");
   const lines = internal.require("message_lines");
 
-  function open(input: number, output: number): BunWasm.WorkerChannel {
+  /**
+   * Shared memory and compiled modules aren't text. They go over `link`, and the line says how many belong to it.
+   * The order there is the order of the lines, so whoever reads such a line takes the next ones. When the other end
+   * has all of them already, the line says their numbers and nothing goes over `link`.
+   */
+  function open(input: number, output: number, link?: BunWasm.ObjectLink): BunWasm.WorkerChannel {
     /** Frames not yet written: text until its first write is tried, then bytes. */
     const outgoing: (Uint8Array | string)[] = [];
     let offset = 0;
     const incoming = lines.open();
+    /** A frame whose objects are still on their way. Those behind it wait too, and stay in the pipe. */
+    let held: BunWasm.WorkerFrame | null = null;
     let ended = false;
     let writeClosed = false;
     function fail(message: string): never {
@@ -105,35 +112,83 @@
       catch { /* taken up by the next flush */ }
       return moved !== start;
     }
+    function enqueue(frame: BunWasm.WorkerFrame) {
+      const graph = frame.body?.graph as BunWasm.WorkerGraph | undefined;
+      const objects = graph?.objects;
+      if (!graph || !objects) { outgoing.push(JSON.stringify(frame) + "\n"); return; }
+      if (!link) throw new DOMException("The object cannot be cloned", "DataCloneError");
+      const body = { ...frame.body, graph: { root: graph.root, nodes: graph.nodes } }, numbers = link.numbersOf(objects);
+      const text = JSON.stringify({ ...frame, ...numbers ? { numbers } : { objects: objects.length }, body }) + "\n";
+      if (!numbers) link.send(objects);
+      outgoing.push(text);
+    }
+    /** Undefined while they are on their way, and null when they were lost. */
+    function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {
+      if (!link) return null;
+      if (numbers) return link.take(numbers);
+      const arrived = link.next();
+      if (arrived && arrived.length !== objects) fail("A worker message has other objects than it says");
+      return arrived;
+    }
+    /** The next frame with everything that belongs to it, or null when there is none yet. */
+    function next(): BunWasm.WorkerFrame | null {
+      if (!held) {
+        const line = incoming.next();
+        if (line === null) return null;
+        held = JSON.parse(line) as BunWasm.WorkerFrame;
+      }
+      const frame = held;
+      if (frame.objects || frame.numbers) {
+        const objects = objectsOf(frame);
+        if (objects === undefined) return null;
+        // Without them, as when the sender was killed, the message can't be decoded, and its port says so.
+        Object.assign(frame.body?.graph as BunWasm.WorkerGraph, { objects: objects ?? [] });
+      }
+      held = null;
+      return frame;
+    }
+    function receiveAll(receive: (frame: BunWasm.WorkerFrame) => void) {
+      let received = false;
+      for (let frame = next(); frame; frame = next()) { received = true; receive(frame); }
+      return received;
+    }
     return {
-      send(frame) { if (!writeClosed) outgoing.push(JSON.stringify(frame) + "\n"); flush(); },
-      drain() {
-        while (outgoing.length) if (!flush()) native.procPoll(poll.writable(output), poll.FOREVER);
+      send(frame) { if (!writeClosed) enqueue(frame); flush(); },
+      drain(patience = poll.FOREVER) {
+        while (outgoing.length) {
+          if (flush()) continue;
+          native.procPoll(poll.writable(output), patience);
+          if (patience !== poll.FOREVER && !flush()) return;
+        }
       },
       subscriptions() {
-        const reading = ended ? poll.nothing : poll.readable(input);
+        const reading = ended || held ? poll.nothing : poll.readable(input);
         return outgoing.length && !writeClosed ? internal.concatBytes([reading, poll.writable(output)]) : reading;
       },
       pump(receive) {
-        let progress = flush();
-        for (let i = 0; i < 32 && !ended; i++) {
+        const wrote = flush();
+        let progress = receiveAll(receive) || wrote;
+        for (let i = 0; i < 32 && !ended && !held; i++) {
           const bytes = native.procRead(input);
           if (bytes === AGAIN) break;
           if (typeof bytes === "number") { ended = true; break; }
           progress = true;
           incoming.add(bytes);
           if (incoming.waiting > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
-          for (let line = incoming.next(); line !== null; line = incoming.next()) receive(JSON.parse(line));
+          receiveAll(receive);
         }
-        if (ended && incoming.waiting) fail("Incomplete worker message");
+        if (ended && !held && incoming.waiting) fail("Incomplete worker message");
         return flush() || progress;
       },
       close() {
-        native.procClose(input); native.procClose(output); ended = true; incoming.clear(); outgoing.length = 0;
+        native.procClose(input); native.procClose(output); ended = true; held = null; incoming.clear(); outgoing.length = 0;
+        link?.close();
         // A write to a pipe that is now closed has nothing left to count.
         if (unsettled?.output === output) unsettled = null;
       },
       get pending() { return outgoing.length > 0; },
+      get partial() { return !ended && !held && incoming.waiting > 0; },
+      holds: port => held?.body?.id === port,
       get ended() { return ended; },
     };
   }

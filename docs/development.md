@@ -87,6 +87,7 @@ Optional files beside it:
 | `args`, `env`, `stdin` | Arguments of the script, its environment and its input |
 | `expected_exit`, `expected_stderr.txt` | The status, and what it writes to the error output |
 | `limit_seconds` | How long it may take. The default is 60 |
+| `bun.lock` | The packages of its `package.json`. The runner installs them on your side before the page gets the folder |
 | `skip-browser` | Why no browser can run it, in one line |
 | `manual` | For readers: why `expected.txt` is written by hand and not what Bun prints |
 
@@ -112,6 +113,9 @@ Run the normal quality and package checks, and every program in a page.
 `env.sh`, the build scripts and `tests/browser/run.ts` take their parts from there instead of the pinned
 releases and `dist`. No committed file chooses a kit. `WAFFLE_DEV_SYSROOT` with `scripts/build-wasi-sysroot.ts`
 makes its sysroot from a C library that was built locally.
+
+`scripts/build-kit.sh` builds such a folder from commits. Its guests go into the kit and not into `dist`, and their receipts
+say that they link a local C library. A build for the public refuses a kit and guests with such a receipt.
 
 ## Change Bun's source
 

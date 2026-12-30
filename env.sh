@@ -6,12 +6,23 @@ export WASI_SDK_PATH=${WASI_SDK_PATH:-$WASM_TOOLS/wasi-sdk-35}
 _bunwasm_root=${BASH_SOURCE[0]%/*}
 if [ "$_bunwasm_root" = "${BASH_SOURCE[0]}" ]; then _bunwasm_root=.; fi
 _bunwasm_root=$(cd -- "${_bunwasm_root:-/}" && pwd)
-# The guests link Waffle's C library, never the one of the SDK or of Rust. A local kit (BUN_WASM_KIT)
-# has its own sysroot. The default path is keyed by the pin of the library, so a new Waffle pin selects
-# (or builds) its own sysroot; the receipt still rejects another SDK at that path.
+# The guests link Waffle's C library, never the one of the SDK or of Rust. The default path is keyed by
+# the pin of the library, so a new Waffle pin selects (or builds) its own sysroot; the receipt still
+# rejects another SDK at that path. The sysroot of a local kit (BUN_WASM_KIT) is keyed by its content and
+# copied there, because Cargo, cc and CMake see where the library is, but not that its files have changed.
 # Bash builtins only: callers may source this with a minimal PATH.
 if [ -z "${BUN_WASM_SYSROOT:-}" ] && [ -n "${BUN_WASM_KIT:-}" ]; then
-  export BUN_WASM_SYSROOT=$BUN_WASM_KIT/sysroot
+  _bunwasm_receipt=
+  if [ -r "$BUN_WASM_KIT/sysroot/bun-wasm-sysroot.json" ]; then
+    _bunwasm_receipt=$(<"$BUN_WASM_KIT/sysroot/bun-wasm-sysroot.json")
+  fi
+  _bunwasm_files='"filesSha256": *"([0-9a-f]{16})[0-9a-f]{48}"'
+  if [[ $_bunwasm_receipt =~ $_bunwasm_files ]]; then
+    export BUN_WASM_SYSROOT=$WASM_TOOLS/bun-wasm-sysroot-local-${BASH_REMATCH[1]}
+  else
+    export BUN_WASM_SYSROOT=$BUN_WASM_KIT/sysroot
+  fi
+  unset _bunwasm_receipt _bunwasm_files
 fi
 if [ -z "${BUN_WASM_SYSROOT:-}" ]; then
   _bunwasm_pins=
@@ -30,6 +41,9 @@ fi
 export PATH=$WASM_TOOLS/cmake/bin:$WASM_TOOLS/ninja:$CARGO_HOME/bin:$WASM_TOOLS/wasmtime:$WASM_TOOLS/binaryen/bin:$WASM_TOOLS/wasm-tools-bin:$WASI_SDK_PATH/bin:$PATH
 # Each checkout keeps its own stable artifacts and Cargo lock.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$_bunwasm_root/target}
+# Where the guests go. A kit is built elsewhere, so that dist keeps what may be published.
+# shellcheck disable=SC2034
+guest_output=${BUN_WASM_GUEST_OUT:-$_bunwasm_root/dist}
 unset _bunwasm_root _bunwasm_pins _bunwasm_library
 # This workstation's scratch policy belongs in its environment, not in consumers.
 export TMPDIR=${TMPDIR:-/work/tmp}

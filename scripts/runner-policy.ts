@@ -5,6 +5,8 @@
  */
 /** Every script that Bun's adapter consists of, by its name at the root of the site. The runner may load these and no other. */
 export const ADAPTER_SCRIPTS = ["bun-adapter.js"] as const;
+/** What a page gives to `installBun`. */
+export const ADAPTER_PATH = `/${ADAPTER_SCRIPTS[0]}` as const;
 export const RUNNER = "runner.js";
 export const POLICY_HEADER = "content-security-policy";
 

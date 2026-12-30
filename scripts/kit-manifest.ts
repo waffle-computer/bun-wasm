@@ -1,12 +1,14 @@
 /**
  * The list of what is in a local kit (scripts/local-kit.ts), so that two results can be compared and a damaged copy is noticed.
  *
- *   bun scripts/kit-manifest.ts write KIT NAME=REVISION…    the revision of every source
- *   bun scripts/kit-manifest.ts check KIT                   fails when a file is missing, changed or not in the list
+ *   bun scripts/kit-manifest.ts write KIT ID NAME=REVISION…   what each part was built from. The guests say it themselves
+ *   bun scripts/kit-manifest.ts check KIT                     fails when a file is missing, changed or not in the list
  */
 import { lstat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
-import { hash } from "./guest-source-manifest";
+import { join, resolve } from "node:path";
+import { verifyGuestBuildReceipt } from "./guest-build-receipt";
+import { guestBuilds, hash } from "./guest-source-manifest";
+import { SYSROOT_RECEIPT } from "./wasi-library";
 
 const MANIFEST = "manifest.json";
 const PARTS = ["runtime", "sysroot", "programs", "guests"];
@@ -33,8 +35,26 @@ async function digests(kit: string): Promise<Record<string, string>> {
   return files;
 }
 
+/** The commits that the guests were built from. All of them have to be from the same, and link the kit's own C library. */
+async function guestSources(kit: string): Promise<Record<string, string>> {
+  const sysroot = hash(await Bun.file(join(kit, "sysroot", SYSROOT_RECEIPT)).bytes());
+  const found: Record<string, string> = {};
+  for (const { artifact } of Object.values(guestBuilds)) {
+    const path = join(kit, "guests", artifact);
+    const receipt: unknown = await Bun.file(`${path}.build.json`).json();
+    verifyGuestBuildReceipt(await Bun.file(path).bytes(), receipt);
+    if (receipt.sysrootReceiptSha256 !== sysroot) throw new Error(`${artifact} was linked with another C library than the kit's`);
+    const sources = { "bun-wasm": receipt.sourceManifest.source.head, bun: receipt.bunHead };
+    for (const [name, revision] of Object.entries(sources)) {
+      if ((found[name] ??= revision) !== revision) throw new Error(`The guests were built from different commits of ${name}`);
+    }
+  }
+  return found;
+}
+
 export async function writeKitManifest(kit: string, id: string, sources: Readonly<Record<string, string>>): Promise<void> {
-  const manifest: KitManifest = { id, sources, files: await digests(kit) };
+  const files = await digests(kit);
+  const manifest: KitManifest = { id, sources: { ...sources, ...await guestSources(kit) }, files };
   await Bun.write(join(kit, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
@@ -56,9 +76,10 @@ function sourcesOf(names: readonly string[]): Record<string, string> {
 
 if (import.meta.main) {
   const [command, folder, ...rest] = process.argv.slice(2);
-  if (!folder || (command !== "write" && command !== "check")) throw new Error("Usage: kit-manifest.ts write KIT NAME=REVISION… | check KIT");
+  const [name, ...sourceNames] = rest;
+  if (!folder || !(command === "check" || (command === "write" && name))) throw new Error("Usage: kit-manifest.ts write KIT ID NAME=REVISION… | check KIT");
   const kit = resolve(folder);
-  if (command === "write") await writeKitManifest(kit, basename(kit), sourcesOf(rest));
+  if (name) await writeKitManifest(kit, name, sourcesOf(sourceNames));
   const { id, sources, files } = await checkKit(kit);
   console.log(`${id}: ${Object.keys(files).length} files\n${Object.entries(sources).map(([name, revision]) => `  ${name} ${revision}`).join("\n")}`);
 }

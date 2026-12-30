@@ -396,17 +396,18 @@ test("an answer counts only for the navigation that asked, and only from the rel
 
 /** A dev server that answers every request with a short plain-text page, and `/old` with a redirect to another site. */
 const answering = (): PreviewServer => ({
-  request: () => false,
-  connect: (_port, sink) => ({
-    async write(request) {
-      const away = new TextDecoder().decode(request).startsWith("GET /old ");
-      const response = away
-        ? "HTTP/1.1 302 Found\r\nlocation: https://example.com/landing\r\ncontent-length: 0\r\n\r\n"
-        : "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-security-policy: sandbox\r\ncontent-length: 2\r\n\r\nok";
-      await sink.data(new TextEncoder().encode(response));
-    },
-    close() {},
-  }),
+  request(_port, { target }, sink) {
+    if (target === "/old") {
+      sink.head({ status: 302, statusText: "Found", headers: [["location", "https://example.com/landing"]] });
+      sink.end();
+      return true;
+    }
+    sink.head({ status: 200, statusText: "OK", headers: [["content-type", "text/html"], ["content-security-policy", "sandbox"]] });
+    void sink.data(new TextEncoder().encode("ok"));
+    sink.end();
+    return true;
+  },
+  connect: () => null,
 });
 
 test("a document the relay page cannot read settles once the server answered that frame's navigation, in the owner tab and in another", async () => {

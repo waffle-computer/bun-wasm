@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promise
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { waffleNativeInputs } from "./waffle-release-inputs";
-import { LIBC, LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_TARGET, localLibrary, pinnedLibrary, type SysrootReceipt } from "./wasi-library";
+import { LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_TARGET, localLibrary, pinnedLibrary, sysrootDigest, type SysrootFile, type SysrootReceipt } from "./wasi-library";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The SDK has one set of C++ headers. The guests link the library that has no exceptions. */
@@ -20,16 +20,25 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Digest of the names and bytes of every file in the overlays of this sysroot. */
-async function overlayDigest(sysroot: string): Promise<string> {
-  const digest = new Bun.CryptoHasher("sha256");
-  for (const overlay of OVERLAYS) {
-    const folder = join(sysroot, overlay);
+async function filesOf(sysroot: string): Promise<SysrootFile[]> {
+  const paths = Array.from(new Bun.Glob("**/*").scanSync({ cwd: sysroot, dot: true, followSymlinks: true }));
+  return Promise.all(paths.map(async path => ({ path, sha256: await hash(join(sysroot, path)) })));
+}
+
+/** The files that come from the SDK, by their paths in the sysroot. */
+async function overlayFiles(sdk: string): Promise<SysrootFile[]> {
+  const files = await Promise.all(OVERLAYS.map(async overlay => {
+    const folder = join(stockSysroot(sdk), overlay);
     if (!await exists(folder)) throw new Error(`Missing C++ part of the sysroot: ${folder}`);
-    const names = Array.from(new Bun.Glob("**/*").scanSync({ cwd: folder, dot: true, followSymlinks: true })).toSorted();
-    for (const name of names) digest.update(`${overlay}/${name}\0${await hash(join(folder, name))}\n`);
-  }
-  return digest.digest("hex");
+    return (await filesOf(folder)).map(({ path, sha256 }) => ({ path: `${overlay}/${path}`, sha256 }));
+  }));
+  return files.flat();
+}
+
+/** What a sysroot has in it that is made from this library. */
+async function joinedFiles(library: string, sdk: string): Promise<SysrootFile[]> {
+  const own = (await filesOf(library)).filter(({ path }) => !OVERLAYS.some(overlay => path.startsWith(`${overlay}/`)));
+  return own.concat(await overlayFiles(sdk));
 }
 
 export interface SysrootOptions {
@@ -44,22 +53,21 @@ export interface SysrootOptions {
 const stockSysroot = (sdk: string): string => join(sdk, "share/wasi-sysroot");
 
 /** Everything that decides what the sysroot has in it, except the bytes of a local library. */
-export async function wasiSysrootInputs({ waffle, sdk, library }: Omit<SysrootOptions, "output">): Promise<Omit<SysrootReceipt, "libcSha256">> {
+export async function wasiSysrootInputs({ waffle, sdk, library }: Omit<SysrootOptions, "output">): Promise<Omit<SysrootReceipt, "filesSha256">> {
   return {
     libc: library ? LOCAL_LIBRARY : await pinnedLibrary(waffle),
     sdkVersion: await readFile(join(sdk, "VERSION"), "utf8"),
-    overlaysSha256: await overlayDigest(stockSysroot(sdk)),
+    overlaysSha256: sysrootDigest(await overlayFiles(sdk)),
   };
 }
 
 async function verifySysroot(options: SysrootOptions): Promise<void> {
-  const { output, library } = options;
-  const expected: SysrootReceipt = { ...await wasiSysrootInputs(options), libcSha256: await hash(join(library ?? output, LIBC)) };
+  const { output, library, sdk } = options;
+  const found = sysrootDigest(await filesOf(output));
+  const filesSha256 = library ? sysrootDigest(await joinedFiles(library, sdk)) : found;
+  const expected: SysrootReceipt = { ...await wasiSysrootInputs(options), filesSha256 };
   const receipt: unknown = await Bun.file(join(output, SYSROOT_RECEIPT)).json();
-  const same = JSON.stringify(receipt) === JSON.stringify(expected)
-    && await hash(join(output, LIBC)) === expected.libcSha256
-    && await overlayDigest(output) === expected.overlaysSha256;
-  if (!same) throw new Error(`Sysroot inputs changed: choose a new BUN_WASM_SYSROOT; refusing to replace ${output}`);
+  if (found !== filesSha256 || JSON.stringify(receipt) !== JSON.stringify(expected)) throw new Error(`Sysroot inputs changed: choose a new BUN_WASM_SYSROOT; refusing to replace ${output}`);
 }
 
 export async function buildWasiSysroot(options: SysrootOptions): Promise<void> {
@@ -104,8 +112,11 @@ export async function buildWasiSysroot(options: SysrootOptions): Promise<void> {
     }
     // The SDK's C++ library is no second C library: its target headers have __config_site, and libc and
     // every emulation archive stay Waffle's. Copies keep the sysroot whole when the folder moves.
-    for (const path of OVERLAYS) await cp(join(stockSysroot(sdk), path), join(built, path), { recursive: true, dereference: true });
-    const receipt: SysrootReceipt = { ...inputs, libcSha256: await hash(join(built, LIBC)) };
+    for (const path of OVERLAYS) {
+      await rm(join(built, path), { recursive: true, force: true });
+      await cp(join(stockSysroot(sdk), path), join(built, path), { recursive: true, dereference: true });
+    }
+    const receipt: SysrootReceipt = { ...inputs, filesSha256: sysrootDigest(await filesOf(built)) };
     await Bun.write(join(built, SYSROOT_RECEIPT), JSON.stringify(receipt));
     if (interrupted) throw new Error("Sysroot publication interrupted");
     await rename(built, output);

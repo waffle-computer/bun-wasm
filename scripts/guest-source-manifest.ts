@@ -3,7 +3,7 @@ import { lstat, readdir, readFile, readlink, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { localKit } from "./local-kit";
 import { waffleDirectory } from "./waffle-release-inputs";
-import { LIBC, LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_LIBC_PIN, isSysrootReceipt, pinnedLibrary } from "./wasi-library";
+import { LOCAL_LIBRARY, WASI_LIBC_PIN, isSysrootReceipt, pinnedLibrary, sysrootDigest, SYSROOT_RECEIPT } from "./wasi-library";
 
 export const guestBuilds = {
   browser: { artifact: "bun-browser.wasm" },
@@ -136,8 +136,8 @@ async function verifySysrootInputs(options: SourceOptions, groups: readonly Inpu
   const library = localKit() && receipt.libc === LOCAL_LIBRARY ? LOCAL_LIBRARY : await pinnedLibrary(options.waffle);
   const sysroot = groups.find(group => group.name === "sysroot");
   if (receipt.libc !== library
-    || sysroot?.files.find(file => file.path === LIBC)?.sha256 !== receipt.libcSha256
-    || await Bun.file(join(options.sdk, "VERSION")).text() !== receipt.sdkVersion) throw new Error("Sysroot receipt does not match the pinned C library, the SDK or the library's bytes");
+    || sysrootDigest(sysroot?.files ?? []) !== receipt.filesSha256
+    || await Bun.file(join(options.sdk, "VERSION")).text() !== receipt.sdkVersion) throw new Error("Sysroot receipt does not match the pinned C library, the SDK or the files beside it");
 }
 
 export async function captureSourceManifest(options: SourceOptions): Promise<SourceManifest> {
@@ -151,7 +151,7 @@ export async function captureSourceManifest(options: SourceOptions): Promise<Sou
   groups.push(await group("bun", bun, ["src", "Cargo.toml", "Cargo.lock", "build/debug/codegen", "vendor/lolhtml", "vendor/rust-argon2"]));
   groups.push(await group("boringssl", boringssl, ["CMakeLists.txt", "cmake", "include", "crypto", "ssl", "gen", "third_party", "util", "decrepit/cfb/cfb.cc", "decrepit/blowfish/blowfish.cc", "decrepit/macros.h"]));
   groups.push(await group("waffle-libc", waffle, ["package.json", "scripts/build-wasi-libc.sh", WASI_LIBC_PIN]));
-  groups.push(await group("sysroot", sysroot, [SYSROOT_RECEIPT, "include", "lib"], [sdk]));
+  groups.push(await group("sysroot", sysroot, ["."], [sdk]));
   groups.push(await group("sdk", sdk, ["VERSION", "lib/clang"]));
   groups.push(await group("rust-target", rustTargetLib, ["."]));
   await verifySysrootInputs(options, groups);

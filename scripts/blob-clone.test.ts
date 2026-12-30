@@ -22,14 +22,13 @@ function source(name: string) {
   return readFileSync(output, "utf8");
 }
 
-function runtime(capabilities = new WeakSet<object>()) {
+function runtime() {
   const context = createContext({
     ArrayBuffer, Uint8Array, DataView, Map, Set, Date, RegExp, Error, TypeError, RangeError,
-    Number, String, Boolean, ReadableStream,
+    Number, String, Boolean, ReadableStream, WebAssembly,
   });
   const internal = {
     primordials: { Boolean },
-    isWasmCapability(value: unknown) { return value !== null && typeof value === "object" && capabilities.has(value); },
     native: {
       timeOrigin: () => 0, platformInfo: { version: "test", arch: "test" },
       utf8Encode: (text: string) => new TextEncoder().encode(text),
@@ -133,7 +132,7 @@ test("codec rejects malformed Blob nodes before restoring any port", () => {
 for (const kind of ["table", "global"] as const) {
   test(`local clone refuses privately branded ${kind} before Error tags or prototypes`, () => {
     const value = kind === "table" ? new WebAssembly.Table({ element: "anyfunc", initial: 1 }) : new WebAssembly.Global({ value: "i32" }, 42);
-    const host = runtime(new WeakSet([value]));
+    const host = runtime();
     const refused = () => {
       assert.throws(() => host.clone(value), { name: "DataCloneError" });
       assert.throws(() => host.clone({ value }), { name: "DataCloneError" });

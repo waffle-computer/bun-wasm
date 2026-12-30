@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as playwright from "playwright";
 import type { Browser, Page } from "playwright";
-import { allFixtures, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
+import { allFixtures, installPackages, needsGc, planOf, reasonToSkip, unknownDifferences, wrongWith } from "./fixtures.ts";
 import { localKit } from "../../scripts/local-kit.ts";
 import type { FixturePage } from "./page.ts";
 import type { FixtureOutcome, FixturePlan } from "./plan.ts";
@@ -126,6 +126,7 @@ const reasonHere = (name: string): string | undefined =>
 for (const name of partOf(positionals.length ? positionals : allFixtures(), values.part)) {
   const reason = values["with-skipped"] ? undefined : reasonHere(name);
   if (reason === undefined) {
+    installPackages(name);
     chosen.push(planOf(name));
     continue;
   }

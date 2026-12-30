@@ -105,7 +105,7 @@ test("one job builds Bun's programs, and the pages of every browser run those by
   expect(recipe).toContain('"$GUEST_CARGO" build --locked');
   expect(recipe).toContain("-p bunwasm-cli");
   expect(recipe).toContain('wasm-opt "${guest_optimize[@]}"');
-  expect(recipe).toContain('guest-build-receipt.ts" write "$root/dist/bun-browser.wasm"');
+  expect(recipe).toContain('guest-build-receipt.ts" write "$guest_output/bun-browser.wasm"');
   for (const path of ["scripts/build-bun-browser.sh", "scripts/ci-browser-program.ts", "scripts/ci-program-delivery.ts"]) expect(needsPrograms([path])).toBe(true);
   expect(discoverChecks().filter(check => check.path === "scripts/ci-browser-program.test.ts")).toEqual([{ owner: "quality", path: "scripts/ci-browser-program.test.ts", localRuntime: false, batch: "default" }]);
 });

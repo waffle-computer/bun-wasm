@@ -1,12 +1,15 @@
 import { wasmMemoryLimits } from "./wasm-memory.ts";
 import { basename, join, resolve } from "node:path";
 import { captureSourceManifest, git, guestBuilds, guestToolEnvironment, hash, run, sourceOptions, type GuestBuild, type SourceManifest, type SourceOptions } from "./guest-source-manifest.ts";
+import { LOCAL_LIBRARY, SYSROOT_RECEIPT, type SysrootReceipt } from "./wasi-library.ts";
 
 const root = resolve(import.meta.dir, "..");
 
 export interface GuestBuildInputs {
   readonly bunHead: string;
   readonly bunTree: string;
+  /** The commit of the C library that the program links, or `local`. */
+  readonly library: string;
   readonly sysrootReceiptSha256: string;
   readonly sourceManifest: SourceManifest;
   readonly sourceManifestSha256: string;
@@ -34,10 +37,13 @@ async function readInputs(options: SourceOptions): Promise<GuestBuildInputs> {
   const vendor = join(repository, "vendor/bun");
   if (git(vendor, "status", "--porcelain", "--untracked-files=normal")) throw new Error("Guest source changed during the build: vendor/bun has local changes");
   const sourceManifest = await captureSourceManifest(options);
+  const sysrootReceipt = await Bun.file(join(sysroot, SYSROOT_RECEIPT)).bytes();
+  const { libc } = JSON.parse(new TextDecoder().decode(sysrootReceipt)) as SysrootReceipt;
   return {
     bunHead: git(vendor, "rev-parse", "HEAD"),
     bunTree: git(vendor, "rev-parse", "HEAD^{tree}"),
-    sysrootReceiptSha256: hash(await Bun.file(join(sysroot, "bun-wasm-sysroot.json")).bytes()),
+    library: libc,
+    sysrootReceiptSha256: hash(sysrootReceipt),
     sourceManifest, sourceManifestSha256: hash(JSON.stringify(sourceManifest)),
   };
 }
@@ -100,10 +106,11 @@ export function verifyGuestBuildReceipt(bytes: Uint8Array, value: unknown): asse
   for (const [field, length] of [["bunHead", 40], ["bunTree", 40], ["sysrootReceiptSha256", 64], ["sourceManifestSha256", 64]] as const) {
     if (!digest(value[field], length)) throw new Error(`Invalid guest build receipt: ${field}`);
   }
+  if (value.library !== LOCAL_LIBRARY && !digest(value.library, 40)) throw new Error("Invalid guest build receipt: library");
   verifyManifest(value.sourceManifest);
   if (hash(JSON.stringify(value.sourceManifest)) !== value.sourceManifestSha256) throw new Error("Guest source manifest digest mismatch");
   const sysroot = value.sourceManifest.groups.find(group => group.name === "sysroot");
-  if (sysroot?.files.find(file => file.path === "bun-wasm-sysroot.json")?.sha256 !== value.sysrootReceiptSha256) throw new Error("Guest sysroot receipt differs from source manifest");
+  if (sysroot?.files.find(file => file.path === SYSROOT_RECEIPT)?.sha256 !== value.sysrootReceiptSha256) throw new Error("Guest sysroot receipt differs from source manifest");
   const artifact = parseArtifactIdentity(value.artifact);
   if (artifact.artifactBytes !== bytes.byteLength || artifact.artifactSha256 !== hash(bytes)) throw new Error("Guest build receipt does not match artifact bytes");
   const module = new WebAssembly.Module(Uint8Array.from(bytes));

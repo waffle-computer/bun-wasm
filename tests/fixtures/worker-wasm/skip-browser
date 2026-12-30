@@ -1,1 +1,0 @@
-The program adapter cannot yet transfer a WebAssembly.Memory or Module to another process. See docs/worker-threads.md.
