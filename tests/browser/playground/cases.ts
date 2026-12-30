@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { examples } from "../../../web/src/examples.ts";
-import { LINKED, PROBE, Previewed } from "./previewed.ts";
+import { DOCKED, LINKED, PROBE, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
 /** Listens until somebody kills it, whatever else they do. */
@@ -32,11 +31,15 @@ Bun.serve({
 });
 `;
 
-/** Runs the demo of a server, whose page answers the test too, and waits for the page. */
+/** Runs the demo of a server that the playground came with, lets its page answer the test too, and waits until it is seen. */
 async function demoServer(tab: Tab): Promise<void> {
-  await tab.write(`${HOME}/serve.ts`, examples["serve.ts"]!.replace("</main>", `</main>${PROBE}`));
+  const demo = `${HOME}/serve.ts`;
+  const shipped = await tab.read(demo);
+  assert.match(shipped ?? "", /<\/main>/, "the playground has no demo of a server");
+  await tab.write(demo, shipped!.replace("</main>", `</main>${PROBE}`));
   await tab.demo("serve");
   await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
+  await tab.page.locator(DOCKED).waitFor();
 }
 
 export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
