@@ -120,15 +120,57 @@ test("ports in messages that wait for a port are closed with it", async () => {
   await expectNothingLeft(pair);
 });
 
-test("a port that has moved on isn't closed by the end of a program that had it", async () => {
+/** The other end of `port1` came back from the worker, and a message that carries a port waits in it for one that is still under way. */
+function portWithGap({ parent, child, toChild }: Pair, carried: SourcePort) {
+  const { port1, port2 } = new parent.MessageChannel();
+  toChild.postMessage(port2, [port2]);
+  child.pump();
+  const lent = child.receiveMessageOnPort(child.parentPort)!.message as SourcePort;
+  parent.pump();
+  child.parentPort.postMessage(lent, [lent]);
+  port1.postMessage("still goes to the worker");
+  parent.pump();
+  const returned = parent.receiveMessageOnPort(toChild)!.message as SourcePort;
+  port1.postMessage(carried, [carried]);
+  expect(parent.receiveMessageOnPort(returned)).toBeUndefined();
+  return { port1, returned };
+}
+
+for (const end of ["closes", "goes to nobody"] as const) test(`a port in a message that waits for an earlier one is closed when its port ${end}`, async () => {
+  const pair = workerPair(cleanup), { parent, child, toChild, pump } = pair, inner = new parent.MessageChannel();
+  const { port1, returned } = portWithGap(pair, inner.port2), all = [port1, inner.port1].map(closed);
+  if (end === "closes") returned.close();
+  else {
+    child.parentPort.close();
+    toChild.postMessage(returned, [returned]);
+  }
+  await until(() => all.every(isClosed => isClosed()), pump);
+  await expectNothingLeft(pair);
+});
+
+test("a message that can't be read leaves no port behind, on either side", async () => {
+  const pair = workerPair(cleanup), { parent, child, toChild, pump } = pair, { port1, port2 } = new parent.MessageChannel();
+  const isClosed = closed(port1), refused = errors(child.parentPort), before = child.__fixturePorts();
+  class FromAnotherEngine extends RegExp { override get flags() { return "zz"; } }
+  toChild.postMessage({ port: port2, pattern: new FromAnotherEngine("a") }, [port2]);
+  await until(() => refused.length === 1 && isClosed(), pump);
+  expect(child.__fixturePorts()).toEqual(before);
+  await expectNothingLeft(pair);
+});
+
+test("a port that has moved on isn't closed by the end of a program that had it, or by a late word about it", async () => {
   const { parent, child, toChild, childChannel, pump } = workerPair(cleanup);
   const { port1, port2 } = new parent.MessageChannel(), isClosed = closed(port1), messages = received(toChild);
+  const ports = parent.__fixtureOwners().map(id => ({ id, version: 1 }));
   toChild.postMessage(port2, [port2]);
   child.pump();
   const lent = child.receiveMessageOnPort(child.parentPort)!.message as SourcePort;
   child.parentPort.postMessage(lent, [lent]);
   childChannel.send({ kind: "up", body: { kind: "gone", path: [0] } });
   await until(() => messages.length === 1, pump);
+  // Version 1 is the way to the worker, and 2 the way back.
+  childChannel.send({ kind: "up", body: { kind: "retire", ports: ports.slice(-1) } });
+  pump();
   port1.postMessage("still connected");
   await tick();
   expect(parent.receiveMessageOnPort(messages[0] as SourcePort)).toEqual({ message: "still connected" });

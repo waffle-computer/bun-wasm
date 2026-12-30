@@ -28,6 +28,8 @@ interface PortsRuntime {
   __fixtureOwners(): string[];
   /** Port ids that messages wait for there. */
   __fixtureWaiting(): string[];
+  /** The ports that this program has itself. */
+  __fixturePorts(): string[];
 }
 const native = {
   procAdopt: () => 0,
@@ -99,7 +101,8 @@ function childOverlay(source: string) {
       claimTransferred(graph, [id], true);
     },
     __fixtureOwners() { return Array.from(owners.keys()); },
-    __fixtureWaiting() { return Array.from(pending.keys()); }
+    __fixtureWaiting() { return Array.from(pending.keys()); },
+    __fixturePorts() { return Array.from(localPorts.keys()); }
   });`);
 }
 /**
