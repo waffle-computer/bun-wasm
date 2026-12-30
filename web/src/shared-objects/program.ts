@@ -12,8 +12,8 @@ export interface ObjectLink {
   next(): Bundle | undefined;
   /** Numbers in the place of these, if the other end has them all. Then they need no `send`, and `take` there answers them. */
   numbersOf(objects: readonly SharedObject[]): readonly number[] | undefined;
-  /** It takes no turn of the event loop, and answers null when one of them isn't there. */
-  take(numbers: readonly number[]): Bundle;
+  /** The buffers with these numbers. As with `next`, they can still be on their way when a worker has just started. */
+  take(numbers: readonly number[]): Bundle | undefined;
   close(): void;
 }
 
@@ -80,8 +80,9 @@ export function openObjectPort(port: MessagePort): ObjectPort {
       numbersOf: objects => inbox.hasEnded ? undefined : worker?.use(objects),
       take(numbers) {
         const buffers = numbers.map(number => inbox.ready.get(number)).filter(buffer => buffer !== undefined);
+        if (buffers.length < numbers.length) return inbox.hasEnded ? null : undefined;
         for (const number of numbers) inbox.ready.delete(number);
-        return buffers.length === numbers.length ? buffers : null;
+        return buffers;
       },
       close() {
         if (inboxes.get(relative) !== inbox) return;
@@ -112,6 +113,7 @@ export function openObjectPort(port: MessagePort): ObjectPort {
     if ("ready" in data) {
       for (const number of data.ready.forget) inbox.ready.delete(number);
       for (const [number, buffer] of data.ready.buffers) inbox.ready.set(number, buffer);
+      objects.onNews();
       return;
     }
     if (data.objects) inbox.arrived.push(data.objects);

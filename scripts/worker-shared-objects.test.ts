@@ -429,3 +429,35 @@ test("scripts get the browser's own buffers from a constructor that behaves like
     Object.defineProperty(prototype, "constructor", constructor);
   }
 });
+
+test("a message that names ready buffers waits until they are there, when it is faster than the page", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const signal = new Int32Array(stock.take(4)!), received: Int32Array[] = [];
+  child.parentPort.on("message", message => received.push(message as Int32Array));
+  toChild.postMessage(signal);
+  // Its text is there, and the page has had no turn yet.
+  pump();
+  expect(received).toEqual([]);
+  await until(() => received.length > 0, pump);
+  Atomics.store(received[0]!, 0, 12);
+  expect(signal[0]).toBe(12);
+});
+
+test("a message that names ready buffers which never got there is an error of its port", async () => {
+  const { child, toChild, stock, parentProgram, pump } = workerPair(cleanup);
+  const seen: string[] = [];
+  child.parentPort.on("message", () => seen.push("message"));
+  child.parentPort.on("messageerror", () => seen.push("messageerror"));
+  const { port } = parentProgram;
+  port.postMessage = () => {};
+  for (let index = 0; index < 32; index++) stock.take(4);
+  // This one is of the second lot, which is lost with its sender.
+  for (let index = 0; index < 32; index++) stock.take(4);
+  toChild.postMessage(new Int32Array(stock.take(4)!));
+  await tick();
+  pump();
+  expect(seen).toEqual([]);
+  parentProgram.end();
+  await until(() => seen.length > 0, pump);
+  expect(seen).toEqual(["messageerror"]);
+});
