@@ -76,7 +76,7 @@ async function runIn(runtime: Runtime, plan: FixturePlan): Promise<Omit<FixtureO
   const { folder } = plan;
   if (folder !== "/") await openFolder(runtime, folder);
   await unpack(runtime, `${Served.Fixtures}${plan.name}.tar`, folder);
-  const env = { ...BASE_ENV, HOME: folder, PWD: folder, TEST_SERVER: plan.needsServer ? await startServer(runtime) : "", ...plan.env };
+  const env = { ...BASE_ENV, HOME: folder, PWD: folder, TEST_SITE: location.origin, TEST_SERVER: plan.needsServer ? await startServer(runtime) : "", ...plan.env };
   const output = { limitBytes: OUTPUT_BYTES };
   const start = performance.now();
   const { exit, stopRequested, stdout, stderr } = await runtime.run(plan.program, plan.command, {

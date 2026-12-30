@@ -1,0 +1,12 @@
+the adapter has "function"
+a script of the site is refused
+a script of the site, as text, is refused
+a request to the site is refused
+a script of another site is refused
+a script of another site, as text, is refused
+a request to another site is refused
+a script in its own address is refused
+import() has "a module of the program"
+eval has 42
+Wasm has true
+a Worker from a blob: has "an answer"
