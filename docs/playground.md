@@ -28,6 +28,8 @@ The page can lie on any host for plain files, under these conditions:
 - It sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Without them the
   browser gives the page no shared memory, and the runtime doesn't start.
 - `worker.js`, `lane-worker.js`, `programs/` and the runtime's other files lie at the root of the site.
+- `programs/manifest.json` of the built page has only `bash`, because a start waits for every program in that list. The page
+  registers the others, and each is downloaded when somebody first runs it.
 - `runner.js` has its [policy](guides/embed-in-a-page.md#the-runner-needs-a-policy). The build writes it into `_headers` for
   the address in `BUN_WASM_SITE`. A host that doesn't read that file needs it in its own settings. `bun run preview` sends
   one for the address that you open.

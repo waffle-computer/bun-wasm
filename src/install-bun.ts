@@ -22,6 +22,7 @@ interface ProgramDefinition {
   readonly adapter?: string;
   readonly source: () => Promise<Uint8Array>;
   readonly prepared?: PreparedReceipt;
+  readonly preload?: boolean;
 }
 
 interface Folder {
@@ -43,6 +44,8 @@ export interface InstallBunOptions extends StartFetchServiceOptions {
   readonly adapter: string | URL;
   /** Without them Bun is what was published with this version of the package. */
   readonly programs?: BunPrograms;
+  /** Loads Bun at once and not when somebody first runs it, for a page whose visitors will. */
+  readonly preload?: boolean;
 }
 
 export interface BunInstallation {
@@ -103,8 +106,8 @@ const unlinkName = (runtime: BunRuntime, name: string): Promise<void> => inFolde
   if (await isOurs(folder, name).catch(() => false)) await folder.unlink(name);
 });
 
-/** Resolves when programs can be started. Bun itself is loaded when somebody first runs it. */
-export async function installBun(runtime: BunRuntime, { adapter, programs = programsOf(PUBLISHED_PROGRAMS), ...service }: InstallBunOptions): Promise<BunInstallation> {
+/** Resolves when programs can be started. Bun itself is loaded when somebody first runs it, or from now on with `preload`. */
+export async function installBun(runtime: BunRuntime, { adapter, programs = programsOf(PUBLISHED_PROGRAMS), preload, ...service }: InstallBunOptions): Promise<BunInstallation> {
   const undo: (() => unknown)[] = [];
   const installation: BunInstallation = {
     async remove() {
@@ -113,7 +116,7 @@ export async function installBun(runtime: BunRuntime, { adapter, programs = prog
   };
   try {
     undo.push(runtime.registerAdapter(ADAPTER, adapter, { connect: shareObjects() }));
-    undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER }));
+    undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER, preload }));
     undo.push(runtime.registerProgram(COMPANIONS.packageManager, definitionOf(programs.packageManager)));
     if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, definitionOf(programs.tools)));
     await inFolder(runtime, async folder => {

@@ -14,7 +14,7 @@ The Wasm files are not in the package. The licenses of the code that others wrot
 
 ## `installBun(runtime, options)`
 
-It registers three programs with the kernel. Nothing is downloaded before somebody starts one of them.
+It registers three programs with the kernel. Without `preload`, nothing is downloaded before somebody starts one of them.
 
 | Program | What runs it |
 | --- | --- |
@@ -26,6 +26,7 @@ It registers three programs with the kernel. Nothing is downloaded before somebo
 | --- | --- |
 | `adapter` | Where the page serves `bun-wasm/adapter` as one file |
 | `programs` | The Wasm files, see below. Without it, the ones that were published with this version |
+| `preload` | `true` loads Bun itself as soon as the system runs, so that the first command doesn't wait for it. The other two programs still come when they are needed |
 | `fetch` | Sends the requests to other computers in place of the page's `fetch` |
 | `rewritePackageUrl` | Leads the requests of the package manager elsewhere |
 
