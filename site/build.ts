@@ -29,9 +29,6 @@ async function build(app: string): Promise<void> {
 process.env.BUN_WASM_BROTLI_QUALITY ??= "11";
 brotliQuality();
 Object.assign(process.env, await publicSettings());
-// The site copies sandbox/dist and web/dist, so the apps have to be built there. An empty value and not a deleted one, so
-// that an app's own .env file cannot set it again (scripts/app-output.ts).
-process.env.BUN_WASM_APP_OUT = "";
 // The public site never ships a guest with debug names. Set the profiling override to "0"
 // instead of deleting it: a variable the app builds find unset could be loaded from their own
 // .env files, while an explicit value wins (scripts/wasm-name-sections.ts).
