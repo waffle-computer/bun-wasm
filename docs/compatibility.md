@@ -2,11 +2,10 @@
 
 The [sandbox cases](../tests/browser/sandbox/) install projects from npm, start their development servers and edit them in a browser. The [fixture runner](development.md#run-the-tests) compares program output and exit status in Chromium, Firefox and WebKit.
 
-The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run. Three of the 15 templates are skipped there, each with its reason:
+The cases of `tests/browser/sandbox/` install real projects from npm in the built sandbox, start their dev servers, and change them while they run. Two of the 15 templates are skipped there, each with its reason:
 
 | Template | Why |
 | --- | --- |
-| `angular` | Its build sends new shared memory to a worker that waits for its next task ([Limits](limits.md#threads)). `bun install` works |
 | `solidstart` | Its updates come from a second port of the server, which its preview can't reach |
 | `qwik` | Its page is empty after a click, with Bun on Linux too |
 

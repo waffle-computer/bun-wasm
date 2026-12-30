@@ -14,7 +14,7 @@ The programs link with 8 MiB of stack. The browser limits JavaScript recursion i
 
 ## Threads
 
-Bun's three programs have one thread each. `node:worker_threads` and Web Workers run each worker as a process of its own ([Worker threads](worker-threads.md)). They can share memory and compiled modules, as Vite 8 needs.
+Bun's three programs have one thread each. `node:worker_threads` and Web Workers run each worker as a process of its own ([Worker threads](worker-threads.md)). They can share memory and compiled modules, as Vite 8 and Angular's build need.
 
 A browser hands new shared memory to a thread in its event loop only. A worker that never gets back there has what it was given before, and a small stock of short buffers ([Shared memory](worker-threads.md#shared-memory)).
 

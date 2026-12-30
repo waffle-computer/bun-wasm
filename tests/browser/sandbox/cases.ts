@@ -130,10 +130,6 @@ export const cases: Readonly<Record<string, Case>> = { ...others, ...eachTemplat
 
 /** What is known to fail, and what has to change until it can come back. */
 export const skips: readonly Difference[] = [
-  {
-    reason: "Angular's build sends a new SharedArrayBuffer to a worker that stands in Atomics.wait, and a browser hands it over in the event loop only",
-    cases: ["shows and updates angular"],
-  },
   { reason: "its updates come from a second port of the server, and a preview only reaches its own", cases: ["shows and updates solidstart"] },
   { reason: "the page loses its body after a click, with Bun on Linux too, so the template needs a repair", cases: ["shows and updates qwik"] },
 ];
