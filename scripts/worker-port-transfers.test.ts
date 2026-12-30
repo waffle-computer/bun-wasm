@@ -1,0 +1,136 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
+import { received, tick, until, workerPair } from "./fixtures/shared-objects/programs";
+
+// What a post takes along is given away when it is sent, and not when the post throws. A port that nobody gets is closed.
+
+// The limit only catches a hang.
+setDefaultTimeout(60_000);
+const cleanup = new Set<() => void>();
+afterEach(() => { for (const close of Array.from(cleanup).toReversed()) close(); cleanup.clear(); });
+
+type Pair = ReturnType<typeof workerPair>;
+interface Message { readonly port: SourcePort; readonly shared: SharedArrayBuffer }
+/** The ends of the channel between the two programs. Every test leaves these alone. */
+const START_PORTS = 2;
+/** Its bytes belong to a memory, and nothing tells that before it is transferred. */
+const undetachable = () => new WebAssembly.Memory({ initial: 1, maximum: 2 }).toResizableBuffer();
+
+function closed(port: SourcePort) {
+  let isClosed = false;
+  port.addEventListener("close", () => { isClosed = true; });
+  return () => isClosed;
+}
+function errors(port: SourcePort) {
+  const list: unknown[] = [];
+  port.on("messageerror", error => list.push(error));
+  return list;
+}
+/** The parent has forgotten every port but those of the start, and nothing waits for one. */
+async function expectNothingLeft({ parent, pump }: Pair) {
+  await until(() => parent.__fixtureOwners().length <= START_PORTS, pump);
+  expect(parent.__fixtureWaiting()).toEqual([]);
+}
+
+for (const sender of ["parent", "worker"] as const) test(`a post of the ${sender} that throws sends nothing, and keeps what it had`, async () => {
+  const { parent, child, toChild, pump } = workerPair(cleanup);
+  const [runtime, from, to] = sender === "parent" ? [parent, toChild, child.parentPort] : [child, child.parentPort, toChild];
+  const messages = received(to), refused = errors(to), shared = new SharedArrayBuffer(16);
+  const { port1, port2 } = new runtime.MessageChannel(), plain = new ArrayBuffer(8), memory = undetachable();
+  from.postMessage("before");
+  expect(() => from.postMessage({ shared, plain, memory, port: port2 }, [plain, memory, port2])).toThrow("not detachable");
+  expect([plain.byteLength, memory.byteLength]).toEqual([8, 65536]);
+  port2.postMessage("still here");
+  expect(runtime.receiveMessageOnPort(port1)).toEqual({ message: "still here" });
+
+  from.postMessage({ shared, plain, port: port2 }, [plain, port2]);
+  from.postMessage("after");
+  await until(() => messages.length === 3, pump);
+  await tick();
+  expect(messages.map(message => typeof message === "string" ? message : Object.keys(message as object).join())).toEqual(["before", "shared,plain,port", "after"]);
+  expect(refused).toEqual([]);
+  expect(plain.byteLength).toBe(0);
+  const replies = received(port1);
+  (messages[1] as Message).port.postMessage("reply");
+  await until(() => replies.length === 1, pump);
+});
+
+test("a message that is too long for a text sends nothing either", async () => {
+  const { parent, child, toChild, pump } = workerPair(cleanup);
+  const messages = received(child.parentPort), { port1, port2 } = new parent.MessageChannel(), plain = new ArrayBuffer(8);
+  const { stringify } = JSON;
+  JSON.stringify = () => { throw new RangeError("Invalid string length"); };
+  try { expect(() => toChild.postMessage({ plain, port: port2 }, [plain, port2])).toThrow(RangeError); }
+  finally { JSON.stringify = stringify; }
+  expect(plain.byteLength).toBe(8);
+  port2.postMessage("still here");
+  expect(parent.receiveMessageOnPort(port1)).toEqual({ message: "still here" });
+  toChild.postMessage("next");
+  await until(() => messages.length === 1, pump);
+  expect(messages).toEqual(["next"]);
+});
+
+for (const outcome of ["arrives", "is lost with its sender"] as const) test(`a port that comes back with shared memory, when that ${outcome}`, async () => {
+  const pair = workerPair(cleanup), { parent, child, toChild, childProgram, childChannel, pump } = pair;
+  const messages = received(toChild), refused = errors(toChild), { port1, port2 } = new parent.MessageChannel();
+  const isClosed = closed(port1), replies = received(port1);
+  toChild.postMessage(port2, [port2]);
+  child.pump();
+  const lent = child.receiveMessageOnPort(child.parentPort)!.message as SourcePort;
+  child.parentPort.postMessage({ port: lent, shared: new SharedArrayBuffer(8) }, [lent]);
+  if (outcome === "arrives") {
+    await until(() => messages.length === 1, pump);
+    (messages[0] as Message).port.postMessage("reply");
+    await until(() => replies.length === 1, pump);
+    expect(isClosed()).toBe(false);
+    return;
+  }
+  childProgram.end();
+  await until(() => refused.length === 1, pump);
+  childChannel.send({ kind: "up", body: { kind: "gone", path: [0] } });
+  await until(isClosed, pump);
+  port1.postMessage({ shared: new SharedArrayBuffer(8) });
+  expect(messages).toEqual([]);
+  expect(parent.__fixtureOwners()).toEqual([]);
+  expect(parent.__fixtureWaiting()).toEqual([]);
+});
+
+for (const when of ["while it closes", "after it has closed"] as const) test(`a port that comes to a worker's port ${when} is closed`, async () => {
+  const pair = workerPair(cleanup), { parent, child, toChild, pump } = pair;
+  const { port1, port2 } = new parent.MessageChannel(), isClosed = closed(port1);
+  toChild.postMessage({ port: port2, shared: new SharedArrayBuffer(8) }, [port2]);
+  // Nobody can bind it, so all of this would wait for good.
+  port1.postMessage({ shared: new SharedArrayBuffer(8) });
+  child.parentPort.close();
+  if (when === "after it has closed") await tick();
+  await until(isClosed, pump);
+  await expectNothingLeft(pair);
+});
+
+test("ports in messages that wait for a port are closed with it", async () => {
+  const pair = workerPair(cleanup), { parent, child, toChild, pump } = pair;
+  const outer = new parent.MessageChannel(), inner = new parent.MessageChannel(), innermost = new parent.MessageChannel();
+  const all = [outer, inner, innermost].map(({ port1 }) => closed(port1));
+  // One waits in the queue of the port that goes along, and the next ones for a port that nobody has yet.
+  outer.port1.postMessage(innermost.port2, [innermost.port2]);
+  toChild.postMessage(outer.port2, [outer.port2]);
+  outer.port1.postMessage(inner.port2, [inner.port2]);
+  child.parentPort.close();
+  await until(() => all.every(isClosed => isClosed()), pump);
+  await expectNothingLeft(pair);
+});
+
+test("a port that has moved on isn't closed by the end of a program that had it", async () => {
+  const { parent, child, toChild, childChannel, pump } = workerPair(cleanup);
+  const { port1, port2 } = new parent.MessageChannel(), isClosed = closed(port1), messages = received(toChild);
+  toChild.postMessage(port2, [port2]);
+  child.pump();
+  const lent = child.receiveMessageOnPort(child.parentPort)!.message as SourcePort;
+  child.parentPort.postMessage(lent, [lent]);
+  childChannel.send({ kind: "up", body: { kind: "gone", path: [0] } });
+  await until(() => messages.length === 1, pump);
+  port1.postMessage("still connected");
+  await tick();
+  expect(parent.receiveMessageOnPort(messages[0] as SourcePort)).toEqual({ message: "still connected" });
+  expect(isClosed()).toBe(false);
+});

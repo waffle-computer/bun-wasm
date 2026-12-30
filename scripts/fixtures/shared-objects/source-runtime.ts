@@ -26,6 +26,8 @@ interface PortsRuntime {
   __fixtureChild(channel: Channel, graph: Graph, id?: number): void;
   /** Port ids the root's broker still has a record for. */
   __fixtureOwners(): string[];
+  /** Port ids that messages wait for there. */
+  __fixtureWaiting(): string[];
 }
 const native = {
   procAdopt: () => 0,
@@ -96,7 +98,8 @@ function childOverlay(source: string) {
       children.set(id, { ref: true, channel, send: frame => channel.send(frame), pump: () => channel.pump(incoming), event() {} });
       claimTransferred(graph, [id], true);
     },
-    __fixtureOwners() { return Array.from(owners.keys()); }
+    __fixtureOwners() { return Array.from(owners.keys()); },
+    __fixtureWaiting() { return Array.from(pending.keys()); }
   });`);
 }
 /**

@@ -51,6 +51,9 @@ unreferenced. Broadcast channels communicate across guests through the root brok
 
 A message can hold at most 64 MiB, encoded. ArrayBuffers count as base64.
 
+When a message can't be read, or comes to a port that is closed, the ports that it took along are closed too, and their
+other ends get `close`.
+
 `setEnvironmentData` stores values by key identity within a guest. Workers inherit
 a cloned snapshot at construction. A value of `undefined` deletes an entry.
 `markAsUntransferable` permanently marks an object. Both structured clone and port

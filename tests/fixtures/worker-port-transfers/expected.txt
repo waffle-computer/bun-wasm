@@ -1,0 +1,2 @@
+a post that throws sends nothing, and the next ones come: pass
+a port that nobody gets is closed, with those that wait in it: pass

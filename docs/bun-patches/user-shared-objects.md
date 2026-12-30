@@ -22,6 +22,12 @@ the page can give one Worker what another one has.
 - **When a sender is killed**, the page says so after what it has got from it. A message whose objects are lost
   becomes a `messageerror` of its port, and the ones behind it come as they should. A worker whose parent was killed
   before it connected hears that at once. So it ends, and doesn't wait for the shared memory of its `workerData`.
+- **A post has two halves.** First the message becomes text and what it takes along is given away. Both can fail, and
+  then nobody has heard of the message and the sender still has everything. Only after that it goes out and gets its number.
+- **A transferred port that nobody gets is closed.** That is so when its message can't be read, when it comes to a port
+  that is closed or closes, and when it waits for one that never comes. The first program of the family knows every port
+  and its owner. It gets a `retire` for the ports in such a message, tells the other end of each one, and does the same
+  with the messages that wait for them. The number of the transfer goes along, so a port that has moved on isn't meant.
 - **Nobody can fill the page's memory.** The page counts the messages of a program, and Bun waits before it has more
   than 64 without an answer. A program that doesn't wait is killed. Before a program ends, it waits until the page
   has everything, because Firefox can lose messages of a Worker that is gone.
@@ -60,8 +66,8 @@ leaves the message where it is.
 
 `scripts/worker-shared-objects.test.ts` has the page, the ports and the runtime's own modules together: other
 families, `exec`, ends, floods and order. `worker-wasm-objects.test.ts` is about the text, and
-`worker-shared-startup.test.ts` about `workerData`. In the browser run `worker-shared-default`,
-`shared-buffer-workers`, `worker-shared-sync`, `worker-shared-waiting`, `worker-shared-ends` and `worker-wasm` of
+`worker-shared-startup.test.ts` about `workerData`. `worker-port-transfers.test.ts` is about posts that are refused and
+ports that nobody gets. In the browser run `worker-shared-default`, `worker-port-transfers`, `shared-buffer-workers`, `worker-shared-sync`, `worker-shared-waiting`, `worker-shared-ends` and `worker-wasm` of
 `tests/fixtures/`.
 
 `worker-shared-sync/index.ts` has `runCallSync` of `esbuild-wasm@0.25.12`, `lib/main.js`, line 1939. Only types were
