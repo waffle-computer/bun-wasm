@@ -131,6 +131,7 @@ declare namespace BunWasm {
     require(name: "node_url"): { fileURLToPath(url: string | URL): string };
     readonly native: Native;
     readonly builtinFactories: Record<string, () => object>;
+    isRegisteredBuiltin(spec: unknown): boolean;
     /** bun_test.js: settles async mock.module() factories before a module graph that loads `name` links. */
     mockImportReady?: (name: string) => Promise<void> | undefined;
     /** Drops a cached builtin so its factory's settled value replaces it. */

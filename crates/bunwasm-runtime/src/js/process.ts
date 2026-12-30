@@ -515,6 +515,14 @@
       }
       return (bindingLookup ??= internal.require("process_binding"))(name, ownBindings);
     },
+    // Bun's Process_functionLoadBuiltinModule: the module, or undefined for a name that isn't built in.
+    getBuiltinModule(id: unknown) {
+      if (typeof id !== "string") {
+        throw Object.assign(new TypeError(`The "moduleName" argument must be of type string. Received ${internal.describe(id)}`), { code: "ERR_INVALID_ARG_TYPE" });
+      }
+      if (!internal.isRegisteredBuiltin(id)) return undefined;
+      return internal.builtin(Object.hasOwn(internal.builtinFactories, id) ? id : `node:${id}`);
+    },
     dlopen() {
       throw new Error("process.dlopen is not supported in bun-wasm");
     },

@@ -1054,6 +1054,7 @@
   internal.moduleCache = moduleCache;
   internal.Module = Module;
   internal.isBuiltinId = isBuiltinId;
+  internal.isRegisteredBuiltin = isRegisteredBuiltin;
 
   // ESM importing a non-ES module. Returns [namespace source, default export].
   internal.importNonEsm = function importNonEsm(path, format) {
