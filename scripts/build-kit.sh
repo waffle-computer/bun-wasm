@@ -68,7 +68,10 @@ build_guests() {
   export BUN_WASM_GUEST_OUT=$stage/guests
   rm -rf "$stage/guests"
   "$root/scripts/sync-bun.sh"
-  export YARR_BUILD_DIR=$work/yarr
+  # ICU and WTF are linked with the C library and refuse another one, so each library has a folder of theirs.
+  local library
+  library=$(source "$root/env.sh" >&2 && basename "$BUN_WASM_SYSROOT")
+  export YARR_BUILD_DIR=$work/yarr-$library
   "$root/scripts/build-yarr.sh"
   local guest
   for guest in browser pm tools; do "$root/scripts/build-bun-$guest.sh"; done
