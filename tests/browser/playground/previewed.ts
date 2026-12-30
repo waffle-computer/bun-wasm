@@ -1,4 +1,5 @@
 /** A page that a server of the shell sends, seen from the frame that shows it. */
+import { join } from "node:path";
 import type { Page } from "playwright";
 
 interface Answer { readonly value?: unknown; readonly error?: string }
@@ -6,6 +7,13 @@ interface Answer { readonly value?: unknown; readonly error?: string }
 const ANSWER_MS = 3000;
 const PAUSE_MS = 100;
 const WAIT_MS = 60_000;
+
+/** The frame of the preview above the terminal. */
+export const DOCKED = ".preview-dock iframe";
+/** The page of a link to a preview has one frame that is seen, and one that works for it. */
+export const LINKED = "iframe:not([aria-hidden])";
+/** `servers/probe.js` for a page that has no file beside it. No character of it means anything in a template literal. */
+export const PROBE = `<script src="data:text/javascript;base64,${Buffer.from(await Bun.file(join(import.meta.dir, "servers/probe.js")).bytes()).toString("base64")}"></script>`;
 
 /** Runs in the page that shows the preview. */
 function ask({ selector, code, ms }: { selector: string; code: string; ms: number }): Promise<Answer> {
@@ -39,6 +47,10 @@ export class Previewed {
       await this.page.waitForTimeout(PAUSE_MS);
     }
     throw new Error(`The previewed page never tells what was asked: ${code.slice(0, 200)}\nlast answer: ${JSON.stringify(last)}`);
+  }
+  /** Waits until the page has this text somewhere. */
+  async says(text: string): Promise<void> {
+    await this.tells(() => document.body.innerText, undefined, shown => shown.includes(text));
   }
   async shows(selector: string, text: string): Promise<void> {
     await this.tells(query => document.querySelector(query)?.textContent ?? "", selector, shown => shown === text);

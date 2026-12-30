@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { HOME, type Visit } from "./visit.ts";
+import { examples } from "../../../web/src/examples.ts";
+import { LINKED, PROBE, Previewed } from "./previewed.ts";
+import { HOME, type Tab, type Visit } from "./visit.ts";
 
 /** Listens until somebody kills it, whatever else they do. */
 const STUBBORN = `process.on("SIGINT", () => console.log("not yet"));
 console.log("holding on");
 setInterval(() => {}, 1000);
 `;
-const SERVER = `const server = Bun.serve({ port: 4000, fetch: () => new Response("from the terminal") });
+const SERVER = `const server = Bun.serve({ port: 4000, fetch: () => new Response(\`from the terminal${PROBE}\`, { headers: { "content-type": "text/html" } }) });
 console.log("listening on " + server.port);
 `;
 /** Takes each message slowly, and says how many it has. Its page sends more at once than may wait for a server. */
@@ -16,7 +18,7 @@ socket.binaryType = "arraybuffer";
 socket.onopen = () => { for (let i = 0; i < 64; i++) socket.send(new Uint8Array(65536)); };
 socket.onmessage = ({ data }) => { document.querySelector("output").textContent = data + " taken, " + socket.bufferedAmount + " left"; };
 socket.onclose = () => { document.querySelector("output").textContent += ", closed"; };
-</script>\`;
+</script>${PROBE}\`;
 let taken = 0;
 Bun.serve({
   port: 4001,
@@ -24,6 +26,13 @@ Bun.serve({
   websocket: { message(socket) { Bun.sleepSync(20); taken++; socket.send(String(taken)); } },
 });
 `;
+
+/** Runs the demo of a server, whose page answers the test too, and waits for the page. */
+async function demoServer(tab: Tab): Promise<void> {
+  await tab.write(`${HOME}/serve.ts`, examples["serve.ts"]!.replace("</main>", `</main>${PROBE}`));
+  await tab.demo("serve");
+  await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
+}
 
 export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
   async "runs lines in one shell"(visit) {
@@ -65,9 +74,8 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
 
   async "shows a server and stops it"(visit) {
     const tab = await visit.open();
-    await tab.demo("serve");
-    await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
-    await tab.previewPage.locator("body").getByText(/visit/i).first().waitFor();
+    await demoServer(tab);
+    await tab.previewPage.says("visit");
     await tab.offers("stop");
     await tab.run.click();
     await tab.preview.waitFor({ state: "detached" });
@@ -76,12 +84,11 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
 
   async "starts a stopped server again"(visit) {
     const tab = await visit.open();
-    await tab.demo("serve");
-    await tab.page.locator('.preview-dock[data-frame="loaded"]').waitFor();
+    await demoServer(tab);
     await tab.preview.evaluate(dock => { dock.dataset.old = ""; });
     await tab.preview.getByRole("button", { name: "Restart" }).click();
     await tab.page.locator('.preview-dock:not([data-old])[data-frame="loaded"]').waitFor();
-    await tab.previewPage.locator("body").getByText(/visit/i).first().waitFor();
+    await tab.previewPage.says("visit");
   },
 
   async "changes from a server to another demo"(visit) {
@@ -103,7 +110,7 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4000) as string);
     const preview = await visit.context.newPage();
     await preview.goto(link);
-    await preview.frameLocator("iframe").getByText("from the terminal").waitFor();
+    await new Previewed(preview, LINKED).says("from the terminal");
   },
 
   async "sends a slow server no more than it takes"(visit) {
@@ -114,7 +121,7 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4001) as string);
     const preview = await visit.context.newPage();
     await preview.goto(link);
-    await preview.frameLocator("iframe").getByText("64 taken, 0 left").waitFor();
+    await new Previewed(preview, LINKED).says("64 taken, 0 left");
   },
 
   async "kills what ignores an interrupt"(visit) {

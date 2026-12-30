@@ -2,12 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import type { RootPreviews } from "../../../web/src/preview-origin/root-previews.ts";
-import { Previewed } from "./previewed.ts";
+import { DOCKED, LINKED, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
-const DOCKED = ".preview-dock iframe";
-/** The page of a link to a preview has one frame that is seen, and one that works for it. */
-const LINKED = "iframe:not([aria-hidden])";
 interface Echo { readonly cookie: string; readonly host: string; readonly origin: string | null }
 
 /** Runs in the previewed page. */
@@ -36,7 +33,7 @@ async function openLink(visit: Visit, link: string): Promise<Previewed> {
 
 /** Does what a browser does with a worker that had no request for a while. Only Chromium has a call for it. */
 async function stopWorkers({ page }: Tab, port: number): Promise<void> {
-  if (page.context().browser()!.browserType().name() !== "chromium")
+  if (page.context().browser()?.browserType().name() !== "chromium")
     return page.evaluate(at => (globalThis.playground as unknown as { previews: RootPreviews }).previews.dropAttachment(at), port);
   const browser = await page.context().newCDPSession(page);
   await browser.send("ServiceWorker.enable");
