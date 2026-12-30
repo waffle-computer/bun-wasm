@@ -73,6 +73,9 @@ bun tests/browser/playground/run.ts --browser webkit files   # those with "files
 
 They use the built page as a visitor does. Each case has a browser profile of its own.
 
+`bun tests/browser/pi/run.ts` installs Pi, a coding agent from npm, in the same page and works with it: a program
+beside it stands in for the model. `bun tests/browser/pi/native.ts` does the same with Bun on Linux, to compare.
+
 ## Where things are
 
 | File | Has |
