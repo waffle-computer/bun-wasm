@@ -1121,7 +1121,15 @@ class EngineHost {
     };
     const scheduleRejectionFlush = nativeProcessNextTick ?? nativeQueueMicrotask;
     const runRejection = fn => (this.ticks ? this.ticks.runRejectionCallback(fn, scheduleRejectionFlush) : fn());
+    // The browser reports a rejection in a task of its own, which a turn of the loop can overtake.
+    // It reports them in order, so all earlier ones are known once one made here is reported.
+    const marks = new WeakMap();
+    this.internal.rejectionsReported = () => new NativePromise(resolve => {
+      marks.set(new NativePromise((_resolve, reject) => reject()), resolve);
+    });
     const onRejection = (reason, promise) => {
+      const reported = marks.get(promise);
+      if (reported) return reported();
       if (this.exited || reason instanceof ExitSignal) return;
       if (handledWhileReporting.has(promise)) return;
       if (this.transfer(reason)) return;

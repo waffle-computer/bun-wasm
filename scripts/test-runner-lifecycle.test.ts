@@ -67,6 +67,7 @@ async function runner(load: (api: API, file: string, uncaught: (error: unknown) 
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => Reflect.apply(fn, receiver, args),
     require: (name: string) => modules[name],
     realTimers: { setTimeout, clearTimeout, setImmediate },
+    rejectionsReported: async () => {},
     fakeTimers: { api: {} },
     promiseState: Bun.peek.status,
     isPromise: types.isPromise,

@@ -3197,8 +3197,9 @@
 
   // Bun runs one event loop turn after it loads a test file: its immediates and the timers
   // already due run, and rejections left unhandled are reported, before the first test.
-  function loopTurn() {
-    return new Promise(resolve => internal.realTimers.setImmediate(resolve));
+  async function loopTurn() {
+    await new Promise(resolve => internal.realTimers.setImmediate(resolve));
+    await internal.rejectionsReported();
   }
 
   const runFile = async function __bunwasm_runtime__runFile(abs, cwd, last) {
