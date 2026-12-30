@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import * as playwright from "playwright";
-import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
+import type { BrowserContext, BrowserContextOptions, LaunchOptions, Page } from "playwright";
 import type { Sandbox } from "../../sandbox/src/sandbox.ts";
 import { byCase, type Difference } from "./differences.ts";
 
@@ -97,6 +97,24 @@ async function servePublicly(site: string): Promise<Served> {
   };
 }
 
+/** Where each visitor gets a profile that nobody had before. */
+interface Profiles {
+  open(): Promise<BrowserContext>;
+  stop(): Promise<void>;
+}
+async function profilesInMemory(engine: Engine, launch: LaunchOptions, options: BrowserContextOptions): Promise<Profiles> {
+  const browser = await ENGINES[engine].launch({ headless: true, ...launch });
+  return { open: () => browser.newContext(options), stop: () => browser.close() };
+}
+/** WebKit lets a page keep files only when its profile is on disk. */
+async function profilesOnDisk(engine: Engine, launch: LaunchOptions, options: BrowserContextOptions): Promise<Profiles> {
+  const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-profiles-"));
+  return {
+    open: async () => ENGINES[engine].launchPersistentContext(await mkdtemp(join(scratch, "profile-")), { headless: true, ...launch, ...options }),
+    stop: () => rm(scratch, { recursive: true }),
+  };
+}
+
 export async function runCases<V extends Reporting>({ site, visit, cases, skips = [], caseMs }: VisitorCases<V>): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -121,8 +139,8 @@ export async function runCases<V extends Reporting>({ site, visit, cases, skips 
   if (chosen.length === 0) throw new Error("Every case with this name is skipped");
 
   /** Answers what went wrong. */
-  async function failureOf(browser: Browser, url: string, run: (visit: V) => Promise<void>): Promise<string | undefined> {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ignoreHTTPSErrors: values.public });
+  async function failureOf(profiles: Profiles, url: string, run: (visit: V) => Promise<void>): Promise<string | undefined> {
+    const context = await profiles.open();
     const visitor = visit(context, url);
     const late = Promise.withResolvers<never>();
     const timer = setTimeout(() => late.reject(new Error(`no end after ${caseMs} ms`)), caseMs);
@@ -138,21 +156,22 @@ export async function runCases<V extends Reporting>({ site, visit, cases, skips 
   }
 
   const server = await (values.public ? servePublicly(values.site) : serveLocally(values.site, engine));
-  const browser = await ENGINES[engine].launch({ headless: true, ...server.launch });
+  const profilesOf = engine === "webkit" ? profilesOnDisk : profilesInMemory;
+  const profiles = await profilesOf(engine, server.launch, { viewport: { width: 1280, height: 800 }, ignoreHTTPSErrors: values.public });
   const failed: string[] = [];
   const waiting = chosen.values();
   try {
     await Promise.all(Array.from({ length: Number(values.tabs) }, async () => {
       for (const [name, run] of waiting) {
         const start = performance.now();
-        const failure = await failureOf(browser, server.url, run);
+        const failure = await failureOf(profiles, server.url, run);
         const ms = Math.round(performance.now() - start);
         console.log(`${failure === undefined ? "PASS" : "FAIL"} ${name} (${ms} ms)${failure === undefined ? "" : `\n${failure}`}`);
         if (failure !== undefined) failed.push(name);
       }
     }));
   } finally {
-    await browser.close();
+    await profiles.stop();
     await server.stop();
   }
   console.log(`\n${engine}${values.public ? " at a public name" : ""}: ${chosen.length - failed.length} passed, ${failed.length} failed, ${named.length - chosen.length} skipped`);

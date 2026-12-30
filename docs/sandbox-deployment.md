@@ -39,7 +39,9 @@ version of each. It moves the preview Worker's traffic to its new version and wa
 until a preview host answers exactly as this build would: the service worker, the
 relay, the framed bootstrap and the top-level refusal. Only then does it move the site
 Worker's traffic and wait until each file of the build is at its address on the live site: the
-pages, the templates, the runtime's files and all programs. If any step fails, it moves both
+pages, the templates, the runtime's files and all programs. It also checks that `/runner.js`, and
+no other file, has the [policy](guides/embed-in-a-page.md#the-runner-needs-a-policy) for the site's
+address. `site/build.ts` takes that address from `site/wrangler.jsonc`. If any step fails, it moves both
 Workers back to the recorded versions and exits non-zero.
 
 The sandbox picker and template payload build use

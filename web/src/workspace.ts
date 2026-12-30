@@ -2,7 +2,7 @@
 import { type Runtime, VfsError, VfsErrorCode } from "waffle";
 import { joinWorkspace, PresenceRole, type PresenceStartup, type PresenceState, type WorkspacePresence, workspaces } from "waffle/workspaces";
 import { errorText } from "./startup";
-import { startSystem, type SystemOptions } from "./system";
+import { RUNTIME_PLACE, startSystem, type SystemOptions } from "./system";
 
 export const WorkspaceState = {
   Starting: "starting",
@@ -55,7 +55,7 @@ export class Workspace {
   /** Deletes what can't be opened. The page has to load again afterwards. */
   async erase(): Promise<void> {
     await this.leave();
-    if (this.options.name !== undefined) await workspaces.eraseCorrupt(this.options.name);
+    if (this.options.name !== undefined) await workspaces.eraseCorrupt(this.options.name, RUNTIME_PLACE);
   }
 
   private become(state: WorkspaceState, error?: unknown): void {

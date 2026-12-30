@@ -5,6 +5,8 @@
  *   WAFFLE_PROGRAMS     the folder of the system's programs with their manifest.json. dist/programs
  *   BUN_WASM_KIT        a local kit, which has both and the runtime. See local-kit.ts
  *   BUN_WASM_APP_OUT    builds somewhere else
+ *   BUN_WASM_SITE       the address where a static host serves it, for the policy in _headers. The one of web/serve.ts,
+ *                       which sends a policy for whatever address it has
  */
 import { rm } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
@@ -15,6 +17,7 @@ import type { PublishedProgram, PublishedPrograms } from "../web/src/programs";
 import { appOutput } from "./app-output";
 import { localKit } from "./local-kit";
 import { pageBuild } from "./page-build";
+import { runnerRule } from "./runner-policy";
 import { installedRuntime, writeRuntimeFiles } from "./runtime-files";
 import { brotliQuality, sha256, writeGuestTwins } from "./stage-guest-wasm";
 import { settleAll } from "./stage-wasm-sidecars";
@@ -31,6 +34,7 @@ const ROOT = join(import.meta.dir, "..");
 const kit = localKit();
 const guests = resolve(process.env.BUN_WASM_GUESTS ?? kit?.guests ?? join(ROOT, "dist"));
 const programs = resolve(process.env.WAFFLE_PROGRAMS ?? kit?.programs ?? join(ROOT, "dist/programs"));
+const site = process.env.BUN_WASM_SITE || "http://localhost:4173";
 const KIB = 1024;
 
 /** The page's script and style. */
@@ -73,6 +77,11 @@ async function publishTemplates(templates: App["templates"], out: string): Promi
   return Object.fromEntries(await settleAll(builds));
 }
 
+/** With another address than the real one, the runner can't load Bun's adapter, and no program starts. */
+async function writeHostRules(out: string): Promise<void> {
+  await Bun.write(join(out, "_headers"), await Bun.file(join(ROOT, "web/_headers")).text() + runnerRule(site));
+}
+
 /** No text in it can end the script that it stands in. */
 const literal = (value: unknown): string => JSON.stringify(value).replaceAll("<", "\\u003c");
 
@@ -85,7 +94,7 @@ export async function buildApp({ folder, templates }: App): Promise<void> {
   const page = await buildPage(folder, out, runtime);
   const [published, builds] = await settleAll<unknown>([
     publishPrograms(out), publishTemplates(templates, out), writeRuntimeFiles(out, { runtime, programs }), writePreviewOriginAssets(out),
-    Bun.write(join(out, "_headers"), Bun.file(join(ROOT, "web/_headers"))),
+    writeHostRules(out),
   ]);
   const startup = `${previewOriginStartup()}globalThis.__bunwasmPrograms=${literal(published)};globalThis.__bunwasmBuilds=${literal(builds)}`;
   const html = await Bun.file(join(folder, "index.html")).text();
