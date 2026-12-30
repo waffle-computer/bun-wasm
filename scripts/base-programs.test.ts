@@ -12,7 +12,7 @@ const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-base-programs-"));
 afterAll(() => rm(scratch, { recursive: true }));
 
 const cat = { id: "cat", path: "/usr/bin/cat", aliases: ["/bin/cat"], wasm: "coreutils-cat.wasm" };
-const family = (name: string, program: typeof cat, bytes: string) => ({ name, programs: [program], artifacts: [{ filename: program.wasm, sha256: sha256(bytes) }] });
+const family = (name: string, program: typeof cat, bytes: string) => ({ name, waffleHostInterface, programs: [program], artifacts: [{ filename: program.wasm, sha256: sha256(bytes) }] });
 const catalog = JSON.stringify({ families: [family("coreutils", cat, "cat"), family("jq", { ...cat, id: "jq", wasm: "jq.wasm" }, "jq")] });
 const files = new Map([["catalog.json", catalog], ["coreutils-cat.wasm", "cat"], ["jq.wasm", "jq"]]);
 const release = { tag: "v1", sha256: sha256(catalog), families: ["coreutils"] };
@@ -59,6 +59,13 @@ test("takes the programs of a local build, but only those that its manifests des
   await Bun.write(join(folder, "jq/public/jq.wasm"), "another build");
   await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["jq"])).rejects.toThrow("has the digest");
   await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["vim"])).rejects.toThrow("has no vim");
+});
+
+test("refuses a release for another host interface", async () => {
+  const older = JSON.stringify({ families: [{ ...family("coreutils", cat, "cat"), waffleHostInterface: waffleHostInterface - 1 }] });
+  const output = join(scratch, "older release");
+  await expect(fetchBasePrograms(output, { ...release, sha256: sha256(older) }, from(new Map(files).set("catalog.json", older)))).rejects.toThrow("host interface");
+  expect(existsSync(join(output, "manifest.json"))).toBe(false);
 });
 
 test("refuses a local build for another host interface", async () => {
