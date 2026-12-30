@@ -41,12 +41,22 @@ if [[ "$(openssl dgst -sha512 -binary "$scratch/runtime.tgz" | openssl base64 -A
   exit 1
 fi
 
+# npm writes the package's manifest anew, so the one of the tagged source is no copy of it. Both have to name this release.
+check_manifest() {
+  if ! jq -e --argjson expected "$host_interface" '.waffleHostInterface == $expected' "$1" > /dev/null; then
+    echo "$2 host interface does not match the consumer" >&2
+    return 1
+  fi
+  if ! jq -e --arg name "$name" --arg version "$version" '.name == $name and .version == $version' "$1" > /dev/null; then
+    echo "$2 name or version is not $name@$version" >&2
+    return 1
+  fi
+}
+source_url=https://raw.githubusercontent.com/waffle-computer/kernel/${revision}/packages/waffle
 tar -xOf "$scratch/runtime.tgz" package/package.json > "$scratch/package.json"
-if ! jq -e --argjson expected "$host_interface" '.waffleHostInterface == $expected' "$scratch/package.json" > /dev/null; then
-  echo 'Runtime host interface does not match the consumer' >&2
-  exit 1
-fi
-jq -e --arg name "$name" --arg version "$version" '.name == $name and .version == $version' "$scratch/package.json" > /dev/null
+check_manifest "$scratch/package.json" Runtime
+curl -fsSL --max-time 120 "$source_url/package.json" -o "$scratch/source-package.json"
+check_manifest "$scratch/source-package.json" 'Runtime source'
 jq -n --arg url "$url" --arg version "$version" --arg revision "$revision" \
   --arg sha256 "$(sha256sum "$scratch/runtime.tgz" | cut -d ' ' -f1)" \
   --argjson bytes "$(wc -c < "$scratch/runtime.tgz")" --argjson interface "$host_interface" \
@@ -55,7 +65,7 @@ jq -n --arg url "$url" --arg version "$version" --arg revision "$revision" \
     packageManifestSha256: $manifestHash, files: {}}' > "$scratch/record.json"
 # What installs the C library, and the pin of that library.
 for file in scripts/build-wasi-libc.sh scripts/wasi-libc.json; do
-  curl -fsSL --max-time 120 "https://raw.githubusercontent.com/waffle-computer/kernel/${revision}/packages/waffle/${file}" -o "$scratch/source"
+  curl -fsSL --max-time 120 "$source_url/$file" -o "$scratch/source"
   tar -xOf "$scratch/runtime.tgz" "package/$file" > "$scratch/packaged"
   if ! cmp -s "$scratch/source" "$scratch/packaged"; then
     echo "Runtime archive differs from its tagged source: $file" >&2

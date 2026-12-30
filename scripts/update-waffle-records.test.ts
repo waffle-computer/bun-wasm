@@ -52,7 +52,7 @@ async function packRuntime(root: string, manifest: Uint8Array): Promise<Uint8Arr
   return Bun.file(archive).bytes();
 }
 
-async function fixture(hostInterface: unknown) {
+async function fixture(hostInterface: unknown, tagged: object = {}) {
   const root = await mkdtemp(join(tmpdir(), "waffle-records-"));
   const repository = join(root, "repository");
   for (const folder of ["repository/scripts", "bin", "served"]) await mkdir(join(root, folder), { recursive: true });
@@ -63,7 +63,8 @@ async function fixture(hostInterface: unknown) {
     routes.push(`${url}\t${path}`);
     return path;
   };
-  const manifest = encode(JSON.stringify({ name: "@waffle-os/runtime", version: record.version, waffleHostInterface: hostInterface }));
+  const metadata = { name: "@waffle-os/runtime", version: record.version, waffleHostInterface: hostInterface };
+  const manifest = encode(JSON.stringify(metadata));
   const runtime = await packRuntime(root, manifest);
   await serve(record.url, runtime);
   const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(runtime).digest("base64")}`;
@@ -75,6 +76,8 @@ async function fixture(hostInterface: unknown) {
     const url = `https://raw.githubusercontent.com/waffle-computer/kernel/${record.sourceCommit}/packages/waffle/${file}`;
     sources.set(file, await serve(url, contents[file]));
   }
+  await serve(`https://raw.githubusercontent.com/waffle-computer/kernel/${record.sourceCommit}/packages/waffle/package.json`,
+    encode(JSON.stringify({ ...metadata, waffleHostInterface: record.hostInterface, ...tagged }, null, 2)));
   await writeFile(join(root, "tags"), `@waffle-os/runtime@${record.version}\t${record.sourceCommit}\n`);
   await writeFile(join(root, "routes"), `${routes.join("\n")}\n`);
   await writeFile(join(root, "bin/curl"), fakeCurl);
@@ -124,6 +127,22 @@ for (const value of [undefined, null, record.hostInterface - 1, record.hostInter
       const result = runUpdater(f.root, f.repository);
       expect(result.exitCode).not.toBe(0);
       expect(result.stderr.toString()).toContain("host interface");
+      expect(await recordText(f.repository)).toBe(f.before);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+}
+
+for (const [tagged, message] of [
+  [{ waffleHostInterface: record.hostInterface + 1 }, "Runtime source host interface"],
+  [{ name: "@waffle-os/relay" }, "Runtime source name or version"],
+  [{ version: "0.0.1" }, "Runtime source name or version"],
+] as const) {
+  test(`a tagged source with ${JSON.stringify(tagged)} leaves the record untouched`, async () => {
+    const f = await fixture(matching, tagged);
+    try {
+      const result = runUpdater(f.root, f.repository);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain(message);
       expect(await recordText(f.repository)).toBe(f.before);
     } finally { await rm(f.root, { recursive: true, force: true }); }
   });
