@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 export interface LocalKit {
   /** The package `@waffle-os/runtime`. */
   readonly runtime: string;
+  /** The C library that the guests link, with the C++ parts of the SDK. */
+  readonly sysroot: string;
   /** Programs of the base system, with their `manifest.json`. */
   readonly programs: string;
   /** `bun-browser.wasm` and the programs beside it, each with its receipt. */
@@ -17,5 +19,5 @@ export function localKit(env: NodeJS.ProcessEnv = process.env): LocalKit | undef
   const folder = env.BUN_WASM_KIT;
   if (!folder) return undefined;
   const part = (name: string): string => join(resolve(folder), name);
-  return { runtime: part("runtime"), programs: part("programs"), guests: part("guests") };
+  return { runtime: part("runtime"), sysroot: part("sysroot"), programs: part("programs"), guests: part("guests") };
 }
