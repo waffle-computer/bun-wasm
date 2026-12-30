@@ -11,20 +11,30 @@ export const Sent = {
   Counter: "counter",
   /** The objects of one message, for the parent or a worker. */
   Objects: "objects",
+  /** Buffers that messages to this worker can name later (ready-buffers.ts). */
+  Ready: "ready",
   /** Nothing more goes to this worker, and what waits for it is not needed. */
   Gone: "gone",
 } as const;
 
+export interface ReadyBuffers {
+  /** Each with the number that a message says for it. */
+  readonly buffers: readonly (readonly [number: number, buffer: SharedArrayBuffer])[];
+  /** Numbers that no message will say any more. */
+  readonly forget: readonly number[];
+}
+
 export type FromProgram =
   | { readonly kind: typeof Sent.Counter; readonly word: SharedArrayBuffer }
   | { readonly kind: typeof Sent.Objects; readonly to: number; readonly objects: readonly SharedObject[] }
+  | { readonly kind: typeof Sent.Ready; readonly to: number; readonly ready: ReadyBuffers }
   | { readonly kind: typeof Sent.Gone; readonly worker: number };
 
-export interface FromPage {
-  readonly from: number;
-  /** Those of the next message from there, or null when nothing more comes. */
-  readonly objects: readonly SharedObject[] | null;
-}
+/** Of the next message from there, or null when nothing more comes. */
+export type Bundle = readonly SharedObject[] | null;
+export type FromPage =
+  | { readonly from: number; readonly objects: Bundle }
+  | { readonly from: number; readonly ready: ReadyBuffers };
 
 /** A program waits for the page before it has sent more than these without an answer. */
 export const UNANSWERED_LIMIT = 64;

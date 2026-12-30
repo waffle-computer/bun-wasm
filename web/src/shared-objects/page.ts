@@ -3,7 +3,7 @@
  * hands shared objects from one to the other. Who is whose child only the kernel says. What a program says can be
  * a lie, because its scripts have the port too.
  */
-import { type FromPage, PARENT, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.js";
+import { type Bundle, PARENT, type ReadyBuffers, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.js";
 
 /** What this needs of the `ConnectedProgram` of `@waffle-os/runtime`. */
 export interface ConnectedProgram {
@@ -18,12 +18,20 @@ export interface ConnectedProgram {
 const isSharedObject = (value: unknown): value is SharedObject =>
   value instanceof SharedArrayBuffer || value instanceof WebAssembly.Module || value instanceof WebAssembly.Memory;
 const areSharedObjects = (value: unknown): value is SharedObject[] => Array.isArray(value) && value.every(isSharedObject);
+const isReadyBuffer = (value: unknown): value is ReadyBuffers["buffers"][number] =>
+  Array.isArray(value) && value.length === 2 && typeof value[0] === "number" && value[1] instanceof SharedArrayBuffer;
+const areReadyBuffers = (value: unknown): value is ReadyBuffers => typeof value === "object" && value !== null
+  && "buffers" in value && Array.isArray(value.buffers) && value.buffers.every(isReadyBuffer)
+  && "forget" in value && Array.isArray(value.forget) && value.forget.every(number => typeof number === "number");
+
+/** What one program gets from another. */
+type Parcel = { readonly objects: Bundle } | { readonly ready: ReadyBuffers };
 
 class Member {
   /** The programs that this one has started, by process ID. */
   private readonly children = new Map<number, Member>();
-  /** Objects for children that haven't connected yet. */
-  private readonly waiting = new Map<number, SharedObject[][]>();
+  /** For children that haven't connected yet. */
+  private readonly waiting = new Map<number, Parcel[]>();
   private counter: Int32Array | undefined;
   private unanswered = 0;
   private hasEnded = false;
@@ -56,7 +64,7 @@ class Member {
   private adopt(child: Member): void {
     const { pid } = child.program;
     this.children.set(pid, child);
-    for (const objects of this.waiting.get(pid) ?? []) child.deliver(PARENT, objects);
+    for (const parcel of this.waiting.get(pid) ?? []) child.deliver(PARENT, parcel);
     this.waiting.delete(pid);
   }
 
@@ -64,17 +72,17 @@ class Member {
     const { pid } = child.program;
     if (this.children.get(pid) !== child) return;
     this.children.delete(pid);
-    this.deliver(pid, null);
+    this.deliver(pid, { objects: null });
   }
 
   private orphan(): void {
     this.parent = undefined;
-    this.deliver(PARENT, null);
+    this.deliver(PARENT, { objects: null });
   }
 
-  private deliver(from: number, objects: FromPage["objects"]): void {
+  private deliver(from: number, parcel: Parcel): void {
     if (this.hasEnded) return;
-    this.program.port.postMessage({ from, objects } satisfies FromPage);
+    this.program.port.postMessage({ from, ...parcel });
   }
 
   private receive(message: unknown): void {
@@ -88,7 +96,8 @@ class Member {
     }
     if (typeof message !== "object" || message === null || !("kind" in message)) return;
     if (message.kind === Sent.Counter && "word" in message) this.countIn(message.word);
-    if (message.kind === Sent.Objects && "to" in message && "objects" in message) this.pass(message.to, message.objects);
+    if (message.kind === Sent.Objects && "to" in message && "objects" in message && areSharedObjects(message.objects)) this.pass(message.to, { objects: message.objects });
+    if (message.kind === Sent.Ready && "to" in message && "ready" in message && areReadyBuffers(message.ready)) this.pass(message.to, { ready: message.ready });
     if (message.kind === Sent.Gone && "worker" in message && typeof message.worker === "number") this.waiting.delete(message.worker);
   }
 
@@ -96,19 +105,19 @@ class Member {
     if (word instanceof SharedArrayBuffer && word.byteLength === Int32Array.BYTES_PER_ELEMENT) this.counter ??= new Int32Array(word);
   }
 
-  private pass(to: unknown, objects: unknown): void {
-    if (typeof to !== "number" || !areSharedObjects(objects)) return;
+  private pass(to: unknown, parcel: Parcel): void {
+    if (typeof to !== "number") return;
     if (to === PARENT) {
-      this.parent?.deliver(this.program.pid, objects);
+      this.parent?.deliver(this.program.pid, parcel);
       return;
     }
     const child = this.children.get(to);
     if (child) {
-      child.deliver(PARENT, objects);
+      child.deliver(PARENT, parcel);
       return;
     }
     const waiting = this.waiting.get(to) ?? [];
-    waiting.push(objects);
+    waiting.push(parcel);
     this.waiting.set(to, waiting);
   }
 }

@@ -2,13 +2,18 @@
  * The program's part of shared memory in `worker_threads`: what it sends to its parent and to its workers over the
  * page, and what has come from them. See page.ts.
  */
-import { type FromPage, type FromProgram, PARENT, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.ts";
+import { type Bundle, type FromPage, type FromProgram, PARENT, Sent, type SharedObject, UNANSWERED_LIMIT } from "./protocol.ts";
+import { ReadyStock, type ReadyWorker } from "./ready-buffers.ts";
 
 /** The way to the parent or to one worker. Each `send` there is one `next` here, in the same order. */
 export interface ObjectLink {
   send(objects: readonly SharedObject[]): void;
   /** Undefined while they are on their way, and null when nothing more comes. */
-  next(): readonly SharedObject[] | null | undefined;
+  next(): Bundle | undefined;
+  /** Numbers in the place of these, if the other end has them all. Then they need no `send`, and `take` there answers them. */
+  numbersOf(objects: readonly SharedObject[]): readonly number[] | undefined;
+  /** It takes no turn of the event loop, and answers null when one of them isn't there. */
+  take(numbers: readonly number[]): Bundle;
   close(): void;
 }
 
@@ -24,10 +29,13 @@ export interface ObjectPort extends SharedObjects {
   onNews: () => void;
   /** Waits until the page has got everything. Firefox can lose what it hasn't when the program ends. */
   settle(): void;
+  /** For the constructor that scripts get. */
+  readonly stock: ReadyStock;
 }
 
 interface Inbox {
   readonly arrived: (readonly SharedObject[])[];
+  readonly ready: Map<number, SharedArrayBuffer>;
   hasEnded: boolean;
 }
 
@@ -42,6 +50,7 @@ const NativeSharedArrayBuffer = SharedArrayBuffer;
 export function openObjectPort(port: MessagePort): ObjectPort {
   const answered = new Int32Array(new NativeSharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   const inboxes = new Map<number, Inbox>();
+  const stock = new ReadyStock();
   let sent = 0;
 
   /** Waits while more than these have no answer. */
@@ -60,17 +69,24 @@ export function openObjectPort(port: MessagePort): ObjectPort {
     port.postMessage(message);
     sent++;
   }
-  function link(relative: number): ObjectLink {
-    const inbox: Inbox = { arrived: [], hasEnded: false };
+  function link(relative: number, worker?: ReadyWorker): ObjectLink {
+    const inbox: Inbox = { arrived: [], ready: new Map(), hasEnded: false };
     inboxes.set(relative, inbox);
     return {
       send(objects) {
         if (!inbox.hasEnded) post({ kind: Sent.Objects, to: relative, objects });
       },
       next: () => inbox.arrived.shift() ?? (inbox.hasEnded ? null : undefined),
+      numbersOf: objects => inbox.hasEnded ? undefined : worker?.use(objects),
+      take(numbers) {
+        const buffers = numbers.map(number => inbox.ready.get(number)).filter(buffer => buffer !== undefined);
+        for (const number of numbers) inbox.ready.delete(number);
+        return buffers.length === numbers.length ? buffers : null;
+      },
       close() {
         if (inboxes.get(relative) !== inbox) return;
         inboxes.delete(relative);
+        worker?.close();
         // What was sent before a worker has connected waits in the page.
         if (relative !== PARENT && sent > 0) post({ kind: Sent.Gone, worker: relative });
       },
@@ -80,14 +96,24 @@ export function openObjectPort(port: MessagePort): ObjectPort {
   const parent = link(PARENT);
   const objects: ObjectPort = {
     onNews() {},
-    copy: values => clone(values),
+    stock,
+    copy(values) {
+      const copies = clone(values);
+      stock.noteCopies(values, copies);
+      return copies;
+    },
     linkToParent: () => parent,
-    linkToWorker: link,
+    linkToWorker: pid => link(pid, stock.open(ready => post({ kind: Sent.Ready, to: pid, ready }))),
     settle: () => waitForAnswers(0),
   };
   port.onmessage = ({ data }: MessageEvent<FromPage>) => {
     const inbox = inboxes.get(data.from);
     if (!inbox) return;
+    if ("ready" in data) {
+      for (const number of data.ready.forget) inbox.ready.delete(number);
+      for (const [number, buffer] of data.ready.buffers) inbox.ready.set(number, buffer);
+      return;
+    }
     if (data.objects) inbox.arrived.push(data.objects);
     else inbox.hasEnded = true;
     objects.onNews();

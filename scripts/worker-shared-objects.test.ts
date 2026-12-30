@@ -2,6 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { Worker } from "node:worker_threads";
 import { shareObjects } from "../web/src/shared-objects/page";
 import { openObjectPort } from "../web/src/shared-objects/program";
+import { replaceConstructor } from "../web/src/shared-objects/ready-buffers";
 import { PARENT, Sent, UNANSWERED_LIMIT } from "../web/src/shared-objects/protocol";
 import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
 import { received, testKernel, tick, until, workerPair } from "./fixtures/shared-objects/programs";
@@ -25,8 +26,17 @@ const NO_PARENT = { from: PARENT, objects: null };
 /** What the page has handed to a program, as its port gets it. */
 function heard(port: MessagePort) {
   const messages: { from: number; objects: SharedArrayBuffer[] | null }[] = [];
-  port.onmessage = ({ data }) => messages.push(data);
+  port.onmessage = ({ data }) => { if ("objects" in data) messages.push(data); };
   return messages;
+}
+/** What a worker holds of the buffers that it gets before the program uses them. */
+function heldReady(port: MessagePort) {
+  const held = new Map<number, SharedArrayBuffer>();
+  port.onmessage = ({ data }) => {
+    for (const number of data.ready?.forget ?? []) held.delete(number);
+    for (const [number, ready] of data.ready?.buffers ?? []) held.set(number, ready);
+  };
+  return held;
 }
 
 test("objects reach a worker and its parent in order, and the memory is the same", async () => {
@@ -324,4 +334,98 @@ test("Atomics.wait first empties what a full pipe didn't take, and ends in time 
   expect(parent.atomicsWait(word, 0, 0, 100)).toBe("timed-out");
   expect(parent.atomicsWait(word, 0, 0, 0)).toBe("timed-out");
   expect(() => parent.atomicsWait(new Int32Array(1) as never, 0, 0, 0)).toThrow(TypeError);
+});
+
+test("a worker that stands still gets a new signal with its task, as Angular's build needs", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const read = () => child.receiveMessageOnPort(child.parentPort)?.message as { first: Int32Array; again: Int32Array; second: Int32Array };
+  pump();
+  await tick();
+  const [first, second] = [stock.take(4)!, stock.take(8)!].map(memory => new Int32Array(memory));
+  toChild.postMessage({ first, again: first, second });
+  // From here on it gets no turn of its event loop.
+  const task = read();
+  expect([task.first.byteLength, task.second.byteLength]).toEqual([4, 8]);
+  expect(task.again.buffer).toBe(task.first.buffer);
+  Atomics.store(task.first, 0, 6);
+  Atomics.store(task.second, 1, 7);
+  expect([first![0], second![1]]).toEqual([6, 7]);
+  // It has each of them for one message. The next ones go as all others do.
+  toChild.postMessage({ first });
+  expect(read).toThrow(expect.objectContaining({ code: "ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED" }));
+  let later: Int32Array | undefined;
+  await until(() => { try { later = read().first; return true; } catch { return false; } }, pump);
+  expect(later![0]).toBe(6);
+});
+
+test("the stock is filled again whenever the worker has a turn, and one buffer without a number sends all of a message the usual way", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const read = () => child.receiveMessageOnPort(child.parentPort)?.message as SharedArrayBuffer | SharedArrayBuffer[];
+  pump();
+  for (let round = 0; round < 40; round++) {
+    await tick();
+    for (let index = 0; index < 10; index++) {
+      const signal = stock.take(4)!;
+      new Int32Array(signal)[0] = round;
+      toChild.postMessage(signal);
+      expect(new Int32Array(read() as SharedArrayBuffer)[0]).toBe(round);
+    }
+  }
+  toChild.postMessage([stock.take(4), buffer(3)]);
+  expect(read).toThrow("event loop");
+  let mixed: SharedArrayBuffer[] = [];
+  await until(() => { try { mixed = read() as SharedArrayBuffer[]; return true; } catch { return false; } }, pump);
+  expect(mixed.map(memory => new Int32Array(memory)[0])).toEqual([0, 3]);
+});
+
+test("workers hold a limited number of ready buffers, also of those that are never sent to them", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), workers = [kernel.start(parent), kernel.start(parent)];
+  const objects = openObjectPort(parent.run().port);
+  expect(objects.stock.take(4)).toBeUndefined();
+  // The second one connects only after everything has been sent to it.
+  const held = [heldReady(workers[0]!.run().port)];
+  const links = workers.map(({ pid }) => objects.linkToWorker(pid));
+  for (let index = 0; index < 1000; index++) {
+    const signal = objects.stock.take(4)!;
+    expect(signal.byteLength).toBe(4);
+    if (index % 10 === 0) await tick();
+    if (index % 2 === 0) continue;
+    // The first worker takes this one with the message that names it.
+    const [number] = links[0]!.numbersOf(objects.copy([signal]))!;
+    expect(held[0]!.delete(number!)).toBe(true);
+  }
+  held.push(heldReady(workers[1]!.run().port));
+  await tick();
+  for (const { size } of held) expect(size).toBeLessThan(300);
+  expect(objects.stock.take(12)).toBeUndefined();
+  for (const link of links) link.close();
+  // Without a worker nothing is made in advance.
+  while (objects.stock.take(4));
+  expect(new SharedArrayBuffer(4).byteLength).toBe(4);
+});
+
+test("scripts get the browser's own buffers from a constructor that behaves like the browser's", async () => {
+  const native = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer")!, { prototype } = SharedArrayBuffer;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")!;
+  const ready = new SharedArrayBuffer(4), asked: number[] = [];
+  try {
+    replaceConstructor({ take(length) { asked.push(length); return length === 4 ? ready : undefined; } });
+    expect(new SharedArrayBuffer(4)).toBe(ready);
+    expect(ready).toBeInstanceOf(SharedArrayBuffer);
+    expect(ready.constructor).toBe(SharedArrayBuffer);
+    expect(new SharedArrayBuffer(5).byteLength).toBe(5);
+    expect(asked).toEqual([4, 5]);
+    const growable = new SharedArrayBuffer(4, { maxByteLength: 8 });
+    expect([growable.growable, growable.maxByteLength]).toEqual([true, 8]);
+    class Own extends SharedArrayBuffer {}
+    expect(new Own(4)).toBeInstanceOf(Own);
+    expect(new SharedArrayBuffer("4" as never).byteLength).toBe(4);
+    expect(() => new SharedArrayBuffer(-1)).toThrow(RangeError);
+    expect(() => Reflect.apply(SharedArrayBuffer, undefined, [4])).toThrow(TypeError);
+    expect([SharedArrayBuffer.name, SharedArrayBuffer.length, SharedArrayBuffer.prototype === prototype]).toEqual(["SharedArrayBuffer", 1, true]);
+    expect(asked).toEqual([4, 5, -1]);
+  } finally {
+    Object.defineProperty(globalThis, "SharedArrayBuffer", native);
+    Object.defineProperty(prototype, "constructor", constructor);
+  }
 });

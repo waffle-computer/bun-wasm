@@ -170,6 +170,8 @@ declare namespace BunWasm {
     readonly body?: Record<string, unknown>;
     /** How many shared objects belong to the graph in it. */
     readonly objects?: number;
+    /** In place of `objects`: which of the buffers that the other end has already belong to it. */
+    readonly numbers?: readonly number[];
   }
   interface WorkerChannel {
     send(frame: WorkerFrame): void;

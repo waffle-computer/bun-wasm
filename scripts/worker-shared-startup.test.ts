@@ -3,6 +3,7 @@ import { sourceCodec, sourcePorts, sourceV8 } from "./fixtures/shared-objects/so
 import { startupRuntime } from "./fixtures/shared-objects/startup-runtime";
 import type { Channel } from "./fixtures/shared-objects/runtime-types";
 import type { ObjectPort } from "../web/src/shared-objects/program";
+import { ReadyStock } from "../web/src/shared-objects/ready-buffers";
 
 const cleanup = new Set<() => void>();
 afterEach(() => { for (const close of Array.from(cleanup).toReversed()) close(); cleanup.clear(); });
@@ -13,8 +14,8 @@ type Bundle = ReturnType<ReturnType<ObjectPort["linkToParent"]>["next"]>;
 function objectPort() {
   const arrived: Bundle[] = [];
   const port: ObjectPort = {
-    copy, onNews() {}, settle() {},
-    linkToParent: () => ({ send() {}, next: () => arrived.shift(), close() {} }),
+    copy, onNews() {}, settle() {}, stock: new ReadyStock(),
+    linkToParent: () => ({ send() {}, next: () => arrived.shift(), numbersOf: () => undefined, take: () => null, close() {} }),
     linkToWorker() { throw new Error("This worker starts none"); },
   };
   return { port, deliver(objects: Bundle) { arrived.push(objects); port.onNews(); } };

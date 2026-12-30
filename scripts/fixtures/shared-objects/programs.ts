@@ -101,7 +101,7 @@ export function workerPair(cleanup: Set<() => void>, workerData: unknown = null,
   const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, channel: own => sourceChannel(pipeNatives(downward, upward), own) });
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
-  return { parent, child, toChild: port1, parentProgram, childProgram, childProcess, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
+  return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
 }
 
 /** Messages of a port in the order in which they were delivered. */

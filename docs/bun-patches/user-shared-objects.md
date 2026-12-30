@@ -37,18 +37,32 @@ there. Only ports and `workerData` can have shared memory: `structuredClone` of 
 that is still in its own memory. `receiveMessageOnPort` reads a message to its end when a part of it is there.
 esbuild's `transformSync` needs both.
 
-## The limit
+## Buffers for a worker that stands still
 
-A browser gives a Worker a new shared object only in its event loop. A thread that never gets back there can use
-all shared memory that it has, but no new one. `receiveMessageOnPort` then throws
-`ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED` and leaves the message where it is.
+A browser gives a Worker a new shared object only in its event loop. piscina's workers stand in `Atomics.wait` until
+their next task comes, and Angular's build sends them a new `SharedArrayBuffer` of 4 bytes with it. So
+`ready-buffers.ts` sends them some in advance:
+
+- From its first worker on, a program has a stock of 64 buffers with 4 bytes and 64 with 8, and each worker has them
+  too. `new SharedArrayBuffer(4)` answers one of them. The constructor is a `Proxy` around the browser's, which gets
+  every other call, and the buffer is the browser's own.
+- When a worker has all objects of a message already, the line in the pipe says their numbers and nothing goes over the
+  port. Otherwise all of them go the usual way.
+- A number is good for one message to each worker. A worker forgets the buffers that were taken and never sent to it,
+  except for the last 64, so it never holds more than a few hundred.
+- When half of a length is gone, the program sends new ones. They arrive when the worker gets to its event loop.
+
+**The limit:** a thread that never gets back to its event loop can use all shared memory that it has, but no other new
+object, and no more than the stock. `receiveMessageOnPort` then throws `ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED` and
+leaves the message where it is.
 
 ## Tests
 
 `scripts/worker-shared-objects.test.ts` has the page, the ports and the runtime's own modules together: other
 families, `exec`, ends, floods and order. `worker-wasm-objects.test.ts` is about the text, and
 `worker-shared-startup.test.ts` about `workerData`. In the browser run `worker-shared-default`,
-`shared-buffer-workers`, `worker-shared-sync`, `worker-shared-ends` and `worker-wasm` of `tests/fixtures/`.
+`shared-buffer-workers`, `worker-shared-sync`, `worker-shared-waiting`, `worker-shared-ends` and `worker-wasm` of
+`tests/fixtures/`.
 
 `worker-shared-sync/index.ts` has `runCallSync` of `esbuild-wasm@0.25.12`, `lib/main.js`, line 1939. Only types were
 added.

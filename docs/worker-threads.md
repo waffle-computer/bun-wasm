@@ -63,11 +63,15 @@ A `SharedArrayBuffer`, a shared `WebAssembly.Memory` and a `WebAssembly.Module` 
 `Atomics.wait` works on every thread, the first one too, so a program can ask a worker and stand still until it
 has answered. esbuild's `transformSync` does so.
 
-A browser gives a thread a new shared object only in its event loop. When a thread that hasn't been there since
-calls `receiveMessageOnPort` and the next message has one, that throws `ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED`.
-The message stays, and comes as soon as the thread gets back to its event loop. Memory that a thread already has
-is not affected. Messages between two workers go through the first thread of the program, so they wait while it
-stands still.
+A browser gives a thread a new shared object only in its event loop. A worker that stands in `Atomics.wait` until its
+next task comes never gets there, and Angular's build sends such a worker two new signals with a task. So a worker has
+a stock of buffers with 4 and with 8 bytes in advance, and `new SharedArrayBuffer(4)` answers one of them. It lasts for
+64 of each length, and is filled again whenever the worker gets back to its event loop.
+
+When the next message has any other new object, `receiveMessageOnPort` throws
+`ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED` in such a worker. The message stays, and comes as soon as the thread gets
+back to its event loop. Memory that a thread already has is not affected. Messages between two workers go through the
+first thread of the program, so they wait while it stands still.
 
 [How shared memory gets from worker to worker](bun-patches/user-shared-objects.md)
 
@@ -97,7 +101,7 @@ workers as processes. It copies no upstream implementation.
 
 ```sh
 bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-review
-bun tests/browser/run.ts --browser chromium worker-shared-default shared-buffer-workers worker-shared-sync worker-shared-ends worker-wasm
+bun tests/browser/run.ts --browser chromium worker-shared-default shared-buffer-workers worker-shared-sync worker-shared-waiting worker-shared-ends worker-wasm
 ```
 
 The fixture checks the main-thread exports, environment key identity, cyclic

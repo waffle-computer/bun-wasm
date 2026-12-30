@@ -4,6 +4,7 @@
  */
 import { startEngineHost } from "./engine-host.js";
 import { openObjectPort } from "./shared-objects/program.ts";
+import { replaceConstructor } from "./shared-objects/ready-buffers.ts";
 
 /** What Waffle gives an adapter for its calls to the kernel. */
 interface Lane {
@@ -55,6 +56,7 @@ export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapte
     async after(instance) {
       if (!hasScripts(instance)) return 0;
       const sharedObjects = lane.port && openObjectPort(lane.port);
+      if (sharedObjects) replaceConstructor(sharedObjects.stock);
       return startEngineHost({
         instance,
         news: lane.news,

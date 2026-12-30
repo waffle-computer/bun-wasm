@@ -41,7 +41,8 @@
 
   /**
    * Shared memory and compiled modules aren't text. They go over `link`, and the line says how many belong to it.
-   * The order there is the order of the lines, so whoever reads such a line takes the next ones.
+   * The order there is the order of the lines, so whoever reads such a line takes the next ones. When the other end
+   * has all of them already, the line says their numbers and nothing goes over `link`.
    */
   function open(input: number, output: number, link?: BunWasm.ObjectLink): BunWasm.WorkerChannel {
     /** Frames not yet written: text until its first write is tried, then bytes. */
@@ -116,9 +117,18 @@
       const objects = graph?.objects;
       if (!graph || !objects) { outgoing.push(JSON.stringify(frame) + "\n"); return; }
       if (!link) throw new DOMException("The object cannot be cloned", "DataCloneError");
-      const text = JSON.stringify({ ...frame, objects: objects.length, body: { ...frame.body, graph: { root: graph.root, nodes: graph.nodes } } }) + "\n";
-      link.send(objects);
+      const body = { ...frame.body, graph: { root: graph.root, nodes: graph.nodes } }, numbers = link.numbersOf(objects);
+      const text = JSON.stringify({ ...frame, ...numbers ? { numbers } : { objects: objects.length }, body }) + "\n";
+      if (!numbers) link.send(objects);
       outgoing.push(text);
+    }
+    /** Undefined while they are on their way, and null when they were lost. */
+    function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {
+      if (!link) return null;
+      if (numbers) return link.take(numbers);
+      const arrived = link.next();
+      if (arrived && arrived.length !== objects) fail("A worker message has other objects than it says");
+      return arrived;
     }
     /** The next frame with everything that belongs to it, or null when there is none yet. */
     function next(): BunWasm.WorkerFrame | null {
@@ -128,11 +138,10 @@
         held = JSON.parse(line) as BunWasm.WorkerFrame;
       }
       const frame = held;
-      if (frame.objects) {
-        const objects = link ? link.next() : null;
+      if (frame.objects || frame.numbers) {
+        const objects = objectsOf(frame);
         if (objects === undefined) return null;
-        // The sender was killed. The message can't be decoded, and its port says so.
-        if (objects && objects.length !== frame.objects) fail("A worker message has other objects than it says");
+        // Without them, as when the sender was killed, the message can't be decoded, and its port says so.
         Object.assign(frame.body?.graph as BunWasm.WorkerGraph, { objects: objects ?? [] });
       }
       held = null;
