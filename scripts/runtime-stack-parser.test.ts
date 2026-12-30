@@ -119,11 +119,31 @@ async*__bunwasm_cjs__@/index.js:7:1
 callModuleWrapper@bun-wasm:bootstrap:615:22
 `;
 
-test(`does not apply synthetic constructor or async ancestry rules`, () => {
+// What Bun prints for the same program is in the fixture `errors-rejection`.
+test("a Firefox stack ends at the module that started the turn, and names a construction by its callee", () => {
   const stack = inspector({ getSourceLine: () => '  throw new Error("async failure");' });
-  expect(stack.parseStack(firefoxStack)).toEqual([
-    { name: "fail", file: "/index.js", line: 5, column: 9 },
-    { name: "async*__bunwasm_cjs__", file: "/index.js", line: 7, column: 1 },
-  ]);
+  expect(stack.parseStack(firefoxStack)).toEqual([{ name: "fail", file: "/index.js", line: 5, column: 13 }]);
   expect(stack.parseStack("    at fail (/index.js:5:9)")).toEqual([{ name: "fail", file: "/index.js", line: 5, column: 9 }]);
+});
+
+test("a Firefox stack keeps the functions that await the failed one, and no name that Firefox made up", () => {
+  const text = "leaf@/index.js:2:1\nouter/<@/index.js:3:1\nasync*parent@/index.js:4:1\nplain@/index.js:5:1\nsetTimeout handler*later@/index.js:6:1\n";
+  expect(inspector({ getSourceLine: () => "call();" }).parseStack(text)).toEqual([
+    { name: "leaf", file: "/index.js", line: 2, column: 1 },
+    { name: "<anonymous>", file: "/index.js", line: 3, column: 1 },
+    { name: "async parent", file: "/index.js", line: 4, column: 1 },
+  ]);
+});
+
+test("the mark of a runtime's frame in Firefox goes to the function that called it", () => {
+  const text = "readFile@bun-wasm:node_fs:1:1\nasync*readFile@bun-wasm:node_fs:2:1\nload@/index.js:4:1\nmain@/index.js:5:1\n";
+  expect(inspector({ getSourceLine: () => "call();" }).parseStack(text)).toEqual([{ name: "async load", file: "/index.js", line: 4, column: 1 }]);
+});
+
+test("a Safari stack leaves out the frames without a file that say nothing or lie outside the program", () => {
+  const stack = inspector({ getSourceLine: () => "call();" });
+  const names = (text: string) => stack.parseStack(text).map(({ name }) => name);
+  expect(names("@\nparse@\nmain@/index.js:3:1\nrunMain@\n@\n")).toEqual(["parse", "main"]);
+  expect(names("explode@\n__bunwasm_cjs__@\nevaluateModule@\n")).toEqual(["explode", ""]);
+  expect(names("explode@\nrunTimers@\n")).toEqual(["explode", "runTimers"]);
 });

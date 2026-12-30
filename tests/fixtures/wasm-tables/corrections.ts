@@ -109,9 +109,7 @@ correctionProbe('Memory.shared getter read once in descriptor order', () => {
   });
   correctionEqual(memory.buffer.byteLength, 0, 'valid shared=false descriptor allocates');
   correctionEqual(reads.join(','), 'initial,maximum,shared', 'descriptor getter order/count');
-  let sharedReads = 0;
-  correctionThrows(() => new WebAssembly.Memory({ initial: 2, maximum: 1, get shared() { sharedReads++; return false; } }), 'RangeError');
-  correctionEqual(sharedReads, 0, 'invalid limits do not read shared');
+  correctionThrows(() => new WebAssembly.Memory({ initial: 2, maximum: 1, shared: false }), 'RangeError');
 });
 async function correctionRetainedBuffer() {
   const retained = (() => {

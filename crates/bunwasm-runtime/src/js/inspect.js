@@ -1538,12 +1538,37 @@
   function parseStack(stack) {
     if (typeof stack !== "string") return [];
     const frames = [];
+    // Firefox goes on with the calls of an earlier turn, and marks the first of them: `async*` where
+    // an async function was called, and `setTimeout handler*` or `promise callback*` for others.
+    // It doesn't tell which of the calls behind that one were awaited.
+    let earlier = false;
+    let awaiting = false;
     for (const raw of stack.split("\n")) {
       const line = raw.trim();
-      const frame = parseFrameLine(line);
-      if (frame) frames.push(frame);
+      const cause = line.startsWith("at ") ? null : /^([\w ]+)\*/.exec(line);
+      if (cause && cause[1] !== "async") break;
+      earlier ||= cause !== null;
+      awaiting ||= cause !== null;
+      if (earlier && !awaiting) continue;
+      // The mark of a frame of the runtime goes to the program's function that called it.
+      const frame = parseFrameLine(cause ? line.slice(cause[0].length) : line);
+      if (!frame) continue;
+      if (!earlier) frames.push(frame);
+      // Bun names the functions that wait for the one that failed, and no module among them.
+      else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
+      awaiting = false;
     }
-    return frames;
+    return withoutBlindFrames(frames);
+  }
+
+  // Safari gives no file or line for evaluated code: the runtime's scripts and CommonJS modules.
+  // Of those frames one without a name says nothing. The ones outside the last frame that is
+  // surely the program's, a module's or the top level of a CommonJS module, are the runtime's.
+  const NO_FILE = "<eval>";
+  function withoutBlindFrames(frames) {
+    if (!frames.some(({ file }) => file === NO_FILE)) return frames;
+    const end = frames.findLastIndex(({ name, file }) => file !== NO_FILE || name === "");
+    return frames.slice(0, end < 0 ? undefined : end + 1).filter(({ name, file }) => file !== NO_FILE || name !== "<anonymous>");
   }
 
   // A column rule runs where the source line is stored when the host offers
@@ -1560,10 +1585,11 @@
     return typeof text === "string" ? calleeColumnInText(text, column) : column;
   }
 
-  // JSC (without Bun's position remapping) reports a call at its open paren;
-  // Bun prints the callee, i.e. the last identifier before it.
+  // JSC (without Bun's position remapping) reports a call at its open paren, and Firefox a
+  // construction at `new`; Bun prints the callee, i.e. the last identifier before the paren or
+  // the first after `new`.
   function calleeColumnInText(text, column) {
-    if (text[column - 1] !== "(") return column;
+    if (text[column - 1] !== "(") return column + (/^new[ \t]+/.exec(text.slice(column - 1, column + 63))?.[0].length ?? 0);
     let start = column - 1;
     while (start > 0 && /[\w$]/.test(text[start - 1])) start--;
     return start < column - 1 ? start + 1 : column;
@@ -1575,20 +1601,26 @@
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
     if (m) return nativeFrame(m[1], m[2], Number(m[3]), Number(m[4]));
     const unlocated = /^(.*?)@$/.exec(line);
-    return unlocated ? nativeFrame(unlocated[1], "<eval>", 0, 0) : null;
+    return unlocated ? nativeFrame(unlocated[1], NO_FILE, 0, 0) : null;
   }
 
+  // Firefox names a function without a name by what it is assigned to or where it is written, as in
+  // `outer/<` and `Host/this.port.onmessage`. In Bun it has no name.
+  const guessedName = /[/<.]/;
+
   function nativeFrame(name, source, line, col) {
-    if (source.startsWith("bun-wasm:")) return null;
     const generated = native.preparedSourceName(source) !== undefined;
     const url = source.startsWith("bunwasm:hot:") ? source : typeof internal.displayName === "function" ? internal.displayName(source) : source;
+    // The runtime's own scripts, and the script of its host, which has a web address.
+    if (url.startsWith("bun-wasm:") && name === "processTicksAndRejections") return parseFrameLine(`at ${internal.tickPassFrame}`);
+    if (url.startsWith("bun-wasm:") && !internal.showRuntimeFrames?.()) return null;
     let [file, lineNo, column] = [url, line, col];
     const mapped = typeof internal.mapPosition === "function" ? internal.mapPosition(generated ? source : file, lineNo, column) : undefined;
     if (mapped) [lineNo, column] = mapped;
     if (!generated) column = calleeColumn(file, lineNo, column);
     const topLevel = name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
-    const frame = { name: topLevel ? "" : name || "<anonymous>", file, line: lineNo, column };
-    return frame;
+    if (topLevel) return { name: "", file, line: lineNo, column };
+    return { name: guessedName.test(name) ? "<anonymous>" : name || "<anonymous>", file, line: lineNo, column };
   }
 
   function parseErrorStack(error) {
@@ -1998,14 +2030,14 @@
   // Nesting that overflows Bun's native stack long before this much output builds up.
   const MAX_NESTING = 8192;
 
-  // An engine's own overflow error (including V8 without the period) becomes
-  // the RangeError JSC throws.
+  // How V8 (without the period), JSC and Firefox say that the stack is full.
+  function isOverflowMessage(message) {
+    return message.startsWith("Maximum call stack size exceeded") || message === "too much recursion";
+  }
+
+  // An engine's own overflow error becomes the RangeError JSC throws.
   function overflowAsRangeError(error) {
-    const message = ownMessage(error);
-    if (message.startsWith("Maximum call stack size exceeded") || message === "stack overflow") {
-      return new RangeError(CALL_STACK_MESSAGE);
-    }
-    return error;
+    return isOverflowMessage(ownMessage(error)) ? new RangeError(CALL_STACK_MESSAGE) : error;
   }
 
   // The message of an engine error, read without running any user accessor or proxy trap, so
@@ -3323,8 +3355,7 @@ function createNodeInspect(internal) {
 
   function isStackOverflowError(err) {
     if (err === null || typeof err !== "object") return false;
-    const message = String(err.message);
-    return message.startsWith("Maximum call stack size exceeded") || message === "stack overflow";
+    return isOverflowMessage(String(err.message));
   }
 
   function formatExtraKey(ctx, value, recurseTimes, key, typedArray) {

@@ -24,6 +24,11 @@
         if (key === "isToplevel") return () => !target.getFunctionName();
         // V8 includes the suspended module program among its async frames.
         if (key === "isAsync") return () => target.isAsync() && programFrame(target) !== true;
+        // Bun's call sites name the program's own file and position, and print them.
+        if (key === "getFileName" || key === "getScriptNameOrSourceURL") return () => internal.callSiteLocation(target).file;
+        if (key === "getLineNumber") return () => internal.callSiteLocation(target).line;
+        if (key === "getColumnNumber") return () => internal.callSiteLocation(target).column;
+        if (key === "toString") return () => internal.formatCallSite(target);
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -35,7 +40,7 @@
     const previous = wrappers.get(value);
     if (previous) return previous;
     const wrapped = function (this: unknown, error: object, sites: unknown) {
-      return Reflect.apply(value, this, [error, Array.isArray(sites) ? sites.map(adapt) : sites]);
+      return Reflect.apply(value, this, [error, Array.isArray(sites) ? sites.slice(0, internal.programStackLimit(error)).map(adapt) : sites]);
     };
     wrappers.set(value, wrapped);
     wrappers.set(wrapped, wrapped);
