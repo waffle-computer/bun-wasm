@@ -232,8 +232,6 @@
       writable: true,
       destroyed: false,
       isTTY: native.isatty(fd),
-      columns: Number(env.COLUMNS) || 80,
-      rows: Number(env.LINES) || 24,
       write(chunk: unknown, encoding?: unknown, callback?: unknown) {
         if (typeof encoding === "function") callback = encoding;
         if (failure) {
@@ -274,7 +272,21 @@
       getWindowSize: () => [stream.columns, stream.rows],
       _writableState: { ended: false },
     });
+    if (stream.isTTY) followSize(stream);
     return stream;
+  }
+
+  // As Bun's tty.WriteStream and getStdioWriteStream: the size is the terminal's own, whatever COLUMNS says.
+  function followSize(stream: BunWasm.ProcessWriter) {
+    const readSize = () => {
+      const size = native.terminalSize(stream.fd);
+      if (typeof size === "number" || (size[0] === stream.columns && size[1] === stream.rows)) return false;
+      [stream.columns, stream.rows] = size;
+      return true;
+    };
+    readSize();
+    stream._refreshSize = () => { if (readSize()) stream.emit("resize"); };
+    process.on("SIGWINCH", () => stream._refreshSize?.());
   }
 
   function makeReader() {

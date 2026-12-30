@@ -863,6 +863,17 @@ pub fn restore_terminal() -> Result<(), Errno> {
     set_terminal(fd, &settings)
 }
 
+/// How many columns and rows the terminal at `fd` has.
+pub fn terminal_size(fd: i32) -> Result<(u16, u16), Errno> {
+    let mut size = MaybeUninit::<libc::winsize>::uninit();
+    // SAFETY: room for the size, which is read only when the call has filled it.
+    let size = unsafe {
+        checked(libc::ioctl(fd, libc::TIOCGWINSZ, size.as_mut_ptr()))?;
+        size.assume_init()
+    };
+    Ok((size.ws_col, size.ws_row))
+}
+
 fn set_terminal(fd: i32, settings: &libc::termios) -> Result<(), Errno> {
     // SAFETY: an initialized record.
     checked(unsafe { libc::tcsetattr(fd, libc::TCSADRAIN, settings) })?;

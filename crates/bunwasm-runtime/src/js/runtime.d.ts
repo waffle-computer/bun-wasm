@@ -82,6 +82,7 @@ declare namespace BunWasm {
     hostConnectPath(path: string): number;
     /** 0, or a negated error number. */
     terminalSetRawMode(fd: number, raw: boolean): number;
+    terminalSize(fd: number): readonly [columns: number, rows: number] | number;
     /** `[{ address, family }]` as JSON. Why there is none, `hostError(0)` tells. */
     hostLookup(hostname: string, family: 0 | 4 | 6, hints: number): string | number;
     hostClose(handle: number): number;
@@ -512,7 +513,8 @@ declare namespace BunWasm {
   type ProcessWriteCallback = Function;
   type ProcessCursorCallback = (error?: unknown) => void;
   interface ProcessWriter extends NodeEmitter {
-    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns: number; rows: number;
+    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns?: number; rows?: number;
+    _refreshSize?(): void;
     write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean;
     end(chunk?: unknown, encoding?: unknown, callback?: unknown): ProcessWriter;
     cork(): void; uncork(): void; setDefaultEncoding(): ProcessWriter;
@@ -520,7 +522,7 @@ declare namespace BunWasm {
     clearScreenDown(callback?: ProcessCursorCallback): boolean;
     cursorTo(x?: number, y?: number | ProcessCursorCallback, callback?: ProcessCursorCallback): boolean;
     moveCursor(dx: number, dy: number, callback?: ProcessCursorCallback): boolean;
-    getColorDepth(): number; hasColors(): boolean; getWindowSize(): number[];
+    getColorDepth(): number; hasColors(): boolean; getWindowSize(): (number | undefined)[];
     _writableState: { ended: boolean };
   }
   interface NodeReadable extends WorkerReadable {

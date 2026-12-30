@@ -66,6 +66,7 @@ The runtime's JavaScript gets this as natives:
 | `procPoll(subscriptions, timeout)` | Whether something is ready |
 | `signalDisposition(signal, disposition)`, `nextSignal()` | Handlers, and the next signal for one |
 | `terminalSetRawMode(fd, raw)` | 0 |
+| `terminalSize(fd)` | `[columns, rows]` |
 
 Where a number is the answer, one below zero is a negated error number of the C library.
 
