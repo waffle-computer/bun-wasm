@@ -91,22 +91,32 @@ function pipeNatives(input: ReturnType<typeof pipe>, output: ReturnType<typeof p
   };
 }
 
+type SourceProgram = ReturnType<typeof sourcePorts>;
+interface PairHooks extends TransferHooks {
+  /** How many bytes a write to the worker puts in. */
+  room?: number;
+  /** Runs when the worker's process is there, and nothing of its runtime has run yet. */
+  beforeStart?(parent: SourceProgram, toChild: SourcePort): void;
+}
 /** A program and its worker: the runtime's own sources, pipes between them, and the page beside them. */
-export function workerPair(cleanup: Set<() => void>, workerData: unknown = null, hooks: TransferHooks = {}) {
+export function workerPair(cleanup: Set<() => void>, workerData: unknown = null, hooks: PairHooks = {}) {
   const kernel = testKernel(cleanup);
   const parentProcess = kernel.start(), childProcess = kernel.start(parentProcess);
   const parentProgram = parentProcess.run(), childProgram = childProcess.run();
-  const upward = pipe(), downward = pipe();
+  const upward = pipe(), downward = pipe(), { room = Infinity } = hooks;
+  downward.limit(() => room);
   const parentObjects: ObjectPort = openObjectPort(parentProgram.port), childObjects: ObjectPort = openObjectPort(childProgram.port);
   const parent = sourcePorts({ sharedObjects: parentObjects, ...hooks });
   const { port1, port2 } = new parent.MessageChannel();
   const plan = parent.codec.prepare([workerData, [], port2], [port2]);
   const link = parentObjects.linkToWorker(childProcess.pid);
+  const parentChannel = sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), link);
   plan.commit();
-  if (plan.graph.objects) link.send(plan.graph.objects);
-  parent.__fixtureChild(sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), link), plan.graph);
+  parentChannel.send({ kind: "start", body: { graph: plan.graph } });
+  parent.__fixtureChild(parentChannel, plan.graph);
+  hooks.beforeStart?.(parent, port1);
   let childChannel!: Channel;
-  const child = sourcePorts({ sharedObjects: childObjects, graph: plan.graph, beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
+  const child = sourcePorts({ sharedObjects: childObjects, whileWaiting: () => parent.pump(), beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
   return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };

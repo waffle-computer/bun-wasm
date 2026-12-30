@@ -172,7 +172,8 @@ function linkedChannel(input: BunWasm.WorkerFrame[], output: BunWasm.WorkerFrame
       for (const frame of frames) receive(frame);
       return frames.length > 0;
     },
-    subscriptions: () => new Uint8Array(), drain() {}, close() {}, pending: false, partial: false, holds: () => false, ended: false,
+    take: () => input.shift() ?? null,
+    subscriptions: () => new Uint8Array(), drain() {}, close() {}, pending: false, partial: false, held: false, holds: () => false, ended: false,
   };
 }
 function linkedWorker() {
@@ -182,8 +183,9 @@ function linkedWorker() {
   plan.commit();
   const upward: BunWasm.WorkerFrame[] = [], downward: BunWasm.WorkerFrame[] = [];
   const parentChannel = linkedChannel(upward, downward), childChannel = linkedChannel(downward, upward);
+  parentChannel.send({ kind: "start", body: { graph: plan.graph } });
   parent.__fixtureChild(parentChannel, plan.graph);
-  const child = sourcePorts({ channel: childChannel, graph: plan.graph });
+  const child = sourcePorts({ channel: childChannel });
   child.initialize(); parent.pump();
   cleanup.add(() => child.parentPort.close());
   const reply = new child.MessageChannel();

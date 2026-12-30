@@ -188,11 +188,15 @@ declare namespace BunWasm {
     /** What the idle loop sleeps on: the input, plus the output while frames are queued. */
     subscriptions(): Uint8Array;
     pump(receive: (frame: WorkerFrame) => void): boolean;
+    /** The next frame alone. Those behind it stay where they are. Null when it isn't complete yet. */
+    take(): WorkerFrame | null;
     close(): void;
     readonly pending: boolean;
     /** Whether a frame has begun whose end isn't here. */
     readonly partial: boolean;
-    /** Whether the frame that waits for its shared objects is for this port. */
+    /** Whether the next frame is here and only waits for its shared objects. */
+    readonly held: boolean;
+    /** Whether that frame is for this port. */
     holds(port: string): boolean;
     readonly ended: boolean;
   }

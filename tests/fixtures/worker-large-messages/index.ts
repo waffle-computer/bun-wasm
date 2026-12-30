@@ -1,5 +1,7 @@
 // Messages that are large as text, both ways, and what becomes of one that is too large.
+import { fork } from "node:child_process";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { bytesOf, isWhole, MiB, type Reply, type Task } from "./bytes.ts";
 
@@ -30,6 +32,23 @@ try {
 } catch (error) {
   console.log(`a buffer of 121 MiB: ${(error as Error).name}, kept ${kept.byteLength === 121 * MiB}`);
 }
+try {
+  new Worker(new URL("./worker.ts", import.meta.url), { workerData: kept, transferList: [kept] });
+  console.log("121 MiB can be workerData");
+} catch (error) {
+  console.log(`the same as workerData: ${(error as Error).name}, kept ${kept.byteLength === 121 * MiB}`);
+}
+const child = fork(fileURLToPath(new URL("./child.ts", import.meta.url)));
+for (const message of ["x".repeat(161 * MiB), { text: "x".repeat(250 * MiB) }]) {
+  try {
+    child.send(message);
+    console.log("more than 160 MiB can go to a child");
+  } catch { console.log(`a child's ${typeof message} of more than 160 MiB: throws, connected ${child.connected}`); }
+}
+const answer = once(child, "message");
+child.send("next");
+console.log(`the next message to the child: ${(await answer)[0]}`);
+child.disconnect();
 const refusal = await ask({ wanted: 121 * MiB });
 console.log(`the same in the worker: ${refusal.refusal}`);
 console.log(`the next message: ${(await ask({ value: "next" })).value}`);

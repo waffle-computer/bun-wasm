@@ -122,10 +122,10 @@
       if (objects && !link) throw new DOMException("The object cannot be cloned", "DataCloneError");
       const numbers = objects && link!.numbersOf(objects);
       const { body, ...rest } = frame;
-      // The body is the last member, and the graph is the last one of the body.
-      const head = JSON.stringify({ ...rest, objects: numbers ? undefined : objects?.length, numbers, body: { ...body, graph: undefined } });
+      // The body is the last member, and the graph is the last one of the body, where it can be the only one.
+      const head = JSON.stringify({ ...rest, objects: numbers ? undefined : objects?.length, numbers, body: { ...body, graph: undefined } }).slice(0, -2);
       if (objects && !numbers) link!.send(objects);
-      push(`${head.slice(0, -2)},"graph":${text}}}\n`);
+      push(`${head}${head.endsWith("{") ? "" : ","}"graph":${text}}}\n`);
     }
     /** Undefined while they are on their way, and null when they were lost. */
     function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {
@@ -152,6 +152,18 @@
       held = null;
       return frame;
     }
+    /** False when nothing more can be read now. */
+    function readMore() {
+      if (ended || held) return false;
+      const bytes = native.procRead(input);
+      if (bytes === AGAIN) return false;
+      if (typeof bytes === "number") { ended = true; return false; }
+      incoming.add(bytes);
+      return true;
+    }
+    function checkEnd() {
+      if (ended && !held && incoming.waiting) fail("Incomplete worker message");
+    }
     function receiveAll(receive: (frame: BunWasm.WorkerFrame) => void) {
       let received = false;
       for (let frame = next(); frame; frame = next()) { received = true; receive(frame); }
@@ -173,16 +185,18 @@
       pump(receive) {
         const wrote = flush();
         let progress = receiveAll(receive) || wrote;
-        for (let i = 0; i < 32 && !ended && !held; i++) {
-          const bytes = native.procRead(input);
-          if (bytes === AGAIN) break;
-          if (typeof bytes === "number") { ended = true; break; }
+        for (let i = 0; i < 32 && readMore(); i++) {
           progress = true;
-          incoming.add(bytes);
           receiveAll(receive);
         }
-        if (ended && !held && incoming.waiting) fail("Incomplete worker message");
+        checkEnd();
         return flush() || progress;
+      },
+      take() {
+        let frame = next();
+        while (!frame && readMore()) frame = next();
+        if (!frame) checkEnd();
+        return frame;
       },
       close() {
         native.procClose(input); native.procClose(output); ended = true; held = null; incoming.clear(); outgoing.length = 0;
@@ -192,6 +206,7 @@
       },
       get pending() { return outgoing.length > 0; },
       get partial() { return !ended && !held && incoming.waiting > 0; },
+      get held() { return held !== null; },
       holds: port => held?.body?.id === port,
       get ended() { return ended; },
     };

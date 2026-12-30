@@ -19,6 +19,7 @@ interface PortsRuntime {
   receiveMessageOnPort(port: SourcePort): { message: unknown } | undefined;
   initialize(): void;
   getEnvironmentData(key: unknown): unknown;
+  Worker: new(filename: string, options: object) => unknown;
   BroadcastChannel: new(name: string) => { onmessage: ((event: MessageEvent) => unknown) | null; postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
   parentPort: SourcePort;
   workerData: SourcePort;
@@ -105,7 +106,7 @@ function childOverlay(source: string) {
     __fixtureChild(channel, graph, id = 0) {
       children.set(id, { ref: true, channel, send: frame => channel.send(frame), pump: () => channel.pump(incoming), event() {} });
       members.set(routeKey([id]), { route: [id], group: "fixture" });
-      claimTransferred(graph, [id], true);
+      claim(carriedPorts(graph), [id], true);
     },
     __fixtureOwners() { return Array.from(owners.keys()); },
     __fixtureWaiting() { return Array.from(pending.keys()); },
@@ -180,7 +181,8 @@ function sourceImmediateClock(active?: () => boolean) {
     queued: () => queue.length,
   };
 }
-export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: Channel | ((link?: ObjectLink) => Channel); graph?: Graph; route?: number[]; active?: () => boolean; realLoop?: boolean } & TransferHooks = {}) {
+/** With a channel it is a worker. The first frame there is that of its start, and `initialize` waits for it. */
+export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: Channel | ((link?: ObjectLink) => Channel); active?: () => boolean; realLoop?: boolean } & TransferHooks = {}) {
   const source = sourceWeb();
   const runtimeNative = { ...native, now: () => performance.now(), procPoll() { options.whileWaiting?.(); return 1; }, transferArrayBuffers(buffers: ArrayBuffer[]) {
     options.beforeDetach?.();
@@ -190,8 +192,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: 
   let pump: (() => void) | undefined;
   // The runtime's own event-loop waiter, so a test can run real steps.
   let waiter: BunWasm.IoWaiter | undefined;
-  const { objects, ...text } = options.graph ?? {};
-  const env = options.graph ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: options.route ?? [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [], graph: text, objects: objects?.length }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
+  const env = options.channel ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [] }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
   const modules = new Map<string, unknown>([
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],

@@ -2,5 +2,9 @@ a buffer of 119 MiB to the worker: whole true, given away true
 a buffer of 119 MiB from the worker: whole true
 75 MiB of text to the worker and back: same true
 a buffer of 121 MiB: DataCloneError, kept true
+the same as workerData: DataCloneError, kept true
+a child's string of more than 160 MiB: throws, connected true
+a child's object of more than 160 MiB: throws, connected true
+the next message to the child: next
 the same in the worker: DataCloneError, kept true
 the next message: next

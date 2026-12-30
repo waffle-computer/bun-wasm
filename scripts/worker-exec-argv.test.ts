@@ -24,7 +24,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
     process_warning: { configure(target: unknown, argv: string[]) { expect(target).toBe(process); warningFlags.push(argv.slice()); } },
     worker_codec: { create: () => ({ wait: () => null, prepare: () => ({ graph: {}, commit() {}, abort() {} }), decode: () => [null, [], port] }) },
     spawn: { spawnWorker(argv: string[], options: { env: Record<string, string> }) { launches.push({ argv, env: options.env }); throw stop; } },
-    worker_channel: { open: () => ({ send() {} }) },
+    worker_channel: { open: () => ({ send() {}, take: () => ({ kind: "start" }) }) },
   };
   const internal = Object.assign(target.internal, {
     native: { procAdopt: () => 0 }, realTimers: { setImmediate() {} }, messagePortRefs: new Set<object>(), addIoWaiter() {},
@@ -40,6 +40,13 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
   }
   return { process, preloads, launches, implementation, internal, context, launch, warningFlags };
 }
+
+test("what a worker starts with isn't in its arguments or its environment, however large it is", () => {
+  const { launch, implementation } = workerModule(), large = "x".repeat(2 ** 20);
+  implementation.setEnvironmentData("key", large);
+  const { argv, env } = launch({ workerData: large });
+  expect(Math.max(...argv.concat(Object.values(env)).map(text => text.length))).toBeLessThan(1000);
+});
 
 test("a worker is told the limits it was started with", () => {
   const resourceLimits = { maxOldGenerationSizeMb: 32, stackSizeMb: 1 };

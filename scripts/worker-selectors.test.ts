@@ -14,7 +14,7 @@ function workerModule(self: boolean, control: unknown = { input: 12, output: 15 
   const factory = runInContext(source, target.context);
   const process = {
     env: self ? {
-      BUNWASM_WORKER_INIT: JSON.stringify({ route: [1], envGroup: "worker", argv: ["bun", "[worker eval]"], execArgv: [], graph: {} }),
+      BUNWASM_WORKER_INIT: JSON.stringify({ route: [1], envGroup: "worker", argv: ["bun", "[worker eval]"], execArgv: [] }),
       ...(control === null ? {} : { BUNWASM_WORKER_CONTROL: JSON.stringify(control) }),
     } : {},
     execArgv: [], execPath: "bun", cwd: () => "/",

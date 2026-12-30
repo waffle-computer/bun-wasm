@@ -24,6 +24,8 @@
   let nextWorker = 0;
   let applyingEnv = false;
   let initialized = false;
+  /** The first frame that a worker gets: `workerData`, the environment data and its port. */
+  const START = "start";
   /** Set while the shared objects of `workerData` are on their way. */
   let startup: ReturnType<typeof deferredInitialization> | null = null;
   let parentPort: MessagePort | null = null;
@@ -52,7 +54,7 @@
     const path = parseRoute(value.route);
     if (typeof value.envGroup !== "string" || !Array.isArray(value.argv) || !value.argv.every(arg => typeof arg === "string") || !Array.isArray(value.execArgv) || !value.execArgv.every(arg => typeof arg === "string")) throw new TypeError("Invalid worker initialization");
     return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv,
-      graph: record(value.graph), objects: Number(value.objects ?? 0), resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
+      resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
   }
   function webOptions(value: unknown): BunWasm.WebWorkerOptions | null {
     if (value === undefined || value === null) return null;
@@ -139,8 +141,8 @@
     const ports = nodes.filter(node => Array.isArray(node) && node[0] === "port").map(node => node[1] as Snapshot);
     return ports.flatMap(port => [snapshotRecord(port)].concat(port.pending.flatMap(([, waiting]) => carriedPorts(waiting))));
   }
-  function claimTransferred(graph: unknown, owner: Route, ready: boolean) {
-    for (const snapshot of carriedPorts(graph)) own(snapshot, owner, owner, ready);
+  function claim(ports: readonly unknown[], owner: Route, ready: boolean) {
+    for (const port of ports) own(snapshotRecord(port), owner, owner, ready);
   }
   /**
    * For a message that nobody gets. Its ports have left their old owner, and there is no new one. A version is one
@@ -166,12 +168,12 @@
       const packets = pending.get(body.id) || [];
       packets.push(body); pending.set(body.id, packets); return;
     }
-    if (body.kind === "port-data") claimTransferred(body.graph, endpoint.owner, false);
+    if (body.kind === "port-data") claim(carriedPorts(body.graph), endpoint.owner, false);
     down(endpoint.owner, body);
   }
   function rootCommand(body: Record<string, unknown>) {
     switch (body.kind) {
-      case "claim": claimTransferred(body.graph, parseRoute(body.owner), true); return;
+      case "claim": claim(body.ports as unknown[], parseRoute(body.owner), true); return;
       case "bind": own(snapshotRecord(body.snapshot), parseRoute(body.owner), parseRoute(body.owner)); return;
       case "moving": own(snapshotRecord(body.snapshot), null, parseRoute(body.origin), false); return;
       case "port-data": case "port-close": {
@@ -785,12 +787,12 @@
       const [publicPort, childPort] = portOps.pair();
       this.#port = publicPort;
       let transferPlan: ReturnType<BunWasm.WorkerCodec["prepare"]>;
-      try { transferPlan = codec.prepare([options.workerData, Array.from(environmentData), childPort], transfers(options.transferList).concat([childPort])); }
+      try { transferPlan = codec.prepare([options.workerData, Array.from(environmentData), childPort], transfers(options.transferList).concat([childPort]), { asText: true }); }
       catch (error) { publicPort.close(); childPort.close(); throw error; }
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
       env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv,
-        graph: { root: graph.root, nodes: graph.nodes }, objects: graph.objects?.length, resourceLimits: this.resourceLimits, web });
+        resourceLimits: this.resourceLimits, web });
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
@@ -803,13 +805,12 @@
         control = internal.require("worker_channel").open(child._workerChannel.input, child._workerChannel.output, link);
         this.#channel = control;
         transferPlan.commit();
-        if (graph.objects) link?.send(graph.objects);
+        control.send({ kind: START, body: { graph } });
         children.set(this.#id, { ref: true, channel: control, send: frame => { if (!this.#exited) this.#channel.send(frame); }, pump: () => this.#pump(), event: frame => this.#event(frame) });
         root({ kind: "member", path: this.#path, group });
         // A worker makes the ports of its start before it reads anything, so they can have messages at once. Its
         // parent may wait for the answer without ever reading that they are there, in Wasm as well.
-        if (!route.length) claimTransferred(graph, this.#path, true);
-        else root({ kind: "claim", graph, owner: this.#path });
+        root({ kind: "claim", ports: carriedPorts(graph), owner: this.#path });
         const io = internal.require("worker_stdio");
         const out = io.readable(child.stdout); const err = io.readable(child.stderr);
         this.stdout = out.stream; this.stderr = err.stream;
@@ -941,15 +942,28 @@
     if (!Number.isInteger(control.input) || !Number.isInteger(control.output) || control.input < 3 || control.output < 3) throw new Error("Invalid worker control descriptors");
     for (const fd of [control.input, control.output]) if (internal.native.procAdopt(fd) < 0) throw new Error("Invalid worker control descriptors");
     const link = internal.sharedObjects?.linkToParent();
-    parentChannel = internal.require("worker_channel").open(control.input, control.output, link);
+    const channel = internal.require("worker_channel").open(control.input, control.output, link);
+    parentChannel = channel;
     try {
-      if (!config.objects || !link) { initializeData(exec); return; }
-      startup = deferredInitialization(link, objects => initializeData(exec, objects));
+      const start = takeStart(channel);
+      if (start) { initializeData(exec, start); return; }
+      startup = deferredInitialization(channel, frame => initializeData(exec, frame));
       internal.workerStartup = startup;
-      startup.resume();
-    } catch (error) { parentChannel.close(); throw error; }
+    } catch (error) { channel.close(); throw error; }
   }
-  function deferredInitialization(link: BunWasm.ObjectLink, hydrate: (objects: BunWasm.WorkerGraph["objects"]) => void) {
+  /**
+   * The parent can still be writing it, and the script needs it from its first line on. Null when its shared objects
+   * aren't here, because they only come in the event loop.
+   */
+  function takeStart(channel: BunWasm.WorkerChannel) {
+    for (;;) {
+      const frame = channel.take();
+      if (frame || channel.held) return frame;
+      if (channel.ended) throw new Error("The worker's program ended before the worker had its data");
+      native.procPoll(channel.subscriptions(), poll.FOREVER);
+    }
+  }
+  function deferredInitialization(channel: BunWasm.WorkerChannel, hydrate: (start: BunWasm.WorkerFrame) => void) {
     let phase: "pending" | "settled" | "cancelled" = "pending";
     let resolve!: () => void, reject!: (error: unknown) => void;
     const ready = new Promise<void>((...settle) => { [resolve, reject] = settle; });
@@ -957,24 +971,27 @@
       ready,
       get pending() { return phase === "pending"; },
       resume() {
-        const objects = phase === "pending" ? link.next() : undefined;
-        if (objects === undefined) return;
-        phase = "settled";
-        try { hydrate(objects ?? []); resolve(); }
-        catch (error) { reject(error); }
+        if (phase !== "pending") return;
+        try {
+          const start = channel.take();
+          if (!start) return;
+          phase = "settled";
+          hydrate(start); resolve();
+        } catch (error) { phase = "settled"; reject(error); }
       },
       cancel() {
         if (phase === "cancelled") return;
         const isPending = phase === "pending";
         phase = "cancelled";
-        parentChannel?.close();
+        channel.close();
         if (isPending) reject(new Error("Worker initialization was cancelled"));
       },
     };
   }
-  function initializeData(exec: ReturnType<typeof execArguments>, objects?: BunWasm.WorkerGraph["objects"]) {
+  function initializeData(exec: ReturnType<typeof execArguments>, start: BunWasm.WorkerFrame) {
     if (!config || !parentChannel) throw new Error("Missing worker initialization");
-    const initial = codec.decode({ ...config.graph, objects });
+    if (start.kind !== START) throw new Error("The first frame of a worker has no data for its start");
+    const initial = codec.decode(start.body?.graph);
     if (!Array.isArray(initial) || initial.length !== 3 || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
     exports.workerData = initial[0]; parentPort = initial[2]; exports.parentPort = parentPort;
     for (const pair of initial[1]) if (Array.isArray(pair) && pair.length === 2) environmentData.set(pair[0], pair[1]);
