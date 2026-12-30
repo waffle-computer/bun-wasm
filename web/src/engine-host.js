@@ -388,14 +388,16 @@ function wasmCaller(exports, onWasmCallTrap) {
       throw error;
     }
     const value = result();
-    if (status !== 0) throw nativeError(value);
+    if (status !== 0) throw caller.withStackRoom(() => nativeError(value));
     return value;
   }
   function describe() {
     exports.bunwasm_describe();
     return result();
   }
-  return { call, describe };
+  // The runtime's own takes its place once it has started.
+  const caller = { call, describe, withStackRoom: make => make() };
+  return caller;
 }
 
 const ERRORS = { Error, TypeError, RangeError, SyntaxError };
@@ -538,6 +540,7 @@ class EngineHost {
       return this.exit(70);
     }
     this.internal = internal;
+    this.wasm.withStackRoom = internal.withStackRoom;
     this.attachIoHooks(internal);
     this.stackPrograms = internal.hasNativeStackTrace
       ? createStackPrograms(bytes => native.hash("sha256", bytes)) : undefined;

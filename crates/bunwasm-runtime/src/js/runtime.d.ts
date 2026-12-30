@@ -452,6 +452,10 @@ declare namespace BunWasm {
     mappedCallSites: WeakSet<object>;
     /** Of the program's own source, before Bun's transpiler. */
     callSiteLocation(site: StackCallSite): { file: string; line: number; column: number };
+    /** For an error that the runtime makes: keeps the program's frames when Error.stackTraceLimit is small. */
+    withStackRoom<Made extends Error>(make: () => Made): Made;
+    /** The program's limit when `error` was captured with more frames than that. */
+    programStackLimit(error: object): number | undefined;
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
     showRuntimeFrames(): boolean;

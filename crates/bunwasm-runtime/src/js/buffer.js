@@ -23,7 +23,7 @@
   // ---------------------------------------------------------------------------
 
   function makeError(Ctor, code, message) {
-    const err = new Ctor(message);
+    const err = internal.withStackRoom(() => new Ctor(message));
     err.code = code;
     return err;
   }

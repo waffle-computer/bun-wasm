@@ -20,7 +20,7 @@ export function loadBufferSource(source = readFileSync(new URL("../crates/bunwas
       if (!modules.has(name)) throw new Error(`Unexpected Buffer dependency ${name}`);
       return modules.get(name);
     };
-    return runInNewContext(source, { TextEncoder, TextDecoder, ArrayBuffer, SharedArrayBuffer, TypeError, RangeError })({ require, primordials: { Boolean } });
+    return runInNewContext(source, { TextEncoder, TextDecoder, ArrayBuffer, SharedArrayBuffer, TypeError, RangeError })({ require, primordials: { Boolean }, withStackRoom: (make: () => Error) => make() });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

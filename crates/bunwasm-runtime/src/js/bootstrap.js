@@ -265,14 +265,36 @@
   }
   internal.stackWithoutHeader = stackWithoutHeader;
 
+  // V8 counts the runtime's own frames against Error.stackTraceLimit, which are left out of the
+  // text afterwards. So an error that the runtime makes is captured with room for them, as in Node's
+  // captureLargerStackTrace(), and the text is cut to the program's limit.
+  const runtimeFrameRoom = 16;
+  const programLimits = new WeakMap();
+  function withStackRoom(make) {
+    const limit = isV8 ? Object.getOwnPropertyDescriptor(Error, "stackTraceLimit") : undefined;
+    if (!limit?.writable || typeof limit.value !== "number" || !(limit.value >= 1)) return make();
+    Error.stackTraceLimit = limit.value + runtimeFrameRoom;
+    try {
+      const error = make();
+      programLimits.set(error, Math.trunc(limit.value));
+      return error;
+    } finally {
+      Error.stackTraceLimit = limit.value;
+    }
+  }
+  internal.withStackRoom = withStackRoom;
+  internal.programStackLimit = error => programLimits.get(error);
+
   Error.prepareStackTrace = function prepareStackTrace(error, callsites) {
     let start = 0;
     while (start < callsites.length - 1 && isErrorConstructorFrame(callsites[start])) start++;
     let out = stackHeader(error);
     let raw = "";
     const hidden = showRuntimeFrames() ? undefined : hiddenCallSites(callsites);
-    for (let i = start; i < callsites.length; i++) {
+    let left = programLimits.get(error) ?? callsites.length;
+    for (let i = start; i < callsites.length && left > 0; i++) {
       if (hidden?.[i] === true) continue;
+      left--;
       if (hidden?.[i] === tickPass) {
         out += `\n    at ${tickPassFrame}`;
         if (internal.hotRun) raw += `    at ${tickPassFrame}\n`;

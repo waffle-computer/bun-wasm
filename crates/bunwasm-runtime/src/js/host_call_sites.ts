@@ -40,7 +40,7 @@
     const previous = wrappers.get(value);
     if (previous) return previous;
     const wrapped = function (this: unknown, error: object, sites: unknown) {
-      return Reflect.apply(value, this, [error, Array.isArray(sites) ? sites.map(adapt) : sites]);
+      return Reflect.apply(value, this, [error, Array.isArray(sites) ? sites.slice(0, internal.programStackLimit(error)).map(adapt) : sites]);
     };
     wrappers.set(value, wrapped);
     wrappers.set(wrapped, wrapped);
