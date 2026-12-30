@@ -29,7 +29,7 @@ export interface SysrootFile {
 
 /** One digest for the names and bytes of these files. The receipt can't be part of what it describes. */
 export function sysrootDigest(files: readonly SysrootFile[]): string {
-  const rows = files.filter(({ path }) => path !== SYSROOT_RECEIPT).map(({ path, sha256 }) => `${path}\0${sha256}\n`).sort();
+  const rows = files.filter(({ path }) => path !== SYSROOT_RECEIPT).map(({ path, sha256 }) => `${path}\0${sha256}\n`).toSorted();
   return new Bun.CryptoHasher("sha256").update(rows.join("")).digest("hex");
 }
 
