@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { localKit } from "./local-kit";
 
 export const WASI_TARGET = "wasm32-wasip1";
-export const LIBC = `lib/${WASI_TARGET}/libc.a`;
 export const WASI_LIBC_PIN = "scripts/wasi-libc.json";
 export const SYSROOT_RECEIPT = "bun-wasm-sysroot.json";
 /** What stands in a receipt instead of a commit. */
@@ -19,12 +18,24 @@ export interface SysrootReceipt {
   readonly sdkVersion: string;
   /** Digest of the C++ library and headers that come from the SDK. */
   readonly overlaysSha256: string;
-  readonly libcSha256: string;
+  /** Digest of every file beside this receipt: the library, its objects and headers, and what comes from the SDK. */
+  readonly filesSha256: string;
+}
+
+export interface SysrootFile {
+  readonly path: string;
+  readonly sha256: string;
+}
+
+/** One digest for the names and bytes of these files. The receipt can't be part of what it describes. */
+export function sysrootDigest(files: readonly SysrootFile[]): string {
+  const rows = files.filter(({ path }) => path !== SYSROOT_RECEIPT).map(({ path, sha256 }) => `${path}\0${sha256}\n`).sort();
+  return new Bun.CryptoHasher("sha256").update(rows.join("")).digest("hex");
 }
 
 export function isSysrootReceipt(value: unknown): value is SysrootReceipt {
   if (!value || typeof value !== "object") return false;
-  return ["libc", "sdkVersion", "overlaysSha256", "libcSha256"].every(key => typeof (value as Record<string, unknown>)[key] === "string");
+  return ["libc", "sdkVersion", "overlaysSha256", "filesSha256"].every(key => typeof (value as Record<string, unknown>)[key] === "string");
 }
 
 export function localLibrary(env: NodeJS.ProcessEnv = process.env): string | undefined {

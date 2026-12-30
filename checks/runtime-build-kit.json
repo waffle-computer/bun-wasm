@@ -1,0 +1,5 @@
+{
+  "owner": "runtime",
+  "path": "scripts/build-kit.test.ts",
+  "isolation": "process"
+}

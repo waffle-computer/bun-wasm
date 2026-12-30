@@ -19,14 +19,14 @@ trap 'exit 143' TERM
 bun "$root/scripts/guest-build-receipt.ts" inputs browser > "$guest_inputs"
 "$GUEST_CARGO" build --locked -j "${JOBS:-12}" --release --target wasm32-wasip1 -p bunwasm-cli
 raw="$CARGO_TARGET_DIR/wasm32-wasip1/release/bun.wasm"
-mkdir -p "$root/dist"
+mkdir -p "$guest_output"
 # -g keeps the name section (function names for profilers and symbolizers). It goes to the
-# unshipped dist/bun-browser.named.wasm; the shipped dist/bun-browser.wasm is the same module
+# unshipped bun-browser.named.wasm; the shipped bun-browser.wasm is the same module
 # without the name section (about 2.2 MB raw, 320 KB gzipped, 275 KB Brotli).
-wasm-opt "${guest_optimize[@]}" "$raw" -o "$root/dist/bun-browser.named.wasm"
-bun "$root/scripts/wasm-name-sections.ts" strip "$root/dist/bun-browser.named.wasm" "$root/dist/bun-browser.wasm"
-bun "$root/scripts/wasm-name-sections.ts" check "$root/dist/bun-browser.wasm"
-bun "$root/scripts/prepare-guest.ts" "$root/dist/bun-browser.wasm"
-bun "$root/scripts/guest-build-receipt.ts" write "$root/dist/bun-browser.wasm" "$guest_inputs"
-printf 'dist/bun-browser.wasm: %s bytes, named copy %s bytes (cargo output: %s bytes)\n' \
-  "$(stat -c %s "$root/dist/bun-browser.wasm")" "$(stat -c %s "$root/dist/bun-browser.named.wasm")" "$(stat -c %s "$raw")"
+wasm-opt "${guest_optimize[@]}" "$raw" -o "$guest_output/bun-browser.named.wasm"
+bun "$root/scripts/wasm-name-sections.ts" strip "$guest_output/bun-browser.named.wasm" "$guest_output/bun-browser.wasm"
+bun "$root/scripts/wasm-name-sections.ts" check "$guest_output/bun-browser.wasm"
+bun "$root/scripts/prepare-guest.ts" "$guest_output/bun-browser.wasm"
+bun "$root/scripts/guest-build-receipt.ts" write "$guest_output/bun-browser.wasm" "$guest_inputs"
+printf '%s/bun-browser.wasm: %s bytes, named copy %s bytes (cargo output: %s bytes)\n' "$guest_output" \
+  "$(stat -c %s "$guest_output/bun-browser.wasm")" "$(stat -c %s "$guest_output/bun-browser.named.wasm")" "$(stat -c %s "$raw")"

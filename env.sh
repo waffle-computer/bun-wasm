@@ -30,6 +30,9 @@ fi
 export PATH=$WASM_TOOLS/cmake/bin:$WASM_TOOLS/ninja:$CARGO_HOME/bin:$WASM_TOOLS/wasmtime:$WASM_TOOLS/binaryen/bin:$WASM_TOOLS/wasm-tools-bin:$WASI_SDK_PATH/bin:$PATH
 # Each checkout keeps its own stable artifacts and Cargo lock.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$_bunwasm_root/target}
+# Where the guests go. A kit is built elsewhere, so that dist keeps what may be published.
+# shellcheck disable=SC2034
+guest_output=${BUN_WASM_GUEST_OUT:-$_bunwasm_root/dist}
 unset _bunwasm_root _bunwasm_pins _bunwasm_library
 # This workstation's scratch policy belongs in its environment, not in consumers.
 export TMPDIR=${TMPDIR:-/work/tmp}

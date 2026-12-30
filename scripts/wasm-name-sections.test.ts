@@ -60,8 +60,8 @@ test("every shipped guest must be name free and other modules are not judged", (
 test("every producer keeps a named copy and receipts the stripped module", () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const recipes = [
-    { path: "./build-bun-tools.sh", named: '"$root/dist/bun-tools.named.wasm" "$CARGO_TARGET_DIR/tools-optimized"', strip: 'strip "$root/dist/bun-tools.named.wasm" "$root/dist/bun-tools.wasm"', receipt: 'guest-build-receipt.ts" write "$root/dist/bun-tools.wasm"' },
-    { path: "./build-bun-pm.sh", named: '"$root/dist/bun-pm.named.wasm" "$CARGO_TARGET_DIR/pm-optimized"', strip: 'strip "$root/dist/bun-pm.named.wasm" "$root/dist/bun-pm.wasm"', receipt: 'guest-build-receipt.ts" write "$root/dist/bun-pm.wasm"' },
+    { path: "./build-bun-tools.sh", named: '"$guest_output/bun-tools.named.wasm" "$CARGO_TARGET_DIR/tools-optimized"', strip: 'strip "$guest_output/bun-tools.named.wasm" "$guest_output/bun-tools.wasm"', receipt: 'guest-build-receipt.ts" write "$guest_output/bun-tools.wasm"' },
+    { path: "./build-bun-pm.sh", named: '"$guest_output/bun-pm.named.wasm" "$CARGO_TARGET_DIR/pm-optimized"', strip: 'strip "$guest_output/bun-pm.named.wasm" "$guest_output/bun-pm.wasm"', receipt: 'guest-build-receipt.ts" write "$guest_output/bun-pm.wasm"' },
   ];
   for (const recipe of recipes) {
     const text = source(recipe.path);
@@ -75,10 +75,10 @@ test("every producer keeps a named copy and receipts the stripped module", () =>
 test("the build recipe ships the stripped guest and the shipping paths check it", () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   const recipe = source("./build-bun-browser.sh");
-  const named = recipe.indexOf('-o "$root/dist/bun-browser.named.wasm"');
-  const strip = recipe.indexOf('wasm-name-sections.ts" strip "$root/dist/bun-browser.named.wasm" "$root/dist/bun-browser.wasm"');
-  const check = recipe.indexOf('wasm-name-sections.ts" check "$root/dist/bun-browser.wasm"');
-  const receipt = recipe.indexOf('guest-build-receipt.ts" write "$root/dist/bun-browser.wasm"');
+  const named = recipe.indexOf('-o "$guest_output/bun-browser.named.wasm"');
+  const strip = recipe.indexOf('wasm-name-sections.ts" strip "$guest_output/bun-browser.named.wasm" "$guest_output/bun-browser.wasm"');
+  const check = recipe.indexOf('wasm-name-sections.ts" check "$guest_output/bun-browser.wasm"');
+  const receipt = recipe.indexOf('guest-build-receipt.ts" write "$guest_output/bun-browser.wasm"');
   expect(named).toBeGreaterThan(0);
   expect(strip).toBeGreaterThan(named);
   expect(check).toBeGreaterThan(strip);

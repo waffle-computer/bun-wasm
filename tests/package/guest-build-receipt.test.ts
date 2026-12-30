@@ -133,14 +133,21 @@ test("allowlisted source symlinks cannot escape into private files", async () =>
   });
 });
 
-test("sysroot SDK overlays are hashed by content and cyclic links are rejected", async () => {
+test("a changed, an added and a linked file of the sysroot differ from its receipt, and cyclic links are rejected", async () => {
   await withReceiptFixture(async (options, artifact) => {
+    const inputs = await prepareGuestBuildInputs(options);
+    const header = join(options.sysroot, "include/stdio.h");
+    await writeFile(header, "changed header");
+    await expect(writeGuestBuildReceipt(options, artifact, inputs)).rejects.toThrow("Sysroot receipt does not match");
+    await writeFile(header, "fixture\n");
+    const object = join(options.sysroot, "lib/wasm32-wasip1/waffle-locks.o");
+    await writeFile(object, "an object that the receipt does not know");
+    await expect(prepareGuestBuildInputs(options)).rejects.toThrow("Sysroot receipt does not match");
+    await rm(object);
     await mkdir(join(options.sdk, "overlay"));
     await writeFile(join(options.sdk, "overlay/header.h"), "sdk input");
     await symlink(join(options.sdk, "overlay"), join(options.sysroot, "include/c++"));
-    const inputs = await prepareGuestBuildInputs(options);
-    await writeFile(join(options.sdk, "overlay/header.h"), "changed sdk overlay");
-    await expect(writeGuestBuildReceipt(options, artifact, inputs)).rejects.toThrow("changed during the build");
+    await expect(prepareGuestBuildInputs(options)).rejects.toThrow("Sysroot receipt does not match");
     await symlink(options.sysroot, join(options.sysroot, "include/loop"));
     await expect(prepareGuestBuildInputs(options)).rejects.toThrow("Cyclic");
   });
