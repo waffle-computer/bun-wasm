@@ -53,8 +53,7 @@ const others: Readonly<Record<string, Case>> = {
     await tab.edit("Hello from hono", EDITED);
     await tab.page.locator("#template").selectOption("vite-vue");
     await tab.heading.getByText("Hello from vite-vue").waitFor();
-    // What opens without a choice needs no name in the address.
-    assert.equal(new URL(tab.page.url()).searchParams.get("template"), null);
+    assert.equal(new URL(tab.page.url()).searchParams.get("template"), "vite-vue");
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText(EDITED).waitFor();
     assert.equal(new URL(tab.page.url()).searchParams.get("template"), "hono");
@@ -130,10 +129,6 @@ export const cases: Readonly<Record<string, Case>> = { ...others, ...eachTemplat
 
 /** What is known to fail, and what has to change until it can come back. */
 export const skips: readonly Difference[] = [
-  {
-    reason: "Vite 8 and Angular's build share memory with their workers. That needs the kernel's port to adapters (waffle-computer/kernel#2271) and worker_threads that share memory over it",
-    cases: ["shows and updates vite-react", "shows and updates vanilla", "shows and updates angular"],
-  },
   { reason: "its updates come from a second port of the server, and a preview only reaches its own", cases: ["shows and updates solidstart"] },
   { reason: "the page loses its body after a click, with Bun on Linux too, so the template needs a repair", cases: ["shows and updates qwik"] },
 ];

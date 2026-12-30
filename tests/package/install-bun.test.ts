@@ -18,6 +18,7 @@ function program(text: string): BunProgram & Required<Pick<BunProgram, "prepared
 /** A runtime that remembers what it was given. Names in `links` are there already. */
 function runtimeWith(links: Record<string, string> = {}) {
   const adapters = new Map<string, unknown>();
+  const connects: unknown[] = [];
   const programs = new Map<string, Parameters<BunRuntime["registerProgram"]>[1]>();
   const names = new Map(Object.entries(links));
   const sockets = new Set<string>();
@@ -52,18 +53,22 @@ function runtimeWith(links: Record<string, string> = {}) {
         return { port: port1, close: async () => void sockets.delete(`/run/bun/${name}`) };
       },
     }),
-    registerAdapter: (name, module) => register(adapters, name, module),
+    registerAdapter(name, module, { connect }) {
+      connects.push(connect);
+      return register(adapters, name, module);
+    },
     registerProgram: (path, definition) => register(programs, path, definition),
   };
-  return { runtime, adapters, programs, names, sockets };
+  return { runtime, adapters, connects, programs, names, sockets };
 }
 
 const programsOf = () => ({ bun: program("bun"), packageManager: program("pm"), tools: program("tools") });
 
 test("registers Bun behind its adapter, with its other names and the programs beside it", async () => {
-  const { runtime, adapters, programs, names, sockets } = runtimeWith();
+  const { runtime, adapters, connects, programs, names, sockets } = runtimeWith();
   await installBun(runtime, { adapter, programs: programsOf() });
   expect(Array.from(adapters)).toEqual([["bun", adapter]]);
+  expect(connects).toEqual([expect.any(Function)]);
   expect(Array.from(programs.keys())).toEqual([BUN, PACKAGE_MANAGER, TOOLS]);
   expect(Array.from(programs.values(), ({ adapter: name }) => name)).toEqual(["bun", undefined, undefined]);
   expect(programs.get(BUN)?.prepared?.revision).toBe(1);

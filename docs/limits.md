@@ -14,13 +14,9 @@ The programs link with 8 MiB of stack. The browser limits JavaScript recursion i
 
 ## Threads
 
-Bun's three programs have one thread each. `node:worker_threads` and Web Workers run each worker as a process with memory of its own ([Worker threads](worker-threads.md)). A `SharedArrayBuffer`, a shared `WebAssembly.Memory` or a `WebAssembly.Module` can't go to another worker: `postMessage` throws `DataCloneError`.
+Bun's three programs have one thread each. `node:worker_threads` and Web Workers run each worker as a process of its own ([Worker threads](worker-threads.md)). They can share memory and compiled modules, as Vite 8 and Angular's build need.
 
-So a tool that shares memory with its workers doesn't run:
-
-- **Vite 8.** Its bundler Rolldown starts its threads that way and ends with `OS can't spawn worker thread`. Vite 7 works.
-- **Angular's build.** Its worker pool sends each worker a `SharedArrayBuffer`, and `ng serve` ends with `The object cannot be cloned`.
-- **esbuild's `transformSync`** when it uses a worker.
+A browser hands new shared memory to a thread in its event loop only. A worker that never gets back there has what it was given before, and a small stock of short buffers ([Shared memory](worker-threads.md#shared-memory)).
 
 ## Processes
 

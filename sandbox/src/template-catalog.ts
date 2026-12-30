@@ -1,8 +1,7 @@
 import { projectTemplates } from "../../web/src/playground/project-templates";
 
 export type Template = Record<Exclude<keyof typeof projectTemplates[number], "sharedWorkers">, string>;
-/** What opens without a choice. Not `vite-react`: it uses Vite 8, which doesn't start here yet (docs/limits.md#threads). */
-export const defaultTemplate: Template = { id: "vite-vue", label: "Vite + Vue", directory: "template-vite-vue", file: "vite-vue.json", editorFile: "src/App.vue" };
+export const defaultTemplate = { ...projectTemplates[0], file: "template.json" };
 
 const sandboxTemplates: Template[] = [
   defaultTemplate,

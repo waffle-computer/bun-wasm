@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInContext } from "node:vm";
 import { eventTargetSource } from "./event-target-source";
 import * as path from "node:path";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -19,7 +20,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
   const warningFlags: unknown[][] = [];
   let port: unknown;
   const modules = {
-    process, path, events: target.events, structured_clone: { structuredClone }, net: {},
+    process, path, events: target.events, structured_clone: { structuredClone }, net: {}, poll,
     process_warning: { configure(target: unknown, argv: string[]) { expect(target).toBe(process); warningFlags.push(argv.slice()); } },
     worker_codec: { create: () => ({ wait: () => null, prepare: () => ({ graph: {}, commit() {}, abort() {} }), decode: () => [null, [], port] }) },
     spawn: { spawnWorker(argv: string[], options: { env: Record<string, string> }) { launches.push({ argv, env: options.env }); throw stop; } },

@@ -87,6 +87,7 @@ Optional files beside it:
 | `args`, `env`, `stdin` | Arguments of the script, its environment and its input |
 | `expected_exit`, `expected_stderr.txt` | The status, and what it writes to the error output |
 | `limit_seconds` | How long it may take. The default is 60 |
+| `bun.lock` | The packages of its `package.json`. The runner installs them on your side before the page gets the folder |
 | `skip-browser` | Why no browser can run it, in one line |
 | `manual` | For readers: why `expected.txt` is written by hand and not what Bun prints |
 

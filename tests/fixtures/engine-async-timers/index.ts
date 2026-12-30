@@ -9,14 +9,16 @@ Promise.resolve().then(() => log.push("promise"));
 process.nextTick(() => log.push("nextTick"));
 log.push("sync");
 
-// An interval counts from when it last ran, so on a busy computer it may fall behind the timeouts.
+// Each tick counts from the one before, so on a busy computer any of them can move behind the timers above.
 const intervals: string[] = [];
-let ticks = 0;
-const iv = setInterval(() => {
-  ticks++;
-  intervals.push(`interval ${ticks}`);
-  if (ticks === 3) clearInterval(iv);
-}, 7);
+const ticked = new Promise<void>(resolve => {
+  const iv = setInterval(() => {
+    intervals.push(`interval ${intervals.length + 1}`);
+    if (intervals.length < 3) return;
+    clearInterval(iv);
+    resolve();
+  }, 7);
+});
 
 async function worker(name: string, ms: number) {
   await Bun.sleep(ms);
@@ -29,7 +31,7 @@ async function worker(name: string, ms: number) {
   log.push(`all ${results.join(",")}`);
   const raced = await Promise.race([new Promise((r) => setTimeout(() => r("slow"), 50)), new Promise((r) => setTimeout(() => r("fast"), 1))]);
   log.push(`race ${raced}`);
-  while (ticks < 3) await Bun.sleep(5);
-  await Bun.sleep(30);
-  console.log(log.concat(intervals).join("\n"));
+  await ticked;
+  // Time for a fourth tick, which must not come.
+  setTimeout(() => console.log(log.concat(intervals).join("\n")), 60);
 })();

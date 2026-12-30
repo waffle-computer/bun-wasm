@@ -1,4 +1,5 @@
 /** Reads what `tests/fixtures/<name>` asks for, and compares what a run of it has answered. */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { differenceIn, namesOfDifferences } from "./differences.ts";
@@ -40,6 +41,14 @@ export function reasonToSkip(name: string, browser: string): string | undefined 
 }
 /** Whether the browser has to be started with `gc()`. */
 export const needsGc = (name: string): boolean => existsSync(join(folderOf(name), "expose-gc"));
+
+/** Installs what a fixture's `bun.lock` names, on this side. The page gets it with the other files. */
+export function installPackages(name: string): void {
+  const folder = folderOf(name);
+  if (!existsSync(join(folder, "bun.lock"))) return;
+  const flags = ["--frozen-lockfile", "--ignore-scripts", "--linker", "hoisted"];
+  execFileSync(process.execPath, ["install", ...flags], { cwd: folder, stdio: ["ignore", "ignore", "inherit"] });
+}
 
 function commandOf(name: string): string[] {
   const given = read(name, "cmd");
