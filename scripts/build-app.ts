@@ -3,6 +3,7 @@
  *
  *   BUN_WASM_GUESTS     the folder of bun-browser.wasm, bun-pm.wasm and bun-tools.wasm, each with its receipt. dist
  *   WAFFLE_PROGRAMS     the folder of the system's programs with their manifest.json. dist/programs
+ *   BUN_WASM_KIT        a local kit, which has both and the runtime. See local-kit.ts
  *   BUN_WASM_APP_OUT    builds somewhere else
  */
 import { rm } from "node:fs/promises";
@@ -12,6 +13,7 @@ import type { PreparedReceipt } from "../src/program-files";
 import { previewOriginStartup, writePreviewOriginAssets } from "../web/preview-origin-build";
 import type { PublishedProgram, PublishedPrograms } from "../web/src/programs";
 import { appOutput } from "./app-output";
+import { localKit } from "./local-kit";
 import { pageBuild } from "./page-build";
 import { installedRuntime, writeRuntimeFiles } from "./runtime-files";
 import { brotliQuality, sha256, writeGuestTwins } from "./stage-guest-wasm";
@@ -26,8 +28,9 @@ export interface App {
 }
 
 const ROOT = join(import.meta.dir, "..");
-const guests = resolve(process.env.BUN_WASM_GUESTS ?? join(ROOT, "dist"));
-const programs = resolve(process.env.WAFFLE_PROGRAMS ?? join(ROOT, "dist/programs"));
+const kit = localKit();
+const guests = resolve(process.env.BUN_WASM_GUESTS ?? kit?.guests ?? join(ROOT, "dist"));
+const programs = resolve(process.env.WAFFLE_PROGRAMS ?? kit?.programs ?? join(ROOT, "dist/programs"));
 const KIB = 1024;
 
 /** The page's script and style. */

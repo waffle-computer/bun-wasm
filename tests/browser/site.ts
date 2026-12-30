@@ -1,7 +1,7 @@
 /** Builds the page that runs the fixtures, with the Workers of the runtime, and serves both. */
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { bundleForBrowser, PROGRAMS, runtimeScripts, WAFFLIFY_URL, wafflifyOf } from "../../scripts/runtime-files.ts";
+import { bundleForBrowser, PROGRAMS, runtimeModule, runtimeScripts } from "../../scripts/runtime-files.ts";
 import { folderOf } from "./fixtures.ts";
 import { Served } from "./plan.ts";
 
@@ -44,9 +44,10 @@ async function existing(path: string): Promise<Blob | undefined> {
 }
 
 async function findFile(path: string, folders: SiteFolders): Promise<Blob | Uint8Array<ArrayBuffer> | undefined> {
-  if (path === WAFFLIFY_URL) return existing(wafflifyOf(folders.runtime));
   if (path === Served.Servers) return archive(SERVERS);
   const name = basename(path);
+  const module = runtimeModule(folders.runtime, name);
+  if (module && path === `/${name}`) return existing(module);
   if (path.startsWith(`/${PROGRAMS}/`)) return existing(join(folders.programs, name));
   if (path.startsWith("/guests/")) return existing(join(folders.guests, name));
   if (path.startsWith(Served.Fixtures)) return archive(folderOf(basename(name, ".tar")));
