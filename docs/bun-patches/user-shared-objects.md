@@ -50,6 +50,7 @@ families, `exec`, ends, floods and order. `worker-wasm-objects.test.ts` is about
 `worker-shared-startup.test.ts` about `workerData`. In the browser run `worker-shared-default`,
 `shared-buffer-workers`, `worker-shared-sync`, `worker-shared-ends` and `worker-wasm` of `tests/fixtures/`.
 
-`worker-shared-sync/index.js` has `runCallSync` of `esbuild-wasm@0.25.12`, `lib/main.js`, unchanged from line 1939.
+`worker-shared-sync/index.ts` has `runCallSync` of `esbuild-wasm@0.25.12`, `lib/main.js`, line 1939. Only types were
+added.
 `worker-wasm` calls the unmodified `MessageHandler` of `@emnapi/core` `2.0.0-alpha.5`, as Rolldown's binding does.
 Its module is assembled from `atomic.wat`.
