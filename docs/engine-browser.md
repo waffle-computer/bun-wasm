@@ -99,6 +99,8 @@ The engine's stack is mapped back to the original TS/JS positions with the same 
 
 - File names come from `getScriptNameOrSourceURL()`, which is the `sourceURL` for eval'd CommonJS. `internal.displayName` maps them through the URL → path table.
 - Frames from the host glue and the worker bundle show as `bun-wasm:host` and are dropped like other runtime frames.
+- The call sites that a program's own `Error.prepareStackTrace` gets answer with the same file and position (`host_call_sites.ts`), as Bun's do.
+- V8 counts the runtime's frames against `Error.stackTraceLimit`. Errors from native calls and from `Buffer` are captured with room for them (`withStackRoom`), and the text is cut to the program's limit.
 - Strict-mode frames hide their function. A nameless frame is top-level (printed bare) only when its enclosing position is 1:1; otherwise it prints `<anonymous>`, as in Bun.
 - V8 puts `new Error()` at `new`, while Bun (JSC) puts it at the constructor name. The column is moved past `new `.
 
@@ -182,8 +184,7 @@ caller provenance are retained; relative source-map URLs keep their original bas
 `sourceURL` and
 `sourceMappingURL` comments survive unchanged. Lines stay exact. The runtime's
 stack formatter corrects inserted columns before existing source-map offsets.
-A debugger, or an app that replaces `Error.prepareStackTrace`, may see the
-generated source identity and raw shifted
+A debugger may see the generated source identity and raw shifted
 columns on lines containing hooks. WebKit currently omits coordinates entirely
 for the tested async direct-eval frame, even without preparation. Its prepared
 frame matches that native control; the column table itself remains available.
