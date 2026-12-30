@@ -53,8 +53,8 @@ export class Tab {
     await this.page.keyboard.type(text);
   }
   screen(): Promise<string> { return terminalText(this.page, "playground"); }
-  async shows(text: string): Promise<void> {
-    const deadline = performance.now() + WAIT_MS;
+  async shows(text: string, waitMs = WAIT_MS): Promise<void> {
+    const deadline = performance.now() + waitMs;
     while (!(await this.screen()).includes(text)) {
       if (performance.now() > deadline) throw new Error(`The terminal never shows ${JSON.stringify(text)}`);
       await this.page.waitForTimeout(100);

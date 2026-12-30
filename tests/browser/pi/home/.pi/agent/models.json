@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "scripted": {
+      "baseUrl": "http://127.0.0.1:48127/v1",
+      "api": "openai-completions",
+      "apiKey": "not-a-secret",
+      "models": [{ "id": "three-answers", "name": "Three answers", "contextWindow": 100000, "maxTokens": 4096 }]
+    }
+  }
+}
