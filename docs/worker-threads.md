@@ -57,6 +57,7 @@ BroadcastChannel it returns `undefined` without consuming queued messages, match
 native Bun 1.4.2. Node 26.7.0 instead returns the queued broadcast message. Reference
 counts keep a listening port or open broadcast channel alive until it is closed or
 unreferenced. Broadcast channels communicate across guests through the root broker.
+A broadcast reads its value once, and all listeners get a copy of the same.
 
 A message to another thread goes there as text, with ArrayBuffers and Blobs as base64. The text can have up to
 160 × 2<sup>20</sup> characters. That is a buffer of almost 120 MiB, or a string of 160 MiB. A larger message throws a
@@ -64,8 +65,13 @@ A message to another thread goes there as text, with ArrayBuffers and Blobs as b
 and Node have no such limit. Neither have messages between two ports of one thread, and shared memory doesn't count, so
 a `SharedArrayBuffer` is the way for more.
 
-`workerData` has a lower limit, because it goes into the environment of the worker's process. As text it can have almost
-128 KiB, which is a buffer of about 95 KiB. With more, `new Worker` throws `E2BIG`. Send it as the first message instead.
+`workerData` and the environment data go to the worker in the same way, before any message, and are there when its script
+begins. Together they have the limit of one message, and `new Worker` throws the `DataCloneError` before it starts anything.
+What a pipe doesn't take at once (64 KiB) goes out when the program gets back to its event loop, or while it stands in
+`Atomics.wait`. A program that computes without a pause, or that waits in WebAssembly, holds up the start of a worker with more.
+
+The code of a worker with `eval: true`, that of a data URL or a Blob, and each string in `argv` and `env` go to the worker's
+process as arguments and environment. There one string can have 128 KiB, as on Linux. With more, `new Worker` throws `E2BIG`.
 
 When a message can't be read, or comes to a port that is closed, the ports that it took along are closed too, and their
 other ends get `close`. A post through a closed port sends nothing, but it does give away what is in its transfer list,
@@ -119,7 +125,7 @@ workers as processes. It copies no upstream implementation.
 ## Verify
 
 ```sh
-bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-large-messages worker-ends-with-program worker-review
+bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-start-data worker-large-messages worker-ends-with-program worker-review
 bun tests/browser/run.ts --browser chromium worker-shared-default shared-buffer-workers worker-shared-sync worker-shared-waiting worker-shared-ends worker-wasm
 ```
 

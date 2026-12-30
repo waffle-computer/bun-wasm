@@ -43,7 +43,7 @@ the page can give one Worker what another one has.
 
 `worker_channel.ts` puts the two parts together, `worker_codec.ts` names the objects in the text by number, and
 `worker_threads.ts` opens the way to each worker. A worker's script waits until the objects of `workerData` are
-there. Only ports and `workerData` can have shared memory: `structuredClone` of ports, `v8.serialize`,
+there. They belong to the first line in the pipe, as those of a message belong to theirs. Only ports and `workerData` can have shared memory: `structuredClone` of ports, `v8.serialize`,
 `BroadcastChannel` and the errors of workers refuse it with `DataCloneError`.
 
 `Atomics.wait` first sends what was posted before it. Otherwise a program would wait for the answer to a message

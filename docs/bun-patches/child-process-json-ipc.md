@@ -12,7 +12,10 @@ There is no new host broker, Bun-specific transport or implicit descriptor inher
 entry after stdin/stdout/stderr, and Bun `spawn()` accepts an `ipc` callback.
 Both sides expose send/disconnect and connected state; Node endpoints emit
 message/disconnect events. Writes retain partial offsets and ordered asynchronous
-callbacks. Disconnect rejects new sends, drains accepted writes and releases both
+callbacks. The text of one message can have 160 × 2<sup>20</sup> characters, as for
+[workers](worker-threads-adapter.md). `send` throws `ERR_IPC_MESSAGE_TOO_LARGE` for more
+before it writes anything, and the channel goes on. The receiver has no limit. A long line is
+written in pieces that `message_lines.ts` cuts. Disconnect rejects new sends, drains accepted writes and releases both
 ends. Live input reads stop after 32 records per event-loop turn. Once child exit
 is published, completion drains its finite buffered input through EOF without that
 fairness limit, then closes endpoints once. Terminal events follow those frames.
@@ -48,6 +51,7 @@ frame in a `finally`.
 Spawn failure cleanup always ends the IPC channel, even when a pending stdin callback or abort-listener
 removal throws. Terminal close ends the channel before destroying the sink, then releases the spawn frame.
 The throwing callback keeps its original error object.
+`child-large-messages` sends 120 MiB both ways.
 The ordinary `self-spawn` fixture now exchanges a JSON message with its forked
 child before checking stdout and exit status. After close, `send()` must return
 false and report `ERR_IPC_CHANNEL_CLOSED` through its callback. The capability
