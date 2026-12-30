@@ -17,6 +17,7 @@ function isRevokedTypeError(error: unknown): boolean {
     "Proxy has already been revoked. No more operations are allowed to be performed on it",
     "revoked proxy",
     "Cannot perform 'get' on a proxy that has been revoked",
+    "illegal operation attempted on a revoked proxy",
   ].includes(error.message);
 }
 

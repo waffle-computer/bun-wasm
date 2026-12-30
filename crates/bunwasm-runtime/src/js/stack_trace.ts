@@ -78,6 +78,17 @@
     return store(target, value);
   }
 
+  // Firefox has an error of its own for a full stack and for a string that is too long. In Bun both
+  // are a RangeError, and programs look for that. Only the message stays Firefox's.
+  function replaceInternalError() {
+    const InternalError: unknown = Reflect.get(globalThis, "InternalError");
+    if (typeof InternalError !== "function") return;
+    Object.setPrototypeOf(InternalError.prototype, RangeError.prototype);
+    internal.defineHidden(InternalError.prototype, { name: "RangeError", constructor: RangeError });
+    Reflect.deleteProperty(globalThis, "InternalError");
+  }
+  replaceInternalError();
+
   if (internal.hasNativeStackTrace) {
     internal.require("host_call_sites");
   } else {

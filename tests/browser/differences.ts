@@ -3,30 +3,6 @@ export interface Difference { readonly reason: string; readonly cases: readonly 
 
 const FIREFOX: readonly Difference[] = [
   {
-    reason: "a full stack is an InternalError in Firefox, not a RangeError",
-    cases: [
-      "bound-call-dispatch",
-      "getter-dispatch",
-      "inspect-colors-and-custom",
-      "parser-error-preservation",
-      "parser-literal-overflow",
-      "proxy-get-forwarding",
-      "parser-reentry",
-      "require-chain-stack",
-      "require-esm-limit-recovery",
-      "stack-frame-storage",
-      "stack-getter-headroom",
-      "stack-getter-loop",
-      "stack-inline-calls",
-      "stack-loop-continuations",
-      "stack-native-call",
-      "stack-overflow",
-      "stack-overflow-console",
-      "statement-record-cap",
-      "statement-records-async-using",
-    ],
-  },
-  {
     reason: "Firefox names functions and columns otherwise in a stack trace, and the trace has the runtime's own frames",
     cases: [
       "console-colors",

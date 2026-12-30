@@ -1998,14 +1998,14 @@
   // Nesting that overflows Bun's native stack long before this much output builds up.
   const MAX_NESTING = 8192;
 
-  // An engine's own overflow error (including V8 without the period) becomes
-  // the RangeError JSC throws.
+  // How V8 (without the period), JSC and Firefox say that the stack is full.
+  function isOverflowMessage(message) {
+    return message.startsWith("Maximum call stack size exceeded") || message === "too much recursion";
+  }
+
+  // An engine's own overflow error becomes the RangeError JSC throws.
   function overflowAsRangeError(error) {
-    const message = ownMessage(error);
-    if (message.startsWith("Maximum call stack size exceeded") || message === "stack overflow") {
-      return new RangeError(CALL_STACK_MESSAGE);
-    }
-    return error;
+    return isOverflowMessage(ownMessage(error)) ? new RangeError(CALL_STACK_MESSAGE) : error;
   }
 
   // The message of an engine error, read without running any user accessor or proxy trap, so
@@ -3323,8 +3323,7 @@ function createNodeInspect(internal) {
 
   function isStackOverflowError(err) {
     if (err === null || typeof err !== "object") return false;
-    const message = String(err.message);
-    return message.startsWith("Maximum call stack size exceeded") || message === "stack overflow";
+    return isOverflowMessage(String(err.message));
   }
 
   function formatExtraKey(ctx, value, recurseTimes, key, typedArray) {
