@@ -26,14 +26,25 @@
     return channelError("ERR_IPC_MESSAGE_TOO_LARGE", `The message is too large: as text it has more than ${lines.LONGEST_TEXT} characters`);
   }
 
+  /** What V8, SpiderMonkey and JavaScriptCore say when a text is too long for a string of theirs. */
+  const TOO_LONG_FOR_ENGINE = new Set(["Invalid string length", "allocation size overflow", "Out of memory"]);
+  /** The message as JSON. An error of the message's own code stays as it is. */
+  function textOf(message: unknown) {
+    // Quoting it would only take time.
+    if (typeof message === "string" && message.length > lines.LONGEST_TEXT) throw tooLarge();
+    try { return JSON.stringify(message); }
+    catch (error) {
+      if (error instanceof Error && TOO_LONG_FOR_ENGINE.has(error.message)) throw tooLarge();
+      throw error;
+    }
+  }
+
   function serialize(message: unknown) {
     const kind = typeof message;
     if (kind !== "object" && kind !== "string" && kind !== "number" && kind !== "boolean") {
       throw Object.assign(new TypeError("IPC message must be an object, string, number or boolean"), { code: "ERR_INVALID_ARG_TYPE" });
     }
-    // An engine has an error of its own for a string that it can't quote.
-    if (typeof message === "string" && message.length > lines.LONGEST_TEXT) throw tooLarge();
-    const json = JSON.stringify(message);
+    const json = textOf(message);
     if (json === undefined) throw Object.assign(new TypeError("IPC message is not JSON serializable"), { code: "ERR_INVALID_ARG_TYPE" });
     if (json.length > lines.LONGEST_TEXT) throw tooLarge();
     return lines.pieces(json + "\n").map(piece => encoder.encode(piece));

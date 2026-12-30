@@ -369,6 +369,20 @@ test("a message that is too large throws, and the channel goes on", async () => 
   expect(errors).toEqual([]);
 }, 120_000);
 
+test("a message whose text is too long for the engine is too large, and an error of its own code stays", async () => {
+  const { fake, pump, child, record } = setup();
+  const sent = (error: unknown) => () => child.send({ toJSON() { throw error; } });
+  // As V8, SpiderMonkey and JavaScriptCore throw them from JSON.stringify.
+  for (const message of ["Invalid string length", "allocation size overflow", "Out of memory"]) {
+    expect(sent(new RangeError(message))).toThrow(expect.objectContaining({ code: "ERR_IPC_MESSAGE_TOO_LARGE" }));
+  }
+  const own = new RangeError("of the message's own code");
+  expect(sent(own)).toThrow(own);
+  expect(child.connected).toBe(true);
+  fake.exit(record, 0);
+  await pump();
+});
+
 test("a long message that nobody takes any more is one error", async () => {
   const { fake, pump, child, record } = setup();
   const errors: unknown[] = [];
