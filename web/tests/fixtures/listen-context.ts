@@ -203,7 +203,7 @@ function hostContext(native: boolean, kind: Kind): Context {
       runTicks: () => { while (ticks.length) { const [fn, args, frame] = ticks.shift(); internal.runInContext(frame, fn, undefined, args); } },
       // A destroyed socket's close callback; the fixture runs it with the ticks.
       realTimers: { setImmediate: (fn, ...args) => internal.nextTick(fn, ...args) },
-      pumpSignals: () => false, runTimers: () => -1, handleUncaught: error => { throw error; }, printError: error => { throw error; },
+      pumpSignals: () => false, runTimers: () => -1, untilNextTimer: () => -1, handleUncaught: error => { throw error; }, printError: error => { throw error; },
       concatBytes: chunks => Buffer.concat(chunks),
     };
     host.internal = internal;
