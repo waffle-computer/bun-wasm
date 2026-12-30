@@ -63,12 +63,20 @@ async function checkout(root: string): Promise<void> {
   expect(made.exitCode).toBe(0);
 }
 
+function direct(script: string, env: NodeJS.ProcessEnv): void {
+  const built = Bun.spawnSync(["bash", script], { env });
+  expect(built.exitCode, built.stderr.toString()).toBe(0);
+}
+
 async function answerOf(path: string): Promise<number> {
   const { instance } = await WebAssembly.instantiate(await Bun.file(path).bytes());
   return (instance.exports as { answer: () => number }).answer();
 }
 
-test("guests get the new object of a C library even when nothing else has changed, and dist stays as it was", async () => {
+for (const [name, parts, script] of [
+  ["a kit's guests", ["sysroot", "guests"], undefined],
+  ["guests built on their own from a kit", ["sysroot"], "build-bun-pm.sh"],
+] as const) test(`${name} get the new object of a C library even when nothing else has changed, and dist stays as it was`, async () => {
   const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-build-kit-"));
   try {
     const root = join(scratch, "checkout"), work = join(scratch, "work"), library = join(scratch, "repositories/wasi-libc"), sdk = join(scratch, "sdk");
@@ -78,13 +86,14 @@ test("guests get the new object of a C library even when nothing else has change
     await mkdir(library, { recursive: true });
     git(library, "init", "-q");
     await Bun.write(join(library, "scripts/build-waffle-sysroot.sh"), LIBRARY_BUILD);
-    const env: NodeJS.ProcessEnv = { ...process.env, WORK: work, REPOSITORIES: join(scratch, "repositories"), WASI_SDK_PATH: sdk, CARGO_TARGET_DIR: join(scratch, "target"), TMPDIR: scratch };
+    const env: NodeJS.ProcessEnv = { ...process.env, WORK: work, REPOSITORIES: join(scratch, "repositories"), WASI_SDK_PATH: sdk, CARGO_TARGET_DIR: join(scratch, "target"), WASM_TOOLS: join(scratch, "tools"), TMPDIR: scratch };
     for (const name of ["BUN_WASM_KIT", "BUN_WASM_SYSROOT", "BUN_WASM_GUEST_OUT", "WAFFLE_DEV_SYSROOT", "RUSTC_WRAPPER"]) delete env[name];
     for (const answer of [1, 2]) {
       const LIBRARY = await libraryCommit(library, answer);
-      const built = Bun.spawnSync(["bash", join(root, "scripts/build-kit.sh"), join(scratch, "kit"), "sysroot", "guests"], { cwd: root, env: { ...env, LIBRARY } });
+      const built = Bun.spawnSync(["bash", join(root, "scripts/build-kit.sh"), join(scratch, "kit"), ...parts], { cwd: root, env: { ...env, LIBRARY } });
       expect(built.exitCode, built.stderr.toString()).toBe(0);
-      for (const name of ["browser", "pm", "tools"]) expect(await answerOf(join(work, `kit/guests/bun-${name}.wasm`))).toBe(answer);
+      if (script) direct(join(root, "scripts", script), { ...env, BUN_WASM_KIT: join(work, "kit"), BUN_WASM_GUEST_OUT: join(work, "kit/guests") });
+      for (const guest of script ? ["pm"] : ["browser", "pm", "tools"]) expect(await answerOf(join(work, `kit/guests/bun-${guest}.wasm`))).toBe(answer);
     }
     expect(await Bun.file(join(root, "dist/bun-browser.wasm")).text()).toBe("for the public");
   } finally { await rm(scratch, { recursive: true, force: true }); }

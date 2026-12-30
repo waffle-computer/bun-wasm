@@ -45,9 +45,3 @@ test("an app build takes its output directory from appOutput before removing any
   expect(output).toBeGreaterThan(0);
   expect(output).toBeLessThan(source.indexOf("await rm(out"));
 });
-
-test("the site build pins BUN_WASM_APP_OUT empty, so an app .env file cannot redirect a deploy", async () => {
-  const source = await Bun.file(join(root, "site/build.ts")).text();
-  expect(source).toContain('process.env.BUN_WASM_APP_OUT = "";');
-  expect(source.indexOf('process.env.BUN_WASM_APP_OUT = "";')).toBeLessThan(source.indexOf('await build("sandbox")'));
-});

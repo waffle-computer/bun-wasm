@@ -65,11 +65,6 @@ build_programs() {
 }
 
 build_guests() {
-  # Cargo, cc and CMake see where the C library is, but not that its files have changed. So each one is linked from a place
-  # of its own, which the first of these scripts makes from the kit's.
-  local receipt
-  receipt=$(sha256sum "$stage/sysroot/bun-wasm-sysroot.json")
-  export BUN_WASM_SYSROOT=$work/sysroots/${receipt:0:16}
   export BUN_WASM_GUEST_OUT=$stage/guests
   rm -rf "$stage/guests"
   "$root/scripts/sync-bun.sh"

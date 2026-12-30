@@ -17,18 +17,17 @@ bun scripts/ci-install.ts --frozen-lockfile --ignore-scripts
 
 Put Bun's three programs with their receipts into `dist/`. They have to come from the
 commit that you deploy: take the artifact `browser-program` of its CI run, or build them
-([Development](development.md#build-buns-programs)). Then fetch the programs of the system
-and build:
+([Development](development.md#build-buns-programs)). Then build:
 
 ```sh
 gh run download <run> --name browser-program --dir dist
 bun scripts/ci-browser-program.ts verify dist
-bun scripts/base-programs.ts dist/programs
 (cd site && bun run build && bun run wrangler deploy --dry-run)
 ```
 
 The build stops when `BUN_WASM_KIT` is set, and when the receipt of one of the three programs names
-another C library than the pinned one.
+another C library than the pinned one. It always downloads the programs of the system from the release that
+`scripts/base-programs.json` names, whatever `WAFFLE_PROGRAMS` says.
 
 With Cloudflare authentication available to the pinned Wrangler, publish:
 
