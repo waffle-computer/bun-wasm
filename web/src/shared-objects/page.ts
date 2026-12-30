@@ -34,7 +34,7 @@ class Member {
   private readonly waiting = new Map<number, Parcel[]>();
   private counter: Int32Array | undefined;
   private unanswered = 0;
-  private hasEnded = false;
+  hasEnded = false;
   /** A worker is a thread to its program, and none of those is left when the program is over. Other children go on. */
   private isWorker = false;
 
@@ -52,6 +52,7 @@ class Member {
   }
 
   end(): void {
+    if (this.hasEnded) return;
     this.hasEnded = true;
     this.program.port.close();
     this.waiting.clear();
@@ -75,15 +76,24 @@ class Member {
     this.deliver(pid, { objects: null });
   }
 
+  /**
+   * Its own workers go first, in the same step. To hear of its end can take seconds in Chromium, and in WebKit a script that
+   * computes in WebAssembly never lets the page know.
+   */
+  private kill(): void {
+    this.end();
+    this.program.kill();
+  }
+
   private orphan(): void {
     this.parent = undefined;
-    if (this.isWorker) this.program.kill();
+    if (this.isWorker) this.kill();
   }
 
   /** Its parent can be gone before it says this, and even before it has connected. */
   private endWithParent(): void {
     this.isWorker = true;
-    if (!this.parent) this.program.kill();
+    if (!this.parent) this.kill();
   }
 
   private deliver(from: number, parcel: Parcel): void {
@@ -97,7 +107,7 @@ class Member {
     this.unanswered++;
     // Bun waits for answers. What doesn't would fill the page's memory.
     if (this.unanswered > UNANSWERED_LIMIT) {
-      this.program.kill();
+      this.kill();
       return;
     }
     if (typeof message !== "object" || message === null || !("kind" in message)) return;
@@ -150,9 +160,9 @@ export function shareObjects(): (program: ConnectedProgram) => void {
   const answerSoon = laterTasks();
   return program => {
     // An `exec` keeps the process. What runs in it from then on is nobody's worker.
-    const isFirst = !started.has(program.process);
+    const isFirst = !started.has(program.process), parent = members.get(program.parent);
     started.add(program.process);
-    const member = new Member(program, isFirst ? members.get(program.parent) : undefined, answerSoon);
+    const member = new Member(program, isFirst && !parent?.hasEnded ? parent : undefined, answerSoon);
     members.set(program.process, member);
     program.ended.addEventListener("abort", () => {
       if (members.get(program.process) === member) members.delete(program.process);

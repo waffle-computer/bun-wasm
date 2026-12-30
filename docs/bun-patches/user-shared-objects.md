@@ -24,7 +24,7 @@ the page can give one Worker what another one has.
 - **A worker ends with its program.** A thread can't outlive its process, but a process outlives its parent. So a worker
   says to the page that it is one, before its script runs. When the kernel says that its parent has ended, however that was,
   the page ends the worker with the `kill()` of the kernel's `connect`. That works while the worker computes or stands still,
-  and its own workers follow in the same way. A worker whose parent has ended already when it connects is ended at once.
+  and its own workers go with it in the same step. A worker whose parent has ended already when it connects is ended at once.
   Children that don't say that they are workers go on. Only a program itself can say it, so nobody can end another one.
 - **A post has two halves.** First the message becomes text and what it takes along is given away. Both can fail, and
   then nobody has heard of the message and the sender still has everything. Only after that it goes out and gets its number.

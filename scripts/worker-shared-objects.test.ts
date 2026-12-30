@@ -161,6 +161,20 @@ test("a worker that starts after the end of its program ends at once, and anothe
   expect([workerProgram, childProgram].map(program => program.wasKilled)).toEqual([true, false]);
 });
 
+test("the workers of a worker end in the same step, also when nobody hears of its own end", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), nested = kernel.start(worker), child = kernel.start(worker), late = kernel.start(worker);
+  const parentProgram = parent.run(), workers = [worker, nested].map(process => process.run({ endsWhenKilled: false })), childProgram = child.run();
+  for (const { port } of workers) openObjectPort(port).linkToParent();
+  await tick();
+  parentProgram.end();
+  expect(workers.map(program => program.wasKilled)).toEqual([true, true]);
+  // It was made before that and connects only now.
+  const lateProgram = late.run();
+  openObjectPort(lateProgram.port).linkToParent();
+  await tick();
+  expect([lateProgram, childProgram].map(program => program.wasKilled)).toEqual([true, false]);
+});
+
 test("a worker that is killed leaves what it sent, and then the end", async () => {
   const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent);
   const link = openObjectPort(parent.run().port).linkToWorker(worker.pid);

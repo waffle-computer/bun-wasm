@@ -26,15 +26,18 @@ export interface TestProgram {
 export interface TestProcess {
   readonly pid: number;
   readonly identity: symbol;
-  /** Connects a program to the page. Each one after the first is what an `exec` starts. */
-  run(): TestProgram;
+  /**
+   * Connects a program to the page. Each one after the first is what an `exec` starts. WebKit can't stop one that computes in
+   * WebAssembly of its own, so the page never hears that it `endsWhenKilled`.
+   */
+  run(options?: { endsWhenKilled?: boolean }): TestProgram;
 }
 
 /** A page, and processes whose programs it gets from the kernel. */
 export function testKernel(cleanup: Set<() => void>) {
   const connect = shareObjects();
   let nextPid = 100;
-  function run(pid: number, process: symbol, parent: symbol): TestProgram {
+  function run(pid: number, process: symbol, parent: symbol, endsWhenKilled = true): TestProgram {
     const { port1, port2 } = new MessageChannel(), life = new AbortController();
     let wasKilled = false;
     function end() {
@@ -42,13 +45,13 @@ export function testKernel(cleanup: Set<() => void>) {
       port2.close();
     }
     cleanup.add(end);
-    connect({ pid, process, parent, port: port1, ended: life.signal, kill() { wasKilled = true; end(); } } satisfies ConnectedProgram);
+    connect({ pid, process, parent, port: port1, ended: life.signal, kill() { wasKilled = true; if (endsWhenKilled) end(); } } satisfies ConnectedProgram);
     return { port: port2, get wasKilled() { return wasKilled; }, say: message => port2.postMessage(message), end };
   }
   return {
     start(parent?: TestProcess): TestProcess {
       const pid = nextPid++, identity = Symbol(`process ${pid}`), parentIdentity = parent?.identity ?? Symbol("shell");
-      return { pid, identity, run: () => run(pid, identity, parentIdentity) };
+      return { pid, identity, run: ({ endsWhenKilled } = {}) => run(pid, identity, parentIdentity, endsWhenKilled) };
     },
   };
 }
