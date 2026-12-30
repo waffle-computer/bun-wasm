@@ -4,7 +4,7 @@
 #   KERNEL=COMMIT LIBRARY=COMMIT PROGRAMS=FOLDER scripts/build-kit.sh KIT [PART...]
 #
 # PART is one of runtime, sysroot, programs, guests and finish. Without a name all of them run, in this order.
-# PROGRAMS has the catalog of a build of the programs, as a release has it. PROGRAMS_FROM names its source in the list.
+# PROGRAMS has one folder for each family of programs, as build-recipes leaves it. PROGRAMS_FROM is the commit it was built from.
 # REPOSITORIES is where the commits of the kernel and the C library are fetched from, WORK keeps clones and objects between builds.
 # The guests are built from this checkout, so it has to be committed.
 set -euo pipefail
