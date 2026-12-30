@@ -74,8 +74,14 @@ function sourceWeb() {
   const events = factory("events", undefined, "ts", globals)(internal);
   return { internal, events, globals };
 }
+/** What the codec asks its runtime for. */
+function codecModule(name: string): unknown {
+  if (name === "process") return { env: {} };
+  if (name === "message_lines") return factory(name)();
+  throw new Error(`Unexpected module ${name}`);
+}
 export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<CodecHooks> = {}): Codec {
-  return factory("worker_codec")({ primordials: { Boolean }, native }).create({
+  return factory("worker_codec")({ primordials: { Boolean }, native, require: codecModule }).create({
     isPort: () => false,
     prepare() { throw new Error("Unexpected port transfer"); },
     restore() { throw new Error("Unexpected port restore"); },
@@ -87,7 +93,7 @@ export function sourceV8(sharedObjects: SharedObjects): { serialize(value: unkno
   const internal = { primordials: { Boolean }, native, sharedObjects, require(name: string) {
     if (name === "buffer") return { Buffer };
     if (name === "worker_codec") return factory(name)(internal);
-    throw new Error(`Unexpected module ${name}`);
+    return codecModule(name);
   } };
   return factory("v8")(internal);
 }
@@ -190,7 +196,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: 
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],
     ["worker_channel", { open: (_input: number, _output: number, link?: ObjectLink) => typeof options.channel === "function" ? options.channel(link) : options.channel }], ["process_warning", { configure() {}, emitWarning() {} }], ["poll", factory("poll")()],
-    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, native: runtimeNative }).create(hooks); return codec; } }],
+    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, native: runtimeNative, require: codecModule }).create(hooks); return codec; } }],
   ]);
   const lifecycle: Pick<BunWasm.Internal, "workerStartup" | "workerErrorData" | "clonePorts" | "workerExit"> = {};
   const clock = sourceImmediateClock(options.active);

@@ -10,7 +10,7 @@ export function eventTargetPortSource() {
   Object.assign(source.context, { clock: clock.runtime });
   const directory = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
   const transpiler = new Bun.Transpiler({ loader: "ts" });
-  for (const name of ["poll", "worker_codec", "worker_threads", "web_worker"]) {
+  for (const name of ["poll", "message_lines", "worker_codec", "worker_threads", "web_worker"]) {
     let input = readFileSync(new URL(name + ".ts", directory), "utf8");
     if (name === "worker_threads") input = exposePortControls(input);
     runInContext(transpiler.transformSync(`globalThis.${name}Factory = ${input}`), source.context);
@@ -29,6 +29,7 @@ export function eventTargetPortSource() {
       if (name === 'events') return events;
       if (name === 'net') return {};
       if (name === 'poll') return pollFactory();
+      if (name === 'message_lines') return message_linesFactory();
       if (name === 'structured_clone') return { structuredClone() { throw new Error('Unused clone'); } };
       if (name === 'worker_codec') return worker_codecFactory(internal);
       if (name === 'worker_threads') return ports;

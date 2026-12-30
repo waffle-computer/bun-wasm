@@ -198,6 +198,13 @@ declare namespace BunWasm {
   }
   /** message_lines.ts */
   interface MessageLines {
+    /**
+     * How many characters the text of one message can have. Firefox can't quote a much longer string, and the others hold it
+     * easily. Whoever sends one checks this. The other end takes what comes.
+     */
+    readonly LONGEST_TEXT: number;
+    /** A line cut into texts for one write each. No character is cut in two. */
+    pieces(line: string): string[];
     open(): {
       add(bytes: Uint8Array): void;
       /** The next whole line without its end, or null until more arrives. */

@@ -1,8 +1,24 @@
-// The messages of a channel to another program, one line each, whose text arrives in pieces. Each
+// The messages of a channel to another program, one line each, whose text leaves and arrives in pieces. Each
 // character is looked at once, however many pieces a line takes.
 (function (): BunWasm.MessageLines {
   "use strict";
+  /** A write copies all that is left of its text, however little the pipe takes, so a long line is cut into texts of this length. */
+  const PIECE = 256 * 2 ** 10;
+  /** Where the piece that begins here ends. The two halves of a character stay together. */
+  function pieceEnd(line: string, begin: number) {
+    const end = begin + PIECE, isHalf = (line.charCodeAt(end - 1) & 0xfc00) === 0xd800;
+    return isHalf ? end - 1 : end;
+  }
   return {
+    LONGEST_TEXT: 160 * 2 ** 20,
+    pieces(line) {
+      const pieces: string[] = [];
+      for (let begin = 0, end = 0; begin < line.length; begin = end) {
+        end = pieceEnd(line, begin);
+        pieces.push(line.slice(begin, end));
+      }
+      return pieces;
+    },
     open() {
       const decoder = new TextDecoder();
       /** The beginning of a line whose end has not arrived. */

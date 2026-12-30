@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import type { WorkerCodec, WorkerCodecHooks, WorkerErrorData } from "./worker-error-data-types";
-import { poll } from "./spawn-runtime-proc-fixture";
+import { messageLines, poll } from "./spawn-runtime-proc-fixture";
 
 const context = {
   ArrayBuffer, BigInt64Array, BigUint64Array, Blob, Boolean, Buffer, DataView, Date, DOMException,
@@ -63,6 +63,7 @@ function workerErrorData() {
     },
     net: {},
     poll,
+    message_lines: messageLines,
   };
   const internal: WorkerInternal = {
     primordials: { Boolean },

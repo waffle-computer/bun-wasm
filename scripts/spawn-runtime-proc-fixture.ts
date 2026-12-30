@@ -22,7 +22,7 @@ interface Lines { add(bytes: Uint8Array): void; next(): string | null; clear(): 
 /** poll.ts itself, for fakes of the runtime's `require`. */
 export const poll: Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
 /** message_lines.ts itself. */
-export const messageLines: { open(): Lines } = runInNewContext(factoryOf("message_lines"), { TextDecoder })();
+export const messageLines: { open(): Lines; pieces(line: string): string[]; readonly LONGEST_TEXT: number } = runInNewContext(factoryOf("message_lines"), { TextDecoder })();
 /** The kind and the descriptor or process of each subscription. */
 export function decode(subscriptions: Uint8Array): [kind: number, id: number][] {
   const words = new Int32Array(subscriptions.slice().buffer);

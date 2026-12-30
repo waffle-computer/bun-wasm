@@ -8,7 +8,8 @@
   const poll = internal.require("poll");
   const lines = internal.require("message_lines");
   type Callback = (error: Error | null) => void;
-  interface Write { bytes: Uint8Array; offset: number; callback?: Callback }
+  /** A message, cut into what one write takes at most. The offset is one in the first of these. */
+  interface Write { readonly pieces: Uint8Array[]; offset: number; callback?: Callback }
 
   function channelError(code: string, message: string) {
     return Object.assign(new Error(message), { code });
@@ -21,14 +22,21 @@
     return error => candidate(error);
   }
 
+  function tooLarge() {
+    return channelError("ERR_IPC_MESSAGE_TOO_LARGE", `The message is too large: as text it has more than ${lines.LONGEST_TEXT} characters`);
+  }
+
   function serialize(message: unknown) {
     const kind = typeof message;
     if (kind !== "object" && kind !== "string" && kind !== "number" && kind !== "boolean") {
       throw Object.assign(new TypeError("IPC message must be an object, string, number or boolean"), { code: "ERR_INVALID_ARG_TYPE" });
     }
+    // An engine has an error of its own for a string that it can't quote.
+    if (typeof message === "string" && message.length > lines.LONGEST_TEXT) throw tooLarge();
     const json = JSON.stringify(message);
     if (json === undefined) throw Object.assign(new TypeError("IPC message is not JSON serializable"), { code: "ERR_INVALID_ARG_TYPE" });
-    return encoder.encode(json + "\n");
+    if (json.length > lines.LONGEST_TEXT) throw tooLarge();
+    return lines.pieces(json + "\n").map(piece => encoder.encode(piece));
   }
 
   function open(target: BunWasm.NodeEmitter, descriptors: BunWasm.IpcDescriptors, childSide = false): BunWasm.ChildIpc {
@@ -81,14 +89,17 @@
     function flush() {
       let progressed = false;
       for (let turn = 0; turn < 32 && queue.length; turn++) {
-        const write = queue[0];
-        const count = native.procWrite(descriptors.output, write.bytes.subarray(write.offset));
+        const write = queue[0], [bytes] = write.pieces;
+        const count = native.procWrite(descriptors.output, bytes.subarray(write.offset));
         if (count === AGAIN || count === 0) break;
         if (count < 0) { close(channelError(count === -64 ? "EPIPE" : "ERR_IPC_CHANNEL_CLOSED", "IPC write failed")); return true; }
         progressed = true;
         queuedBytes -= count;
         write.offset += count;
-        if (write.offset !== write.bytes.length) continue;
+        if (write.offset !== bytes.length) continue;
+        write.offset = 0;
+        write.pieces.shift();
+        if (write.pieces.length) continue;
         queue.shift();
         if (write.callback) complete(write.callback, null);
       }
@@ -100,7 +111,6 @@
         const message: unknown = JSON.parse(line);
         frame.run(queueMessage, undefined, [message]);
       }
-      if (incoming.waiting > 64 * 1024 * 1024) throw channelError("ERR_IPC_MESSAGE_TOO_LARGE", "IPC message exceeds 64 MiB");
     }
     function read(limit = 32) {
       let progressed = false;
@@ -124,10 +134,10 @@
         const done = callbackOf(handle, options, callback);
         if (handle !== undefined && handle !== null && typeof handle !== "function") throw channelError("ERR_NOT_SUPPORTED_IN_WASM", "IPC handle passing is not supported in bun-wasm");
         if (state !== "open") { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel is closed")); return false; }
-        const bytes = serialize(message);
+        const pieces = serialize(message);
         if (!channel.connected) { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel is closed")); return false; }
-        queue.push({ bytes, offset: 0, callback: done });
-        queuedBytes += bytes.length;
+        queue.push({ pieces, offset: 0, callback: done });
+        for (const { length } of pieces) queuedBytes += length;
         const accepted = queuedBytes < HIGH_WATER_MARK;
         internal.markIoDirty?.();
         flush();

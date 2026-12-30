@@ -29,8 +29,7 @@
     catch { return false; }
   }
   function cloneError(message = "The object cannot be cloned") { return new DOMException(message, "DataCloneError"); }
-  /** How long the text of a message can be. Firefox can't quote a much longer string, and the others hold it easily. */
-  const LONGEST_TEXT = 160 * 2 ** 20;
+  const { LONGEST_TEXT } = internal.require("message_lines");
   function tooLarge() { return cloneError(`The message is too large: as text it has more than ${LONGEST_TEXT} characters`); }
   /** The root and the nodes as JSON. An engine has errors of its own for a text that is too long for it. */
   function textOf({ root, nodes }: Graph) {
@@ -61,7 +60,7 @@
   function create(hooks: BunWasm.WorkerCodecHooks): BunWasm.WorkerCodec {
     const copyShared = hooks.copyShared;
     function prepare(value: unknown, transfer?: unknown, { source, asText = false }: BunWasm.WorkerMessageOptions = {}) {
-      const processEnv = typeof internal.require === "function" ? internal.require("process").env : undefined;
+      const processEnv = internal.require("process").env;
       const list = transfer == null ? [] : transfer;
       if (typeof list !== "object" || !(Symbol.iterator in list)) throw new TypeError("transferList must be iterable");
       const items = Array.from(list as Iterable<unknown>);

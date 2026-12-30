@@ -33,6 +33,7 @@ function codec() {
     },
     require(name: string) {
       if (name === "process") return { env: processEnv };
+      if (name === "message_lines") return messageLines;
       throw new Error(`Unexpected module ${name}`);
     },
     isProxy(value: unknown) { return typeof value === "object" && value !== null && proxies.has(value); },

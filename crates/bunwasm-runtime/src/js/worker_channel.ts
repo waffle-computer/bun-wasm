@@ -22,13 +22,6 @@
    */
   type Attempt = { output: number; token: number; apply(written: number): void };
   let unsettled: Attempt | null = null;
-  /** A write copies all that is left of its text, however little the pipe takes, so a long line is cut into texts of this length. */
-  const PIECE = 256 * 2 ** 10;
-  /** Where the piece that begins here ends. The two halves of a character stay together. */
-  function pieceEnd(line: string, begin: number) {
-    const end = begin + PIECE, isHalf = (line.charCodeAt(end - 1) & 0xfc00) === 0xd800;
-    return isHalf ? end - 1 : end;
-  }
   /** Bytes any channel of this guest has had counted, for a flush to tell whether it moved some. */
   let moved = 0;
   function finish(attempt: Attempt, written: number) {
@@ -120,10 +113,7 @@
       return moved !== start;
     }
     function push(line: string) {
-      for (let begin = 0, end = 0; begin < line.length; begin = end) {
-        end = pieceEnd(line, begin);
-        outgoing.push(line.slice(begin, end));
-      }
+      for (const piece of lines.pieces(line)) outgoing.push(piece);
     }
     function enqueue(frame: BunWasm.WorkerFrame) {
       const graph = frame.body?.graph as BunWasm.WorkerGraph | undefined;

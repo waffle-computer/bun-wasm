@@ -325,3 +325,57 @@ test("fork forwards ordered raw execArgv, with inheritance, explicit replacement
     expect(fake.open()).toBe(0);
   }
 });
+
+/** The longest text that a message can have, in characters. */
+const LONGEST = 160 * 2 ** 20;
+
+test("messages of more than 64 MiB go both ways, in pieces, and the callback comes once", async () => {
+  const { fake, pump, pumpTurn, child, record, descriptors } = setup();
+  const text = "é😀".repeat(18 * 2 ** 20), sizes: number[] = [], callbacks: unknown[] = [], messages: unknown[] = [];
+  const write = fake.native.procWrite;
+  fake.native.procWrite = (fd: number, bytes: Uint8Array) => { sizes.push(bytes.length); return write(fd, bytes); };
+  child.on("message", (message: unknown) => messages.push(message));
+  child.send({ text }, (error: unknown) => callbacks.push(error));
+  let line = "";
+  while (!line.endsWith("\n")) {
+    pumpTurn();
+    line += fake.childRead(record, descriptors.input);
+  }
+  await Promise.resolve();
+  expect(line === JSON.stringify({ text }) + "\n").toBe(true);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(2 ** 20);
+  expect(callbacks).toEqual([null]);
+  fake.childWrite(record, descriptors.output, line);
+  fake.childWrite(record, descriptors.output, '"next"\n');
+  while (messages.length < 2) { pumpTurn(); await Promise.resolve(); }
+  expect((messages[0] as { text: string }).text === text).toBe(true);
+  expect(messages[1]).toBe("next");
+  fake.exit(record, 0);
+  await pump();
+}, 120_000);
+
+test("a message that is too large throws, and the channel goes on", async () => {
+  const { fake, pump, child, record, descriptors } = setup();
+  const errors: unknown[] = [];
+  child.on("error", (error: unknown) => errors.push(error));
+  for (const message of ["x".repeat(LONGEST), { text: "x".repeat(LONGEST) }, "\"".repeat(LONGEST / 2)]) {
+    expect(() => child.send(message, () => errors.push("callback"))).toThrow(expect.objectContaining({ code: "ERR_IPC_MESSAGE_TOO_LARGE" }));
+  }
+  expect(child.connected).toBe(true);
+  child.send("next");
+  expect(fake.childRead(record, descriptors.input)).toBe('"next"\n');
+  fake.exit(record, 0);
+  await pump();
+  expect(errors).toEqual([]);
+}, 120_000);
+
+test("a long message that nobody takes any more is one error", async () => {
+  const { fake, pump, child, record } = setup();
+  const errors: unknown[] = [];
+  child.on("error", (error: unknown) => errors.push(error));
+  fake.native.procWrite = () => -6;
+  child.send("x".repeat(2 ** 20));
+  fake.exit(record, 0);
+  await pump();
+  expect(errors).toEqual([expect.objectContaining({ code: "ERR_IPC_CHANNEL_CLOSED" })]);
+});
