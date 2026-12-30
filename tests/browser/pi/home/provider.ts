@@ -8,7 +8,7 @@ const STREAM = { "content-type": "text/event-stream" };
 /** Between two pieces of an answer, so that they come one by one. */
 const PIECE_MS = 20;
 /** Pi shows only the last lines of a longer output. */
-const COMMAND = 'bun greeting.ts | tee said.txt; [ -t 0 ] || echo "no terminal" >&2; exit 3';
+const COMMAND = 'bun greeting.ts | sed "w said.txt"; [ -t 0 ] || echo "no terminal" >&2; exit 3';
 
 interface Message { readonly role: string; readonly content: string | readonly { readonly type: string; readonly text?: string }[] | null }
 interface Asked { readonly model: string; readonly stream: boolean; readonly messages: readonly Message[]; readonly tools: readonly { readonly function: { readonly name: string } }[] }
