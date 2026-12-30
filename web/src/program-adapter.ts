@@ -3,12 +3,14 @@
  * their own Worker: `bun.wasm` prepares them in `_start`, and this goes on when that has returned.
  */
 import { startEngineHost } from "./engine-host.js";
-import { createNativeSharedBuffer } from "./shared-objects/native.ts";
+import { openObjectPort } from "./shared-objects/program.ts";
 
 /** What Waffle gives an adapter for its calls to the kernel. */
 interface Lane {
   /** Its first word moves when a child ends, a signal comes, or a descriptor changes that was looked at. */
   readonly news: Int32Array;
+  /** Leads to the page, if that has registered the adapter with `connect`. */
+  readonly port?: MessagePort;
   /** Whether an error is the end of this program, which nothing may catch. */
   isOver(error: unknown): boolean;
   /** Makes a call of the program to the kernel. */
@@ -31,10 +33,11 @@ function hasScripts({ exports }: WebAssembly.Instance): boolean {
 
 /**
  * Ends the process and never returns. The kernel ends this Worker, and until then it stands still: no
- * `finally`, callback or microtask of a script runs after `process.exit()`.
+ * `finally`, callback or microtask of a script runs after `process.exit()`. `settle` sends what has to be sent.
  */
-function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait): (code: number) => never {
+function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait, settle: () => void): (code: number) => never {
   return code => {
+    settle();
     try {
       lane.call(EXIT, code);
     } catch {
@@ -45,17 +48,20 @@ function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait): (co
 }
 
 export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapter {
-  const onExit = exitWith(lane, new Int32Array(createNativeSharedBuffer(Int32Array.BYTES_PER_ELEMENT)), Atomics.wait);
+  const stand = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+  const { wait } = Atomics;
   return {
     imports: {},
     async after(instance) {
       if (!hasScripts(instance)) return 0;
+      const sharedObjects = lane.port && openObjectPort(lane.port);
       return startEngineHost({
         instance,
         news: lane.news,
         moduleUrls: "blob",
         isExecutionUnwind: error => lane.isOver(error),
-        onExit,
+        onExit: exitWith(lane, stand, wait, () => sharedObjects?.settle()),
+        sharedObjects,
       });
     },
   };

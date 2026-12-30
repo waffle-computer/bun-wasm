@@ -10,75 +10,46 @@ declare namespace BunWasm {
     pending: [number, WorkerGraph][];
     closing: number | null;
     closed: boolean;
-    lane?: PortLane | null;
-  }
-  /** A channel's shared lane and which of its two rings this end reads. */
-  interface LaneBacking { buffer: SharedArrayBuffer; poolIndex: number | null; }
-  interface PortLane extends LaneBacking { side: 0 | 1; }
-  interface SharedLane {
-    reserve(text: string): { commit(): void; abort(): void } | null;
-    drain(consume: (text: string) => void): number;
-    watch(ready: () => void): () => void;
-    close(): void;
-    peerClosed(): boolean;
   }
   type WorkerNode =
     | ["undefined"] | ["null"] | ["string", string] | ["number", string] | ["boolean", boolean] | ["bigint", string]
     | ["object", [string, number][]] | ["array", number, [string, number][]]
     | ["map", [number, number][]] | ["set", number[]] | ["date", string] | ["regexp", string, string]
     | ["blob", string, string] | ["crypto-key", string] | ["buffer", string, number] | ["view", string, number, number, number]
-    | ["node-buffer", number, number, number] | ["shared", string, number]
-    | ["wasm-module", string] | ["wasm-memory", string, number]
+    | ["node-buffer", number, number, number] | ["shared", number, number]
+    | ["wasm-module", number] | ["wasm-memory", number, number]
     | ["error", string, string, string | null, number] | ["boxed", number]
-    | ["port", Omit<PortSnapshot, "queue" | "lane"> & { side?: never; poolIndex?: never }, number] | ["port", Omit<PortSnapshot, "queue" | "lane"> & { side: 0 | 1; poolIndex: number | null }, number, number];
-  interface WorkerGraph { root: number; nodes: WorkerNode[]; }
+    | ["port", Omit<PortSnapshot, "queue" | "pending"> & { pending: [number, PackedGraph][] }, number];
+  /** What JSON can't carry, and only the page can hand from one Worker to another (web/src/shared-objects). */
+  type SharedObject = SharedArrayBuffer | WebAssembly.Module | WebAssembly.Memory;
+  interface WorkerGraph {
+    root: number;
+    nodes: WorkerNode[];
+    /** Those that nodes name by number. They go beside the text of the message, never in it. */
+    objects?: readonly SharedObject[];
+  }
+  /** The graph of a message inside another one: which of the outer one's objects are its own. */
+  interface PackedGraph { root: number; nodes: WorkerNode[]; packed?: [first: number, count: number]; }
   interface PortTransfer {
     snapshot: PortSnapshot;
     validate(): void;
-    /** `toward`: the port this transfer travels to over its channel lane, which holds it until restored. */
-    publish?(toward?: string): void;
-    beforeCommit?(): void;
     commit(): void;
   }
   interface WorkerCodecHooks {
-    sharedObjects?: SharedObjects;
+    /** Without it a message can't have shared memory or modules. */
+    copyShared?: SharedObjects["copy"];
     buffer?: { isBuffer(value: unknown): boolean; from(buffer: ArrayBuffer, offset: number, length: number): Uint8Array };
     isPort(value: unknown): boolean;
     prepare(value: unknown): PortTransfer;
     restore(snapshot: PortSnapshot): unknown;
     activate(value: unknown): void;
   }
-  interface SharedReference { readonly id: string; readonly byteLength: number; }
-  interface SharedPublication {
-    reference(buffer: SharedArrayBuffer): SharedReference;
-    referenceWasm?(value: WebAssembly.Module | WebAssembly.Memory): SharedReference;
-    publish(): void;
-    commit(): void;
-    abort(): void;
-  }
-  interface SharedObjects {
-    readonly mailbox?: { drain(consume: (bytes: Uint8Array) => void | boolean): number; close(): void };
-    readonly lanes?: { create(): LaneBacking; open(backing: LaneBacking, side: 0 | 1): SharedLane };
-    readonly routes?: {
-      readonly owner: string;
-      readonly enabled: boolean;
-      send(command: unknown): boolean;
-      retired(id: string): boolean;
-      transaction(deliver: () => void, commit: () => void): void;
-      tryTransaction(deliver: () => void, commit: () => void): boolean;
-      onCredit(ready: () => void): void;
-      credit(): void;
-    };
-    begin(): SharedPublication;
-    read(reference: SharedReference): SharedArrayBuffer;
-    readWasm?(reference: SharedReference): WebAssembly.Module | WebAssembly.Memory;
-    wait(references: readonly SharedReference[], ready: () => void): (() => void) | null;
-  }
+  type ObjectLink = import("../../../../web/src/shared-objects/program").ObjectLink;
+  type SharedObjects = import("../../../../web/src/shared-objects/program").SharedObjects;
   interface WorkerCodec {
-    prepare(value: unknown, transfer?: unknown, forbidden?: readonly string[]): { graph: WorkerGraph; commit(deliver?: () => void, toward?: string): void; abort(): void };
+    prepare(value: unknown, transfer?: unknown, forbidden?: readonly string[]): { graph: WorkerGraph; commit(deliver?: () => void): void; abort(): void };
     encode(value: unknown, transfer?: unknown, forbidden?: readonly string[]): WorkerGraph;
     decode(value: unknown): unknown;
-    wait(value: unknown, ready: () => void): (() => void) | null;
   }
   interface WorkerErrorData { graph: WorkerGraph; code: unknown; }
   interface WorkerLimits {
@@ -192,14 +163,27 @@ declare namespace BunWasm {
     cancelIoWaiters(): void;
     hostError(handle: number, fallback: string): Error;
   }
+  /** One line in the pipe between a worker and its parent. */
+  interface WorkerFrame {
+    readonly kind: string;
+    readonly path?: WorkerRoute;
+    readonly body?: Record<string, unknown>;
+    /** How many shared objects belong to the graph in it. */
+    readonly objects?: number;
+  }
   interface WorkerChannel {
-    send(frame: unknown): void;
-    drain(): void;
+    send(frame: WorkerFrame): void;
+    /** Writes all that is queued. With a time in ms it gives up when the pipe takes nothing for so long. */
+    drain(patience?: number): void;
     /** What the idle loop sleeps on: the input, plus the output while frames are queued. */
     subscriptions(): Uint8Array;
-    pump(receive: (frame: unknown) => void): boolean;
+    pump(receive: (frame: WorkerFrame) => void): boolean;
     close(): void;
     readonly pending: boolean;
+    /** Whether a frame has begun whose end isn't here. */
+    readonly partial: boolean;
+    /** Whether the frame that waits for its shared objects is for this port. */
+    holds(port: string): boolean;
     readonly ended: boolean;
   }
   /** message_lines.ts */
@@ -218,7 +202,7 @@ declare namespace BunWasm {
     programIdentity(): [pid: number, parentPid: number];
     require(name: "process"): GuestProcess;
     require(name: "worker_codec"): { create(hooks: WorkerCodecHooks): WorkerCodec };
-    require(name: "worker_channel"): { open(input: number, output: number): WorkerChannel };
+    require(name: "worker_channel"): { open(input: number, output: number, link?: ObjectLink): WorkerChannel };
     require(name: "worker_threads"): { isMainThread: boolean; initialize(): void; Worker: new(filename: unknown, options?: unknown) => ThreadWorker };
     require(name: "net"): NetWaiterModule;
     require(name: "io_pump"): { stepAll(waiters: Set<IoWaiter>): boolean };

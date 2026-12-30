@@ -8,10 +8,8 @@ import { memoryViews } from "./memory-views.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "./buffer-transfer.ts";
 import { ContentModules } from "./content-modules.ts";
 import { createModuleRecords } from "./module-records.ts";
-import { bindSharedObjectHost } from "./shared-objects/host.ts";
 import { hostCrypto } from "./host-crypto.ts";
 import { reportWasmCallTrap } from "./wasm-call-trap.ts";
-import { installSharedBufferRealm } from "./shared-objects/realm.ts";
 import { createTickScheduler } from "./tick-scheduler.ts";
 import { createIoPumpGate } from "./io-pump-gate.ts";
 import { createNewsListener } from "./news-listener.ts";
@@ -431,7 +429,7 @@ class ExitSignal {
  * @param {(error: unknown) => boolean} [o.isExecutionUnwind] executor-owned native control to reject to its bootstrap
  * @param {Int32Array} [o.news]  the word that the kernel moves when a child ends, a signal comes or a
  *   descriptor changes that this process has looked at; an idle loop waits on it
- * @param {import("./shared-objects/service").SharedObjectService} [o.sharedObjects] private backing transport
+ * @param {import("./shared-objects/program").ObjectPort} [o.sharedObjects]  takes shared memory and modules to the parent and to workers
  * @returns {Promise<number>} the exit code (if onExit returns)
  */
 export function startEngineHost(o) {
@@ -444,7 +442,7 @@ export function startEngineHost(o) {
     host.start();
   } catch (error) {
     if (host) host.exit(undefined, { error });
-    else { o.sharedObjects?.close(); reject(error); }
+    else reject(error);
   }
   return promise;
 }
@@ -528,8 +526,6 @@ class EngineHost {
     if (!this.o.modules) native.hostUseModuleRecords();
     let internal;
     try {
-      // The guest's constructor from here on; first-party and Waffle allocators captured the native one at bundle evaluation.
-      if (this.o.sharedObjects) installSharedBufferRealm(this.o.sharedObjects.claimBuffer);
       const factory = this.evalPolyfill("bootstrap");
       internal = factory(native);
     } catch (err) {
@@ -610,15 +606,12 @@ class EngineHost {
 
   valueNatives(mapPosition) {
     const host = this;
-    const shared = this.o?.sharedObjects;
+    const sharedObjects = this.o?.sharedObjects;
+    if (sharedObjects) sharedObjects.onNews = () => host.schedule(0);
     return {
       contextHooks: !host.o.asyncContext,
       ...createScriptEvaluation((code, filename) => host.evalAt(code, filename), mapPosition),
-      sharedObjects: shared ? bindSharedObjectHost(shared, {
-        active: () => !host.exited,
-        pending: delta => { host.pendingAsync += delta; },
-        wake: () => host.schedule(0),
-      }) : undefined,
+      sharedObjects,
       exit(code) {
         const status = (code | 0) & 0xff;
         host.exit(status);
@@ -1403,8 +1396,6 @@ class EngineHost {
     } catch (error) {
       recordCleanupError(error);
     } finally {
-      try { this.o.sharedObjects?.close(); }
-      catch (error) { recordCleanupError(error); }
       try { this.disposeNativeStreams?.(); }
       catch (error) { recordCleanupError(error); }
       try { this.native?.tlsDispose(); }

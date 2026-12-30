@@ -15,8 +15,7 @@
   const channels = new Map<string, Set<BroadcastChannel>>();
   const localPorts = new Map<string, MessagePort>();
   const deleteLocalPort = localPorts.delete.bind(localPorts);
-  let restoredPorts: MessagePort[] | null = null;
-  const children = new Map<number, { ref: boolean; send(frame: unknown): void; pump(): boolean; watch(): Uint8Array; event(frame: Record<string, unknown>): void }>();
+  const children = new Map<number, { ref: boolean; readonly channel: BunWasm.WorkerChannel; send(frame: BunWasm.WorkerFrame): void; pump(): boolean; event(frame: Record<string, unknown>): void }>();
   const owners = new Map<string, { owner: Route | null; origin: Route; version: number; peer: string | null; sent: number; ready: boolean }>();
   const pending = new Map<string, Record<string, unknown>[]>();
   const members = new Map<string, { route: Route; group: string }>();
@@ -24,7 +23,8 @@
   let nextWorker = 0;
   let applyingEnv = false;
   let initialized = false;
-  let restoringLocally = false;
+  /** Set while the shared objects of `workerData` are on their way. */
+  let startup: ReturnType<typeof deferredInitialization> | null = null;
   let parentPort: MessagePort | null = null;
   let parentChannel: BunWasm.WorkerChannel | null = null;
   const config = workerConfig(process.env.BUNWASM_WORKER_INIT);
@@ -51,7 +51,7 @@
     const path = parseRoute(value.route);
     if (typeof value.envGroup !== "string" || !Array.isArray(value.argv) || !value.argv.every(arg => typeof arg === "string") || !Array.isArray(value.execArgv) || !value.execArgv.every(arg => typeof arg === "string")) throw new TypeError("Invalid worker initialization");
     return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv,
-      graph: value.graph, resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
+      graph: record(value.graph), objects: Number(value.objects ?? 0), resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
   }
   function webOptions(value: unknown): BunWasm.WebWorkerOptions | null {
     if (value === undefined || value === null) return null;
@@ -99,11 +99,6 @@
     child?.send({ kind: "down", path, body });
   }
   function root(body: Record<string, unknown>) {
-    const routes = internal.sharedObjects?.routes;
-    if (routes?.enabled && (body.kind === "bind" || body.kind === "moving" || body.kind === "port-data" || body.kind === "port-close" || body.kind === "closed")) {
-      if (!routes.send(body)) throw cloneError("Shared route mailbox is full");
-      return;
-    }
     if (route.length) { parentChannel?.send({ kind: "up", body }); return; }
     rootCommand(body);
   }
@@ -136,24 +131,6 @@
       if (!Array.isArray(node) || node[0] !== "port") continue;
       own(snapshotRecord(node[1]), owner, owner, false);
     }
-  }
-  function registerLocalTransfers(graph: Graph) {
-    for (const node of graph.nodes) {
-      if (node[0] === "port") registerLocalPort(node[1]);
-    }
-  }
-  function registerLocalPort(snapshot: Omit<Snapshot, "queue">) {
-    root({ kind: "bind", snapshot, owner: route });
-    for (const [, graph] of snapshot.pending) registerLocalTransfers(graph);
-  }
-  function discardPendingTransfers(graph: Graph) {
-    for (const node of graph.nodes) {
-      if (node[0] === "port") discardPendingPort(node[1]);
-    }
-  }
-  function discardPendingPort(snapshot: Omit<Snapshot, "queue">) {
-    root({ kind: "closed", id: snapshot.id });
-    for (const [, graph] of snapshot.pending) discardPendingTransfers(graph);
   }
   function routePacket(body: Record<string, unknown>) {
     if (typeof body.id !== "string") return;
@@ -229,43 +206,18 @@
     if (typeof body.child === "number") { children.get(body.child)?.event(body); return; }
     throw new Error("Unknown worker delivery");
   }
-  function mailboxDelivery(body: Record<string, unknown>) {
-    const routes = internal.sharedObjects?.routes;
-    if (!routes || typeof body.receipt !== "string") throw new Error("Missing mailbox receipt");
-    if (typeof body.id !== "string") throw new Error("Invalid mailbox target");
-    if (!localPorts.has(body.id)) return routes.send({ kind: "returned", receipt: body.receipt });
-    direct(body);
-    return routes.send({ kind: "received", receipt: body.receipt });
-  }
-  function decodeReceived(graph: Graph) {
-    const routes = internal.sharedObjects?.routes;
-    if (!routes?.enabled || restoringLocally) return messagePacket(codec.decode(graph));
-    if (!routes.tryTransaction(() => registerLocalTransfers(graph), () => {})) return null;
-    const created: MessagePort[] = [];
-    restoredPorts = created; restoringLocally = true;
-    try { return messagePacket(codec.decode(graph)); }
-    catch (error) { for (const port of created) portOps.discard(port); discardPendingTransfers(graph); throw error; }
-    finally { restoredPorts = null; restoringLocally = false; }
-  }
-  function sharedLanes() {
-    const shared = internal.sharedObjects;
-    return shared?.routes?.enabled ? shared.lanes : undefined;
+  /** The pipes to the parent and to the workers. */
+  function pipes() {
+    const list = Array.from(children.values(), child => child.channel);
+    return parentChannel ? list.concat(parentChannel) : list;
   }
   function pump() {
-    const shared = internal.sharedObjects;
-    // Drain lane packets before a broker close can overtake them.
-    let failed: { error: unknown } | null = null;
-    for (const port of Array.from(localPorts.values())) {
-      try { portOps.drainLane(port); }
-      catch (error) { failed ??= { error }; }
-    }
-    const drained = shared?.routes?.enabled ? shared.mailbox?.drain(bytes => mailboxDelivery(record(JSON.parse(native.utf8Decode(bytes))))) || 0 : 0;
-    if (drained) shared?.routes?.credit();
-    let progress = Boolean(drained);
+    startup?.resume();
+    if (startup?.pending) return false;
+    let progress = false;
     for (const port of localPorts.values()) progress = portOps.retry(port) || progress;
     progress = parentChannel?.pump(incoming) || progress;
     for (const child of Array.from(children.values())) progress = child.pump() || progress;
-    if (failed) throw failed.error;
     return progress;
   }
 
@@ -278,7 +230,6 @@
   interface PortState {
     id: string; peer: string | null; version: number; sent: number; received: number;
     queue: unknown[]; pending: Map<number, Graph>; peerClosing: number | null;
-    lane: (BunWasm.PortLane & { io: BunWasm.SharedLane; stop: () => void }) | null;
     phase: "open" | "closing" | "closed";
     /** Owns selected messages across failed scheduling, including after local close replaces queue. */
     batch: DeliveryBatch | null;
@@ -301,17 +252,15 @@
       if (event instanceof MessageEvent) this.emit("message", messagePayloads.has(event) ? messagePayloads.get(event) : event.data);
     };
     #onmessage: ((event: MessageEvent) => unknown) | null = null;
-    #attachmentWait: (() => void) | null = null;
     onmessageerror: ((event: MessageEvent) => unknown) | null = null;
     constructor(key: object, snapshot?: Snapshot) {
       super();
       if (key !== token) throw Object.assign(new TypeError("Illegal constructor"), { code: "ERR_CONSTRUCT_CALL_INVALID" });
-      const id = `${internal.sharedObjects?.routes?.enabled ? internal.sharedObjects.routes.owner : routeKey(route)}:${nextPort++}`;
+      const id = `${routeKey(route)}:${nextPort++}`;
       const value = snapshot || { id, peer: null, version: 0, sent: 0, received: 0, queue: [], pending: [], closing: null, closed: false };
       this.#state = { id: value.id, peer: value.peer, version: value.version, sent: value.sent, received: value.received, queue: value.queue,
-        pending: new Map(value.pending), peerClosing: value.closing, lane: null,
+        pending: new Map(value.pending), peerClosing: value.closing,
         phase: value.closed ? "closed" : "open", batch: null, started: false, scheduled: 0, turn: 0 };
-      if (value.lane && !value.closed) this.#openLane(value.lane);
       localPorts.set(value.id, this);
       EventEmitter.call(this);
       internal.eventTargets.observe(this, type => { if (type === "message") this.#messageChanged(); });
@@ -322,123 +271,38 @@
     static #pair(): [MessagePort, MessagePort] {
       const first = new MessagePort(token); const second = new MessagePort(token);
       first.#value().peer = second.#value().id; second.#value().peer = first.#value().id;
-      const bind = () => { first.#bind(); second.#bind(); };
-      try {
-        const routes = internal.sharedObjects?.routes;
-        if (routes?.enabled) routes.transaction(bind, () => {});
-        else bind();
-      } catch (error) { MessagePort.#discard(first); MessagePort.#discard(second); throw error; }
+      try { first.#bind(); second.#bind(); }
+      catch (error) { MessagePort.#discard(first); MessagePort.#discard(second); throw error; }
       return [first, second];
     }
     static #discard(port: MessagePort) {
-      port.#closeLane(true); localPorts.delete(port.#value().id); port.#state = null;
-    }
-    // A channel whose ends live in different processes carries its packets in its own shared lane.
-    #openLane(lane: BunWasm.PortLane) {
-      const lanes = sharedLanes(), state = this.#value();
-      if (!lanes || state.lane) return;
-      const io = lanes.open(lane, lane.side);
-      state.lane = { ...lane, io, stop: io.watch(() => internal.realTimers.setImmediate(pump)) };
-    }
-    /** Stops reading the lane: for good when the port closes, or until a transferred port's next owner reads it. */
-    #closeLane(closed: boolean) {
-      const state = this.#state;
-      if (!state?.lane) return;
-      if (closed) state.lane.io.close();
-      state.lane.stop(); state.lane = null;
-    }
-    #ensureLane() {
-      const state = this.#value(), lanes = sharedLanes();
-      const other = state.peer === null ? undefined : localPorts.get(state.peer);
-      if (state.lane || !lanes || !other) return;
-      if (!other.#state || other.#state.lane) return;
-      const backing = lanes.create();
-      this.#openLane({ ...backing, side: 0 }); other.#openLane({ ...backing, side: 1 });
-    }
-    static #drainLane(port: MessagePort, defer = false) {
-      const state = port.#state;
-      if (!state?.lane || state.phase !== "open") return;
-      let arrived = false;
-      state.lane.io.drain(text => {
-        const body = record(JSON.parse(text));
-        if (typeof body.sequence !== "number" || body.kind !== "port-data" && body.kind !== "port-close") throw new Error("Invalid lane packet");
-        if (body.kind === "port-close") state.peerClosing = Math.max(state.peerClosing ?? 0, body.sequence);
-        else if (body.sequence >= state.received) state.pending.set(body.sequence, body.graph as Graph);
-        arrived = true;
-      });
-      if (arrived && !defer && state.phase === "open") port.#accept();
-    }
-    /** Reserves a packet on the lane, visible to the peer's owner once committed; null when the lane is full. */
-    #laneFrame(packet: Record<string, unknown>) {
-      return this.#value().lane?.io.reserve(JSON.stringify(packet)) ?? null;
-    }
-    /** Sends this end's close behind its lane data; false when it must take the broker. A closed peer needs none. */
-    #laneClose(sent: number) {
-      const lane = this.#value().lane;
-      if (!lane) return false;
-      if (lane.io.peerClosed()) return true;
-      let frame: ReturnType<typeof lane.io.reserve>;
-      try { frame = lane.io.reserve(JSON.stringify({ kind: "port-close", sequence: sent })); }
-      catch (error) {
-        if (lane.io.peerClosed()) return true;
-        throw error;
-      }
-      frame?.commit();
-      return frame !== null;
-    }
-    /**
-     * Stages a message inside the codec transaction. A lane frame must be reserved here, before
-     * transfers detach: a full lane rejects the message rather than accept it where the peer's
-     * owner cannot see the complete frame at once.
-     */
-    #stagePacket(graph: Graph, sequence: number, other: MessagePort | undefined) {
-      const state = this.#value();
-      if (other) {
-        if (internal.sharedObjects?.routes?.enabled) registerLocalTransfers(graph);
-        return null;
-      }
-      if (!state.lane) { root({ kind: "port-data", id: state.peer, from: state.id, sequence, graph }); return null; }
-      const frame = this.#laneFrame({ kind: "port-data", sequence, graph });
-      if (!frame) throw cloneError("MessagePort lane is full: the receiver has not read 1 MiB of earlier messages");
-      return frame;
+      localPorts.delete(port.#value().id); port.#state = null;
     }
     #value() { if (!this.#state) throw cloneError("MessagePort is detached"); return this.#state; }
     #snapshot(version = this.#value().version): Snapshot {
       const state = this.#value();
       return { id: state.id, peer: state.peer, version, sent: state.sent, received: state.received,
-        queue: state.queue.slice(), pending: Array.from(state.pending), closing: state.peerClosing, closed: state.phase === "closed",
-        lane: state.lane ? { buffer: state.lane.buffer, side: state.lane.side, poolIndex: state.lane.poolIndex } : null };
+        queue: state.queue.slice(), pending: Array.from(state.pending), closing: state.peerClosing, closed: state.phase === "closed" };
     }
     #bind() {
-      if (restoringLocally) return;
-      const { queue: _queue, lane: _lane, ...snapshot } = this.#snapshot(); root({ kind: "bind", snapshot, owner: route });
+      const { queue: _queue, ...snapshot } = this.#snapshot(); root({ kind: "bind", snapshot, owner: route });
     }
     static #restore(snapshot: Snapshot) {
-      const port = new MessagePort(token, snapshot);
-      restoredPorts?.push(port); return port;
+      return new MessagePort(token, snapshot);
     }
     static #activate(value: unknown) { if (!(value instanceof MessagePort)) throw invalidPort(); value.#bind(); value.#accept(); }
     static #prepare(value: unknown): BunWasm.PortTransfer {
       if (!(value instanceof MessagePort)) throw invalidPort();
       const state = value.#value();
       if (state.phase !== "open") throw cloneError("Cannot transfer a closed MessagePort");
-      // Packets still on this side's lane wait there for the new owner.
-      value.#ensureLane();
       const snapshot = value.#snapshot(state.version + 1);
       return {
         snapshot,
         validate() { if (value.#state !== state || state.phase !== "open") throw cloneError("MessagePort changed during transfer"); },
-        publish(toward?: string) {
-          if (!internal.sharedObjects?.routes?.enabled) return;
-          const { queue: _queue, lane: _lane, ...metadata } = snapshot;
-          root({ kind: "moving", snapshot: metadata, origin: route, toward });
-        },
-        beforeCommit() { value.#attachmentWait?.(); value.#attachmentWait = null; },
         commit() {
           internal.messagePortRefs.delete(state);
-          value.#closeLane(false); deleteLocalPort(state.id); value.#state = null;
-          if (internal.sharedObjects?.routes?.enabled) return;
-          const { queue: _queue, lane: _lane, ...metadata } = snapshot;
+          deleteLocalPort(state.id); value.#state = null;
+          const { queue: _queue, ...metadata } = snapshot;
           root({ kind: "moving", snapshot: metadata, origin: route });
         },
       };
@@ -447,9 +311,9 @@
       const state = port.#state;
       if (!state) return undefined;
       if (!state.queue.length) {
-        if (!port.#attachmentWait) return undefined;
-        // The head frame cannot decode in this synchronous turn. It stays pending, whole, and delivers once this thread's event loop runs.
-        throw Object.assign(new Error("receiveMessageOnPort: the next message needs a shared backing that is not attached in this thread; it will be delivered once this thread's event loop runs"), { code: "ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED" });
+        if (!pipes().some(pipe => pipe.holds(state.id))) return undefined;
+        // A browser hands a new shared object to a Worker in its event loop only.
+        throw Object.assign(new Error("receiveMessageOnPort: the next message has shared memory or a module that this thread gets in its event loop only; it will be delivered then"), { code: "ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED" });
       }
       const queue = state.queue, batch = state.batch;
       const packet = queue.shift();
@@ -462,8 +326,6 @@
       const state = port.#state;
       if (!state || state.phase === "closed") return;
       if (kind === "port-close") {
-        // A broker terminal can count fewer packets than the lane carried: take the lane's first.
-        MessagePort.#drainLane(port, true);
         state.peerClosing = Math.max(state.peerClosing ?? 0, sequence); port.#accept(); return;
       }
       if (sequence < state.received) return;
@@ -476,31 +338,20 @@
     }
     #accept() {
       const state = this.#value();
-      this.#attachmentWait?.(); this.#attachmentWait = null;
       while (this.#acceptNext(state)) { /* Keep contiguous messages in sequence order. */ }
       this.#schedule();
       this.#maybeClose();
     }
     #acceptNext(state: PortState): boolean {
       const graph = state.pending.get(state.received);
-      if (!graph || state.phase === "closed" || state.phase === "closing" && state.lane !== null) return false;
-      try {
-        this.#attachmentWait = codec.wait(graph, () => this.#retryAttachments());
-        if (this.#attachmentWait) return false;
-        const decoded = decodeReceived(graph);
-        if (!decoded) return false;
-        state.queue.push(decoded);
-      } catch (error) { internal.realTimers.setImmediate(() => this.dispatchEvent(new MessageEvent("messageerror", { data: error }))); }
+      if (!graph || state.phase === "closed") return false;
+      try { state.queue.push(messagePacket(codec.decode(graph))); }
+      catch (error) { internal.realTimers.setImmediate(() => this.dispatchEvent(new MessageEvent("messageerror", { data: error }))); }
       state.pending.delete(state.received++);
       return true;
     }
-    #retryAttachments() {
-      if (this.#state?.phase !== "open") return;
-      this.#accept();
-    }
     /**
-     * The pump's pass over a port: frames that waited for an attachment are decoded, and
-     * delivery that could not be queued when it was due is queued. True while delivery is still
+     * The pump's pass over a port: delivery that could not be queued when it was due is queued. True while delivery is still
      * owed, so the loop steps again instead of sleeping on a queue nothing will deliver.
      */
     static #retry(port: MessagePort): boolean {
@@ -510,7 +361,7 @@
       return !state.scheduled && Boolean(state.batch || state.phase === "closing" || state.started && state.queue.length);
     }
     #retryDelivery(state: PortState) {
-      if (state.phase === "open" && state.pending.size && !this.#attachmentWait) this.#accept();
+      if (state.phase === "open" && state.pending.size) this.#accept();
       if (state.scheduled) return;
       if (state.batch) { this.#continueBatch(state, state.batch); return; }
       if (state.phase === "closing") { this.#scheduleLocalClose(state); return; }
@@ -522,6 +373,7 @@
       if (state.queue.length || state.pending.size || state.scheduled || state.batch) return;
       this.#disconnect();
     }
+    static #isEmpty(port: MessagePort) { return port.#state !== null && !port.#state.queue.length; }
     static #sent(port: MessagePort) { return port.#state?.sent || 0; }
     static #received(port: MessagePort) { return port.#state?.received || 0; }
     static #drained(port: MessagePort) { return !port.#state || !port.#state.queue.length && !port.#state.pending.size && !port.#state.scheduled && !port.#state.batch; }
@@ -596,24 +448,13 @@
       const state = this.#state;
       if (!state || state.phase !== "open" || !state.peer) return;
       const other = localPorts.get(state.peer);
-      const lane = other ? null : state.lane;
-      // Refuse before preparing: past this point only plan.commit may fail, and it aborts the plan.
-      if (lane && internal.sharedObjects?.routes?.retired(state.peer)) throw cloneError("MessagePort peer is closed");
       const list = transfers(transfer);
       const packet = { data: value, ports: list.filter(item => item instanceof MessagePort) };
       const plan = codec.prepare(packet, list, [state.id, state.peer]);
       const sequence = state.sent;
-      // The lane frame becomes visible only after transfers and detachment commit. Ports it
-      // carries stay in the custody of the lane's destination port until restored.
-      const staged: { frame: { commit(): void; abort(): void } | null } = { frame: null };
-      try { plan.commit(() => { staged.frame = this.#stagePacket(plan.graph, sequence, other); }, lane ? state.peer : undefined); }
-      catch (error) { staged.frame?.abort(); throw error; }
-      staged.frame?.commit();
+      plan.commit(() => { if (!other) root({ kind: "port-data", id: state.peer, from: state.id, sequence, graph: plan.graph }); });
       state.sent++;
-      if (!other) return;
-      restoringLocally = Boolean(internal.sharedObjects?.routes?.enabled);
-      try { portOps.receivePacket(other, "port-data", sequence, plan.graph); }
-      finally { restoringLocally = false; }
+      if (other) portOps.receivePacket(other, "port-data", sequence, plan.graph);
     }
 
     #schedule() {
@@ -685,9 +526,6 @@
       const state = this.#state;
       if (!state || state.phase !== "open") return;
       state.phase = "closing";
-      state.lane?.io.close();
-      this.#attachmentWait?.(); this.#attachmentWait = null;
-      for (const graph of state.pending.values()) discardPendingTransfers(graph);
       MessagePort.#closeQueuedPorts(state.queue);
       state.queue = []; state.pending.clear(); this.unref();
       if (!state.batch) this.#scheduleLocalClose(state);
@@ -702,7 +540,7 @@
       if (state.peer) {
         const other = localPorts.get(state.peer);
         if (other) portOps.receivePacket(other, "port-close", state.sent, undefined);
-        else if (!this.#laneClose(state.sent)) root({ kind: "port-close", id: state.peer, from: state.id, sequence: state.sent });
+        else root({ kind: "port-close", id: state.peer, from: state.id, sequence: state.sent });
       }
       this.#disconnect();
     }
@@ -710,8 +548,6 @@
       const state = this.#value();
       if (state.phase === "closed") return;
       state.phase = "closed";
-      this.#attachmentWait?.(); this.#attachmentWait = null;
-      this.#closeLane(true);
       state.queue = []; state.pending.clear(); this.unref(); localPorts.delete(state.id);
       root({ kind: "closed", id: state.id });
       internal.realTimers.setImmediate(() => this.#finishClose(state));
@@ -756,14 +592,13 @@
     }
     static get internals() {
       return { pair: MessagePort.#pair, restore: MessagePort.#restore, activate: MessagePort.#activate,
-        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, receive: MessagePort.#receive, drainLane: (port: MessagePort) => MessagePort.#drainLane(port), receivePacket: MessagePort.#receivePacket,
+        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, receive: MessagePort.#receive, isEmpty: MessagePort.#isEmpty, receivePacket: MessagePort.#receivePacket,
         isClosed: MessagePort.#isClosed, drained: MessagePort.#drained, sent: MessagePort.#sent, received: MessagePort.#received,
         forward: (port: MessagePort, type: "message" | "messageerror", listener: EventListener) => port.#registerForwarder(type, listener) };
     }
     get [Symbol.toStringTag]() { return "MessagePort"; }
   }
   const portOps = MessagePort.internals;
-  internal.sharedObjects?.routes?.onCredit(() => internal.realTimers.setImmediate(pump));
   Reflect.deleteProperty(MessagePort, "internals");
   class MessageChannel {
     readonly port1: MessagePort; readonly port2: MessagePort;
@@ -784,7 +619,7 @@
     activate: portOps.activate,
   };
   const strictCodec = internal.require("worker_codec").create(codecHooks);
-  const codec = internal.require("worker_codec").create({ ...codecHooks, sharedObjects: internal.sharedObjects });
+  const codec = internal.require("worker_codec").create({ ...codecHooks, copyShared: internal.sharedObjects?.copy });
   internal.isMessagePort = value => value instanceof MessagePort;
   internal.clonePorts = (value, options) => strictCodec.decode(strictCodec.encode(value, transfers(options)));
   internal.workerErrorData = encodeWorkerError;
@@ -916,7 +751,8 @@
       catch (error) { publicPort.close(); childPort.close(); throw error; }
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
-      env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv, graph, resourceLimits: this.resourceLimits, web });
+      env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv,
+        graph: { root: graph.root, nodes: graph.nodes }, objects: graph.objects?.length, resourceLimits: this.resourceLimits, web });
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
@@ -925,10 +761,12 @@
       this.#child = child;
       let control: BunWasm.WorkerChannel | null = null;
       try {
-        control = internal.require("worker_channel").open(child._workerChannel.input, child._workerChannel.output);
+        const link = internal.sharedObjects?.linkToWorker(child.pid);
+        control = internal.require("worker_channel").open(child._workerChannel.input, child._workerChannel.output, link);
         this.#channel = control;
         transferPlan.commit();
-        children.set(this.#id, { ref: true, send: frame => { if (!this.#exited) this.#channel.send(frame); }, pump: () => this.#pump(), watch: () => this.#channel.subscriptions(), event: frame => this.#event(frame) });
+        if (graph.objects) link?.send(graph.objects);
+        children.set(this.#id, { ref: true, channel: control, send: frame => { if (!this.#exited) this.#channel.send(frame); }, pump: () => this.#pump(), event: frame => this.#event(frame) });
         root({ kind: "member", path: this.#path, group });
         if (!route.length) claimTransferred(graph, this.#path);
         else root({ kind: "claim", graph, owner: this.#path });
@@ -1010,9 +848,19 @@
     }
   }
   const SHARE_ENV = Symbol.for("nodejs.worker_threads.SHARE_ENV");
+  /**
+   * A message that is longer than a pipe arrives in pieces, and its sender goes on writing. One that was posted
+   * before an `Atomics.notify` has to be here after it, so what has begun is read to its end.
+   */
+  function readToEnd(port: MessagePort) {
+    while (portOps.isEmpty(port) && pipes().some(pipe => pipe.partial)) {
+      native.procPoll(waiter.subscriptions!(), poll.FOREVER);
+      pump();
+    }
+  }
   function receiveMessageOnPort(port: unknown) {
     pump();
-    if (port instanceof MessagePort) return portOps.receive(port);
+    if (port instanceof MessagePort) { readToEnd(port); return portOps.receive(port); }
     if (port instanceof BroadcastChannel) return undefined;
     throw invalidPort();
   }
@@ -1052,40 +900,41 @@
     const control = JSON.parse(controlFds || "{}");
     if (!Number.isInteger(control.input) || !Number.isInteger(control.output) || control.input < 3 || control.output < 3) throw new Error("Invalid worker control descriptors");
     for (const fd of [control.input, control.output]) if (internal.native.procAdopt(fd) < 0) throw new Error("Invalid worker control descriptors");
-    parentChannel = internal.require("worker_channel").open(control.input, control.output);
+    const link = internal.sharedObjects?.linkToParent();
+    parentChannel = internal.require("worker_channel").open(control.input, control.output, link);
     try {
-      let startup: ReturnType<typeof deferredInitialization> | undefined;
-      let notified = false;
-      const cancel = codec.wait(config.graph, () => { notified = true; startup?.resume(); });
-      if (!cancel) { initializeData(exec); return; }
-      startup = deferredInitialization(cancel, () => initializeData(exec));
+      if (!config.objects || !link) { initializeData(exec); return; }
+      startup = deferredInitialization(link, objects => initializeData(exec, objects));
       internal.workerStartup = startup;
-      if (notified) startup.resume();
+      startup.resume();
     } catch (error) { parentChannel.close(); throw error; }
   }
-  function deferredInitialization(cancelWait: () => void, hydrate: () => void) {
+  function deferredInitialization(link: BunWasm.ObjectLink, hydrate: (objects: BunWasm.WorkerGraph["objects"]) => void) {
     let phase: "pending" | "settled" | "cancelled" = "pending";
-    let resolveReady = () => {};
-    let rejectReady = (_error: unknown) => {};
-    const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
-    function resume() {
-      if (phase !== "pending") return;
-      phase = "settled";
-      try { hydrate(); resolveReady(); }
-      catch (error) { rejectReady(error); }
-    }
-    function cancel() {
-      if (phase === "cancelled") return;
-      const pending = phase === "pending";
-      phase = "cancelled";
-      cancelWait(); parentChannel?.close();
-      if (pending) rejectReady(new Error("Worker initialization was cancelled"));
-    }
-    return { ready, resume, cancel };
+    let resolve!: () => void, reject!: (error: unknown) => void;
+    const ready = new Promise<void>((...settle) => { [resolve, reject] = settle; });
+    return {
+      ready,
+      get pending() { return phase === "pending"; },
+      resume() {
+        const objects = phase === "pending" ? link.next() : undefined;
+        if (objects === undefined) return;
+        phase = "settled";
+        try { hydrate(objects ?? []); resolve(); }
+        catch (error) { reject(error); }
+      },
+      cancel() {
+        if (phase === "cancelled") return;
+        const isPending = phase === "pending";
+        phase = "cancelled";
+        parentChannel?.close();
+        if (isPending) reject(new Error("Worker initialization was cancelled"));
+      },
+    };
   }
-  function initializeData(exec: ReturnType<typeof execArguments>) {
+  function initializeData(exec: ReturnType<typeof execArguments>, objects?: BunWasm.WorkerGraph["objects"]) {
     if (!config || !parentChannel) throw new Error("Missing worker initialization");
-    const initial = codec.decode(config.graph);
+    const initial = codec.decode({ ...config.graph, objects });
     if (!Array.isArray(initial) || initial.length !== 3 || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
     exports.workerData = initial[0]; parentPort = initial[2]; exports.parentPort = parentPort;
     for (const pair of initial[1]) if (Array.isArray(pair) && pair.length === 2) environmentData.set(pair[0], pair[1]);
@@ -1126,6 +975,30 @@
     getEnvironmentData(key: unknown) { return environmentData.get(key); },
     setEnvironmentData(key: unknown, value: unknown) { if (value === undefined) environmentData.delete(key); else environmentData.set(key, value); },
   });
+  const poll = internal.require("poll");
+  const wait = Atomics.wait;
+  /** How long one thing is waited for before the others are looked at again. */
+  const SLICE_MS = 10;
+  /**
+   * Nobody can answer a message that hasn't left, and once this program waits nothing leaves it: neither the rest
+   * of what a full pipe didn't take, nor what a new worker's port gets when the worker has said that it has it.
+   * So all of that goes out first, for as long as the wait would last.
+   */
+  function sendAndWait(view: Int32Array, index: number, value: number, timeout?: number) {
+    const end = native.now() + (timeout === undefined || Number.isNaN(timeout) ? Infinity : timeout);
+    for (;;) {
+      const left = Math.max(0, end - native.now());
+      const full = pipes().find(pipe => pipe.pending);
+      if (!full && !pending.size) return wait(view, index, value, left);
+      const slice = Math.min(left, SLICE_MS);
+      full?.drain(slice);
+      const result = wait(view, index, value, full ? 0 : slice);
+      if (result !== "timed-out" || left === 0) return result;
+      pump();
+    }
+  }
+  Atomics.wait = sendAndWait as typeof Atomics.wait;
+  Object.defineProperties(Atomics.wait, { name: { value: "wait" }, length: { value: 4 } });
   internal.require("net");
   internal.workerPump = pump;
   internal.workerEnvChange = (key, value) => { if (!applyingEnv) root({ kind: "env", source: route, group: envGroup, key, value }); };
@@ -1135,7 +1008,7 @@
     // Every open control channel: the idle loop wakes for a frame from any of them.
     subscriptions() {
       const list = parentChannel ? [parentChannel.subscriptions()] : [];
-      for (const child of children.values()) list.push(child.watch());
+      for (const child of children.values()) list.push(child.channel.subscriptions());
       return internal.concatBytes(list);
     },
     permanent: true,

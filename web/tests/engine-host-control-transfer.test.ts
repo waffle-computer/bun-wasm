@@ -22,8 +22,7 @@ function fixture(runMain: () => unknown) {
     installNativeStreamState: () => () => { cleanup.push("streams"); } };
   const { EngineHost, startEngineHost, exitSignal } = runInNewContext(source + "\n({ EngineHost, startEngineHost, exitSignal: () => new ExitSignal() });", context);
   const options = { instance: { exports: { memory: new WebAssembly.Memory({ initial: 1 }) } }, moduleUrls: "blob", onExit: (code: number) => { exits.push(code); },
-    isExecutionUnwind: (error: unknown) => error instanceof ProgramIsOver,
-    sharedObjects: { close() { cleanup.push("shared"); } } };
+    isExecutionUnwind: (error: unknown) => error instanceof ProgramIsOver };
   const host = new EngineHost(options, done.resolve, done.reject);
   host.entry = { kind: "script", main: "/app/build" };
   host.native = { tlsDispose() { cleanup.push("tls"); }, closeAllDirs() { cleanup.push("dirs"); }, flushOutput() { cleanup.push("flush"); } };
@@ -42,7 +41,7 @@ for (const mode of ["sync", "async"] as const) {
     expect("error" in result && result.error).toBe(control);
     expect(f.errors).toEqual([]);
     expect(f.exits).toEqual([]);
-    expect(f.cleanup).toEqual(["startup", "shared", "streams", "tls", "dirs", "flush"]);
+    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush"]);
     expect(f.host.exited).toBe(true);
     f.host.uncaught(new Error("late"));
     f.host.pump();
@@ -67,7 +66,7 @@ for (const code of [0, 2, 143]) {
     expect(await f.result).toEqual({ code });
     expect(f.errors).toEqual([]);
     expect(f.exits).toEqual([code]);
-    expect(f.cleanup).toEqual(["startup", "shared", "streams", "tls", "dirs", "flush"]);
+    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush"]);
     f.host.exit(1);
     expect(f.exits).toEqual([code]);
   });
@@ -78,7 +77,7 @@ test("setup rejection disposes installed host resources and retains the thrown i
   const f = fixture(() => {});
   f.EngineHost.prototype.start = function () { throw error; };
   await expect(f.startEngineHost(f.options)).rejects.toBe(error);
-  expect(f.cleanup).toEqual(["shared", "streams"]);
+  expect(f.cleanup).toEqual(["streams"]);
   expect(f.exits).toEqual([]);
 });
 
@@ -107,7 +106,7 @@ test("failed unwind cleanup reports both errors without manufacturing an ordinar
   if (!("error" in result)) throw new Error("Expected cleanup rejection");
   expect(result.error).toMatchObject({ errors: [control, cleanupError] });
   expect(f.exits).toEqual([]);
-  expect(f.cleanup).toEqual(["startup", "shared", "tls", "dirs", "flush"]);
+  expect(f.cleanup).toEqual(["startup", "tls", "dirs", "flush"]);
 });
 
 function bootstrapTimerHarness() {

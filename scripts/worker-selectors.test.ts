@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInContext } from "node:vm";
 import { eventTargetSource } from "./event-target-source";
+import { poll } from "./spawn-runtime-proc-fixture";
 
 const source = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.workerFactory = ${readFileSync(
   new URL("../crates/bunwasm-runtime/src/js/worker_threads.ts", import.meta.url), "utf8")}`);
@@ -19,7 +20,7 @@ function workerModule(self: boolean, control: unknown = { input: 12, output: 15 
     execArgv: [], execPath: "bun", cwd: () => "/",
   };
   const modules: Record<string, unknown> = {
-    process, events: target.events, structured_clone: { structuredClone }, net: {},
+    process, events: target.events, structured_clone: { structuredClone }, net: {}, poll,
     worker_codec: { create: () => ({ prepare: () => ({ graph: {}, commit() {}, abort() {} }) }) },
     spawn: { spawnWorker: () => ({ pid: 71, _workerChannel: { input: 21, output: 22 }, _abortWorker() {} }) },
     worker_channel: { open: (read: number, write: number) => {

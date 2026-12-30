@@ -1,7 +1,7 @@
 // Types for engine-host.js (plain JS): runs the program in the worker's own JS engine after
 // bun-browser.wasm's `_start` returned with `bunwasm_ready() === 1`.
 
-import type { SharedObjectService } from "./shared-objects/service";
+import type { ObjectPort } from "./shared-objects/program";
 
 export interface EngineHostOptions {
   /** The bun-browser.wasm instance, after `_start` returned. */
@@ -27,8 +27,8 @@ export interface EngineHostOptions {
    * this process has looked at without waiting. An idle event loop waits on it.
    */
   news?: Int32Array;
-  /** Private backing service. Supplying it does not enable guest codec/startup decoding. */
-  sharedObjects?: SharedObjectService;
+  /** Takes shared memory and modules to the parent and to workers (`worker_threads`). */
+  sharedObjects?: ObjectPort;
   /** Engine-native continuation slot. Promise and await jobs must capture and restore it. */
   asyncContext?: {
     get(): unknown;

@@ -1,160 +1,114 @@
 import { expect, test } from "bun:test";
-import { brokerClients, testCleanup, tick } from "./fixtures/shared-objects/broker-clients";
 import { sourceCodec } from "./fixtures/shared-objects/source-runtime";
 
-const cleanup = testCleanup();
-const moduleBytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+// How a message holds shared memory and compiled modules: they go beside its text, and nodes name them by number.
+
+const emptyModule = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+const PAGE = 65536;
 function values() {
-  return { module: new WebAssembly.Module(moduleBytes), memory: new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true }) };
+  return { module: new WebAssembly.Module(emptyModule), memory: new WebAssembly.Memory({ initial: 1, maximum: 2, shared: true }) };
 }
-function received(value: unknown) {
-  if (!value || typeof value !== "object" || !("module" in value) || !(value.module instanceof WebAssembly.Module)
-    || !("memory" in value) || !(value.memory instanceof WebAssembly.Memory)) throw new Error("Missing native Wasm objects");
-  return { ...value, module: value.module, memory: value.memory };
+const copy = <T>(objects: T): T => structuredClone(objects);
+/** What is left of a message once its text has gone through a pipe. */
+function throughPipe(graph: BunWasm.WorkerGraph): BunWasm.WorkerGraph {
+  return { ...JSON.parse(JSON.stringify({ root: graph.root, nodes: graph.nodes })), objects: graph.objects };
 }
 
-test("native Wasm objects use staged publication, module clone and shared-memory identity", async () => {
-  const { broker, client } = brokerClients(cleanup, { lanes: true });
-  const sender = client(), receiver = client();
-  const input = values();
-  const codec = sourceCodec(sender.sharedObjects), target = sourceCodec(receiver.sharedObjects);
-  const plan = codec.prepare({ ...input, alias: input.memory, moduleAlias: input.module });
-  expect(sender.service.inspect().staged).toBe(1);
-  expect(broker.inspect().objects).toBe(0);
-  plan.commit();
-  await new Promise<void>(resolve => target.wait(plan.graph, resolve));
-  const first = received(target.decode(plan.graph));
-  expect(first.module).not.toBe(input.module);
-  expect("alias" in first && first.alias).toBe(first.memory);
-  expect("moduleAlias" in first && first.moduleAlias).toBe(first.module);
-  Atomics.store(new Int32Array(first.memory.buffer), 0, 42);
+test("a message keeps its aliases and shares its memory", () => {
+  const input = values(), codec = sourceCodec(copy), buffer = new SharedArrayBuffer(8);
+  const graph = codec.encode({ ...input, alias: input.memory, moduleAlias: input.module, buffer, view: new Int32Array(buffer, 4) });
+  const value = codec.decode(throughPipe(graph)) as typeof input & { alias: unknown; moduleAlias: unknown; buffer: SharedArrayBuffer; view: Int32Array };
+  expect(value.memory).toBeInstanceOf(WebAssembly.Memory);
+  expect(value.memory).not.toBe(input.memory);
+  expect(value.alias).toBe(value.memory);
+  expect(value.module).toBeInstanceOf(WebAssembly.Module);
+  expect(value.moduleAlias).toBe(value.module);
+  expect(value.view.buffer).toBe(value.buffer);
+  expect(value.view.byteOffset).toBe(4);
+  Atomics.store(new Int32Array(value.memory.buffer), 0, 42);
+  Atomics.store(value.view, 0, 43);
   expect(Atomics.load(new Int32Array(input.memory.buffer), 0)).toBe(42);
-  const second = received(target.decode(codec.encode(input)));
-  expect(second.memory).toBe(first.memory);
-  expect(second.module).not.toBe(first.module);
-  expect(WebAssembly.Module.exports(second.module)).toEqual([]);
-  sender.service.close(); receiver.service.close(); await tick();
-  expect(broker.inspect()).toEqual({ clients: 0, objects: 0, waiting: 0 });
-  expect(Atomics.load(new Int32Array(first.memory.buffer), 0)).toBe(42);
+  expect(Atomics.load(new Int32Array(buffer), 1)).toBe(43);
 });
 
-test("unsupported targets, unshared memory and transfer lists reject native Wasm objects", () => {
-  const input = values();
-  expect(() => sourceCodec().encode(input)).toThrow();
-  const { client } = brokerClients(cleanup, { lanes: true });
-  const { sharedObjects, service } = client();
-  const codec = sourceCodec(sharedObjects);
-  expect(() => codec.encode(new WebAssembly.Memory({ initial: 1 }))).toThrow();
-  expect(() => codec.encode(input, [input.module])).toThrow();
-  expect(() => codec.encode(input, [input.memory])).toThrow();
-  expect(service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
-});
-
-test("native Wasm publication rolls back preparation, publish and delivery failures", async () => {
-  const { broker, client } = brokerClients(cleanup, { lanes: true });
-  const sender = client();
-  const codec = sourceCodec(sender.sharedObjects), input = values();
-  expect(() => codec.prepare({ ...input, bad() {} })).toThrow();
-  expect(sender.service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
-  const abandoned = codec.prepare(input); abandoned.abort(); abandoned.abort();
-  expect(sender.service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
-  expect(() => codec.prepare(input).commit(() => { throw new Error("delivery failed"); })).toThrow("delivery failed");
-  const failing = client({ observe(packet) { if (packet.kind === "publish") throw new Error("publication failed"); } });
-  expect(() => sourceCodec(failing.sharedObjects).encode(input)).toThrow("publication failed");
-  expect(failing.service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
-  await tick();
-  expect(broker.inspect().objects).toBe(0);
-});
-
-test("discarding an unread native Wasm message cancels hydration and exit drops its publications", async () => {
-  const { broker, client } = brokerClients(cleanup, { lanes: true });
-  const sender = client(), receiver = client();
-  const plan = sourceCodec(sender.sharedObjects).prepare({ data: values(), ports: [] });
-  const { port1, port2 } = new receiver.runtime.MessageChannel();
-  cleanup.add(() => { port1.close(); port2.close(); });
-  const seen: unknown[] = [];
-  port2.on("message", value => seen.push(value));
-  receiver.runtime.__fixturePacket(port2, 0, plan.graph);
-  await tick();
-  expect(broker.inspect().waiting).toBe(3);
-  port2.close(); await tick();
-  expect(broker.inspect().waiting).toBe(0);
-  expect(receiver.service.inspect().pending).toBe(0);
-  plan.commit(); await tick();
-  expect(seen).toEqual([]);
-  for (const node of plan.graph.nodes) {
-    if (node[0] !== "wasm-module" && node[0] !== "wasm-memory") continue;
-    expect(() => receiver.sharedObjects.readWasm?.({ id: node[1], byteLength: 0 })).toThrow("not attached");
-  }
-  sender.service.close(); receiver.service.close(); await tick();
-  expect(broker.inspect()).toEqual({ clients: 0, objects: 0, waiting: 0 });
-});
-
-test("a committed native identity survives later rollback and shared Memory may grow in transit", async () => {
-  const { broker, client } = brokerClients(cleanup, { lanes: true });
-  const sender = client(), receiver = client();
-  const codec = sourceCodec(sender.sharedObjects), target = sourceCodec(receiver.sharedObjects);
-  const input = values(), graph = codec.encode(input);
-  expect(() => codec.prepare(input).commit(() => { throw new Error("later failure"); })).toThrow("later failure");
-  input.memory.grow(1);
-  await new Promise<void>(resolve => target.wait(graph, resolve));
-  const value = received(target.decode(graph));
-  expect(value.memory.buffer.byteLength).toBe(131072);
-  expect(broker.inspect().objects).toBe(3);
-});
-
-test("unattached, forged and nested native references fail before restoring any port", () => {
-  const { client } = brokerClients(cleanup, { lanes: true });
-  const { sharedObjects } = client();
-  let restored = 0;
-  const codec = sourceCodec(sharedObjects, { isPort: () => false, prepare() { throw new Error("Unexpected transfer"); }, restore() { restored++; }, activate() {} });
-  const pending = { root: 0, nodes: [["wasm-module", "unknown/id"]] };
-  const snapshot = { id: "a", peer: "b", version: 1, sent: 0, received: 0, pending: [[0, pending]], closing: null, closed: false };
-  const graph = { root: 0, nodes: [["port", snapshot, 1], ["array", 0, []]] };
-  expect(() => codec.decode(graph)).toThrow("not attached");
-  expect(restored).toBe(0);
-  const sab = codec.encode(new SharedArrayBuffer(0));
-  const node = sab.nodes[0];
-  if (!node || node[0] !== "shared") throw new Error("Missing backing reference");
-  expect(() => codec.decode({ root: 0, nodes: [["wasm-memory", node[1], 1], ["shared", node[1], 0]] })).toThrow("Invalid shared Wasm");
-  expect(() => codec.decode({ root: 0, nodes: [["wasm-module", "bad/id", "extra"]] })).toThrow("Invalid worker message");
-  expect(() => codec.decode({ root: 0, nodes: [["wasm-memory", "invalid"]] })).toThrow("Invalid worker message");
-});
-
-test("shared Memory buffer keeps the identity of separately posted buffers and views through growth", async () => {
-  const { client } = brokerClients(cleanup, { lanes: true });
-  const sender = client(), receiver = client();
-  const input = values();
-  const codec = sourceCodec(sender.sharedObjects), target = sourceCodec(receiver.sharedObjects);
+test("a buffer that is a memory's own is that one again, before and after the memory grows", () => {
+  const { memory } = values(), codec = sourceCodec(copy);
   for (const pages of [1, 2]) {
-    if (pages === 2) input.memory.grow(1);
-    const graph = codec.encode({ memory: input.memory, buffer: input.memory.buffer, view: new Int32Array(input.memory.buffer) });
-    await new Promise<void>(resolve => target.wait(graph, resolve));
-    const value = target.decode(graph);
-    if (!value || typeof value !== "object" || !("memory" in value) || !(value.memory instanceof WebAssembly.Memory)
-      || !("buffer" in value) || !("view" in value) || !(value.view instanceof Int32Array)) throw new Error("Missing memory aliases");
+    if (pages === 2) memory.grow(1);
+    const value = codec.decode(codec.encode({ buffer: memory.buffer, view: new Int32Array(memory.buffer), memory })) as { buffer: unknown; view: Int32Array; memory: WebAssembly.Memory };
     expect(value.buffer).toBe(value.memory.buffer);
     expect(value.view.buffer).toBe(value.memory.buffer);
-    expect(value.memory.buffer.byteLength).toBe(pages * 65536);
+    expect(value.memory.buffer.byteLength).toBe(pages * PAGE);
   }
 });
 
-test("hydration reads an ordinary shared-buffer graph node only once per delivery", async () => {
-  const { client } = brokerClients(cleanup, { lanes: true });
-  const sender = client(), receiver = client();
-  let reads = 0;
-  const target = sourceCodec({ ...receiver.sharedObjects, read(reference) { reads++; return receiver.sharedObjects.read(reference); } });
+test("a memory may grow while its message is under way", () => {
+  const { memory } = values(), codec = sourceCodec(copy);
+  const graph = codec.encode({ memory, view: new Uint8Array(memory.buffer) });
+  memory.grow(1);
+  const value = codec.decode(graph) as { memory: WebAssembly.Memory; view: Uint8Array };
+  expect(value.memory.buffer.byteLength).toBe(2 * PAGE);
+  expect(value.view.length).toBe(PAGE);
+});
+
+test("what can't be shared is refused before anything is copied", () => {
+  let copies = 0;
+  const codec = sourceCodec(objects => { copies++; return objects; }), input = values();
+  expect(() => sourceCodec().encode(input)).toThrow("cannot be cloned");
+  expect(() => sourceCodec().encode(new SharedArrayBuffer(8))).toThrow("cannot be cloned");
+  expect(() => codec.encode(new WebAssembly.Memory({ initial: 1 }))).toThrow("cannot be cloned");
+  expect(() => codec.encode(input, [input.module])).toThrow("Invalid transferable object");
+  expect(() => codec.encode(input, [input.memory])).toThrow("Invalid transferable object");
+  expect(() => codec.encode({ ...input, bad() {} })).toThrow("cannot be cloned");
+  expect(copies).toBe(0);
+});
+
+test("a browser that refuses to share leaves the transferred buffers alone", () => {
+  const codec = sourceCodec(() => { throw new DOMException("not isolated", "DataCloneError"); }), moved = new ArrayBuffer(4);
+  expect(() => codec.encode({ shared: new SharedArrayBuffer(8), moved }, [moved])).toThrow("not isolated");
+  expect(moved.byteLength).toBe(4);
+});
+
+test("messages that wait in a transferred port bring their own objects along", () => {
+  const first = new SharedArrayBuffer(4), waiting = new SharedArrayBuffer(8), restored: BunWasm.PortSnapshot[] = [];
+  const port = {};
+  const queued = sourceCodec(copy).encode(waiting);
+  const snapshot = { id: "a", peer: "b", version: 1, sent: 0, received: 0, queue: [], pending: [[0, queued] as [number, BunWasm.WorkerGraph]], closing: null, closed: false };
+  const codec = sourceCodec(copy, {
+    isPort: value => value === port,
+    prepare: () => ({ snapshot, validate() {}, commit() {} }),
+    restore(value) { restored.push(value); return {}; },
+  });
+  codec.decode(throughPipe(codec.encode({ first, port }, [port])));
+  const [, graph] = restored[0]!.pending[0]!;
+  const value = sourceCodec(copy).decode(graph) as SharedArrayBuffer;
+  new Uint8Array(value)[7] = 9;
+  expect(value.byteLength).toBe(8);
+  expect(new Uint8Array(waiting)[7]).toBe(9);
+});
+
+test("text that doesn't fit its objects fails before a port is made", () => {
+  let restored = 0;
+  const codec = sourceCodec(copy, { restore() { restored++; } }), { module, memory } = values();
+  const snapshot = { id: "a", peer: "b", version: 1, sent: 0, received: 0, pending: [], closing: null, closed: false };
   const buffer = new SharedArrayBuffer(8);
-  const graph = sourceCodec(sender.sharedObjects).encode({ first: buffer, second: buffer });
-  await new Promise<void>(resolve => target.wait(graph, resolve));
-  const check = () => {
-    const result = target.decode(graph);
-    if (!result || typeof result !== "object" || !("first" in result) || !("second" in result)) throw new Error("Missing buffer aliases");
-    expect(result.first).toBe(result.second);
-    expect(result.first).toBeInstanceOf(SharedArrayBuffer);
-  };
-  check();
-  expect(reads).toBe(1);
-  check();
-  expect(reads).toBe(2);
+  const refused: [node: unknown, ...objects: unknown[]][] = [
+    [["shared", 0, 8]],
+    [["shared", 1, 8], buffer],
+    [["shared", 0, 9], buffer],
+    [["shared", 0, 8], module],
+    [["shared", 0, 8], new ArrayBuffer(8)],
+    [["wasm-module", 0], buffer],
+    [["wasm-module", 0, "more"], module],
+    [["wasm-memory", 0], memory],
+    [["wasm-memory", 0, 1], memory],
+    [["wasm-memory", "0", 1], memory],
+  ];
+  for (const [node, ...objects] of refused) {
+    const graph = { root: 0, nodes: [["array", 2, [["0", 1], ["1", 2]]], ["port", snapshot, 3], node, ["array", 0, []]], objects };
+    expect(() => codec.decode(graph)).toThrow("Invalid worker message");
+  }
+  const outside = { root: 0, nodes: [["shared", 0, 8]], packed: [1, 1] };
+  expect(() => codec.decode({ root: 0, nodes: [["port", { ...snapshot, pending: [[0, outside]] }, 1], ["array", 0, []]], objects: [buffer] })).toThrow("Invalid worker message");
+  expect(restored).toBe(0);
 });

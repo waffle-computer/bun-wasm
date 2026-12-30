@@ -1,5 +1,6 @@
-/** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch`. */
+/** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch` and of shared memory. */
 import { startFetchService, type FetchServiceRuntime, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
+import { type ConnectedProgram, shareObjects } from "../web/src/shared-objects/page.js";
 import { BunWasmAssetError, loadFile, type BunWasmFile, type PreparedReceipt, type PublishedPrograms } from "./program-files.js";
 import { PUBLISHED_PROGRAMS } from "./published-programs.generated.js";
 
@@ -33,7 +34,7 @@ interface Folder {
 /** What Bun needs of a Waffle runtime. */
 export interface BunRuntime extends FetchServiceRuntime {
   readonly filesystem: FetchServiceRuntime["filesystem"] & { root(path: string): Promise<Folder> };
-  registerAdapter(name: string, module: string | URL): () => void;
+  registerAdapter(name: string, module: string | URL, options: { readonly connect: (program: ConnectedProgram) => void }): () => void;
   registerProgram(path: string, program: ProgramDefinition): () => void;
 }
 
@@ -111,7 +112,7 @@ export async function installBun(runtime: BunRuntime, { adapter, programs = prog
     },
   };
   try {
-    undo.push(runtime.registerAdapter(ADAPTER, adapter));
+    undo.push(runtime.registerAdapter(ADAPTER, adapter, { connect: shareObjects() }));
     undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER }));
     undo.push(runtime.registerProgram(COMPANIONS.packageManager, definitionOf(programs.packageManager)));
     if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, definitionOf(programs.tools)));

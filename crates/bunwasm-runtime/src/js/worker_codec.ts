@@ -3,7 +3,8 @@
   const { Boolean } = internal.primordials;
   type Graph = BunWasm.WorkerGraph;
   type Node = BunWasm.WorkerNode;
-  type WasmNode = Extract<Node, ["wasm-module", string] | ["wasm-memory", string, number]>;
+  type PackedGraph = BunWasm.PackedGraph;
+  type SharedObject = BunWasm.SharedObject;
   type BufferNode = Extract<Node, ["node-buffer", number, number, number]>;
   const bufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
   const sharedByteLength = typeof SharedArrayBuffer === "function" ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get! : null;
@@ -39,7 +40,7 @@
     return keyRecord === undefined ? undefined : ["crypto-key", keyRecord];
   }
   function create(hooks: BunWasm.WorkerCodecHooks): BunWasm.WorkerCodec {
-    const sharedObjects = hooks.sharedObjects;
+    const copyShared = hooks.copyShared;
     function prepare(value: unknown, transfer?: unknown, forbidden: readonly string[] = []) {
       const processEnv = typeof internal.require === "function" ? internal.require("process").env : undefined;
       const list = transfer == null ? [] : transfer;
@@ -48,20 +49,22 @@
       const seen = new Set<unknown>();
       const buffers: ArrayBuffer[] = [];
       const ports = new Map<unknown, BunWasm.PortTransfer>();
-      let publication: BunWasm.SharedPublication | undefined;
-      function sharedNode(buffer: SharedArrayBuffer): Node {
-        if (!sharedObjects) throw cloneError();
-        publication ??= sharedObjects.begin();
-        const reference = publication.reference(buffer);
-        return ["shared", reference.id, reference.byteLength];
+      /** What goes beside the text. A node says which of them it is by number. */
+      const objects: SharedObject[] = [];
+      function shared(object: SharedObject) {
+        if (!copyShared) throw cloneError();
+        return objects.push(object) - 1;
       }
-      function wasmNode(value: WebAssembly.Module | WebAssembly.Memory, implicit: boolean): Node {
-        if (!sharedObjects?.readWasm) throw cloneError();
-        publication ??= sharedObjects.begin();
-        if (!publication.referenceWasm) throw cloneError();
-        const reference = publication.referenceWasm(value);
-        if (value instanceof WebAssembly.Module) return ["wasm-module", reference.id];
-        return ["wasm-memory", reference.id, visit(value.buffer, implicit)];
+      function memoryNode(memory: WebAssembly.Memory, implicit: boolean): Node {
+        if (!isSharedBuffer(memory.buffer)) throw cloneError();
+        return ["wasm-memory", shared(memory), visit(memory.buffer, implicit)];
+      }
+      /** The objects of a message that waits in a port go among those of the message that takes the port along. */
+      function pack({ root, nodes, objects: own }: Graph): PackedGraph {
+        if (!own) return { root, nodes };
+        const packed: PackedGraph["packed"] = [objects.length, own.length];
+        for (const object of own) objects.push(object);
+        return { root, nodes, packed };
       }
       function prepare(item: unknown) {
         if (internal.isMarkedAsUntransferable?.(item)) throw cloneError("Object is not transferable");
@@ -118,16 +121,16 @@
           const snapshot = plan.snapshot;
           const queue = visit(snapshot.queue, true);
           const meta = { id: snapshot.id, peer: snapshot.peer, version: snapshot.version, sent: snapshot.sent,
-            received: snapshot.received, pending: snapshot.pending, closing: snapshot.closing, closed: snapshot.closed };
-          if (!snapshot.lane) return ["port", meta, queue];
-          return ["port", { ...meta, side: snapshot.lane.side, poolIndex: snapshot.lane.poolIndex }, queue, visit(snapshot.lane.buffer, true)];
+            received: snapshot.received, pending: snapshot.pending.map(([sequence, graph]): [number, PackedGraph] => [sequence, pack(graph)]),
+            closing: snapshot.closing, closed: snapshot.closed };
+          return ["port", meta, queue];
         }
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
         if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");
-        if (isSharedBuffer(object)) return sharedNode(object);
-        if (typeof WebAssembly === "object" && object instanceof WebAssembly.Module) return wasmNode(object, implicit);
-        if (typeof WebAssembly === "object" && object instanceof WebAssembly.Memory) return wasmNode(object, implicit);
+        if (isSharedBuffer(object)) return ["shared", shared(object), sharedByteLength!.call(object)];
+        if (object instanceof WebAssembly.Module) return ["wasm-module", shared(object)];
+        if (object instanceof WebAssembly.Memory) return memoryNode(object, implicit);
         const hosted = hostObjectNode(object);
         if (hosted) return hosted;
         if (isArrayBuffer(object)) return bufferViews.has(object) ? ["buffer", "", 0] : encodeBuffer(object);
@@ -174,40 +177,19 @@
         nodes[index] = node;
         return index;
       }
-      let graph: Graph;
-      try {
-        const root = visit(value);
-        for (const [buffer, group] of bufferViews) finishBufferViews(buffer, group);
-        for (const plan of ports.values()) plan.validate();
-        for (const buffer of buffers) new Uint8Array(buffer);
-        graph = { root, nodes };
-      } catch (error) { publication?.abort(); throw error; }
+      const root = visit(value);
+      for (const [buffer, group] of bufferViews) finishBufferViews(buffer, group);
+      validateTransfers();
+      const graph: Graph = copyShared && objects.length ? { root, nodes, objects: copyShared(objects) } : { root, nodes };
       let phase: "prepared" | "committed" | "aborted" = "prepared";
-      function abort() {
-        if (phase === "aborted") return;
-        publication?.abort(); phase = "aborted";
-      }
-      function commit(deliver?: () => void, toward?: string) {
+      function abort() { phase = "aborted"; }
+      function commit(deliver?: () => void) {
         if (phase !== "prepared") throw cloneError("Worker transfer is no longer prepared");
         try {
           validateTransfers();
-          publication?.publish();
-          const stage = () => { for (const plan of ports.values()) plan.publish?.(toward); deliver?.(); };
-          const finish = () => {
-            const plans = Array.from(ports.values());
-            for (const plan of plans) plan.beforeCommit?.();
-            validateTransfers(); detachBuffers();
-            for (let index = 0; index < plans.length; index++) plans[index].commit();
-          };
-          const routes = sharedObjects?.routes;
-          if (routes?.enabled) routes.transaction(stage, finish);
-          else {
-            stage();
-            // Without a broker transaction, delivery already made this receipt observable.
-            if (deliver) publication?.commit();
-            finish();
-          }
-          publication?.commit();
+          deliver?.();
+          validateTransfers(); detachBuffers();
+          for (const plan of ports.values()) plan.commit();
           phase = "committed";
         } catch (error) { abort(); throw error; }
       }
@@ -226,44 +208,23 @@
     }
 
     function decode(value: unknown) {
-      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects));
+      const graph = validateGraph(value, 0, Boolean(hooks.buffer));
       const memory = new Map<number, unknown>();
-      hydrate(graph, memory);
-      function hydrate(graph: Graph, values?: Map<number, unknown>) {
-        for (const [index, node] of graph.nodes.entries()) {
-          if (node[0] === "shared") cacheShared(node, index, values);
-          if (node[0] === "wasm-module" || node[0] === "wasm-memory") cacheWasm(node, graph, index, values);
-          if (node[0] !== "port") continue;
-          for (const [, pending] of node[1].pending) hydrate(pending);
-        }
+      for (const [index, node] of graph.nodes.entries()) {
+        if (node[0] === "wasm-memory") keepMemory(node, index);
       }
-      function sharedBuffer(node: Extract<Node, ["shared", string, number]>) {
-        const buffer = sharedObjects!.read({ id: node[1], byteLength: node[2] });
-        if (!isSharedBuffer(buffer) || sharedByteLength!.call(buffer) !== node[2]) throw cloneError("Invalid shared backing store");
-        return buffer;
-      }
-      function cacheShared(node: Extract<Node, ["shared", string, number]>, index: number, values?: Map<number, unknown>) {
-        const buffer = sharedBuffer(node);
-        if (!values?.has(index)) values?.set(index, buffer);
-      }
-      function cacheWasm(node: WasmNode, graph: Graph, index: number, values?: Map<number, unknown>) {
-        const value = readWasm(node);
-        values?.set(index, value);
-        if (node[0] !== "wasm-memory" || !(value instanceof WebAssembly.Memory)) return;
-        const backing = graph.nodes[node[2]], buffer = value.buffer;
-        if (backing[0] === "shared" && backing[2] === sharedByteLength!.call(buffer)) values?.set(node[2], buffer);
+      function sharedBuffer(node: Extract<Node, ["shared", number, number]>) { return graph.objects![node[1]] as SharedArrayBuffer; }
+      /** A memory and its buffer were copied each for itself. Here the buffer is that of the memory again. */
+      function keepMemory(node: Extract<Node, ["wasm-memory", number, number]>, index: number) {
+        const copy = graph.objects![node[1]] as WebAssembly.Memory;
+        const backing = graph.nodes[node[2]], buffer: unknown = copy.buffer;
+        memory.set(index, copy);
+        if (backing[0] === "shared" && sharedByteLength!.call(buffer) === backing[2]) memory.set(node[2], buffer);
       }
       const restored: unknown[] = [];
       function properties(target: object, entries: [string, number][]) {
         for (const [key, ref] of entries) Object.defineProperty(target, key, { value: read(ref), writable: true, configurable: true, enumerable: true });
         return target;
-      }
-      function readWasm(node: WasmNode) {
-        if (!sharedObjects?.readWasm) throw cloneError("Shared Wasm objects are unavailable");
-        const value = sharedObjects.readWasm({ id: node[1], byteLength: 0 });
-        if (node[0] === "wasm-module" && value instanceof WebAssembly.Module) return value;
-        if (node[0] === "wasm-memory" && value instanceof WebAssembly.Memory && isSharedBuffer(value.buffer)) return value;
-        throw cloneError("Invalid shared Wasm object");
       }
       function readNodeBuffer(node: BufferNode) {
         const adapter = hooks.buffer;
@@ -297,7 +258,7 @@
             new Uint8Array(buffer).set(bytes); result = buffer; break;
           }
           case "shared": result = sharedBuffer(node); break;
-          case "wasm-module": case "wasm-memory": result = readWasm(node); break;
+          case "wasm-module": case "wasm-memory": result = graph.objects![node[1]]; break;
           case "node-buffer": result = readNodeBuffer(node); break;
           case "view": result = readView(node); break;
           case "array": { const array = new Array(node[1]); memory.set(index, array); return properties(array, node[2]); }
@@ -314,9 +275,8 @@
           case "boxed": result = Object(read(node[1])); break;
           case "port": {
             const queue: unknown[] = [];
-            const { side, poolIndex, ...meta } = node[1];
-            const lane = node.length === 4 && side !== undefined && poolIndex !== undefined ? { buffer: read(node[3]) as SharedArrayBuffer, side, poolIndex } : null;
-            const port = hooks.restore({ ...meta, queue, lane });
+            const pending = node[1].pending.map(([sequence, packed]): [number, Graph] => [sequence, unpack(packed, graph.objects)]);
+            const port = hooks.restore({ ...node[1], queue, pending });
             memory.set(index, port); restored.push(port);
             const messages = read(node[2]);
             if (!Array.isArray(messages)) throw cloneError("Invalid port queue");
@@ -335,23 +295,11 @@
     function encode(value: unknown, transfer?: unknown, forbidden?: readonly string[]) {
       const plan = prepare(value, transfer, forbidden); plan.commit(); return plan.graph;
     }
-    function wait(value: unknown, ready: () => void) {
-      const graph = validateGraph(value, 0, Boolean(hooks.buffer), Boolean(sharedObjects));
-      const references = sharedReferences(graph);
-      return references.length ? sharedObjects!.wait(references, ready) : null;
-    }
-    return { encode, decode, prepare, wait };
+    return { encode, decode, prepare };
   }
 
-  function sharedReferences(graph: Graph): BunWasm.SharedReference[] {
-    const references: BunWasm.SharedReference[] = [];
-    for (const node of graph.nodes) {
-      if (node[0] === "shared") references.push({ id: node[1], byteLength: node[2] });
-      if (node[0] === "wasm-module" || node[0] === "wasm-memory") references.push({ id: node[1], byteLength: 0 });
-      if (node[0] !== "port") continue;
-      for (const [, pending] of node[1].pending) references.push(...sharedReferences(pending));
-    }
-    return references;
+  function unpack({ root, nodes, packed }: PackedGraph, objects: Graph["objects"] = []): Graph {
+    return packed ? { root, nodes, objects: objects.slice(packed[0], packed[0] + packed[1]) } : { root, nodes };
   }
 
   function canonicalBase64(value: unknown): value is string {
@@ -369,14 +317,17 @@
     return Array.isArray(node) && node[0] === "buffer" && node.length === 3 && canonicalBase64(node[1])
       && counter(node[2]) && (node[2] === 0 || node[2] >= binaryLength(node[1]));
   }
-  function validShared(node: unknown): node is ["shared", string, number] {
-    return Array.isArray(node) && node.length === 3 && node[0] === "shared" && typeof node[1] === "string"
-      && /^[\w-]{1,128}\/[\w-]{1,128}$/.test(node[1]) && counter(node[2]);
+  /** The text comes from another program, and so do the objects that it is about. */
+  function validShared(node: unknown, objects: readonly unknown[]): node is ["shared", number, number] {
+    if (!Array.isArray(node) || node.length !== 3 || node[0] !== "shared" || !counter(node[1]) || !counter(node[2])) return false;
+    const buffer = objects[node[1]];
+    // It can have grown since.
+    return isSharedBuffer(buffer) && sharedByteLength!.call(buffer) >= node[2];
   }
-  function validWasm(node: unknown[], shared: boolean, nodes: unknown[]) {
-    if (!shared || typeof node[1] !== "string" || !/^[\w-]{1,128}\/[\w-]{1,128}$/.test(node[1])) return false;
-    if (node[0] === "wasm-module") return node.length === 2;
-    return node.length === 3 && counter(node[2]) && validShared(nodes[node[2]]);
+  function validWasm(node: unknown[], objects: readonly unknown[], nodes: unknown[]) {
+    const object = counter(node[1]) ? objects[node[1]] : undefined;
+    if (node[0] === "wasm-module") return node.length === 2 && object instanceof WebAssembly.Module;
+    return node.length === 3 && object instanceof WebAssembly.Memory && isSharedBuffer(object.buffer) && counter(node[2]) && validShared(nodes[node[2]], objects);
   }
   function validNumber(value: unknown) {
     return typeof value === "string" && (value === "-0" || String(Number(value)) === value);
@@ -386,17 +337,18 @@
     if (name.endsWith("16Array")) return 2;
     return name.endsWith("32Array") ? 4 : 8;
   }
-  function validateGraph(value: unknown, depth = 0, nodeBuffer = false, shared = false): Graph {
+  function validateGraph(value: unknown, depth = 0, nodeBuffer = false): Graph {
     if (depth > 256) throw cloneError("Worker port nesting exceeds 256 levels");
     if (!value || typeof value !== "object" || !("root" in value) || !("nodes" in value) || !Array.isArray(value.nodes)) throw cloneError("Invalid worker message");
     const nodes: unknown[] = value.nodes;
+    const objects: readonly unknown[] = "objects" in value && Array.isArray(value.objects) ? value.objects : [];
     const ref = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < nodes.length;
     const strings = (values: unknown[]) => values.every(value => typeof value === "string");
     const pairs = (values: unknown, stringKeys: boolean) => Array.isArray(values) && values.every(pair => Array.isArray(pair) && pair.length === 2 && (stringKeys ? typeof pair[0] === "string" : ref(pair[0])) && ref(pair[1]));
     function validView(bufferRef: unknown, offset: unknown, length: unknown, width: number) {
       if (!ref(bufferRef) || !counter(offset) || !counter(length)) return false;
       const buffer = nodes[bufferRef];
-      const bytes = shared && validShared(buffer) ? buffer[2] : validBuffer(buffer) ? binaryLength(buffer[1]) : -1;
+      const bytes = validShared(buffer, objects) ? buffer[2] : validBuffer(buffer) ? binaryLength(buffer[1]) : -1;
       return bytes >= 0 && offset % width === 0 && length % width === 0 && offset <= bytes && length <= bytes - offset;
     }
     function validNodeBuffer(node: unknown[]) {
@@ -405,14 +357,6 @@
     function validViewNode(node: unknown[]) {
       return node.length === 5 && typeof node[1] === "string" && Object.hasOwn(views, node[1])
         && validView(node[2], node[3], node[4], viewWidth(node[1]));
-    }
-    // A port node may name its channel's shared lane and the side of it this end reads.
-    function validPortNode(node: unknown[]) {
-      if (!validPort(node[1], depth, nodeBuffer, shared) || !ref(node[2])) return false;
-      const { side, poolIndex } = node[1] as { side?: unknown; poolIndex?: unknown };
-      if (node.length === 3) return side === undefined && poolIndex === undefined;
-      return node.length === 4 && shared && ref(node[3]) && validShared(nodes[node[3]]) && (side === 0 || side === 1)
-        && (poolIndex === null || typeof poolIndex === "number" && Number.isInteger(poolIndex) && poolIndex >= 0 && poolIndex < 32);
     }
     function valid(node: unknown): boolean {
       if (!Array.isArray(node)) return false;
@@ -428,32 +372,36 @@
         case "blob": return node.length === 3 && canonicalBase64(node[1]) && typeof node[2] === "string";
         case "crypto-key": return node.length === 2 && typeof node[1] === "string";
         case "regexp": return strings(node.slice(1)) && node.length === 3;
-        case "shared": return shared && validShared(node);
-        case "wasm-module": case "wasm-memory": return validWasm(node, shared, nodes);
+        case "shared": return validShared(node, objects);
+        case "wasm-module": case "wasm-memory": return validWasm(node, objects, nodes);
         case "buffer": return validBuffer(node);
         case "node-buffer": return validNodeBuffer(node);
         case "view": return validViewNode(node);
         case "error": return strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string") && ref(node[4]);
         case "boxed": return ref(node[1]);
-        case "port": return validPortNode(node);
+        case "port": return node.length === 3 && ref(node[2]) && validPort(node[1], depth, nodeBuffer, objects);
         default: return false;
       }
     }
     if (!ref(value.root) || !nodes.every(valid)) throw cloneError("Invalid worker message graph");
     return value as Graph;
   }
-  function validPort(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean) {
+  function validPort(value: unknown, depth: number, nodeBuffer: boolean, objects: readonly unknown[]) {
     if (!value || typeof value !== "object") return false;
     return "id" in value && typeof value.id === "string" && "peer" in value && (value.peer === null || typeof value.peer === "string")
       && "version" in value && counter(value.version) && "sent" in value && counter(value.sent)
-      && "received" in value && counter(value.received) && "pending" in value && Array.isArray(value.pending) && value.pending.every(packet => validPending(packet, depth, nodeBuffer, shared))
+      && "received" in value && counter(value.received) && "pending" in value && Array.isArray(value.pending) && value.pending.every(packet => validPending(packet, depth, nodeBuffer, objects))
       && "closing" in value && (value.closing === null || counter(value.closing))
       && "closed" in value && typeof value.closed === "boolean";
   }
   function counter(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
-  function validPending(value: unknown, depth: number, nodeBuffer: boolean, shared: boolean) {
+  function validPending(value: unknown, depth: number, nodeBuffer: boolean, objects: readonly unknown[]) {
     if (!Array.isArray(value) || value.length !== 2 || !counter(value[0])) return false;
-    validateGraph(value[1], depth + 1, nodeBuffer, shared);
+    const graph: unknown = value[1];
+    if (typeof graph !== "object" || graph === null) return false;
+    const packed = (graph as { packed?: unknown }).packed;
+    if (packed !== undefined && !(Array.isArray(packed) && packed.length === 2 && packed.every(counter))) return false;
+    validateGraph(unpack(graph as PackedGraph, objects as Graph["objects"]), depth + 1, nodeBuffer);
     return true;
   }
   return { create };
