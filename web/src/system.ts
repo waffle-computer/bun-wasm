@@ -1,6 +1,7 @@
 /** A Waffle runtime with Bun in it, for the pages of this site. */
 import { createRuntime, type Runtime, type RuntimeOptions } from "waffle";
 import { installBun } from "../../src/install-bun";
+import { ADAPTER_PATH } from "../../scripts/runner-policy";
 import { publishedPrograms } from "./programs";
 
 export interface SystemOptions {
@@ -9,7 +10,6 @@ export interface SystemOptions {
   readonly signal?: AbortSignal;
 }
 
-const ADAPTER = "/bun-adapter.js";
 /** Where the site has the runtime's own files. Whatever starts one of its Workers has to say so. */
 export const RUNTIME_PLACE = { files: "/" } as const satisfies Pick<RuntimeOptions, "files">;
 
@@ -20,7 +20,7 @@ export async function startSystem({ filesystem, onStartupStage, signal }: System
     await runtime.filesystem.ready(signal);
     await Promise.all([
       prepare(runtime.filesystem),
-      installBun(runtime, { adapter: new URL(ADAPTER, location.href), programs: publishedPrograms() }),
+      installBun(runtime, { adapter: new URL(ADAPTER_PATH, location.href), programs: publishedPrograms() }),
     ]);
     return runtime;
   } catch (error) {

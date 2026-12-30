@@ -30,7 +30,6 @@ export interface FixtureOutcome {
 
 /** Paths that the page asks its server for. */
 export const Served = {
-  Adapter: "/bun-adapter.js",
   Bun: "/guests/bun-browser",
   PackageManager: "/guests/bun-pm",
   Tools: "/guests/bun-tools",
