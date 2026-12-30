@@ -62,6 +62,8 @@ const nativeQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
 const nativeEval = globalThis.eval;
 const nativeEncodeURIComponent = globalThis.encodeURIComponent;
 const uncurryThis = Function.prototype.bind.bind(Function.prototype.call);
+// Where this script and its page come from, as a stack trace names them.
+const hostOrigin = /https?:\/\/[^/\s]+\//.exec(new Error("address").stack ?? "")?.[0];
 const nativeMapSet = uncurryThis(Map.prototype.set);
 const nativeStringSlice = uncurryThis(String.prototype.slice);
 const nativeStringIndexOf = uncurryThis(String.prototype.indexOf);
@@ -550,6 +552,11 @@ class EngineHost {
     // own modules on the Node test host, internal or public: with async context
     // on, Node runs a host microtask through AsyncResource.runInAsyncScope
     // (node:async_hooks). A guest's builtins are the runtime's, never node: files.
+    // A text stack doesn't tell a script that the program evaluated under an address of its own
+    // (`//# sourceURL=https://…`), so there only this page's addresses are the host's.
+    const isHostAddress = internal.hasNativeStackTrace || !hostOrigin
+      ? file => /^(blob:|data:|file:|https?:|node:)/.test(file)
+      : file => /^(blob:|data:|node:)/.test(file) || file.startsWith(hostOrigin);
     internal.displayName = (file, evalFrame = false) => {
       if (typeof file !== "string") return file;
       const generated = native.preparedSourceName(file);
@@ -558,7 +565,7 @@ class EngineHost {
       const path = this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
       if (path) return path;
       if (evalFrame) return file;
-      return /^(blob:|data:|file:|https?:|node:)/.test(file) ? `bun-wasm:host` : file;
+      return isHostAddress(file) ? `bun-wasm:host` : file;
     };
     this.installGlobals();
     this.wrapPromiseJobs();

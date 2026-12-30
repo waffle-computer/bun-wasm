@@ -2,7 +2,6 @@
 export interface Difference { readonly reason: string; readonly cases: readonly string[] }
 
 const FIREFOX: readonly Difference[] = [
-  { reason: "Firefox doesn't tell the sourceURL of a calling script", cases: ["caller-source-origin-source-url"] },
   { reason: "eval keeps an earlier value after an if without one in Firefox", cases: ["if-completion", "statement-spine-semantics"] },
 ];
 
