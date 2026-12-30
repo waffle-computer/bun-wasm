@@ -1,8 +1,16 @@
 /** Which cases can't pass in a browser because of its own engine, and why. The runner skips them there and prints the reason. */
 export interface Difference { readonly reason: string; readonly cases: readonly string[] }
 
+const CHROMIUM: readonly Difference[] = [
+  {
+    reason: "the stack of a Worker ends before Chromium's JSON.stringify or parser has gone through a few thousand levels",
+    cases: ["json-fast-iterative", "statement-records-semantics"],
+  },
+];
+
 const FIREFOX: readonly Difference[] = [
-  { reason: "eval keeps an earlier value after an if without one in Firefox", cases: ["if-completion", "statement-spine-semantics"] },
+  { reason: "the stack of a Worker ends before Firefox's JSON.stringify has gone through 4096 levels", cases: ["json-fast-iterative"] },
+  { reason: "eval gives the value before an if that has none in Firefox, and undefined in Bun", cases: ["if-completion", "statement-spine-semantics"] },
 ];
 
 const WEBKIT: readonly Difference[] = [
@@ -52,7 +60,7 @@ const WEBKIT: readonly Difference[] = [
 
 export const byCase = (differences: readonly Difference[]): Map<string, string> =>
   new Map(differences.flatMap(({ reason, cases }) => cases.map((name): [string, string] => [name, reason])));
-const DIFFERENCES = new Map([["firefox", byCase(FIREFOX)], ["webkit", byCase(WEBKIT)]]);
+const DIFFERENCES = new Map([["chromium", byCase(CHROMIUM)], ["firefox", byCase(FIREFOX)], ["webkit", byCase(WEBKIT)]]);
 
 export const differenceIn = (browser: string, name: string): string | undefined => DIFFERENCES.get(browser)?.get(name);
 /** Every case that a table names. */

@@ -90,7 +90,7 @@ Optional files beside it:
 | `skip-browser` | Why no browser can run it, in one line |
 | `manual` | For readers: why `expected.txt` is written by hand and not what Bun prints |
 
-What only Firefox or only Safari does otherwise stands in the table `tests/browser/differences.ts`.
+What the engine of one browser does otherwise stands in the table `tests/browser/differences.ts`.
 
 ## Update the Waffle release closure
 

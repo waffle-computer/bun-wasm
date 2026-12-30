@@ -142,9 +142,3 @@ test("a Safari stack leaves out the frames without a file that say nothing or li
   expect(names("explode@\n__bunwasm_cjs__@\nevaluateModule@\n")).toEqual(["explode", ""]);
   expect(names("explode@\nrunTimers@\n")).toEqual(["explode", "runTimers"]);
 });
-  expect(stack.parseStack(firefoxStack)).toEqual([
-    { name: "fail", file: "/index.js", line: 5, column: 9 },
-    { name: "async*__bunwasm_cjs__", file: "/index.js", line: 7, column: 1 },
-  ]);
-  expect(stack.parseStack("    at fail (/index.js:5:9)")).toEqual([{ name: "fail", file: "/index.js", line: 5, column: 9 }]);
-});
