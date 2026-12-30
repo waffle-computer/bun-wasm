@@ -1,0 +1,8 @@
+a buffer of 70 MiB to the worker: whole true, given away true
+a buffer of 70 MiB from the worker: whole true
+a buffer of 119 MiB to the worker: whole true, given away true
+a buffer of 119 MiB from the worker: whole true
+75 MiB of text to the worker and back: same true
+a buffer of 121 MiB: DataCloneError, kept true
+the same in the worker: DataCloneError, kept true
+the next message: next

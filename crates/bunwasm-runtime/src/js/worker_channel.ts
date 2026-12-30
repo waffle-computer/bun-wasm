@@ -22,6 +22,13 @@
    */
   type Attempt = { output: number; token: number; apply(written: number): void };
   let unsettled: Attempt | null = null;
+  /** A write copies all that is left of its text, however little the pipe takes, so a long line is cut into texts of this length. */
+  const PIECE = 256 * 2 ** 10;
+  /** Where the piece that begins here ends. The two halves of a character stay together. */
+  function pieceEnd(line: string, begin: number) {
+    const end = begin + PIECE, isHalf = (line.charCodeAt(end - 1) & 0xfc00) === 0xd800;
+    return isHalf ? end - 1 : end;
+  }
   /** Bytes any channel of this guest has had counted, for a flush to tell whether it moved some. */
   let moved = 0;
   function finish(attempt: Attempt, written: number) {
@@ -45,7 +52,7 @@
    * has all of them already, the line says their numbers and nothing goes over `link`.
    */
   function open(input: number, output: number, link?: BunWasm.ObjectLink): BunWasm.WorkerChannel {
-    /** Frames not yet written: text until its first write is tried, then bytes. */
+    /** The pieces of frames not yet written: text until its first write is tried, then bytes. */
     const outgoing: (Uint8Array | string)[] = [];
     let offset = 0;
     const incoming = lines.open();
@@ -58,7 +65,7 @@
       ended = true;
       throw new Error(message);
     }
-    /** The head frame as bytes, or null when it could not be encoded this time. */
+    /** The head piece as bytes, or null when it could not be encoded this time. */
     function head() {
       const first = outgoing[0];
       if (typeof first !== "string") return first;
@@ -112,9 +119,15 @@
       catch { /* taken up by the next flush */ }
       return moved !== start;
     }
+    function push(line: string) {
+      for (let begin = 0, end = 0; begin < line.length; begin = end) {
+        end = pieceEnd(line, begin);
+        outgoing.push(line.slice(begin, end));
+      }
+    }
     function enqueue(frame: BunWasm.WorkerFrame) {
       const graph = frame.body?.graph as BunWasm.WorkerGraph | undefined;
-      if (!graph) { outgoing.push(JSON.stringify(frame) + "\n"); return; }
+      if (!graph) { push(JSON.stringify(frame) + "\n"); return; }
       const { objects, text = JSON.stringify({ root: graph.root, nodes: graph.nodes }) } = graph;
       if (objects && !link) throw new DOMException("The object cannot be cloned", "DataCloneError");
       const numbers = objects && link!.numbersOf(objects);
@@ -122,7 +135,7 @@
       // The body is the last member, and the graph is the last one of the body.
       const head = JSON.stringify({ ...rest, objects: numbers ? undefined : objects?.length, numbers, body: { ...body, graph: undefined } });
       if (objects && !numbers) link!.send(objects);
-      outgoing.push(`${head.slice(0, -2)},"graph":${text}}}\n`);
+      push(`${head.slice(0, -2)},"graph":${text}}}\n`);
     }
     /** Undefined while they are on their way, and null when they were lost. */
     function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {
@@ -176,7 +189,6 @@
           if (typeof bytes === "number") { ended = true; break; }
           progress = true;
           incoming.add(bytes);
-          if (incoming.waiting > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
           receiveAll(receive);
         }
         if (ended && !held && incoming.waiting) fail("Incomplete worker message");

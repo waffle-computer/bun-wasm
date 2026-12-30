@@ -19,7 +19,7 @@ interface PortsRuntime {
   receiveMessageOnPort(port: SourcePort): { message: unknown } | undefined;
   initialize(): void;
   getEnvironmentData(key: unknown): unknown;
-  BroadcastChannel: new(name: string) => { postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
+  BroadcastChannel: new(name: string) => { onmessage: ((event: MessageEvent) => unknown) | null; postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
   parentPort: SourcePort;
   workerData: SourcePort;
   __fixtureShutdown(): void;

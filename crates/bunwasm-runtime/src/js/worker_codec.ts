@@ -28,20 +28,39 @@
     try { sharedByteLength.call(value); return true; }
     catch { return false; }
   }
-  function encodeBuffer(buffer: ArrayBuffer): Node {
-    return ["buffer", internal.native.base64Encode(new Uint8Array(buffer), false), buffer.resizable ? buffer.maxByteLength : 0];
-  }
   function cloneError(message = "The object cannot be cloned") { return new DOMException(message, "DataCloneError"); }
+  /** How long the text of a message can be. Firefox can't quote a much longer string, and the others hold it easily. */
+  const LONGEST_TEXT = 160 * 2 ** 20;
+  function tooLarge() { return cloneError(`The message is too large: as text it has more than ${LONGEST_TEXT} characters`); }
+  /** The root and the nodes as JSON. An engine has errors of its own for a text that is too long for it. */
+  function textOf({ root, nodes }: Graph) {
+    let text = "";
+    try { text = JSON.stringify({ root, nodes }); }
+    catch { throw tooLarge(); }
+    if (text.length > LONGEST_TEXT) throw tooLarge();
+    return text;
+  }
+  /** Bytes go through the guest's memory in pieces of this size, because it is small and never shrinks. */
+  const PIECE = 3 * 2 ** 20, PIECE_TEXT = PIECE / 3 * 4;
+  function base64Of(bytes: Uint8Array) {
+    let text = "";
+    for (let at = 0; at < bytes.length; at += PIECE) text += internal.native.base64Encode(bytes.subarray(at, at + PIECE), false);
+    return text;
+  }
+  function decodeInto(bytes: Uint8Array, text: string) {
+    for (let at = 0, piece = 0; piece < text.length; piece += PIECE_TEXT, at += PIECE) bytes.set(internal.native.base64Decode(text.slice(piece, piece + PIECE_TEXT)), at);
+    return bytes;
+  }
   // Runtime objects that travel by value: a Blob as its bytes, and a CryptoKey as its record,
   // which the receiving realm's crypto module rebuilds.
-  function hostObjectNode(object: object): Node | undefined {
-    if (object instanceof Blob) return ["blob", internal.native.base64Encode(object._bytes(), false), object.type];
+  function hostObjectNode(object: object, base64: (bytes: Uint8Array) => string): Node | undefined {
+    if (object instanceof Blob) return ["blob", base64(object._bytes()), object.type];
     const keyRecord = internal.crypto?.serializeKey?.(object);
     return keyRecord === undefined ? undefined : ["crypto-key", keyRecord];
   }
   function create(hooks: BunWasm.WorkerCodecHooks): BunWasm.WorkerCodec {
     const copyShared = hooks.copyShared;
-    function prepare(value: unknown, transfer?: unknown, source?: string) {
+    function prepare(value: unknown, transfer?: unknown, { source, asText = false }: BunWasm.WorkerMessageOptions = {}) {
       const processEnv = typeof internal.require === "function" ? internal.require("process").env : undefined;
       const list = transfer == null ? [] : transfer;
       if (typeof list !== "object" || !(Symbol.iterator in list)) throw new TypeError("transferList must be iterable");
@@ -49,6 +68,16 @@
       const seen = new Set<unknown>();
       const buffers: ArrayBuffer[] = [];
       const ports = new Map<unknown, BunWasm.PortTransfer>();
+      let least = 0;
+      /** Refuses what is too large for a text before a copy of it takes up memory. */
+      function count(characters: number) {
+        least += characters;
+        if (asText && least > LONGEST_TEXT) throw tooLarge();
+      }
+      function base64(bytes: Uint8Array) { count(bytes.length / 3 * 4); return base64Of(bytes); }
+      function encodeBuffer(buffer: ArrayBuffer): Node {
+        return ["buffer", base64(new Uint8Array(buffer)), buffer.resizable ? buffer.maxByteLength : 0];
+      }
       /** What goes beside the text. A node says which of them it is by number. */
       const objects: SharedObject[] = [];
       function shared(object: SharedObject) {
@@ -108,7 +137,7 @@
           bytes.set(new Uint8Array(buffer, node[2], node[3]), node[2] - start);
           node[2] -= start;
         }
-        nodes[index] = ["buffer", internal.native.base64Encode(bytes, false), 0];
+        nodes[index] = ["buffer", base64(bytes), 0];
       }
       function entries(object: object, implicit: boolean): [string, number][] {
         return Object.keys(object).map(key => [key, visit(Reflect.get(object, key), implicit)]);
@@ -132,7 +161,7 @@
         if (isSharedBuffer(object)) return ["shared", shared(object), sharedByteLength!.call(object)];
         if (object instanceof WebAssembly.Module) return ["wasm-module", shared(object)];
         if (object instanceof WebAssembly.Memory) return memoryNode(object, implicit);
-        const hosted = hostObjectNode(object);
+        const hosted = hostObjectNode(object, base64);
         if (hosted) return hosted;
         if (isArrayBuffer(object)) return bufferViews.has(object) ? ["buffer", "", 0] : encodeBuffer(object);
         if (ArrayBuffer.isView(object) && hooks.buffer?.isBuffer(object)) return bufferView(object, implicit);
@@ -166,7 +195,7 @@
         let node: Node;
         switch (typeof value) {
           case "undefined": node = ["undefined"]; break;
-          case "string": node = ["string", value]; break;
+          case "string": count(value.length); node = ["string", value]; break;
           case "number": node = ["number", Object.is(value, -0) ? "-0" : String(value)]; break;
           case "boolean": node = ["boolean", value]; break;
           case "bigint": node = ["bigint", String(value)]; break;
@@ -181,7 +210,10 @@
       const root = visit(value);
       for (const [buffer, group] of bufferViews) finishBufferViews(buffer, group);
       validateTransfers();
-      const graph: Graph = copyShared && objects.length ? { root, nodes, objects: copyShared(objects) } : { root, nodes };
+      const graph: Graph = { root, nodes };
+      // Both of these can throw, and until they are over nothing has been given away.
+      if (asText) graph.text = textOf(graph);
+      if (copyShared && objects.length) graph.objects = copyShared(objects);
       let phase: "prepared" | "committed" | "aborted" = "prepared";
       function abort() { phase = "aborted"; }
       /** Gives away what is transferred. Nothing may be sent before this, because it can refuse. */
@@ -248,14 +280,14 @@
           case "string": case "boolean": return node[1];
           case "number": return Number(node[1]);
           case "bigint": return BigInt(node[1]);
-          case "blob": result = new Blob([internal.native.base64Decode(node[1])], { type: node[2] }); break;
+          case "blob": result = new Blob([decodeInto(new Uint8Array(binaryLength(node[1])), node[1])], { type: node[2] }); break;
           case "crypto-key": result = internal.crypto.deserializeKey(node[1]); break;
           case "date": result = new Date(Number(node[1])); break;
           case "regexp": result = new RegExp(node[1], node[2]); break;
           case "buffer": {
-            const bytes = internal.native.base64Decode(node[1]);
-            const buffer = node[2] ? new ArrayBuffer(bytes.length, { maxByteLength: node[2] }) : new ArrayBuffer(bytes.length);
-            new Uint8Array(buffer).set(bytes); result = buffer; break;
+            const length = binaryLength(node[1]);
+            const buffer = node[2] ? new ArrayBuffer(length, { maxByteLength: node[2] }) : new ArrayBuffer(length);
+            decodeInto(new Uint8Array(buffer), node[1]); result = buffer; break;
           }
           case "shared": result = sharedBuffer(node); break;
           case "wasm-module": case "wasm-memory": result = graph.objects![node[1]]; break;
@@ -292,8 +324,8 @@
       for (const port of restored) hooks.activate(port);
       return result;
     }
-    function encode(value: unknown, transfer?: unknown) {
-      const plan = prepare(value, transfer); plan.commit(); return plan.graph;
+    function encode(value: unknown, transfer?: unknown, options?: BunWasm.WorkerMessageOptions) {
+      const plan = prepare(value, transfer, options); plan.commit(); return plan.graph;
     }
     return { encode, decode, prepare };
   }

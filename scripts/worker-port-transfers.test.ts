@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
-import { received, tick, until, workerPair } from "./fixtures/shared-objects/programs";
+import { errors, received, tick, until, workerPair } from "./fixtures/shared-objects/programs";
 
 // What a post takes along is given away when it is sent, and not when the post throws. A port that nobody gets is closed.
 
@@ -18,11 +18,6 @@ function closed(port: SourcePort) {
   let isClosed = false;
   port.addEventListener("close", () => { isClosed = true; });
   return () => isClosed;
-}
-function errors(port: SourcePort) {
-  const list: unknown[] = [];
-  port.on("messageerror", error => list.push(error));
-  return list;
 }
 /** The parent has forgotten every port but those of the start, and nothing waits for one. */
 async function expectNothingLeft({ parent, pump }: Pair) {
@@ -62,7 +57,7 @@ test("a message that is too long for a text sends nothing either", async () => {
   const messages = received(child.parentPort), { port1, port2 } = new parent.MessageChannel(), plain = new ArrayBuffer(8);
   const { stringify } = JSON;
   JSON.stringify = () => { throw new RangeError("Invalid string length"); };
-  try { expect(() => toChild.postMessage({ plain, port: port2 }, [plain, port2])).toThrow(RangeError); }
+  try { expect(() => toChild.postMessage({ plain, port: port2 }, [plain, port2])).toThrow("too large"); }
   finally { JSON.stringify = stringify; }
   expect(plain.byteLength).toBe(8);
   port2.postMessage("still here");

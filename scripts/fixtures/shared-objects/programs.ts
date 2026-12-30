@@ -58,9 +58,10 @@ const EAGAIN = -6;
 function pipe() {
   const chunks: Uint8Array[] = [];
   let hasWriter = true;
-  let room = () => Infinity;
+  let room = () => Infinity, see = (_bytes: Uint8Array) => {};
   return {
     write(bytes: Uint8Array) {
+      see(bytes);
       const taken = Math.min(room(), bytes.length);
       if (taken === 0) return EAGAIN;
       chunks.push(bytes.slice(0, taken));
@@ -68,6 +69,8 @@ function pipe() {
     },
     /** How many bytes a write may put in. */
     limit(bytes: () => number) { room = bytes; },
+    /** Hears what every write brings, taken or not. */
+    watch(watcher: (bytes: Uint8Array) => void) { see = watcher; },
     read: () => chunks.shift() ?? (hasWriter ? EAGAIN : 0),
     close() { hasWriter = false; },
     /** Takes what is in it, as if it hadn't been written yet. */
@@ -104,6 +107,13 @@ export function workerPair(cleanup: Set<() => void>, workerData: unknown = null,
   child.initialize();
   cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
   return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
+}
+
+/** What a port says about messages that it couldn't read. */
+export function errors(port: SourcePort): unknown[] {
+  const list: unknown[] = [];
+  port.on("messageerror", error => list.push(error));
+  return list;
 }
 
 /** Messages of a port in the order in which they were delivered. */

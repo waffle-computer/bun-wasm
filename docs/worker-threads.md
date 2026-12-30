@@ -25,6 +25,10 @@ readable stream lets the caller consume it. `stdin: true` exposes a writable str
 A worker that a signal ended emits `exit` with that status, and no `error` as for an uncaught
 exception.
 
+A worker ends with its program, and so do the workers that it started itself. It doesn't matter how the program ends, or
+whether the worker is busy or stands in `Atomics.wait`. A signal that kills the program at once has the same effect as
+`process.exit()`. Programs started with `Bun.spawn` or `child_process` go on, as elsewhere.
+
 `MessageChannel`, `MessagePort`, and `BroadcastChannel` work within and between
 guests. The global constructors match the module exports. Ports clone cycles,
 arrays, Maps, Sets, dates, regular expressions, errors, boxed values, ArrayBuffers,
@@ -52,7 +56,11 @@ native Bun 1.4.2. Node 26.7.0 instead returns the queued broadcast message. Refe
 counts keep a listening port or open broadcast channel alive until it is closed or
 unreferenced. Broadcast channels communicate across guests through the root broker.
 
-A message can hold at most 64 MiB, encoded. ArrayBuffers count as base64.
+A message to another thread goes there as text, with ArrayBuffers and Blobs as base64. The text can have up to
+160 × 2<sup>20</sup> characters. That is a buffer of almost 120 MiB, or a string of 160 MiB. A larger message throws a
+`DataCloneError` at the post: nothing is sent, the transfer list stays with the sender, and the connection goes on. Native Bun
+and Node have no such limit. Neither have messages between two ports of one thread, and shared memory doesn't count, so
+a `SharedArrayBuffer` is the way for more.
 
 When a message can't be read, or comes to a port that is closed, the ports that it took along are closed too, and their
 other ends get `close`. A post through a closed port sends nothing, but it does give away what is in its transfer list,
@@ -95,8 +103,7 @@ worker starts has the worker's own process as its parent, and finds that number 
 Workers report the requested `resourceLimits`. The browser sets the JavaScript stack size and controls the heap and code space. A page cannot enforce those limits per Worker.
 
 `SHARE_ENV` propagates ordered updates before message and exit
-events. It does not support synchronous polling loops across guests. The control
-channel bounds an incoming frame at 64 MiB. VM contexts remain unsupported, so
+events. It does not support synchronous polling loops across guests. VM contexts remain unsupported, so
 `moveMessagePortToContext` validates its arguments and then throws.
 
 Bun's upstream module needs its C++ `createNodeWorkerThreadsBinding` and native
@@ -107,7 +114,7 @@ workers as processes. It copies no upstream implementation.
 ## Verify
 
 ```sh
-bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-review
+bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-large-messages worker-ends-with-program worker-review
 bun tests/browser/run.ts --browser chromium worker-shared-default shared-buffer-workers worker-shared-sync worker-shared-waiting worker-shared-ends worker-wasm
 ```
 

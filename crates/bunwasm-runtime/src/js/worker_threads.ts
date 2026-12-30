@@ -485,9 +485,7 @@
       const other = peer ? localPorts.get(peer) : undefined;
       const list = transfers(transfer);
       const packet = { data: value, ports: list.filter(item => item instanceof MessagePort) };
-      const { graph, commit } = codec.prepare(packet, list, state?.id);
-      // Both of these can throw, and until they are over nobody has heard of this message.
-      if (peer && !other) graph.text = JSON.stringify({ root: graph.root, nodes: graph.nodes });
+      const { graph, commit } = codec.prepare(packet, list, { source: state?.id, asText: Boolean(peer && !other) });
       commit();
       // A closed port sends nothing, but what goes along is given away all the same.
       if (!state || !peer) { retire(graph); return; }
@@ -682,8 +680,9 @@
       if (this.#closed) throw new DOMException("BroadcastChannel is closed.", "InvalidStateError");
       if (!arguments.length) throw new TypeError("postMessage requires a message");
       const message = clone(value);
+      const graph = route.length || children.size ? strictCodec.encode(value, undefined, { asText: true }) : null;
       for (const peer of channels.get(this.name) || []) if (peer !== this) BroadcastChannel.receive(peer, clone(message));
-      if (route.length || children.size) root({ kind: "broadcast", name: this.name, graph: strictCodec.encode(value), source: route });
+      if (graph) root({ kind: "broadcast", name: this.name, graph, source: route });
     }
     #deliver() { if (!this.#closed && this.#queue.length) this.dispatchEvent(messageEvent(this.#queue.shift())); }
     close() {
@@ -915,7 +914,7 @@
   function encodeWorkerError(reported: unknown): BunWasm.WorkerErrorData {
     let error = isBuildError(reported) ? new SyntaxError(reported.message) : reported;
     let graph: Graph;
-    try { graph = strictCodec.encode(error); }
+    try { graph = strictCodec.encode(error, undefined, { asText: true }); }
     catch {
       error = Object.assign(new Error("Cannot serialize worker error"), { code: "ERR_WORKER_UNSERIALIZABLE_ERROR" });
       graph = strictCodec.encode(error);
