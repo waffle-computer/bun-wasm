@@ -450,6 +450,8 @@ declare namespace BunWasm {
     pathToFileHref(path: string): string;
     require(name: "caller_origin"): () => string | null;
     mappedCallSites: WeakSet<object>;
+    /** Of the program's own source, before Bun's transpiler. */
+    callSiteLocation(site: StackCallSite): { file: string; line: number; column: number };
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
     showRuntimeFrames(): boolean;

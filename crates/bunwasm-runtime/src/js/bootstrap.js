@@ -180,23 +180,27 @@
     return !isV8 && site.getFunction() === undefined && !name && file;
   }
 
-  function formatCallSite(site, keepIdentity = false, anonymousFunction = false) {
+  // Where the program's own source has the call: the file of a module or an evaluated script, and
+  // the position before Bun's transpiler.
+  function callSiteLocation(site, rawFile = callSiteFile(site)) {
     // The host engine loads modules from blob:/data: URLs; show their paths.
-    const rawFile = (typeof site.getScriptNameOrSourceURL === "function" && site.getScriptNameOrSourceURL()) || site.getFileName() || evalOriginFile(site);
-    const generated = native.preparedSourceName(rawFile) !== undefined;
-    const hotName = typeof rawFile === "string" && rawFile.startsWith("bunwasm:hot:");
     const file = callSiteName(rawFile, site);
+    const line = site.getLineNumber();
+    const column = site.getColumnNumber();
+    if (typeof line !== "number" || typeof column !== "number" || !file || internal.mappedCallSites?.has(site)) return { file, line, column };
+    const generated = native.preparedSourceName(rawFile) !== undefined;
+    const [mappedLine, mappedColumn] = native.mapPosition(generated ? rawFile : file, line, column) ?? [line, column];
+    return { file, line: mappedLine, column: isV8 && !generated ? pastNew(file, mappedLine, mappedColumn) : mappedColumn };
+  }
+  internal.callSiteLocation = callSiteLocation;
+
+  function formatCallSite(site, keepIdentity = false, anonymousFunction = false) {
+    const rawFile = callSiteFile(site) || evalOriginFile(site);
+    const hotName = typeof rawFile === "string" && rawFile.startsWith("bunwasm:hot:");
+    const { file, line, column: col } = callSiteLocation(site, rawFile);
     const name = site.getFunctionName();
-    let line = site.getLineNumber();
-    let col = site.getColumnNumber();
     // A syntax error's location: no function, just file and any known position.
     if (!anonymousFunction && syntaxCallSite(site, name, file)) return formatPosition(file, line, col);
-    const hasCompletePosition = typeof line === "number" && typeof col === "number";
-    if (hasCompletePosition && file && !internal.mappedCallSites?.has(site)) {
-      const mapped = native.mapPosition(generated ? rawFile : file, line, col);
-      if (mapped) [line, col] = mapped;
-      if (isV8 && !generated) col = pastNew(file, line, col);
-    }
     const shown = !keepIdentity && hotName ? internal.hotDisplayName?.(file) || file : file;
     // Module and script top-level code prints bare, like JSC.
     const topLevel = isV8 ? !name && v8TopLevel(site) : isTopLevel(site.getFunction());
