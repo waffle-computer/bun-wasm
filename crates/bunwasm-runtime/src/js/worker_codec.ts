@@ -47,7 +47,7 @@
     for (let at = 0; at < bytes.length; at += PIECE) text += internal.native.base64Encode(bytes.subarray(at, at + PIECE), false);
     return text;
   }
-  function decodeInto(bytes: Uint8Array, text: string) {
+  function decodeInto(bytes: Uint8Array<ArrayBuffer>, text: string) {
     for (let at = 0, piece = 0; piece < text.length; piece += PIECE_TEXT, at += PIECE) bytes.set(internal.native.base64Decode(text.slice(piece, piece + PIECE_TEXT)), at);
     return bytes;
   }
