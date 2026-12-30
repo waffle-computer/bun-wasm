@@ -122,6 +122,7 @@
           if (!snapshot.lane) return ["port", meta, queue];
           return ["port", { ...meta, side: snapshot.lane.side, poolIndex: snapshot.lane.poolIndex }, queue, visit(snapshot.lane.buffer, true)];
         }
+        if (internal.isMarkedAsUncloneable?.(object)) throw cloneError();
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
         if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");

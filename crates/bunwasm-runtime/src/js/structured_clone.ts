@@ -183,6 +183,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
     }
 
     cloneObject(value: object): unknown {
+      if (internal.isMarkedAsUncloneable?.(value)) throw dataCloneError();
       if (value instanceof WebAssembly.Table || value instanceof WebAssembly.Global) throw dataCloneError();
       const special = this.cloneSpecial(value);
       if (special !== undefined) return this.remember(value, special);

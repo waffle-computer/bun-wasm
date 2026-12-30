@@ -10,6 +10,7 @@
   const clone = internal.require("structured_clone").structuredClone;
   const token = {};
   const untransferable = new WeakSet<object>();
+  const uncloneable = new WeakSet<object>();
   const environmentData = new Map<unknown, unknown>();
   const messagePayloads = new WeakMap<Event, unknown>();
   const channels = new Map<string, Set<BroadcastChannel>>();
@@ -73,6 +74,13 @@
     return value !== null && (typeof value === "object" || typeof value === "function") && untransferable.has(value);
   }
   internal.isMarkedAsUntransferable = isMarkedAsUntransferable;
+  /** The mark means nothing for a buffer or a view of one, as in Bun (SerializedScriptValue.cpp) and Node. */
+  function markAsUncloneable(value: unknown) {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+    uncloneable.add(value);
+  }
+  internal.isMarkedAsUncloneable = value => uncloneable.has(value);
   function messageEvent(data: unknown, ports: MessagePort[] = []) {
     const event = new MessageEvent("message", { data, ports });
     messagePayloads.set(event, data);
@@ -1122,7 +1130,7 @@
   const exports = Object.assign(initialState, {
     isMainThread: !config, threadId,
     resourceLimits: config?.resourceLimits || {}, SHARE_ENV, MessageChannel: PublicMessageChannel, MessagePort: PublicMessagePort, BroadcastChannel, Worker,
-    markAsUntransferable, isMarkedAsUntransferable, moveMessagePortToContext, receiveMessageOnPort, initialize,
+    markAsUntransferable, markAsUncloneable, isMarkedAsUntransferable, moveMessagePortToContext, receiveMessageOnPort, initialize,
     getEnvironmentData(key: unknown) { return environmentData.get(key); },
     setEnvironmentData(key: unknown, value: unknown) { if (value === undefined) environmentData.delete(key); else environmentData.set(key, value); },
   });

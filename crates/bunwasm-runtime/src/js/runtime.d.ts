@@ -192,6 +192,7 @@ declare namespace BunWasm {
      * dropping a reference are each one operation that does nothing when repeated. */
     messagePortRefs: Set<object>;
     isMarkedAsUntransferable?: (value: unknown) => boolean;
+    isMarkedAsUncloneable?: (value: object) => boolean;
   }
 }
 
