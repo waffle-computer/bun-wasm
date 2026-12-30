@@ -5,7 +5,7 @@
 #
 # PART is one of runtime, sysroot, programs, guests and finish. Without a name all of them run, in this order.
 # PROGRAMS has the catalog of a build of the programs, as a release has it. PROGRAMS_FROM names its source in the list.
-# REPOSITORIES is where the kernel and the C library are cloned from, WORK keeps clones and objects between builds.
+# REPOSITORIES is where the commits of the kernel and the C library are fetched from, WORK keeps clones and objects between builds.
 # The guests are built from this checkout, so it has to be committed.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -13,7 +13,8 @@ kit=${1:?usage: scripts/build-kit.sh KIT [PART...]}
 shift
 parts=("$@")
 if (( ${#parts[@]} == 0 )); then parts=(runtime sysroot programs guests finish); fi
-repositories=${REPOSITORIES:-https://github.com/waffle-computer}
+github=https://github.com/waffle-computer
+repositories=${REPOSITORIES:-$github}
 work=${WORK:?WORK is the folder for clones and objects}
 mkdir -p "$work"
 # Cargo, CMake and WebKit record paths, so every kit is built at the same place and moved when it is whole.
@@ -23,14 +24,18 @@ mkdir -p "$stage"
 
 checkout() {
   local name=$1 commit=$2 folder=$work/$1
-  [[ -e "$folder/.git" ]] || git clone -q --no-checkout "$repositories/$name" "$folder"
-  git -C "$folder" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$folder" fetch -q origin "$commit"
+  if [[ ! -e "$folder/.git" ]]; then
+    git init -q "$folder"
+    # The kernel looks at this address to tell its own repository from an unpacked archive.
+    git -C "$folder" remote add origin "$github/$name.git"
+  fi
+  git -C "$folder" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$folder" fetch -q "$repositories/$name" "$commit"
   git -C "$folder" checkout -q --force --detach "$commit"
 }
 
 build_runtime() {
-  checkout "${KERNEL_REPOSITORY:-kernel}" "${KERNEL:?KERNEL is a commit of the kernel}"
-  local source=$work/${KERNEL_REPOSITORY:-kernel}
+  checkout kernel "${KERNEL:?KERNEL is a commit of the kernel}"
+  local source=$work/kernel
   rm -rf "$source/packages/waffle/.build/pack" "$stage/runtime"
   (cd "$source" && bun install --frozen-lockfile && bun run prepare:package && bun run pack)
   mkdir "$stage/runtime"
