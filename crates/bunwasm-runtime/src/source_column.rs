@@ -1,6 +1,5 @@
-//! Map an opening parenthesis to the start of its callee without copying the
-//! entire source line into JavaScript. Columns are 1-based UTF-16 offsets.
-//!
+//! Map an opening parenthesis, or the `new` of a construction, to the start of its callee without
+//! copying the entire source line into JavaScript. Columns are 1-based UTF-16 offsets.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -207,10 +206,14 @@ impl LineUtf16 {
     }
 }
 
-/// `text[column - 1] === "("`, then the identifier characters (`[\w$]`) before it.
+/// The white space that may follow a `new` before its callee.
+const MAX_NEW_BYTES: usize = 64;
+
+/// `text[column - 1] === "("`, then the identifier characters (`[\w$]`) before it. Otherwise what
+/// follows `new` and white space.
 fn callee(bytes: &[u8], offset: usize, column: usize) -> usize {
     if bytes.get(offset) != Some(&b'(') {
-        return column;
+        return column + new_and_space(bytes.get(offset..).unwrap_or_default());
     }
     // Identifier characters are ASCII, one byte and one code unit each, so counting bytes
     // backwards counts code units. Any byte of a non-ASCII character ends the run, as its
@@ -221,6 +224,15 @@ fn callee(bytes: &[u8], offset: usize, column: usize) -> usize {
         .take_while(|&&byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
         .count();
     if name == 0 { column } else { column - name }
+}
+
+/// How many bytes `new` and the white space after it have. None of them when it is another word.
+fn new_and_space(bytes: &[u8]) -> usize {
+    let Some(rest) = bytes[..bytes.len().min(MAX_NEW_BYTES)].strip_prefix(b"new") else {
+        return 0;
+    };
+    let space = rest.iter().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
+    if space == 0 { 0 } else { b"new".len() + space }
 }
 
 /// The byte offset of UTF-16 code unit `unit` in `line`. None when `unit` is past the last
@@ -252,8 +264,15 @@ mod tests {
     // The JavaScript rules this module replaces (inspect.js), over UTF-16 code units.
     fn callee_js(text: &str, column: usize) -> usize {
         let units: Vec<u16> = text.encode_utf16().collect();
-        if column == 0 || units.get(column - 1) != Some(&u16::from(b'(')) {
+        if column == 0 || column > units.len() {
             return column;
+        }
+        if units[column - 1] != u16::from(b'(') {
+            let rest: Vec<u16> = units[column - 1..].iter().copied().take(64).collect();
+            let spaces = |from: &[u16]| from.iter().take_while(|&&unit| unit == 0x20 || unit == 9).count();
+            let is_new = rest.starts_with(&[0x6e, 0x65, 0x77]);
+            let space = if is_new { spaces(&rest[3..]) } else { 0 };
+            return if space == 0 { column } else { column + 3 + space };
         }
         let word = |unit: u16| {
             u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
@@ -302,6 +321,8 @@ mod tests {
     fn rules_move_columns_as_bun_prints_them() {
         assert_eq!(apply("  invoke(", 9), 3);
         assert_eq!(apply("  (x)", 3), 3);
+        assert_eq!(apply("  throw new Error();", 9), 13);
+        assert_eq!(apply("  throw newer();", 9), 9);
     }
 
     #[test]

@@ -1538,10 +1538,20 @@
   function parseStack(stack) {
     if (typeof stack !== "string") return [];
     const frames = [];
+    // Firefox goes on with the calls of an earlier turn, and marks the first of them: `async*` where
+    // an async function was called, and `setTimeout handler*` or `promise callback*` for others.
+    let earlier = false;
     for (const raw of stack.split("\n")) {
       const line = raw.trim();
-      const frame = parseFrameLine(line);
-      if (frame) frames.push(frame);
+      const cause = line.startsWith("at ") ? null : /^([\w ]+)\*/.exec(line);
+      if (cause && cause[1] !== "async") break;
+      earlier ||= cause !== null;
+      if (earlier && !cause) continue;
+      const frame = parseFrameLine(cause ? line.slice(cause[0].length) : line);
+      if (!frame) continue;
+      if (!cause) frames.push(frame);
+      // Bun names the functions that wait for the one that failed, and no module among them.
+      else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
     }
     return frames;
   }
@@ -1560,10 +1570,11 @@
     return typeof text === "string" ? calleeColumnInText(text, column) : column;
   }
 
-  // JSC (without Bun's position remapping) reports a call at its open paren;
-  // Bun prints the callee, i.e. the last identifier before it.
+  // JSC (without Bun's position remapping) reports a call at its open paren, and Firefox a
+  // construction at `new`; Bun prints the callee, i.e. the last identifier before the paren or
+  // the first after `new`.
   function calleeColumnInText(text, column) {
-    if (text[column - 1] !== "(") return column;
+    if (text[column - 1] !== "(") return column + (/^new[ \t]+/.exec(text.slice(column - 1, column + 63))?.[0].length ?? 0);
     let start = column - 1;
     while (start > 0 && /[\w$]/.test(text[start - 1])) start--;
     return start < column - 1 ? start + 1 : column;
@@ -1578,17 +1589,22 @@
     return unlocated ? nativeFrame(unlocated[1], "<eval>", 0, 0) : null;
   }
 
+  // Firefox names a function without a name by what it is assigned to or where it is written, as in
+  // `outer/<` and `Host/this.port.onmessage`. In Bun it has no name.
+  const guessedName = /[/<.]/;
+
   function nativeFrame(name, source, line, col) {
-    if (source.startsWith("bun-wasm:")) return null;
     const generated = native.preparedSourceName(source) !== undefined;
     const url = source.startsWith("bunwasm:hot:") ? source : typeof internal.displayName === "function" ? internal.displayName(source) : source;
+    // The runtime's own scripts, and the script of its host, which has a web address.
+    if (url.startsWith("bun-wasm:")) return name === "processTicksAndRejections" ? parseFrameLine(`at ${internal.tickPassFrame}`) : null;
     let [file, lineNo, column] = [url, line, col];
     const mapped = typeof internal.mapPosition === "function" ? internal.mapPosition(generated ? source : file, lineNo, column) : undefined;
     if (mapped) [lineNo, column] = mapped;
     if (!generated) column = calleeColumn(file, lineNo, column);
     const topLevel = name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
-    const frame = { name: topLevel ? "" : name || "<anonymous>", file, line: lineNo, column };
-    return frame;
+    if (topLevel) return { name: "", file, line: lineNo, column };
+    return { name: guessedName.test(name) ? "<anonymous>" : name || "<anonymous>", file, line: lineNo, column };
   }
 
   function parseErrorStack(error) {

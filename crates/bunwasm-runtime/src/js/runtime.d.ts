@@ -446,6 +446,8 @@ declare namespace BunWasm {
     builtin(name: string): unknown;
     defineHidden(target: object, values: object): void;
     hasNativeStackTrace: boolean;
+    /** Whether the runtime makes the text of every error's stack, and not only of captured ones. */
+    formatsEveryStack: boolean;
     displayName?(file: string | null, isEval: boolean): string | null;
     pathToFileHref(path: string): string;
     require(name: "caller_origin"): () => string | null;

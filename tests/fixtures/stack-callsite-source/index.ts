@@ -22,7 +22,7 @@ function typed<Value extends Unused>(value: Value | undefined, second: number = 
   return holder.stack;
 }
 
-function caller<Value extends Unused>(value?: Value): unknown { const answer: { stack: unknown } = { stack: typed<Value>(value) }; return answer.stack; }
+function caller<Value extends Unused>(value?: Value): unknown { const answer: { stack: unknown } = { stack: typed(value) }; return answer.stack; }
 
 const [inner, outer] = places(() => caller<Unused>());
 console.log("inner", inner?.file === import.meta.path, inner?.line, inner?.column);

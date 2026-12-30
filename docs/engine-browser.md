@@ -104,7 +104,9 @@ The engine's stack is mapped back to the original TS/JS positions with the same 
 - Strict-mode frames hide their function. A nameless frame is top-level (printed bare) only when its enclosing position is 1:1; otherwise it prints `<anonymous>`, as in Bun.
 - V8 puts `new Error()` at `new`, while Bun (JSC) puts it at the constructor name. The column is moved past `new `.
 
-**Safari and Firefox** ignore `prepareStackTrace`. Their `name@url:line:col` stacks are parsed when printed (`parseJscFrameLine` in `inspect.js`), with the same `displayName` and `mapPosition` steps. The output is Bun's format in both cases. Raw `err.stack` strings read by user code follow the host engine's own format.
+**Firefox** ignores `prepareStackTrace` and gives text, `name@url:line:col`. `stack_trace.ts` replaces the `stack` accessor of `Error.prototype`: the text is parsed (`parseStack` in `inspect.js`) with the same `displayName` and `mapPosition` steps, and `error.stack` is Bun's text or what the program's own `Error.prepareStackTrace` makes of it.
+
+**Safari** gives the same kind of text, but writes it into each error by itself. `error.stack` stays in Safari's format, and only printed errors have Bun's. Evaluated code, such as a CommonJS module, has no file or line there.
 
 ## The kernel
 
@@ -159,7 +161,7 @@ These follow from running on a standard JS engine without engine hooks. The diff
 | Depth of recursion | A page's Worker has a stack of about 500 KB in Chromium. `JSON.stringify` with a replacer, a getter that calls itself or a chain of `else if` reaches its `RangeError` earlier than in Bun, somewhere below 4,000 levels. |
 | Unhandled rejections | The page reports them one at a time, and the microtasks that a listener queued run before the next report. Bun reports all of a turn first. Both do so before the next timer or immediate. |
 | `process.env.TZ` | Changes the variable only: the page's `Date` and `Intl` keep the host's zone. |
-| Stack strings | `err.stack` read directly is V8's `    at f (url:line:col)` or JSC's `f@url:line:col`, with module URLs. Bun-style printing (uncaught errors, `console.log(err)`, `bun test`) is mapped and matches the other engines. |
+| Stack strings | `error.stack` is Bun's text in Chromium and Firefox. In Safari it is `f@url:line:col` with module addresses, and without a file or line for CommonJS modules and other evaluated code. |
 | `process.nextTick` vs `await` continuations | Ticks run before `.then`/`queueMicrotask` callbacks queued earlier, but not before `await` continuations queued earlier. |
 
 

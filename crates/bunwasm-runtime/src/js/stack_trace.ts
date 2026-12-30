@@ -61,21 +61,45 @@
   }
   internal.defineHidden(CallSite.prototype, methods);
 
+  function callSites(target: object, raw: unknown) {
+    return internal.require("inspect").parseStack(raw).slice(0, internal.programStackLimit(target)).map(frame => new CallSite(frame));
+  }
+
+  // The text that Bun gives, as `Error.prepareStackTrace` of bootstrap.js makes it from V8's sites.
+  function defaultText(target: object, raw: unknown) {
+    const lines = (sites: CallSite[], keepIdentity: boolean) => sites.map(site => `    at ${internal.formatCallSite(site, keepIdentity)}`);
+    const sites = callSites(target, raw);
+    if (internal.hotRun) internal.hotErrorStacks.set(target, lines(sites, true).join("\n"));
+    return [internal.stackHeader(target)].concat(lines(sites, false)).join("\n");
+  }
+
   function formatStack(target: object, raw: unknown) {
     if (formatted.has(target)) return formatted.get(target);
-    if (formatting) return store(target, raw);
+    const prepare = Error.prepareStackTrace;
+    if (formatting || typeof prepare !== "function" || prepare === defaultPrepare) return store(target, defaultText(target, raw));
     formatting = true;
     let value;
     try {
-      const prepare = Error.prepareStackTrace;
-      const custom = typeof prepare === "function" && prepare !== defaultPrepare;
-      if (!custom) return store(target, raw);
-      const sites = internal.require("inspect").parseStack(raw).map(frame => new CallSite(frame));
-      value = Reflect.apply(prepare, Error, [target, sites]);
+      value = Reflect.apply(prepare, Error, [target, callSites(target, raw)]);
     } finally {
       formatting = false;
     }
     return store(target, value);
+  }
+
+  // Firefox gives every error its text through this accessor, so it can be Bun's text, or what the
+  // program's own Error.prepareStackTrace makes. WebKit writes the text into each error by itself.
+  function replaceStackAccessor(accessor: PropertyDescriptor | undefined) {
+    const read = accessor?.get;
+    if (!read || !accessor.configurable) return;
+    Object.defineProperty(Error.prototype, "stack", {
+      ...accessor,
+      get(this: object) {
+        const raw: unknown = Reflect.apply(read, this, []);
+        return typeof raw === "string" ? formatStack(this, raw) : raw;
+      },
+    });
+    internal.formatsEveryStack = true;
   }
 
   // Firefox has an error of its own for a full stack and for a string that is too long. In Bun both
@@ -92,6 +116,7 @@
   if (internal.hasNativeStackTrace) {
     internal.require("host_call_sites");
   } else {
+    replaceStackAccessor(Object.getOwnPropertyDescriptor(Error.prototype, "stack"));
     internal.defineHidden(Error, {
       captureStackTrace: function captureStackTrace(target: { stack?: unknown }, constructorOpt?: unknown) {
         validateCaptureTarget(target);

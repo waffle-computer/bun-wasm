@@ -60,6 +60,7 @@
   }
 
   internal.hasNativeStackTrace = internal.require("stack_capability");
+  internal.formatsEveryStack = internal.hasNativeStackTrace;
 
   // V8 (the host engine in Chromium/Node): eval'd code (CommonJS) names its
   // file through //# sourceURL, and strict-mode frames hide their function,
@@ -205,7 +206,8 @@
     // Module and script top-level code prints bare, like JSC.
     const topLevel = isV8 ? !name && v8TopLevel(site) : isTopLevel(site.getFunction());
     if (!anonymousFunction && (!name || name === "__bunwasm_cjs__") && file && typeof line === "number" && (topLevel || name === "__bunwasm_cjs__")) return formatPosition(shown, line, col);
-    const label = name || "<anonymous>";
+    // Bun marks a function that waits for the one below it. Text stacks have the word in the name.
+    const label = (isV8 && site.isAsync() ? "async " : "") + (name || "<anonymous>");
     if (site.isNative()) return `${label} (native)`;
     if (file === null || file === undefined) {
       const evalFrame = typeof site.isEval === "function" && site.isEval();
@@ -265,13 +267,13 @@
   }
   internal.stackWithoutHeader = stackWithoutHeader;
 
-  // V8 counts the runtime's own frames against Error.stackTraceLimit, which are left out of the
+  // V8 and Firefox count the runtime's own frames against Error.stackTraceLimit, which are left out of the
   // text afterwards. So an error that the runtime makes is captured with room for them, as in Node's
   // captureLargerStackTrace(), and the text is cut to the program's limit.
   const runtimeFrameRoom = 16;
   const programLimits = new WeakMap();
   function withStackRoom(make) {
-    const limit = isV8 ? Object.getOwnPropertyDescriptor(Error, "stackTraceLimit") : undefined;
+    const limit = internal.formatsEveryStack ? Object.getOwnPropertyDescriptor(Error, "stackTraceLimit") : undefined;
     if (!limit?.writable || typeof limit.value !== "number" || !(limit.value >= 1)) return make();
     Error.stackTraceLimit = limit.value + runtimeFrameRoom;
     try {
