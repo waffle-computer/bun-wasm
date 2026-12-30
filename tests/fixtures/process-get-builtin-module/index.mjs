@@ -5,6 +5,13 @@ import module from "node:module";
 import os from "node:os";
 
 const { getBuiltinModule } = process;
+const given = name => {
+  try {
+    return getBuiltinModule(name);
+  } catch (error) {
+    console.log(name, error);
+  }
+};
 assert.deepEqual([getBuiltinModule.name, getBuiltinModule.length], ["getBuiltinModule", 1]);
 assert.equal(getBuiltinModule("fs"), fs);
 assert.equal(getBuiltinModule("node:fs"), fs);
@@ -12,9 +19,9 @@ assert.equal(getBuiltinModule("os"), os);
 assert.equal(getBuiltinModule("node:process"), process);
 assert.equal(getBuiltinModule("module"), module);
 assert.equal(getBuiltinModule("bun"), Bun);
-// Loading a name with an underscore can print a deprecation.
-const named = module.builtinModules.filter(name => !name.startsWith("_"));
-for (const name of named) assert.notEqual(getBuiltinModule(name), undefined, name);
+// Loading a name with an underscore can print a deprecation, and `trace_events` throws where nothing can trace.
+const named = module.builtinModules.filter(name => !name.startsWith("_") && name !== "trace_events");
+assert.deepEqual(named.filter(name => !given(name)), []);
 
 for (const name of ["node:nope", "node:fs/", "FS", "", "./index.mjs", "node:sea", "constructor", "internal/util"]) {
   assert.equal(getBuiltinModule(name), undefined, name);
