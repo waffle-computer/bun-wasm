@@ -4,17 +4,19 @@
  *   bun scripts/base-programs.ts dist/programs [FOLDER]
  *
  * base-programs.json names the release, the digest of its catalog and the families that a page gets.
- * FOLDER has programs that were built here instead, with the catalog that a release of them would have.
+ * FOLDER has programs that were built here instead: one folder for each family, as build-recipes leaves it with --bundle-dir.
  */
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { waffleHostInterface } from "../package.json" with { type: "json" };
 import release from "./base-programs.json" with { type: "json" };
 
 const RELEASES = "https://packages.waffleos.dev/v1/program-releases";
 const CATALOG = "catalog.json";
 const MANIFEST = "manifest.json";
+const BUILT_MANIFEST = "evidence/manifest.json";
 const DOWNLOAD_MS = 120_000;
 
 interface CatalogProgram {
@@ -48,10 +50,9 @@ async function verified(url: string, sha256: string, get: Download): Promise<Uin
   return bytes;
 }
 
-function familyOf(families: readonly CatalogFamily[], name: string): CatalogFamily {
-  const family = families.find(one => one.name === name);
-  if (!family) throw new Error(`The release has no ${name}`);
-  return family;
+interface ChosenFamily extends CatalogFamily {
+  /** The address that the names of its files are added to. */
+  readonly base: string;
 }
 
 function digestOf({ name, artifacts }: CatalogFamily, file: string): string {
@@ -60,12 +61,10 @@ function digestOf({ name, artifacts }: CatalogFamily, file: string): string {
   return artifact.sha256;
 }
 
-async function writePrograms(output: string, base: string, bytes: Uint8Array, families: readonly string[], get: Download): Promise<void> {
-  const catalog = JSON.parse(new TextDecoder().decode(bytes)) as { families: CatalogFamily[] };
-  const chosen = families.map(name => familyOf(catalog.families, name));
+async function writePrograms(output: string, chosen: readonly ChosenFamily[], get: Download): Promise<void> {
   await mkdir(output, { recursive: true });
-  const save = async (family: CatalogFamily, file: string, name: string): Promise<void> =>
-    void await Bun.write(join(output, name), await verified(base + file, digestOf(family, file), get));
+  const save = async (family: ChosenFamily, file: string, name: string): Promise<void> =>
+    void await Bun.write(join(output, name), await verified(family.base + file, digestOf(family, file), get));
   await Promise.all(chosen.flatMap(family => family.programs.flatMap(({ id, wasm, copies = [] }) =>
     [save(family, wasm, `${id}.wasm`)].concat(copies.map(copy => save(family, copy.wasm, copy.wasm))))));
   const programs = chosen.flatMap(family => family.programs.map(({ id, path, aliases, copies = [] }) =>
@@ -75,13 +74,32 @@ async function writePrograms(output: string, base: string, bytes: Uint8Array, fa
 
 export async function fetchBasePrograms(output: string, { tag, sha256, families }: ProgramRelease = release, get = download): Promise<void> {
   const base = `${RELEASES}/${tag}/`;
-  await writePrograms(output, base, await verified(base + CATALOG, sha256, get), families, get);
+  const catalog = JSON.parse(new TextDecoder().decode(await verified(base + CATALOG, sha256, get))) as { families: CatalogFamily[] };
+  const chosen = families.map(name => {
+    const family = catalog.families.find(one => one.name === name);
+    if (!family) throw new Error(`The release has no ${name}`);
+    return { ...family, base };
+  });
+  await writePrograms(output, chosen, get);
 }
 
-/** The same from a folder. Its catalog has no digest to compare with, but the programs have to be those of the catalog. */
+/** What build-recipes writes beside the files of a family. */
+interface BuiltFamily {
+  readonly waffleHostInterface: number;
+  readonly programs: CatalogFamily["programs"];
+  readonly publicFiles: CatalogFamily["artifacts"];
+}
+
+async function builtFamily(folder: string, name: string): Promise<ChosenFamily> {
+  const file = Bun.file(join(folder, name, BUILT_MANIFEST));
+  if (!await file.exists()) throw new Error(`${folder} has no ${name}`);
+  const { waffleHostInterface: built, programs, publicFiles } = await file.json() as BuiltFamily;
+  if (built !== waffleHostInterface) throw new Error(`${name} was built for host interface ${built}, not ${waffleHostInterface}`);
+  return { name, programs, artifacts: publicFiles, base: `${pathToFileURL(join(folder, name, "public")).href}/` };
+}
+
 export async function copyBasePrograms(output: string, folder: string, families: readonly string[] = release.families): Promise<void> {
-  const base = `${pathToFileURL(resolve(folder)).href}/`;
-  await writePrograms(output, base, await read(base + CATALOG, download), families, download);
+  await writePrograms(output, await Promise.all(families.map(name => builtFamily(resolve(folder), name))), download);
 }
 
 if (import.meta.main) {
