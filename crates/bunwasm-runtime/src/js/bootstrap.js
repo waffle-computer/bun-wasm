@@ -913,7 +913,8 @@
   }
 
   function isRegisteredBuiltin(spec) {
-    if (typeof spec !== "string") return false;
+    // The bare name belongs to a package; the built-in one is only `node:test` (resolve.rs PREFIX_ONLY).
+    if (typeof spec !== "string" || spec === "test") return false;
     const factories = internal.builtinFactories;
     if (Object.prototype.hasOwnProperty.call(factories, spec)) return true;
     return !spec.startsWith("node:") && Object.prototype.hasOwnProperty.call(factories, "node:" + spec);

@@ -3,6 +3,8 @@ date DataCloneError DataCloneError DataCloneError
 map DataCloneError DataCloneError DataCloneError
 buffer cloned cloned cloned
 view cloned cloned cloned
+shared cloned cloned cloned
+sharedView cloned cloned cloned
 other cloned cloned cloned
 1 undefined undefined undefined
 0

@@ -23,9 +23,22 @@ assert.equal(getBuiltinModule("bun"), Bun);
 const named = module.builtinModules.filter(name => !name.startsWith("_") && name !== "trace_events");
 assert.deepEqual(named.filter(name => !given(name)), []);
 
-for (const name of ["node:nope", "node:fs/", "FS", "", "./index.mjs", "node:sea", "constructor", "internal/util"]) {
+for (const name of ["test", "node:nope", "node:fs/", "FS", "", "./index.mjs", "node:sea", "constructor", "internal/util"]) {
   assert.equal(getBuiltinModule(name), undefined, name);
 }
+assert.equal(typeof getBuiltinModule("node:test"), "function");
+
+// `test` without the prefix is a package.
+const folder = fs.mkdtempSync(`${os.tmpdir()}/test-package-`);
+fs.mkdirSync(`${folder}/node_modules/test`, { recursive: true });
+fs.writeFileSync(`${folder}/node_modules/test/index.js`, "module.exports = 'the package';");
+const require = module.createRequire(`${folder}/index.js`);
+assert.equal(require("test"), "the package");
+assert.deepEqual([module.isBuiltin("test"), module.isBuiltin("node:test")], [false, true]);
+assert.equal(module.builtinModules.includes("test"), false);
+assert.equal(typeof require("node:test"), "function");
+fs.rmSync(folder, { recursive: true });
+
 for (const wrong of [undefined, null, 1, {}, new String("fs"), Symbol("fs")]) {
   assert.throws(() => getBuiltinModule(wrong), { name: "TypeError", code: "ERR_INVALID_ARG_TYPE" });
 }

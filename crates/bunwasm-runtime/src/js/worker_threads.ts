@@ -77,7 +77,7 @@
   /** The mark means nothing for a buffer or a view of one, as in Bun (SerializedScriptValue.cpp) and Node. */
   function markAsUncloneable(value: unknown) {
     if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
-    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer) return;
     uncloneable.add(value);
   }
   internal.isMarkedAsUncloneable = value => uncloneable.has(value);

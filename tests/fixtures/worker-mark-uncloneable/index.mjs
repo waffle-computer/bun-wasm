@@ -15,11 +15,13 @@ class Marked {
     markAsUncloneable(this);
   }
 }
-const values = { instance: new Marked(), date: new Date(0), map: new Map(), buffer: new ArrayBuffer(4), view: new Uint8Array(4), other: { a: 1 } };
+const values = { instance: new Marked(), date: new Date(0), map: new Map(), buffer: new ArrayBuffer(4), view: new Uint8Array(4), shared: new SharedArrayBuffer(4), sharedView: new Uint8Array(new SharedArrayBuffer(4)), other: { a: 1 } };
 markAsUncloneable(values.date);
 markAsUncloneable(values.map);
 markAsUncloneable(values.buffer);
 markAsUncloneable(values.view);
+markAsUncloneable(values.shared);
+markAsUncloneable(values.sharedView.buffer);
 const { port1 } = new MessageChannel();
 for (const [name, value] of Object.entries(values)) {
   console.log(name, outcome(() => structuredClone(value)), outcome(() => structuredClone([{ value }])), outcome(() => port1.postMessage({ value })));
