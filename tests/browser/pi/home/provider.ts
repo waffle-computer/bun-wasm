@@ -59,7 +59,7 @@ function piecesOf({ text, call }: Answer): object[] {
   );
 }
 
-async function* streamOf(answer: Answer): AsyncGenerator<string> {
+async function* eventsOf(answer: Answer): AsyncGenerator<string> {
   const event = (choice: object, more: object = {}): string =>
     `data: ${JSON.stringify({ id: "answer", object: "chat.completion.chunk", created: 0, model: "three-answers", choices: [{ index: 0, finish_reason: null, ...choice }], ...more })}\n\n`;
   yield event({ delta: { role: "assistant" } });
@@ -70,6 +70,14 @@ async function* streamOf(answer: Answer): AsyncGenerator<string> {
   yield event({ delta: {}, finish_reason: answer.call ? "tool_calls" : "stop" }, { usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } });
   yield "data: [DONE]\n\n";
 }
+
+const encoder = new TextEncoder();
+const streamOf = (answer: Answer): ReadableStream<Uint8Array> => new ReadableStream({
+  async start(stream) {
+    for await (const event of eventsOf(answer)) stream.enqueue(encoder.encode(event));
+    stream.close();
+  },
+});
 
 Bun.serve({
   port: PORT,
