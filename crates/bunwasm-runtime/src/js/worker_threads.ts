@@ -124,12 +124,12 @@
     if (typeof item.id !== "string" || item.peer !== null && typeof item.peer !== "string" || typeof item.version !== "number" || typeof item.sent !== "number" || typeof item.received !== "number" || !Array.isArray(item.pending) || item.closing !== null && typeof item.closing !== "number" || typeof item.closed !== "boolean") throw new Error("Invalid port ownership record");
     return { id: item.id, peer: item.peer, version: item.version, sent: item.sent, received: item.received, pending: [], closing: item.closing, closed: item.closed };
   }
-  function claimTransferred(graph: unknown, owner: Route) {
+  function claimTransferred(graph: unknown, owner: Route, ready: boolean) {
     const value = record(graph);
     if (!Array.isArray(value.nodes)) throw new Error("Invalid worker graph");
     for (const node of value.nodes) {
       if (!Array.isArray(node) || node[0] !== "port") continue;
-      own(snapshotRecord(node[1]), owner, owner, false);
+      own(snapshotRecord(node[1]), owner, owner, ready);
     }
   }
   function routePacket(body: Record<string, unknown>) {
@@ -140,12 +140,12 @@
       const packets = pending.get(body.id) || [];
       packets.push(body); pending.set(body.id, packets); return;
     }
-    if (body.kind === "port-data") claimTransferred(body.graph, endpoint.owner);
+    if (body.kind === "port-data") claimTransferred(body.graph, endpoint.owner, false);
     down(endpoint.owner, body);
   }
   function rootCommand(body: Record<string, unknown>) {
     switch (body.kind) {
-      case "claim": claimTransferred(body.graph, parseRoute(body.owner)); return;
+      case "claim": claimTransferred(body.graph, parseRoute(body.owner), true); return;
       case "bind": own(snapshotRecord(body.snapshot), parseRoute(body.owner), parseRoute(body.owner)); return;
       case "moving": own(snapshotRecord(body.snapshot), null, parseRoute(body.origin), false); return;
       case "port-data": case "port-close": {
@@ -768,7 +768,9 @@
         if (graph.objects) link?.send(graph.objects);
         children.set(this.#id, { ref: true, channel: control, send: frame => { if (!this.#exited) this.#channel.send(frame); }, pump: () => this.#pump(), event: frame => this.#event(frame) });
         root({ kind: "member", path: this.#path, group });
-        if (!route.length) claimTransferred(graph, this.#path);
+        // A worker makes the ports of its start before it reads anything, so they can have messages at once. Its
+        // parent may wait for the answer without ever reading that they are there, in Wasm as well.
+        if (!route.length) claimTransferred(graph, this.#path, true);
         else root({ kind: "claim", graph, owner: this.#path });
         const io = internal.require("worker_stdio");
         const out = io.readable(child.stdout); const err = io.readable(child.stderr);
@@ -981,7 +983,7 @@
   const SLICE_MS = 10;
   /**
    * Nobody can answer a message that hasn't left, and once this program waits nothing leaves it: neither the rest
-   * of what a full pipe didn't take, nor what a new worker's port gets when the worker has said that it has it.
+   * of what a full pipe didn't take, nor what is for a port whose new owner hasn't said yet that it has it.
    * So all of that goes out first, for as long as the wait would last.
    */
   function sendAndWait(view: Int32Array, index: number, value: number, timeout?: number) {

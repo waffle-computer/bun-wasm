@@ -3,6 +3,7 @@ import { Worker } from "node:worker_threads";
 import { shareObjects } from "../web/src/shared-objects/page";
 import { openObjectPort } from "../web/src/shared-objects/program";
 import { PARENT, Sent, UNANSWERED_LIMIT } from "../web/src/shared-objects/protocol";
+import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
 import { received, testKernel, tick, until, workerPair } from "./fixtures/shared-objects/programs";
 
 // The page hands shared memory from a program to its workers and back. The page, the program's part and the
@@ -246,7 +247,7 @@ test("workerData has shared memory before the worker's script runs, and the orde
 
 test("a synchronous read says when the next message needs the event loop, and takes nothing away", async () => {
   const { child, toChild, pump } = workerPair(cleanup);
-  pump();
+  // Its parent hasn't heard anything from it yet, and may never do so before it waits for an answer.
   toChild.postMessage("first");
   toChild.postMessage({ shared: buffer(4) });
   toChild.postMessage("last");
@@ -271,19 +272,23 @@ test("a synchronous read takes a message whose end is still being written, as es
   expect(parent.receiveMessageOnPort(toChild)).toEqual({ message: "x".repeat(100_000) });
 });
 
-test("Atomics.wait right after new Worker first lets the worker have what was posted to it", () => {
+test("Atomics.wait first lets a port that was just given away have what was posted to it", () => {
   const word = new Int32Array(new SharedArrayBuffer(4));
+  let given: unknown;
   // The worker answers as soon as it has the question. It gets no turn but while its parent waits.
   function wait(view: Int32Array, index: number, value: number, timeout?: number) {
     child.pump();
-    const question = child.receiveMessageOnPort(child.parentPort)?.message;
-    if (question) { child.parentPort.postMessage(`${question}!`); Atomics.store(view, index, 1); }
+    given ??= child.receiveMessageOnPort(child.parentPort)?.message;
+    const port = given as SourcePort, question = child.receiveMessageOnPort(port)?.message;
+    if (question) { port.postMessage(`${question}!`); Atomics.store(view, index, 1); }
     return Atomics.wait(view, index, value, timeout);
   }
   const { parent, child, toChild } = workerPair(cleanup, null, { wait: wait as typeof Atomics.wait });
-  toChild.postMessage("question");
+  const { port1, port2 } = new parent.MessageChannel();
+  toChild.postMessage(port2, [port2]);
+  port1.postMessage("question");
   expect(parent.atomicsWait(word, 0, 0)).toBe("not-equal");
-  expect(parent.receiveMessageOnPort(toChild)).toEqual({ message: "question!" });
+  expect(parent.receiveMessageOnPort(port1)).toEqual({ message: "question!" });
 });
 
 test("Atomics.wait first empties what a full pipe didn't take, and ends in time when nobody reads", () => {

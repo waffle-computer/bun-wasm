@@ -94,7 +94,7 @@ function childOverlay(source: string) {
     __fixtureShutdown() { for (const port of Array.from(localPorts.values())) portOps.discard(port); },
     __fixtureChild(channel, graph, id = 0) {
       children.set(id, { ref: true, channel, send: frame => channel.send(frame), pump: () => channel.pump(incoming), event() {} });
-      claimTransferred(graph, [id]);
+      claimTransferred(graph, [id], true);
     },
     __fixtureOwners() { return Array.from(owners.keys()); }
   });`);
