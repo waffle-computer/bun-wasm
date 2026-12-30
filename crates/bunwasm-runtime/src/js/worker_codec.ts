@@ -345,10 +345,13 @@
     const ref = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < nodes.length;
     const strings = (values: unknown[]) => values.every(value => typeof value === "string");
     const pairs = (values: unknown, stringKeys: boolean) => Array.isArray(values) && values.every(pair => Array.isArray(pair) && pair.length === 2 && (stringKeys ? typeof pair[0] === "string" : ref(pair[0])) && ref(pair[1]));
+    function lengthOf(buffer: unknown) {
+      if (validShared(buffer, objects)) return buffer[2];
+      return validBuffer(buffer) ? binaryLength(buffer[1]) : -1;
+    }
     function validView(bufferRef: unknown, offset: unknown, length: unknown, width: number) {
       if (!ref(bufferRef) || !counter(offset) || !counter(length)) return false;
-      const buffer = nodes[bufferRef];
-      const bytes = validShared(buffer, objects) ? buffer[2] : validBuffer(buffer) ? binaryLength(buffer[1]) : -1;
+      const bytes = lengthOf(nodes[bufferRef]);
       return bytes >= 0 && offset % width === 0 && length % width === 0 && offset <= bytes && length <= bytes - offset;
     }
     function validNodeBuffer(node: unknown[]) {
@@ -357,6 +360,9 @@
     function validViewNode(node: unknown[]) {
       return node.length === 5 && typeof node[1] === "string" && Object.hasOwn(views, node[1])
         && validView(node[2], node[3], node[4], viewWidth(node[1]));
+    }
+    function validError(node: unknown[]) {
+      return strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string") && ref(node[4]);
     }
     function valid(node: unknown): boolean {
       if (!Array.isArray(node)) return false;
@@ -377,7 +383,7 @@
         case "buffer": return validBuffer(node);
         case "node-buffer": return validNodeBuffer(node);
         case "view": return validViewNode(node);
-        case "error": return strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string") && ref(node[4]);
+        case "error": return validError(node);
         case "boxed": return ref(node[1]);
         case "port": return node.length === 3 && ref(node[2]) && validPort(node[1], depth, nodeBuffer, objects);
         default: return false;

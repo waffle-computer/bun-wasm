@@ -279,7 +279,7 @@ test("Atomics.wait first lets a port that was just given away have what was post
   function wait(view: Int32Array, index: number, value: number, timeout?: number) {
     child.pump();
     given ??= child.receiveMessageOnPort(child.parentPort)?.message;
-    const port = given as SourcePort, question = child.receiveMessageOnPort(port)?.message;
+    const port = given as SourcePort, question = child.receiveMessageOnPort(port)?.message as string | undefined;
     if (question) { port.postMessage(`${question}!`); Atomics.store(view, index, 1); }
     return Atomics.wait(view, index, value, timeout);
   }

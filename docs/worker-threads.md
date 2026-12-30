@@ -56,6 +56,21 @@ a cloned snapshot at construction. A value of `undefined` deletes an entry.
 `markAsUntransferable` permanently marks an object. Both structured clone and port
 messages reject marked objects in transfer lists.
 
+## Shared memory
+
+A `SharedArrayBuffer`, a shared `WebAssembly.Memory` and a `WebAssembly.Module` can go to a worker and back, in
+`workerData`, in messages and in the messages that wait in a transferred port. Everybody then has the same memory.
+`Atomics.wait` works on every thread, the first one too, so a program can ask a worker and stand still until it
+has answered. esbuild's `transformSync` does so.
+
+A browser gives a thread a new shared object only in its event loop. When a thread that hasn't been there since
+calls `receiveMessageOnPort` and the next message has one, that throws `ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED`.
+The message stays, and comes as soon as the thread gets back to its event loop. Memory that a thread already has
+is not affected. Messages between two workers go through the first thread of the program, so they wait while it
+stands still.
+
+[How shared memory gets from worker to worker](bun-patches/user-shared-objects.md)
+
 ## Host limits
 
 How many workers can run is what the page has memory for, as for other programs. All of them share the
@@ -68,10 +83,7 @@ worker starts has the worker's own process as its parent, and finds that number 
 
 Workers report the requested `resourceLimits`. The browser sets the JavaScript stack size and controls the heap and code space. A page cannot enforce those limits per Worker.
 
-A `SharedArrayBuffer`, `WebAssembly.Memory` or `WebAssembly.Module` can't go to another worker:
-workers are processes with memory of their own, and `postMessage` throws `DataCloneError` for these
-values. Programs that wait for a worker with `Atomics.wait`, such as esbuild's `transformSync` with
-its worker, therefore don't run that way. `SHARE_ENV` propagates ordered updates before message and exit
+`SHARE_ENV` propagates ordered updates before message and exit
 events. It does not support synchronous polling loops across guests. The control
 channel bounds an incoming frame at 64 MiB. VM contexts remain unsupported, so
 `moveMessagePortToContext` validates its arguments and then throws.
@@ -85,6 +97,7 @@ workers as processes. It copies no upstream implementation.
 
 ```sh
 bun tests/browser/run.ts --browser chromium worker-threads worker-execution worker-port-closure worker-review
+bun tests/browser/run.ts --browser chromium worker-shared-default shared-buffer-workers worker-shared-sync worker-shared-ends worker-wasm
 ```
 
 The fixture checks the main-thread exports, environment key identity, cyclic
@@ -141,13 +154,13 @@ Inside a web worker, `self` is the global object. `postMessage`, `onmessage`,
 `Bun.isMainThread` is false in both web and Node workers.
 
 The adapter uses original TypeScript because Bun's implementation requires
-JavaScriptCore C++ bindings. Shared memory doesn't cross workers here either. Object URL registries are local to a guest. Creating
+JavaScriptCore C++ bindings. [Shared memory](#shared-memory) works here too. Object URL registries are local to a guest. Creating
 a worker captures the blob's contents, so immediate revocation does not cancel
-that startup. This differs from Bun's deferred blob lookup. Cross-worker object URLs and shared buffers need separate lifetime and sharing
-support.
+that startup. This differs from Bun's deferred blob lookup. Object URLs of another worker need lifetime support
+of their own.
 
 The focused fixture is `web-worker`.
 
 ## Known gaps
 
-`SharedArrayBuffer` between workers, cloning of the environment proxy, unsupported execution flags and `vm` APIs, diagnostics of loader errors, closing and inspection of `BroadcastChannel`, and the lifetime of shared object URLs. In October 2026, 64 of the 120 files in Node's parallel suite that make a `Worker` passed.
+Cloning of the environment proxy, unsupported execution flags and `vm` APIs, diagnostics of loader errors, closing and inspection of `BroadcastChannel`, and the lifetime of shared object URLs. In October 2026, 64 of the 120 files in Node's parallel suite that make a `Worker` passed.

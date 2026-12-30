@@ -7,7 +7,7 @@ const worker = new Worker(new URL("./worker.js", import.meta.url), { workerData:
 let nextID = 0;
 const applyProperties = (object, properties) => Object.assign(object, properties);
 
-// Unchanged from esbuild 0.28.1, lib/main.js. transformSync and buildSync of esbuild's own package call it.
+// Unchanged from esbuild-wasm 0.25.12, lib/main.js, line 1939. Its transformSync and buildSync call it.
   let runCallSync = (command, args) => {
     let id = nextID++;
     let sharedBuffer = new SharedArrayBuffer(8);
