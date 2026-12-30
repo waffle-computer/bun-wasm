@@ -1,5 +1,4 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { createRelayConnect } from "@waffle-os/relay";
 import { createRuntime as scopedRuntime } from "@waffle-os/runtime";
 import { createRuntime as aliasedRuntime } from "waffle";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -60,9 +59,8 @@ function cleanup(): Promise<void> {
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => { void cleanup().finally(() => process.exit(1)); });
 
-test("the root install shares a runtime between the relay and the legacy peer", () => {
+test("both names of the runtime lead to one package", () => {
   expect(scopedRuntime).toBe(aliasedRuntime);
-  expect(typeof createRelayConnect).toBe("function");
 });
 
 test("a clean consumer installs prepared Waffle Node exports without lifecycle scripts", async () => {
@@ -115,17 +113,11 @@ test("a clean consumer installs prepared Waffle Node exports without lifecycle s
     const script = `
       import assert from "node:assert/strict";
       import { realpathSync } from "node:fs";
-      import { createRequire } from "node:module";
-      const require = createRequire(import.meta.url);
       const runtime = realpathSync("node_modules/waffle/package.json");
       assert.equal(realpathSync("node_modules/@waffle-os/runtime/package.json"), runtime);
       const alias = await import("waffle");
       const scoped = await import("@waffle-os/runtime");
       assert.equal(alias.createRuntime, scoped.createRuntime);
-      const relay = createRequire(require.resolve("@waffle-os/relay"));
-      const shell = createRequire(require.resolve("bash-web"));
-      assert.equal(relay.resolve("@waffle-os/runtime"), shell.resolve("@waffle-os/runtime"));
-      assert.equal(typeof (await import("@waffle-os/relay")).createRelayConnect, "function");
       for (const specifier of ${JSON.stringify(specifiers)}) await import(specifier);
       for (const specifier of ${JSON.stringify(browserOnlySpecifiers)}) {
         await assert.rejects(import(specifier), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });

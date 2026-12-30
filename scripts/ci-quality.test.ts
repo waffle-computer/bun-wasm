@@ -284,7 +284,7 @@ test("native compatibility changes cannot select the prior Cargo cache", () => {
     expect(fixtureCacheKey(keys.primary, files)).not.toBe(saved);
     expect(saved.startsWith(fixtureCacheKey(keys.prefix, files))).toBe(false);
   }
-  const sdkChange = changedCacheFile(".github/workflows/ci.yml", workflow.replaceAll("wasi-sdk-34", "wasi-sdk-35"));
+  const sdkChange = changedCacheFile(".github/workflows/ci.yml", workflow.replaceAll("wasi-sdk-35", "wasi-sdk-36"));
   expect(saved.startsWith(fixtureCacheKey(keys.prefix, sdkChange))).toBe(true);
   expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles).replace("effective-native-inputs", "changed-sdk-environment"))).toBe(false);
   expect(saved.startsWith(fixtureCacheKey(keys.prefix, nativeCacheFiles, "next-image"))).toBe(false);

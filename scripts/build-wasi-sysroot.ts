@@ -1,10 +1,16 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink } from "node:fs/promises";
+/** Makes the sysroot of the guests: Waffle's C library with the C++ library and headers of the WASI SDK. */
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { releasedWaffleNativeInputs } from "./waffle-release-inputs";
+import { waffleNativeInputs } from "./waffle-release-inputs";
+import { LIBC, LOCAL_LIBRARY, SYSROOT_RECEIPT, WASI_TARGET, localLibrary, pinnedLibrary, type SysrootReceipt } from "./wasi-library";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const hash = async (path: string) => new Bun.CryptoHasher("sha256").update(await Bun.file(path).arrayBuffer()).digest("hex");
+const OVERLAYS = ["include/c++", `include/${WASI_TARGET}/noeh`, `lib/${WASI_TARGET}/noeh`];
+/** Every guest links these (env.sh). A library without them is too old. */
+const LINKED_OBJECTS = ["waffle-process.o", "waffle-sockets.o", "waffle-locks.o"].map(name => `lib/${WASI_TARGET}/${name}`);
+const hash = async (path: string) => new Bun.CryptoHasher("sha256").update(await Bun.file(path).bytes()).digest("hex");
+
 async function exists(path: string): Promise<boolean> {
   try { await lstat(path); return true; }
   catch (error) {
@@ -13,64 +19,57 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-async function toolInput(command: string) {
-  const path = await realpath(command);
-  const result = Bun.spawnSync([command, "--version"], { stdin: "ignore" });
-  if (result.exitCode !== 0) throw new Error(`Sysroot tool probe failed: ${command}`);
-  return { path, sha256: await hash(path), version: result.stdout.toString() + result.stderr.toString() };
+/** Digest of the names and bytes of every file in the overlays of this sysroot. */
+async function overlayDigest(sysroot: string): Promise<string> {
+  const digest = new Bun.CryptoHasher("sha256");
+  for (const overlay of OVERLAYS) {
+    const folder = join(sysroot, overlay);
+    if (!await exists(folder)) throw new Error(`Missing C++ part of the sysroot: ${folder}`);
+    const names = Array.from(new Bun.Glob("**/*").scanSync({ cwd: folder, dot: true, followSymlinks: true })).toSorted();
+    for (const name of names) digest.update(`${overlay}/${name}\0${await hash(join(folder, name))}\n`);
+  }
+  return digest.digest("hex");
 }
 
 export interface SysrootOptions {
+  /** The runtime's package, which pins and installs the C library. */
   readonly waffle: string;
   readonly sdk: string;
   readonly output: string;
+  /** A library that was built here, instead of the pinned one. */
+  readonly library?: string | undefined;
 }
 
-export async function wasiSysrootInputs(options: Omit<SysrootOptions, "output">) {
-  const { waffle, sdk } = options;
-  const overlays = ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"];
-  const stock = join(sdk, "share/wasi-sysroot");
-  const builder = join(waffle, "scripts/build-wasi-libc.sh");
-  // Package revisions are provenance, not build inputs: proc-only Waffle changes
-  // must not invalidate libc or its ICU/Yarr consumers. The installed builder pins
-  // the libc source revision and archive hash in its own content.
-  const tools = await Promise.all(["clang", "llvm-ar", "llvm-nm", "llvm-ranlib"].map(name => toolInput(join(sdk, "bin", name)))
-    .concat(["cmake", "ninja"].map(name => {
-      const path = Bun.which(name);
-      if (!path) throw new Error(`Missing sysroot build tool: ${name}`);
-      return toolInput(path);
-    })));
-  const sdkOverlays = await Promise.all(overlays.map(async path => ({ path, target: await realpath(join(stock, path)) })));
-  const environment = Object.fromEntries(["CFLAGS", "CXXFLAGS", "ASMFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "SDKROOT"]
-    .map(name => [name, process.env[name] ?? ""]));
+const stockSysroot = (sdk: string): string => join(sdk, "share/wasi-sysroot");
+
+/** Everything that decides what the sysroot has in it, except the bytes of a local library. */
+export async function wasiSysrootInputs({ waffle, sdk, library }: Omit<SysrootOptions, "output">): Promise<Omit<SysrootReceipt, "libcSha256">> {
   return {
+    libc: library ? LOCAL_LIBRARY : await pinnedLibrary(waffle),
     sdkVersion: await readFile(join(sdk, "VERSION"), "utf8"),
-    builderSha256: await hash(builder),
-    patchSha256: await hash(join(waffle, "patches/wasi-libc/preopen-scan.patch")),
-    commandCwdPatchSha256: await hash(join(waffle, "patches/wasi-libc/command-cwd-startup.patch")),
-    tools, sdkOverlays, environment,
+    overlaysSha256: await overlayDigest(stockSysroot(sdk)),
   };
 }
 
+async function verifySysroot(options: SysrootOptions): Promise<void> {
+  const { output, library } = options;
+  const expected: SysrootReceipt = { ...await wasiSysrootInputs(options), libcSha256: await hash(join(library ?? output, LIBC)) };
+  const receipt: unknown = await Bun.file(join(output, SYSROOT_RECEIPT)).json();
+  const same = JSON.stringify(receipt) === JSON.stringify(expected)
+    && await hash(join(output, LIBC)) === expected.libcSha256
+    && await overlayDigest(output) === expected.overlaysSha256;
+  if (!same) throw new Error(`Sysroot inputs changed: choose a new BUN_WASM_SYSROOT; refusing to replace ${output}`);
+}
+
 export async function buildWasiSysroot(options: SysrootOptions): Promise<void> {
-  const { waffle, sdk, output } = options;
-  const overlays = ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"];
-  const stock = join(sdk, "share/wasi-sysroot");
-  const builder = join(waffle, "scripts/build-wasi-libc.sh");
-  const inputs = await wasiSysrootInputs(options);
-  const receiptPath = join(output, "bun-wasm-sysroot.json");
+  const { waffle, sdk, output, library } = options;
+  const receiptPath = join(output, SYSROOT_RECEIPT);
   if (await Bun.file(receiptPath).exists()) {
-    const receipt = await Bun.file(receiptPath).json();
-    const expected = { ...inputs, libcSha256: await hash(join(output, "lib/wasm32-wasip1/libc.a")) };
-    if (JSON.stringify(receipt) !== JSON.stringify(expected)) throw new Error(`Sysroot inputs changed: choose a new BUN_WASM_SYSROOT; refusing to replace ${output}`);
-    for (const path of overlays) {
-      const expected = await realpath(join(stock, path));
-      const actual = await realpath(join(output, path)).catch(() => undefined);
-      if (actual !== expected) throw new Error(`Sysroot SDK overlay changed at ${path}: choose a new BUN_WASM_SYSROOT; refusing to replace ${output}`);
-    }
-    console.log(`Patched Bun sysroot verified: ${output}`);
+    await verifySysroot(options);
+    console.log(`Bun sysroot verified: ${output}`);
     return;
   }
+  const inputs = await wasiSysrootInputs(options);
   // mkdir is the inter-process claim. Never steal a lock or replace an existing output.
   await mkdir(dirname(output), { recursive: true });
   const lock = `${output}.lock`;
@@ -91,27 +90,27 @@ export async function buildWasiSysroot(options: SysrootOptions): Promise<void> {
     // Stage on the destination filesystem so publication cannot cross mounts (EXDEV).
     stage = await mkdtemp(join(dirname(output), ".bun-wasm-sysroot-"));
     const built = join(stage, "sysroot");
-    const command = ["bash", builder, built];
+    const command = library ? ["cp", "-RL", library, built] : ["bash", join(waffle, "scripts/build-wasi-libc.sh"), built];
     child = Bun.spawn(command, {
       cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit",
       env: { ...process.env, WASI_SDK_PATH: sdk, WASI_LIBC_SCRATCH_ROOT: stage },
     });
     const status = await child.exited;
     child = undefined;
-    if (interrupted || status !== 0) throw new Error(`Pinned Waffle libc build ${interrupted ? "interrupted" : `exited ${status}`}`);
-    // These are unchanged SDK C++ inputs, not a second libc search path. The target
-    // headers include __config_site; libc/CRT and all emulation archives stay patched.
-    for (const path of overlays) {
-      await mkdir(dirname(join(built, path)), { recursive: true });
-      await symlink(join(stock, path), join(built, path), "dir");
+    if (interrupted || status !== 0) throw new Error(`Waffle libc setup ${interrupted ? "interrupted" : `exited ${status}`}`);
+    for (const path of LINKED_OBJECTS) {
+      if (!await exists(join(built, path))) throw new Error(`The C library has no ${path}`);
     }
-    const receipt = { ...inputs, libcSha256: await hash(join(built, "lib/wasm32-wasip1/libc.a")) };
-    await Bun.write(join(built, "bun-wasm-sysroot.json"), JSON.stringify(receipt));
+    // The SDK's C++ library is no second C library: its target headers have __config_site, and libc and
+    // every emulation archive stay Waffle's. Copies keep the sysroot whole when the folder moves.
+    for (const path of OVERLAYS) await cp(join(stockSysroot(sdk), path), join(built, path), { recursive: true, dereference: true });
+    const receipt: SysrootReceipt = { ...inputs, libcSha256: await hash(join(built, LIBC)) };
+    await Bun.write(join(built, SYSROOT_RECEIPT), JSON.stringify(receipt));
     if (interrupted) throw new Error("Sysroot publication interrupted");
     await rename(built, output);
-    console.log(`Patched Bun sysroot ready: ${output}`);
+    console.log(`Bun sysroot ready: ${output}`);
   } finally {
-    // Waffle's builder stops its owned compiler process group before it exits.
+    // Waffle's installer stops its own process group before it exits.
     if (child) { child.kill("SIGTERM"); await child.exited; }
     if (stage) await rm(stage, { recursive: true, force: true });
     if (lockOwned) await rm(lock, { recursive: true });
@@ -124,11 +123,10 @@ if (import.meta.main) {
   const sdk = process.env.WASI_SDK_PATH;
   const output = process.env.BUN_WASM_SYSROOT;
   if (!sdk || !output) throw new Error("Source env.sh before building the guest sysroot");
-  const waffle = await releasedWaffleNativeInputs(root);
+  const options = { waffle: await waffleNativeInputs(root), sdk, output, library: localLibrary() };
   if (process.argv.includes("--inputs")) {
-    const inputs = await wasiSysrootInputs({ waffle, sdk });
-    console.log(new Bun.CryptoHasher("sha256").update(JSON.stringify(inputs)).digest("hex"));
+    console.log(new Bun.CryptoHasher("sha256").update(JSON.stringify(await wasiSysrootInputs(options))).digest("hex"));
   } else {
-    await buildWasiSysroot({ waffle, sdk, output });
+    await buildWasiSysroot(options);
   }
 }

@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchBasePrograms } from "./base-programs.ts";
+import { copyBasePrograms, fetchBasePrograms } from "./base-programs.ts";
 
 const sha256 = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
 const scratch = await mkdtemp(join(tmpdir(), "bun-wasm-base-programs-"));
@@ -40,3 +40,13 @@ for (const [name, served, given, message] of [
     expect(existsSync(join(output, "manifest.json"))).toBe(false);
   });
 }
+
+test("takes the programs of a folder, but only those that its catalog describes", async () => {
+  const folder = join(scratch, "built"), output = join(scratch, "copied");
+  for (const [name, text] of files) await Bun.write(join(folder, name), text);
+  await copyBasePrograms(output, folder, ["coreutils", "jq"]);
+  expect((await Bun.file(join(output, "manifest.json")).json()).programs).toHaveLength(2);
+  expect(await Bun.file(join(output, "jq.wasm")).text()).toBe("jq");
+  await Bun.write(join(folder, "jq.wasm"), "another build");
+  await expect(copyBasePrograms(join(scratch, "wrong"), folder, ["jq"])).rejects.toThrow("has the digest");
+});

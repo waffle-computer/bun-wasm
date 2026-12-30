@@ -6,7 +6,7 @@ import { verifyWasiLint } from "./quality-wasi-probe";
 const sdk = process.env.WASI_SDK_PATH;
 if (!sdk) throw new Error("WASI_SDK_PATH is required; source env.sh first");
 const version = readFileSync(join(sdk, "VERSION"), "utf8").split("\n")[0];
-if (version !== "34.0") throw new Error(`Expected WASI SDK 34.0, got ${version}`);
+if (version !== "35.0+m") throw new Error(`Expected WASI SDK 35.0, got ${version}`);
 const env: NodeJS.ProcessEnv = { ...process.env, WASI_SDK: sdk, CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS: "-C link-self-contained=no" };
 delete env.RUSTFLAGS;
 delete env.CARGO_ENCODED_RUSTFLAGS;

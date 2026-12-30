@@ -2,34 +2,35 @@
 export RUSTUP_HOME=${RUSTUP_HOME:-/work/cache/rustup}
 export CARGO_HOME=${CARGO_HOME:-/work/cache/cargo}
 export WASM_TOOLS=${WASM_TOOLS:-/work/cache/wasm-tools}
-export WASI_SDK_PATH=${WASI_SDK_PATH:-$WASM_TOOLS/wasi-sdk}
+export WASI_SDK_PATH=${WASI_SDK_PATH:-$WASM_TOOLS/wasi-sdk-35}
 _bunwasm_root=${BASH_SOURCE[0]%/*}
 if [ "$_bunwasm_root" = "${BASH_SOURCE[0]}" ]; then _bunwasm_root=.; fi
 _bunwasm_root=$(cd -- "${_bunwasm_root:-/}" && pwd)
-# One consumer-owned libc, built by the exact installed Waffle builder. Never use
-# the SDK/Rust libc as a fallback. The default path is keyed by the pinned libc
-# builder and patch, so a new Waffle pin selects (or builds) its own sysroot; the
-# receipt still rejects other changed inputs (SDK, tools, flags) at that path.
+# The guests link Waffle's C library, never the one of the SDK or of Rust. A local kit (BUN_WASM_KIT)
+# has its own sysroot. The default path is keyed by the pin of the library, so a new Waffle pin selects
+# (or builds) its own sysroot; the receipt still rejects another SDK at that path.
 # Bash builtins only: callers may source this with a minimal PATH.
+if [ -z "${BUN_WASM_SYSROOT:-}" ] && [ -n "${BUN_WASM_KIT:-}" ]; then
+  export BUN_WASM_SYSROOT=$BUN_WASM_KIT/sysroot
+fi
 if [ -z "${BUN_WASM_SYSROOT:-}" ]; then
   _bunwasm_pins=
   if [ -r "$_bunwasm_root/scripts/waffle-release-inputs.json" ]; then
     _bunwasm_pins=$(<"$_bunwasm_root/scripts/waffle-release-inputs.json")
   fi
-  _bunwasm_builder='"scripts/build-wasi-libc\.sh": *"([0-9a-f]{12})[0-9a-f]{52}"'
-  _bunwasm_patch='"patches/wasi-libc/preopen-scan\.patch": *"([0-9a-f]{12})[0-9a-f]{52}"'
-  if [[ $_bunwasm_pins =~ $_bunwasm_builder ]] && _bunwasm_key=${BASH_REMATCH[1]} && [[ $_bunwasm_pins =~ $_bunwasm_patch ]]; then
-    export BUN_WASM_SYSROOT=$WASM_TOOLS/bun-wasm-sysroot-$_bunwasm_key-${BASH_REMATCH[1]}
+  _bunwasm_library='"scripts/wasi-libc\.json": *"([0-9a-f]{12})[0-9a-f]{52}"'
+  if [[ $_bunwasm_pins =~ $_bunwasm_library ]]; then
+    export BUN_WASM_SYSROOT=$WASM_TOOLS/bun-wasm-sysroot-${BASH_REMATCH[1]}
   else
-    echo "env.sh: scripts/waffle-release-inputs.json must pin the Waffle libc builder and patch; set BUN_WASM_SYSROOT to choose a sysroot" >&2
-    unset _bunwasm_root _bunwasm_pins _bunwasm_builder _bunwasm_patch _bunwasm_key
+    echo "env.sh: scripts/waffle-release-inputs.json must pin the manifest of Waffle's C library; set BUN_WASM_SYSROOT to choose a sysroot" >&2
+    unset _bunwasm_root _bunwasm_pins _bunwasm_library
     return 1
   fi
 fi
 export PATH=$WASM_TOOLS/cmake/bin:$WASM_TOOLS/ninja:$CARGO_HOME/bin:$WASM_TOOLS/wasmtime:$WASM_TOOLS/binaryen/bin:$WASM_TOOLS/wasm-tools-bin:$WASI_SDK_PATH/bin:$PATH
 # Each checkout keeps its own stable artifacts and Cargo lock.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$_bunwasm_root/target}
-unset _bunwasm_root _bunwasm_pins _bunwasm_builder _bunwasm_patch _bunwasm_key
+unset _bunwasm_root _bunwasm_pins _bunwasm_library
 # This workstation's scratch policy belongs in its environment, not in consumers.
 export TMPDIR=${TMPDIR:-/work/tmp}
 export CC_wasm32_wasip1=$WASI_SDK_PATH/bin/clang
@@ -49,4 +50,7 @@ fi
 guest_optimize=(-O2 -g --strip-dwarf --enable-bulk-memory --enable-nontrapping-float-to-int
   --enable-sign-ext --enable-mutable-globals --one-caller-inline-max-function-size=2000)
 # Bun denies warnings workspace-wide; wasi cfg gaps leave unused items behind.
-export CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS="--cap-lints=warn -C link-self-contained=no -L native=$BUN_WASM_SYSROOT/lib/wasm32-wasip1"
+# Waffle has processes, sockets and file locks in objects of their own, which a program names to get them.
+_bunwasm_lib=$BUN_WASM_SYSROOT/lib/wasm32-wasip1
+export CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS="--cap-lints=warn -C link-self-contained=no -L native=$_bunwasm_lib -Zpre-link-arg=$_bunwasm_lib/waffle-process.o -Zpre-link-arg=$_bunwasm_lib/waffle-sockets.o -Zpre-link-arg=$_bunwasm_lib/waffle-locks.o"
+unset _bunwasm_lib
