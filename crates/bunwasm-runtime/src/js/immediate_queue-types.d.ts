@@ -9,7 +9,7 @@ export interface ImmediateQueueConstructor {
   readonly prototype: object;
 }
 export interface ImmediateTimers {
-  setTimeout(callback: () => void, delay: number): unknown;
+  setTimeout(callback: () => void, delay: number): { unref(): unknown };
   clearTimeout(handle: unknown): void;
   setImmediate(callback: () => void): unknown;
   queueSelectedTask(callback: () => void): unknown;

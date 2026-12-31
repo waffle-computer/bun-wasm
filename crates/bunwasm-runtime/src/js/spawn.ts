@@ -50,8 +50,9 @@
     killSignal?: string | number;
     timeout?: number;
     maxBuffer?: number | string;
-    onExit?: (child: unknown, exitCode: number | null, signalCode: string | number | null, error: unknown) => void;
-    _ipc?: boolean;
+    onExit?: unknown;
+    /** How the channel that `node:child_process` asks for writes its messages. */
+    _ipc?: BunWasm.IpcSerialization;
     _ipcTarget?: BunWasm.NodeEmitter;
     [key: string]: unknown;
   }
@@ -64,7 +65,10 @@
     stderr: StdioMode;
   }
   type Input = { data: Uint8Array } | { stream: AsyncIterable<unknown> } | null;
-  interface Spec { meta: SpawnMeta; options: SpawnOptions; input: Input }
+  type Listener = (...values: unknown[]) => unknown;
+  /** The functions among the options of `Bun.spawn`, read once before the child starts. */
+  interface Listeners { ipc?: Listener; onDisconnect?: Listener; onExit?: Listener }
+  interface Spec { meta: SpawnMeta; options: SpawnOptions; input: Input; listeners: Listeners }
   interface Started extends Spec {
     pid: number;
     detached: boolean;
@@ -170,6 +174,18 @@
     if (Array.isArray(argv) && argv.length > 0xfffffffd) throw new TypeError("cmd array is too large");
   }
 
+  function optionalListener(options: SpawnOptions, name: "onDisconnect" | "onExit"): Listener | undefined {
+    const value = options[name];
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value === "function") return value as Listener;
+    throw Object.assign(new TypeError(`${name} must be a function or undefined`), { code: "ERR_INVALID_ARG_TYPE" });
+  }
+
+  function listenersOf(options: SpawnOptions): Listeners {
+    const { ipc } = options;
+    return { ipc: typeof ipc === "function" ? ipc as Listener : undefined, onDisconnect: optionalListener(options, "onDisconnect"), onExit: optionalListener(options, "onExit") };
+  }
+
   function normalize(cmd: unknown, options: SpawnOptions | undefined, sync: boolean): Spec {
     if (!Array.isArray(cmd)) {
       options = (cmd || {}) as SpawnOptions;
@@ -178,8 +194,8 @@
     options = options || {};
     if (!Array.isArray(cmd) || !cmd.length) throw new TypeError("cmd must be a non-empty array");
     validateCommandLength(cmd);
-    if (options.ipc !== undefined && typeof options.ipc !== "function") throw new TypeError("ipc must be a function");
-    if (sync && (options._ipc || options.ipc)) throw unsupported("Synchronous child process IPC");
+    const listeners = listenersOf(options);
+    if (sync && options._ipc) throw unsupported("Synchronous child process IPC");
     const argv = internal.require("package_scripts").spawnArguments(cmd.map(String), options.cwd);
     if (argv.some((arg) => arg.includes("\0"))) throw new TypeError("Command arguments cannot contain null bytes");
     const proc = process as unknown as BunWasm.GuestProcess;
@@ -195,7 +211,7 @@
       stdin: stdioMode(input, 0, "ignore"),
       stdout: stdioMode(output, 1, "pipe"),
       stderr: stdioMode(error, 2, sync ? "pipe" : "inherit") };
-    return { meta, options, input: prepareInput(input, sync) };
+    return { meta, options, listeners, input: prepareInput(input, sync) };
   }
 
   /** The file that a spawn of `command` runs: names with a slash bypass PATH, and an empty entry means `cwd`. */
@@ -215,6 +231,14 @@
     return found === undefined ? null : resolve(found);
   }
 
+  /** How the channel of a child writes its messages, or null for a child without one. */
+  function channelSerialization({ options, listeners }: Spec, sync: boolean): BunWasm.IpcSerialization | null {
+    if (options._ipc) return options._ipc;
+    // `Bun.spawnSync` ignores `ipc`, as in Bun.
+    if (sync || !listeners.ipc) return null;
+    return internal.require("child_ipc").bunSerialization(options.serialization);
+  }
+
   // Every descriptor the call creates is released again if the spawn fails. Child ends are
   // closed here once the child has its own, so the child sees EOF or EPIPE as soon as the last
   // parent copy goes.
@@ -222,7 +246,7 @@
     const spec = normalize(cmd, options, sync);
     if (spec.options.signal && spec.options.signal.aborted) throw spec.options.signal.reason;
     if (spec.options.killSignal !== undefined) signalNumber(spec.options.killSignal);
-    const serialization = spec.options._ipc || spec.options.ipc ? internal.require("child_ipc").bunSerialization(spec.options.serialization) : null;
+    const serialization = channelSerialization(spec, sync);
     const held = new Set<number>();
     const release = (fd: number) => { if (held.delete(fd)) native.procClose(fd); };
     const pipe = (keepWrite: boolean): [number, number] => {
@@ -544,7 +568,7 @@
     });
     let resolveExit!: (code: number) => void;
     let rejectExit!: (error: unknown) => void;
-    let timer: unknown;
+    let timer: { unref(): unknown } | undefined;
     let abort: (() => void) | undefined;
     const exited = new Promise<number>((resolve, reject) => { resolveExit = resolve; rejectExit = reject; });
     const child: Child = {
@@ -565,34 +589,46 @@
         child.killed = true;
         // Requests do not classify completion; even SIGKILL may lose to an already selected exit.
       },
-      ref() { referenced = true; refreshRef(); return child; },
-      unref() { referenced = false; refreshRef(); return child; },
+      ref() { return setReferenced(true); },
+      unref() { return setReferenced(false); },
       resourceUsage() { return undefined; },
       async [Symbol.asyncDispose]() { if (!settled) child.kill(); await exited; },
     };
     const ipc = openIpc(spec, child);
+    function setReferenced(value: boolean) {
+      referenced = value;
+      ipc?.followChild(value);
+      refreshRef();
+      return child;
+    }
     function clearExitHooks() {
       if (timer) internal.realTimers.clearTimeout(timer);
       if (abort) spec.options.signal!.removeEventListener("abort", abort);
     }
     function finish(status: Exit) {
       ipc?.finish();
+      settled = true;
+      clearExitHooks();
+      // The channel has queued its last messages, and the program learns of the exit after them.
       try {
-        settle(status);
+        frame.run(queueReport, undefined, [status]);
       } finally {
-        // onExit was the last callback in the spawn frame.
+        // onExit is the last callback in the spawn frame.
         frame.release();
       }
     }
-    function settle(status: Exit) {
-      const signalCode = status.kind === SIGNALED ? signalName(status.code) : null;
-      const code = status.kind === SIGNALED ? 128 + status.code : status.code;
-      settled = true;
-      child.exitCode = signalCode === null ? code : null;
-      child.signalCode = signalCode;
-      clearExitHooks();
-      resolveExit(code);
-      if (typeof spec.options.onExit === "function") frame.run(spec.options.onExit, spec.options, [child, child.exitCode, child.signalCode, null]);
+    function queueReport(status: Exit) {
+      internal.nextTick(() => report(status));
+    }
+    function report(status: Exit) {
+      const isSignal = status.kind === SIGNALED;
+      child.exitCode = isSignal ? null : status.code;
+      child.signalCode = isSignal ? signalName(status.code) : null;
+      resolveExit(isSignal ? 128 + status.code : status.code);
+      const { onExit } = spec.listeners;
+      if (!onExit) return;
+      // Whoever waits for `exited` comes first, as in Bun. `exited` can't fail any more. An error of onExit is one of its tick.
+      void exited.then(() => internal.nextTick(() => Reflect.apply(onExit, spec.options, [child, child.exitCode, child.signalCode, null])));
     }
     function close() {
       if (closed) return;
@@ -704,6 +740,8 @@
     if (typeof onSpawn === "function") internal.nextTick(() => Reflect.apply(onSpawn, spec.options, []));
     supplyInput(sink, () => initialInput(spec.input, sink));
     if (Number(spec.options.timeout) > 0) timer = internal.realTimers.setTimeout(() => { child.exitedDueToTimeout = true; child.kill(spec.options.killSignal); }, Number(spec.options.timeout));
+    // The timeout of `Bun.spawn` keeps the parent alive, also after `unref()`. That of Node doesn't.
+    if (spec.options._ipcTarget) timer?.unref();
     if (spec.options.signal) {
       abort = () => child.kill(spec.options.killSignal);
       spec.options.signal.addEventListener("abort", abort, { once: true });
@@ -712,13 +750,17 @@
   }
 
   /** Opens the channel of a child that has one. Its messages go to the ChildProcess of `node:child_process`, or to the options of `Bun.spawn`. */
-  function openChannel({ ipc: ends, options }: Started, child: Child): BunWasm.ChildIpc | undefined {
+  function openChannel({ ipc: ends, options, listeners }: Started, child: Child): BunWasm.ChildIpc | undefined {
     if (!ends) return undefined;
-    const target = options._ipcTarget ?? new (internal.require("events"))();
-    const { ipc: listener, onDisconnect } = options;
-    if (typeof listener === "function") target.on("message", message => Reflect.apply(listener, child, [message, child, undefined]));
-    if (typeof listener === "function" && typeof onDisconnect === "function") target.on("disconnect", () => Reflect.apply(onDisconnect, child, [true]));
-    return internal.require("child_ipc").open(target, ends);
+    const { open } = internal.require("child_ipc");
+    if (options._ipcTarget) return open(options._ipcTarget, ends);
+    const target: BunWasm.NodeEmitter = new (internal.require("events"))();
+    const { ipc, onDisconnect } = listeners;
+    if (ipc) target.on("message", message => Reflect.apply(ipc, child, [message, child, undefined]));
+    if (onDisconnect) target.on("disconnect", () => Reflect.apply(onDisconnect, child, [true]));
+    // `Bun.spawn` has no event for a failure: only the callback of `send` hears of it.
+    target.on("error", () => {});
+    return open(target, ends);
   }
 
   /** Every child has these methods, as in Bun. Without a channel they say that it is closed. */
@@ -828,6 +870,8 @@
     const EventEmitter = internal.require("events");
     const { Readable, Writable } = internal.builtin("node:stream");
 
+    /** Node has no such options, so what a program leaves there means nothing. */
+    const NO_LISTENERS: Listeners = { ipc: undefined, onDisconnect: undefined, onExit: undefined };
     function nodeOptions(options: Loose = {}) {
       const io = options.stdio === undefined ? "pipe" : options.stdio;
       const stdio = Array.isArray(io) ? io : [io, io, io];
@@ -835,7 +879,7 @@
       if (channels > 1) throw new TypeError("Only one IPC channel is allowed");
       if (stdio.slice(0, 3).includes("ipc")) throw unsupported("IPC in stdin/stdout/stderr");
       const serialization = options.serialization === undefined && channels === 0 ? undefined : internal.require("child_ipc").nodeSerialization(options.serialization);
-      return Object.assign({}, options, { stdio, serialization, _ipc: channels === 1 });
+      return Object.assign({}, options, { stdio, _ipc: channels === 1 ? serialization : undefined }, NO_LISTENERS);
     }
 
     function nodeArgv(command: string, args: string[], options: Loose) {

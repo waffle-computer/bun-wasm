@@ -284,12 +284,12 @@ test("spawn admission failure closes every IPC end and emits only the spawn erro
   expect(fake.open()).toBe(0);
 });
 
-test("peer closed reader yields asynchronous EPIPE once and closes the channel", async () => {
+test("a closed reader fails the callback of a send with EPIPE, and is no error of the child, as in Bun", async () => {
   const { fake, pump, child, record, descriptors } = setup();
   fake.childClose(record, descriptors.input);
   const errors: unknown[] = [];
-  child.on("error", (error: unknown) => errors.push(error));
-  expect(child.send({ rejected: true })).toBe(false);
+  child.on("error", (error: unknown) => errors.push(["event", error]));
+  expect(child.send({ rejected: true }, (error: unknown) => errors.push(error))).toBe(false);
   expect(child.connected).toBe(false);
   expect(errors).toEqual([]);
   await Promise.resolve();
@@ -297,9 +297,9 @@ test("peer closed reader yields asynchronous EPIPE once and closes the channel",
   expect(errors[0]).toMatchObject({ code: "EPIPE" });
   fake.exit(record, 0);
   await pump();
+  expect(errors).toHaveLength(1);
   expect(fake.open()).toBe(0);
 });
-
 
 test("fork forwards ordered raw execArgv, with inheritance, explicit replacement and sibling isolation", async () => {
   const fake = service();
@@ -384,15 +384,103 @@ test("a message whose text is too long for the engine is too large, and an error
   await pump();
 });
 
-test("a long message that nobody takes any more is one error", async () => {
+const CLOSED = expect.objectContaining({ code: "ERR_IPC_CHANNEL_CLOSED" });
+test("a long message that nobody takes any more fails its callback only, and a send after it is an error", async () => {
   const { fake, pump, child, record } = setup();
-  const errors: unknown[] = [];
+  const errors: unknown[] = [], callbacks: unknown[] = [];
   child.on("error", (error: unknown) => errors.push(error));
   fake.native.procWrite = () => -6;
   child.send("x".repeat(2 ** 20));
+  child.send("last", (error: unknown) => callbacks.push(error));
   fake.exit(record, 0);
   await pump();
-  expect(errors).toEqual([expect.objectContaining({ code: "ERR_IPC_CHANNEL_CLOSED" })]);
+  expect(callbacks).toEqual([CLOSED]);
+  expect(errors).toEqual([]);
+  child.send("later");
+  await pump();
+  expect(errors).toEqual([CLOSED]);
+});
+
+/** A child of either API with its channel, and what the program sees of it in order. */
+const APIS = ["Bun.spawn", "spawn"] as const;
+function watched(api: typeof APIS[number], options: object = {}) {
+  const fake = service(), loaded = load(fake), seen: unknown[] = [];
+  function bunChild() {
+    const child = loaded.module.spawn({ cmd: ["bun"], stdio: ["ignore", "ignore", "ignore"], ipc: (message: unknown) => seen.push(message), onDisconnect: () => seen.push("disconnect"),
+      onExit: (exited: { exitCode: number | null }) => seen.push(`onExit ${exited.exitCode}`), ...options });
+    void child.exited.then(() => seen.push("exited"));
+    return child;
+  }
+  function nodeChild() {
+    const child = loaded.module.nodeChildProcess().spawn("bun", [], { stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", ...options });
+    for (const name of ["disconnect", "exit"]) child.on(name, () => seen.push(name));
+    return child.on("message", (message: unknown) => seen.push(message));
+  }
+  const child = api === "Bun.spawn" ? bunChild() : nodeChild();
+  const record = fake.children.get(child.pid)!;
+  const ends = JSON.parse(record.request.env.BUNWASM_IPC_CHANNEL!) as { input: number; output: number };
+  return { ...loaded, fake, child, record, ends, seen, isAlive: () => Array.from(loaded.waiters).some(waiter => waiter.ref) };
+}
+
+for (const api of APIS) test(`${api}: the channel of a child keeps the parent alive only while the child does`, async () => {
+  const { fake, child, record, isAlive, pump, pumpTurn } = watched(api);
+  expect(isAlive()).toBe(true);
+  child.unref();
+  expect(isAlive()).toBe(false);
+  child.ref();
+  expect(isAlive()).toBe(true);
+  child.unref();
+  const write = fake.native.procWrite;
+  fake.native.procWrite = () => -6;
+  child.send("waits");
+  expect(isAlive()).toBe(true);
+  fake.native.procWrite = write;
+  pumpTurn();
+  expect(isAlive()).toBe(false);
+  if (api === "spawn") {
+    child.channel.ref();
+    expect(isAlive()).toBe(true);
+  }
+  fake.exit(record, 0);
+  await pump();
+});
+
+for (const api of APIS) test(`${api}: the program learns of the exit after the last message`, async () => {
+  const { fake, child, record, ends, seen, pump } = watched(api);
+  fake.childWrite(record, ends.output, '{"root":0,"nodes":[["string","last"]]}\n');
+  fake.exit(record, 3);
+  await pump();
+  await Bun.sleep(0);
+  expect(seen).toEqual(["last", "disconnect"].concat(api === "spawn" ? ["exit"] : ["exited", "onExit 3"]));
+  expect(child.exitCode).toBe(3);
+});
+
+for (const api of APIS) test(`${api}: a child that leaves during a long send is no error`, async () => {
+  const { fake, child, record, seen, pump } = watched(api);
+  fake.native.procWrite = () => -6;
+  child.send(Buffer.alloc(2 ** 20));
+  fake.exit(record, 0);
+  // An error event without a listener would be thrown here.
+  await pump();
+  expect(seen.slice(0, 1)).toEqual(["disconnect"]);
+});
+
+test("Bun.spawn reads its listeners once and refuses wrong ones before it starts anything", async () => {
+  const fake = service(), { module, waiters } = load(fake);
+  const cmd = ["bun"], ipc = () => {};
+  const refused = (name: string) => expect.objectContaining({ code: "ERR_INVALID_ARG_TYPE", message: `${name} must be a function or undefined` });
+  for (const name of ["onDisconnect", "onExit"]) for (const value of [1, 0, false, {}, "x"]) {
+    expect(() => module.spawn({ cmd, ipc, [name]: value })).toThrow(refused(name));
+    expect(() => module.spawnSync({ cmd, [name]: value })).toThrow(refused(name));
+  }
+  const failure = new Error("of the program");
+  expect(() => module.spawn({ cmd, ipc, get onDisconnect() { throw failure; } })).toThrow(failure);
+  expect([fake.children.size, fake.open(), waiters.length]).toEqual([0, 0, 0]);
+  let reads = 0;
+  module.spawn({ cmd, ipc, get onDisconnect() { reads += 1; return ""; }, onExit: null });
+  // Bun has no channel for something that is no function.
+  expect(module.spawn({ cmd, ipc: 1 }).connected).toBe(false);
+  expect(reads).toBe(1);
 });
 
 /** The two ends of a channel as `fork` or `Bun.spawn` makes it, where the child sends back what it gets. */

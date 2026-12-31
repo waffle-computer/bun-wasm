@@ -68,12 +68,14 @@ export const CASES: Record<string, string> = {
     child.options = options;
     storage.run("reaction", () => child.exited.then(code => see("exited reaction", code)));
     state.exited = true;`,
-  // A throwing onExit has nothing more to run in the spawn frame; its error fails the child.
+  // As in Bun, the error of a throwing onExit is an uncaught one, and the child has ended all the same.
   "spawn onExit throws": `
+    const thrown = new Error("onExit");
+    host.uncaught = error => records.push(["uncaught", error === thrown]);
     const child = modules.spawn.spawn(["bun", "-e", ""], { stdio: ["inherit", "inherit", "inherit"], onExit() {
       see("onExit");
       internal.realTimers.setImmediate(() => see("queued by onExit"));
-      throw new Error("onExit");
+      throw thrown;
     } });
     storage.run("reaction", () => child.exited.then(code => see("exited reaction", code)));
     state.exited = true;`,

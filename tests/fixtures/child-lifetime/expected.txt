@@ -1,0 +1,29 @@
+an idle channel, Bun.spawn: left before the child
+an idle channel, spawn: left before the child
+a channel with a listener, Bun.spawn: left before the child
+a channel with a listener, spawn: left before the child
+a message on its way, Bun.spawn: sent: null, left before the child
+a message on its way, spawn: sent: null, left before the child
+taken back, Bun.spawn: waited for the child
+taken back, spawn: waited for the child
+a timeout, Bun.spawn: the timeout keeps it alive, left before the child
+a timeout, spawn: left before the child
+== the last message
+Bun.spawn: the last message, exited 3, onExit 3
+spawn: the last message, exit 3
+== a message that is on its way when the child leaves
+Bun.spawn: 0
+fork: 0 []
+a message after that: [ "ERR_IPC_CHANNEL_CLOSED" ]
+== an onExit that throws
+exited: 0 uncaught: of onExit code: 0
+== the listeners of Bun.spawn
+a getter: undefined: of the getter
+onDisconnect 1 ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined | ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined
+onDisconnect false ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined | ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined
+onDisconnect {} ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined | ERR_INVALID_ARG_TYPE: onDisconnect must be a function or undefined
+onExit 1 ERR_INVALID_ARG_TYPE: onExit must be a function or undefined | ERR_INVALID_ARG_TYPE: onExit must be a function or undefined
+onExit false ERR_INVALID_ARG_TYPE: onExit must be a function or undefined | ERR_INVALID_ARG_TYPE: onExit must be a function or undefined
+onExit {} ERR_INVALID_ARG_TYPE: onExit must be a function or undefined | ERR_INVALID_ARG_TYPE: onExit must be a function or undefined
+started: false
+started: true reads: 1

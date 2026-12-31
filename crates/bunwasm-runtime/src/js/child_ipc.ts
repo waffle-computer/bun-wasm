@@ -102,16 +102,30 @@
     const incoming = lines.open();
     let queuedBytes = 0;
     let explicitRef: boolean | undefined;
+    // The parent's end follows the `ref()` and `unref()` of the child, unless the channel has been told itself.
+    let isChildReferenced = true;
     // Bun opens the channel of a child with the first of these listeners. Until then messages wait
     // in the pipe, because a module that is still loading would miss them.
     let isHeard = !childSide;
     const hasListener = () => target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0;
+    function isReferenced() {
+      if (queue.length) return true;
+      if (state === "closed") return false;
+      return explicitRef ?? (childSide ? hasListener() : isChildReferenced);
+    }
     // Incoming messages and the channel's own disconnect (end of input, a read failure, the
     // child's exit) are queued in the frame current at open(), as the channel's events. Send
     // completions and a disconnect the caller asked for keep the frame they are queued in.
     const frame = frames.capture();
-    function complete(callback: Callback | undefined, error: Error | null) {
-      internal.nextTick(() => callback ? callback(error) : error && target.emit("error", error));
+    function complete(callback: Callback, error: Error | null) {
+      internal.nextTick(() => callback(error));
+    }
+    /** Without a callback only a message for a channel that is closed already is an error of the target. */
+    function refuse(callback: Callback | undefined) {
+      const error = channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed");
+      if (callback) complete(callback, error);
+      else internal.nextTick(() => target.emit("error", error));
+      return false;
     }
     function queueMessage(message: unknown) {
       internal.nextTick(() => target.emit("message", message, undefined));
@@ -128,7 +142,7 @@
       try {
         native.procClose(descriptors.input);
         native.procClose(descriptors.output);
-        for (const write of queue.splice(0)) complete(write.callback, error);
+        for (const { callback } of queue.splice(0)) if (callback) complete(callback, error);
         queuedBytes = 0;
         incoming.clear();
         disconnect();
@@ -189,9 +203,9 @@
       send(message, handle, options, callback) {
         const done = callbackOf(handle, options, callback);
         if (handle !== undefined && handle !== null && typeof handle !== "function") throw channelError("ERR_NOT_SUPPORTED_IN_WASM", "IPC handle passing is not supported in bun-wasm");
-        if (state !== "open") { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed")); return false; }
+        if (state !== "open") return refuse(done);
         const pieces = serialize(message, serialization);
-        if (!channel.connected) { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed")); return false; }
+        if (!channel.connected) return refuse(done);
         queue.push({ pieces, offset: 0, callback: done });
         for (const { length } of pieces) queuedBytes += length;
         const accepted = queuedBytes < HIGH_WATER_MARK;
@@ -209,11 +223,12 @@
       end,
       ref() { explicitRef = true; return channel; },
       unref() { explicitRef = false; return channel; },
+      followChild(referenced) { isChildReferenced = referenced; },
     };
     Object.defineProperty(target, "connected", { configurable: true, get: () => channel.connected });
     Object.defineProperty(target, "channel", { configurable: true, value: channel });
     internal.addIoWaiter({
-      get ref() { return queue.length > 0 || state !== "closed" && (explicitRef ?? (!childSide || hasListener())); },
+      get ref() { return isReferenced(); },
       step() {
         if (state === "closed") return true;
         isHeard ||= hasListener();

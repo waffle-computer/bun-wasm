@@ -14,6 +14,8 @@ declare namespace BunWasm {
     end(error?: Error): void;
     ref(): ChildIpc;
     unref(): ChildIpc;
+    /** Whether the child itself keeps its parent alive, which the channel does too until it is told otherwise. */
+    followChild(referenced: boolean): void;
   }
   interface Internal {
     require(name: "child_ipc"): {
