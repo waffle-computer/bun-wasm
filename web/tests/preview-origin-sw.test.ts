@@ -477,3 +477,33 @@ test("the shim goes after the doctype even when the first chunk is one byte", as
   const bare = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes("<p>no doctype</p>")); controller.close(); } });
   expect(await new Response(insertAfterDoctype(bare, "<script></script>")).text()).toBe("<script></script><p>no doctype</p>");
 });
+
+test("a byte order mark and comments stay ahead of the doctype, and no byte of the document changes", async () => {
+  const mark = "\u00ef\u00bb\u00bf";
+  const doctype = "<!doctype html>";
+  const license = `<!-- ${"license > text ".repeat(100)}-->`;
+  // Each case is what must come before the script, and what must come after it. Every character is one byte.
+  const cases = [
+    [`${mark}${doctype}`, "<p>mark</p>"],
+    [mark, "<p>mark, no doctype</p>"],
+    [`<!-- a > b, \u00e9\u00ff -->\n<!-- c --!>\n${doctype}`, "<p>comments</p>"],
+    [`${mark}\n<!--><!--->${license}${doctype}`, "<p>empty and long comments</p>"],
+    [`<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x">`, "<p>declaration</p>"],
+    ["", "<!-- a comment, no doctype --><p>text</p>"],
+    ["", "<!-- never closed <!doctype html>"],
+    ["", "<!do"],
+  ] as const;
+  const insert = async (document: string, size: number) => {
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < document.length; at += size) controller.enqueue(Buffer.from(document.slice(at, at + size), "latin1"));
+        controller.close();
+      },
+    });
+    return Buffer.from(await new Response(insertAfterDoctype(source, "<script></script>")).arrayBuffer()).toString("latin1");
+  };
+  for (const [before, after] of cases) {
+    // In one piece, cut inside the mark and the comments, and byte by byte.
+    for (const size of [Infinity, 7, 1]) expect(await insert(before + after, size)).toBe(`${before}<script></script>${after}`);
+  }
+});

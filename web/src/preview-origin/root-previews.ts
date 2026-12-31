@@ -100,6 +100,8 @@ export class RootPreviews extends Previews {
   private readonly frameLink: RootPreviewsOptions["frameLink"];
   private readonly relayTimeoutMs: number;
   private readonly cookieStore: Storage | null;
+  /** By preview origin: a restarted dev server finds its visitors' cookies again. */
+  private readonly jars = new Map<string, CookieJar>();
   /**
    * By preview origin: the relay page mounted only to look at frames, in a tab that shows a
    * preview whose server another tab runs. It gets no port.
@@ -307,10 +309,15 @@ export class RootPreviews extends Previews {
     return pending;
   }
 
+  /** Saved cookies come first: another tab of the workspace may have run the server since. */
   private loadJar(origin: string): CookieJar {
-    const url = new URL(origin);
     const stored = this.cookieStore ? readStored(this.cookieStore, COOKIE_KEY + origin)?.cookies : undefined;
-    return new CookieJar(url.hostname, url.protocol === "https:" || loopbackHost(url.hostname), Array.isArray(stored) ? stored : []);
+    const kept = this.jars.get(origin);
+    if (kept && !Array.isArray(stored)) return kept;
+    const url = new URL(origin);
+    const jar = new CookieJar(url.hostname, url.protocol === "https:" || loopbackHost(url.hostname), Array.isArray(stored) ? stored : []);
+    this.jars.set(origin, jar);
+    return jar;
   }
 
   private saveJar(entry: Listening): void {
@@ -322,7 +329,8 @@ export class RootPreviews extends Previews {
 
   /**
    * The origin's relay frame, mounted once. A dev server that restarts gets a new port on the same
-   * frame, so the service worker registration is never torn down halfway.
+   * frame, so the service worker registration is never torn down halfway. Only a frame that did not
+   * answer in time is replaced (`expire`).
    */
   private relayFrame(origin: string): RelayFrame {
     return this.relays.get(origin) ?? this.mountRelay(this.relays, origin, "");
@@ -352,7 +360,7 @@ export class RootPreviews extends Previews {
     entry.origin = origin;
     entry.relay = relay;
     entry.jar = this.loadJar(origin);
-    entry.timer = setTimeout(() => this.fail(entry), this.relayTimeoutMs);
+    entry.timer = setTimeout(() => this.expire(entry, origin), this.relayTimeoutMs);
     if (this.relayFrame(origin).ready) this.attach(entry);
   }
 
@@ -379,6 +387,20 @@ export class RootPreviews extends Previews {
     if (!this.live(entry) || entry.state !== "starting") return;
     entry.state = "ready";
     entry.ready.resolve("ready");
+  }
+
+  /**
+   * The relay did not answer in time. Its page may never have loaded, so the next listener mounts a
+   * new one, and whatever this one still says counts for nothing.
+   */
+  private expire(entry: Listening, origin: string): void {
+    this.fail(entry);
+    entry.session?.close();
+    entry.session = undefined;
+    const relay = this.relays.get(origin);
+    this.relays.delete(origin);
+    relay?.frame.remove();
+    for (const [id, { helper }] of this.inspections) if (helper === relay) this.inspections.delete(id);
   }
 
   private fail(entry: Listening): void {
@@ -482,6 +504,7 @@ export class RootPreviews extends Previews {
     }
     this.listening.clear();
     this.origins.clear();
+    this.jars.clear();
     for (const relay of Array.from(this.relays.values()).concat(Array.from(this.inspectors.values()))) relay.frame.remove();
     this.relays.clear();
     this.inspectors.clear();
