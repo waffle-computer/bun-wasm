@@ -74,6 +74,13 @@ export class Session {
     }
     this.keep({ name, line, status: await left, said: "", ms: Math.round(performance.now() - from) });
   }
+  /** Changes a file of the project, as an editor does. */
+  async edit(name: string, file: string, from: string, to: string): Promise<void> {
+    const path = `${this.folder}/${file}`;
+    const text = await this.desk.read(path) ?? "";
+    await this.desk.write(path, text.replace(from, to));
+    this.expect(name, text.includes(from));
+  }
   /** Something that the step was for, beside what it printed. */
   expect(name: string, isRight: boolean, said = ""): void {
     this.keep({ name, line: "", status: isRight ? 0 : 1, said, ms: 0 });

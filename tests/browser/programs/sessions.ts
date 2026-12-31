@@ -12,7 +12,7 @@ async function typescript(session: Session): Promise<void> {
   await session.run("run", "bun out/main.js; cat out/shapes.d.ts");
   await session.run("compile again", "bunx tsc -p . --listEmittedFiles --extendedDiagnostics | grep -E '^(TSFILE|Files|Errors)'");
   await session.start("watch", "bunx tsc -p . --watch --preserveWatchOutput", "Watching for file changes");
-  await session.run("break a type", `sed -i 's/side: 3/side: "3"/' src/main.ts`);
+  await session.edit("break a type", "src/main.ts", "side: 3", 'side: "3"');
   await session.logged("watch sees it", "Found 1 error");
   await session.stop("stop watching", "INT");
   await session.run("compile what is wrong", "bunx tsc -p . --noEmit --pretty");
@@ -21,8 +21,10 @@ async function eslint(session: Session): Promise<void> {
   await session.run("version", "bunx eslint --version");
   await session.run("lint", "bunx eslint .");
   await session.run("lint as JSON", `bunx eslint . -f json | bun -e 'console.log((await Bun.stdin.json()).map(file => file.messages.map(one => one.ruleId + ":" + one.line)))'`);
-  await session.run("fix", "bunx eslint --fix --cache .; git diff --no-index /dev/null src/late.ts | tail -n +6");
-  await session.run("fixed", `sed -i 's/^  later/  void later/; /^const unused/d' src/late.ts; bunx eslint --cache --max-warnings 0 . && echo clean`);
+  await session.run("fix", "bunx eslint --fix --cache .; cat src/late.ts");
+  await session.edit("repair the promise", "src/late.ts", "  later", "  void later");
+  await session.edit("drop the constant", "src/late.ts", "const unused = 1;\n", "");
+  await session.run("fixed", "bunx eslint --cache --max-warnings 0 . && echo clean");
 }
 async function prettier(session: Session): Promise<void> {
   await session.run("version", "bunx prettier --version");
@@ -41,8 +43,7 @@ async function vitest(session: Session): Promise<void> {
   await session.run("only some", `bunx vitest run -t 'adds up' --reporter=json > /dev/null; bun -e 'const { numPassedTests, numPendingTests, success } = await Bun.file(".vitest/json/output.json").json(); console.log(numPassedTests, numPendingTests, success)'`);
   await session.use("watch", "bunx vitest --watch src/cart.test.ts", async () => {
     await desk.shows("Waiting for file changes");
-    const cart = `${session.folder}/src/cart.ts`;
-    await desk.write(cart, (await desk.read(cart))!.replace("sum + cents, 0", "sum + cents, 1"));
+    await session.edit("break it", "src/cart.ts", "sum + cents, 0", "sum + cents, 1");
     await desk.shows("Tests  2 failed");
     await desk.type("q");
   });
@@ -52,7 +53,7 @@ async function webpack(session: Session): Promise<void> {
   await session.run("what was built", "bun look.ts");
   await session.start("dev server", "bunx webpack serve --mode development", "compiled successfully");
   await session.run("ask it", `bun -e 'const page = await (await fetch("http://localhost:48231/")).text(); console.log(page); const [, script] = /src="(.*?)"/.exec(page); const code = await (await fetch("http://localhost:48231/" + script)).text(); console.log(code.includes("Hello from webpack"))'`);
-  await session.run("edit", "sed -i 's/Hello from webpack/Changed/' src/main.ts");
+  await session.edit("edit", "src/main.ts", "Hello from webpack", "Changed");
   await session.logged("it builds again", "compiled successfully", 2);
   await session.run("ask it again", `bun -e 'const page = await (await fetch("http://localhost:48231/")).text(); const [, script] = /src="(.*?)"/.exec(page); const code = await (await fetch("http://localhost:48231/" + script)).text(); console.log(code.includes("Changed"))'`);
   await session.stop("stop", "INT", false);
@@ -61,7 +62,7 @@ async function elysia(session: Session): Promise<void> {
   await session.run("its tests", "bun test 2>&1 | grep -v '^bun test'");
   await session.start("start", "bun run dev", "listening on");
   await session.run("use it", "bun client.ts");
-  await session.run("edit", "sed -i 's/Hello from Elysia/Changed/' src/app.ts");
+  await session.edit("edit", "src/app.ts", "Hello from Elysia", "Changed");
   await session.run("it loads again", `n=0; until bun -e 'process.exit(await (await fetch("http://localhost:48301/")).text() === "Changed" ? 0 : 1)' 2>/dev/null || [ $n -gt 50 ]; do sleep 0.2; n=$((n+1)); done; [ $n -le 50 ]`);
   await session.stop("stop", "INT", false);
 }
@@ -93,7 +94,8 @@ async function nest(session: Session): Promise<void> {
 async function drizzle(session: Session): Promise<void> {
   await session.run("generate", "bunx drizzle-kit generate --name first; cat drizzle/*.sql");
   await session.run("migrate and ask", "bun src/main.ts");
-  await session.run("change the schema", "sed -i 's/title: text().notNull(),/title: text().notNull(), pages: integer().default(1),/' src/schema.ts; bunx drizzle-kit generate --name second; tail -n +1 drizzle/*.sql");
+  await session.edit("change the schema", "src/schema.ts", "title: text().notNull(),", "title: text().notNull(), pages: integer().default(1),");
+  await session.run("generate again", "bunx drizzle-kit generate --name second; tail -n +1 drizzle/*.sql");
   await session.run("check", "bunx drizzle-kit check");
   await session.run("open it again", `bun -e 'import { Database } from "bun:sqlite"; const db = new Database("library.sqlite"); console.log(db.query("select name from sqlite_master order by name").all().map(({ name }) => name).join(), db.query("select count(*) as n from __drizzle_migrations").get())'`);
 }
@@ -119,6 +121,32 @@ async function createVite(session: Session): Promise<void> {
   await session.run("what was built", "ls dist && grep -c '<script' dist/index.html");
 }
 
+async function gemini(session: Session): Promise<void> {
+  const { desk, folder } = session;
+  const GEMINI = "../../node_modules/.bin/gemini";
+  await session.start("provider", "bun provider.ts", "listening");
+  await session.run("settings", `cd home/project; export GEMINI_CLI_HOME=${folder}/home GEMINI_API_KEY=not-a-secret GOOGLE_GEMINI_BASE_URL=http://localhost:48304`);
+  await session.run("version", `${GEMINI} --version`);
+  await session.use("work with it", `${GEMINI} -m gemini-2.5-flash`, async () => {
+    await desk.shows("Type your message");
+    await desk.type("Change the greeting");
+    await desk.shows("Change the greeting");
+    await desk.type(ENTER);
+    await desk.shows("Allow execution");
+    await desk.type(ENTER);
+    await desk.shows("Apply this change");
+    await desk.type(ENTER);
+    await desk.shows("All done.");
+    await desk.type("/quit");
+    await desk.shows("Exit the cli");
+    await desk.type(ENTER);
+  });
+  await session.run("what it did", "cat said.txt; bun greeting.ts; cat ../../log.txt");
+  await session.run("without a terminal", `echo 'console.log("Hello from Bun");' > greeting.ts; echo "Change the greeting" | ${GEMINI} -m gemini-2.5-flash --yolo --output-format json | bun -e 'const { response, stats } = await Bun.stdin.json(); console.log(response, stats.tools.totalCalls, stats.tools.totalFail)'`);
+  await session.run("back", `cd ${folder}`);
+  await session.stop("stop the provider", "TERM", false);
+}
+
 export interface Program {
   readonly use: (session: Session) => Promise<void>;
   /** `false` when the program makes its project itself. */
@@ -134,5 +162,6 @@ export const sessions: Readonly<Record<string, Program>> = {
   express: { use: express },
   nest: { use: nest },
   drizzle: { use: drizzle },
+  gemini: { use: gemini },
   "create-vite": { use: createVite, hasProject: false },
 };
