@@ -6,7 +6,12 @@ Upstream: Bun `src/js/internal/worker/messaging.ts`, revision `a7733435cf40429e3
 thread a port to the main thread. Here the message goes over the route that the main thread already keeps to every
 worker, and the result returns on it.
 
-`tests/fixtures/worker-post-to-thread` runs the same on Linux.
+A message waits until the worker's code has run up to its first wait, so that it meets the listeners that the code
+installs, and a top-level `await` may itself wait for the message. `internal.entryStarted` marks that moment for a file,
+for `eval` and for a data URL. The value is encoded before anything waits for an answer, so one that can't be copied
+fails once and leaves no timer.
+
+`tests/fixtures/worker-post-to-thread` and `worker-post-to-thread-entries` run the same on Linux.
 
 ## Classification
 

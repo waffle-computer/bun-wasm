@@ -1,0 +1,13 @@
+eval, at once: ready, with fs undefined; got hello 0
+eval, ready first: ready, with fs undefined; got hello 0
+eval of a module, at once: ready, with fs undefined; got hello 0
+eval of a module, ready first: ready, with fs undefined; got hello 0
+data URL, at once: ready, with fs undefined; got hello 0
+data URL, ready first: ready, with fs undefined; got hello 0
+CommonJS file, at once: ready, with fs undefined; got hello 0
+CommonJS file, ready first: ready, with fs undefined; got hello 0
+module file, at once: ready, with fs undefined; got hello 0
+module file, ready first: ready, with fs undefined; got hello 0
+a function: DataCloneError
+a function: DataCloneError
+unhandled: 0

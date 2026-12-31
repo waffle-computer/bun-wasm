@@ -671,6 +671,8 @@
   // `bun:test` for the file that asks, which Bun's node:test uses.
   Object.defineProperty(Bun, "jest", { value: function jest(_path) { return internal.require("bun_test").exports; }, writable: true });
   Object.defineProperty(Bun, "version_with_sha", { enumerable: false, writable: false });
-  Object.defineProperties(Bun, internal.require("bun_unsupported")());
+  const unsupportedMembers = internal.require("bun_unsupported")();
+  Object.defineProperties(Bun, unsupportedMembers);
+  internal.lateExports.set(Bun, new Set(Object.keys(unsupportedMembers).concat("$", "CSRF", "XML", "markdown", "password")));
   return Bun;
 })

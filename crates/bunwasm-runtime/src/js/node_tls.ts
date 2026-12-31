@@ -354,5 +354,7 @@
     DEFAULT_MIN_VERSION: "TLSv1.2", DEFAULT_MAX_VERSION: "TLSv1.3", DEFAULT_ECDH_CURVE: "auto",
   };
   Object.defineProperty(module, "rootCertificates", { get: () => internal.require("tls_certificates").roots(), enumerable: true });
-  return internal.require("lazy_exports")(module, ["getCACertificates", "getCiphers", "convertALPNProtocols", "parseCertString"], () => internal.require("tls_certificates"));
+  const lazyExports = internal.require("lazy_exports");
+  lazyExports.readLate(module, ["rootCertificates"]);
+  return lazyExports(module, ["getCACertificates", "getCiphers", "convertALPNProtocols", "parseCertString"], () => internal.require("tls_certificates"));
 })

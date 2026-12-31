@@ -668,8 +668,8 @@ class EngineHost {
       compileEsmAsCjs(path) {
         return host.evalAt(host.native.hostEsmAsCjs(path), path);
       },
-      importModule(spec) {
-        return host.importKey(spec);
+      importModule(spec, started) {
+        return host.importKey(spec, started);
       },
       loadPolyfill(name) {
         return host.evalPolyfill(name);
@@ -780,17 +780,19 @@ class EngineHost {
     return `${base}#${nativeEncodeURIComponent(key)}`;
   }
 
-  importKey(key) {
-    return this.track(this.importReady(key));
+  importKey(key, started) {
+    return this.track(this.importReady(key, started));
   }
 
   /** Builds module `key` and its static dependencies, waits until the store has them, imports it. */
-  async importReady(key) {
-    if (this.records) return this.records.importKey(key);
+  async importReady(key, started) {
+    if (this.records) return this.records.importKey(key, started);
     const url = this.ensureModule(key);
     for (const write of this.storing.splice(0)) this.watchWrite(write);
     if (this.writing.size > 0) await Promise.all(this.writing);
-    return import(url);
+    const imported = import(url);
+    if (started) void imported.then(started, started); // The store tells nothing of a module that waits.
+    return imported;
   }
 
   watchWrite(write) {
@@ -844,8 +846,8 @@ class EngineHost {
   /** A non-ES module's exports, run (or reused) through require's cache, and its default. */
   handoff(key, format) {
     if (format === "builtin") {
-      const [value, def] = this.internal.builtinImport(key);
-      return { value, default: def };
+      const [value, def, late] = this.internal.builtinImport(key);
+      return { value, default: def, late };
     }
     const [value, def] = this.internal.importNonEsm(key, format);
     return { value, default: def };

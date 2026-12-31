@@ -173,6 +173,17 @@
     if (body.kind === "port-data") claim(carriedPorts(body.graph), endpoint.owner, false);
     down(endpoint.owner, body);
   }
+  /** A message for a thread, or the answer that there is no such thread. */
+  function toThread(body: Record<string, unknown>) {
+    const member = Array.from(members.values()).find(({ route: path }) => threadIdOf(path) === body.target);
+    if (!member) {
+      retire(body.graph);
+      rootCommand({ kind: ThreadMessageKind.Result, path: body.source, id: body.id });
+      return;
+    }
+    claim(carriedPorts(body.graph), member.route, false);
+    down(member.route, body);
+  }
   function rootCommand(body: Record<string, unknown>) {
     switch (body.kind) {
       case "claim": claim(body.ports as unknown[], parseRoute(body.owner), true); return;
@@ -209,12 +220,7 @@
         for (const member of members.values()) if (!sameRoute(member.route, source)) down(member.route, body);
         return;
       }
-      case ThreadMessageKind.Message: {
-        const member = Array.from(members.values()).find(({ route: path }) => threadIdOf(path) === body.target);
-        if (!member) { retire(body.graph); rootCommand({ kind: ThreadMessageKind.Result, path: body.source, id: body.id }); return; }
-        claim(carriedPorts(body.graph), member.route, false);
-        down(member.route, body); return;
-      }
+      case ThreadMessageKind.Message: toThread(body); return;
       case ThreadMessageKind.Result: down(parseRoute(body.path), body); return;
       case "gone": {
         const path = parseRoute(body.path);
@@ -227,20 +233,12 @@
       default: throw new Error("Unknown worker broker command");
     }
   }
-  /** The file of a worker that is still loading: its listeners come with it, so a thread's message waits for it. */
+  /** Until the code of the worker has run up to its first wait: its listeners come with it, so a thread's message waits for it. */
   let loading: Promise<void> | undefined;
   function trackLoading() {
-    const { runMain } = internal;
-    if (!runMain) return;
-    let loaded = () => {};
     loading = new Promise(resolve => {
-      loaded = () => { loading = undefined; resolve(); };
+      internal.entryStarted = () => { loading = undefined; resolve(); };
     });
-    internal.runMain = path => {
-      const result = runMain(path);
-      Promise.resolve(result).then(loaded, loaded);
-      return result;
-    };
   }
   function threadMessage(body: BunWasm.ThreadMessage) {
     if (loading) void loading.then(() => messaging().receive(body));

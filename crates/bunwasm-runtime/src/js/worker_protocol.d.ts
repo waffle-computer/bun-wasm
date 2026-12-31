@@ -314,7 +314,9 @@ declare namespace BunWasm {
     randomUUID(): string;
     initImportMeta(meta: object, path: string, main: boolean): void;
     runMain(path: string): unknown;
-    importModule(path: string): unknown;
+    importModule(path: string, started?: () => void): unknown;
+    /** Set in a worker: its code has run up to its first wait. */
+    entryStarted?: () => void;
   }
   interface GuestProcess { emit(event: string, value: unknown): boolean; removeListener(event: string, listener: EventListener): unknown; }
 }

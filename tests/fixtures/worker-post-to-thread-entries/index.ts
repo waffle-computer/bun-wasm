@@ -1,0 +1,48 @@
+// postMessageToThread() reaches a worker of every kind once its code has run up to its first wait: with the message
+// sent before the worker is there, or after it said that it is ready. The top-level await of some waits for the message.
+import { readFileSync } from "node:fs";
+import { Worker, postMessageToThread } from "node:worker_threads";
+
+const files = { commonJs: new URL("./worker.cts", import.meta.url), module: new URL("./worker.mts", import.meta.url) };
+const commonJs = readFileSync(files.commonJs, "utf8");
+const module = readFileSync(files.module, "utf8");
+const entries = {
+  eval: () => new Worker(commonJs, { eval: true }),
+  "eval of a module": () => new Worker(module, { eval: true }),
+  "data URL": () => new Worker(new URL(`data:text/javascript,${encodeURIComponent(module)}`)),
+  "CommonJS file": () => new Worker(files.commonJs),
+  "module file": () => new Worker(files.module),
+};
+
+async function converse(name: string, make: () => Worker, isReadyFirst: boolean) {
+  const worker = make();
+  const heard: unknown[] = [];
+  const { promise: ready, resolve: isReady } = Promise.withResolvers<void>();
+  const { promise: answered, resolve: hasAnswered } = Promise.withResolvers<void>();
+  const exit = new Promise(resolve => worker.once("exit", resolve));
+  worker.on("message", (text: string) => {
+    heard.push(text);
+    if (text.startsWith("ready")) isReady();
+    else hasAnswered();
+  });
+  if (isReadyFirst) await ready;
+  await postMessageToThread(worker.threadId, "hello");
+  await answered;
+  worker.postMessage("end");
+  console.log(`${name}, ${isReadyFirst ? "ready first" : "at once"}:`, heard.join("; "), await exit);
+}
+for (const [name, make] of Object.entries(entries)) {
+  await converse(name, make, false);
+  await converse(name, make, true);
+}
+
+// A value that cannot be copied fails once: no answer is waited for, and no timeout comes later.
+const unhandled: unknown[] = [];
+process.on("unhandledRejection", (error: { code?: string }) => unhandled.push(error.code));
+const worker = new Worker(commonJs, { eval: true });
+await new Promise(resolve => worker.once("message", resolve));
+await postMessageToThread(worker.threadId, () => 1, [], 50).catch((error: Error) => console.log("a function:", error.name));
+await postMessageToThread(worker.threadId, () => 1).catch((error: Error) => console.log("a function:", error.name));
+await Bun.sleep(300);
+console.log("unhandled:", unhandled.length);
+worker.postMessage("end");

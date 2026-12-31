@@ -96,6 +96,10 @@ declare namespace BunWasm {
     /** The certificates that are compiled in, as DER. */
     tlsRoots(): Uint8Array[];
   }
+  interface LazyExports {
+    <Target extends object>(target: Target, names: readonly string[], load: () => object): Target;
+    readLate(target: object, names: readonly string[]): void;
+  }
   interface Internal {
     /** The check of assert.ok(), which node:test uses too. Set by assert.ts. */
     innerOk?(fn: Function, argLen: number, value: unknown, message?: unknown): void;
@@ -130,7 +134,9 @@ declare namespace BunWasm {
     require(name: "bun_native_hooks"): (error: MakeBuiltinError) => (symbol: string) => unknown;
     require(name: "bun_builtins"): { require(id: string): object; error: MakeBuiltinError };
     require(name: "node_checks"): NodeChecks;
-    require(name: "lazy_exports"): <Target extends object>(target: Target, names: readonly string[], load: () => object) => Target;
+    require(name: "lazy_exports"): LazyExports;
+    /** The names of a module that an ES import reads only when the program does. */
+    lateExports?: WeakMap<object, Set<string>>;
     require(name: "mime_type"): (error: MakeBuiltinError) => { MIMEType: Function; MIMEParams: Function };
     require(name: "dns"): { bun(): object; resolver(): object };
     require(name: "util_extras"): object;

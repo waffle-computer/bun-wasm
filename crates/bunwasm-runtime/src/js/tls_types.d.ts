@@ -138,7 +138,7 @@ declare namespace BunWasm.Tls {
   }
   interface Internal {
     require(name: "tls_certificates"): BunWasm.TlsCertificates;
-    require(name: "lazy_exports"): <Target extends object>(target: Target, names: readonly string[], load: () => object) => Target;
+    require(name: "lazy_exports"): BunWasm.LazyExports;
     readonly primordials: BunWasm.Primordials;
     native: Native;
     nextTick(callback: () => void): void;

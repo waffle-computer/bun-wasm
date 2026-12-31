@@ -1176,16 +1176,18 @@
     }
     const format = native.moduleFormat(path);
     if (format === "html") return internal.require("html_server").start(path);
-    if (format === "esm") return internal.importModule(path);
+    if (format === "esm") return internal.importModule(path, internal.entryStarted);
     mainModule = new Module(path, null);
     mainModule.id = ".";
     moduleCache[path] = mainModule;
     evaluateModule(mainModule, path, format);
+    internal.entryStarted?.();
     return undefined;
   };
   internal.runEval = path => {
-    internal.require("node_globals");
-    return internal.importModule(path);
+    // They belong to the command line: the code of a worker doesn't have them.
+    if (!internal.workerError) internal.require("node_globals");
+    return internal.importModule(path, internal.entryStarted);
   };
   internal.getMainModule = () => mainModule;
 
@@ -1196,9 +1198,10 @@
     return internal.require("bun_test").run(args);
   };
   // Pending async mock.module() factories settle before a module graph links.
-  internal.importModule = (path) => {
+  // `started` hears when the module has run up to its first wait.
+  internal.importModule = (path, started) => {
     const ready = internal.mockImportReady?.(path);
-    return ready ? ready.then(() => native.importModule(path)) : native.importModule(path);
+    return ready ? ready.then(() => native.importModule(path, started)) : native.importModule(path, started);
   };
 
   // --- built-in modules -------------------------------------------------------
@@ -1224,14 +1227,17 @@
   const esmShapedBuiltins = new Set();
   internal.esmShapedBuiltins = esmShapedBuiltins;
 
-  // [exports, default] for importing a builtin. Builtins marked __esModule
+  // Names that load something at their first read (lazy_exports.ts). The host leaves them alone until the program reads one.
+  internal.lateExports = new WeakMap();
+
+  // [exports, default, late names] for importing a builtin. Builtins marked __esModule
   // name their own default export.
   internal.builtinImport = function builtinImport(id) {
     const shaped = esmShapedBuiltins.has(id);
     const exports = shaped ? internal.mockImport(id) : internal.builtin(id);
     if (!shaped && id === "node:process") return [internal.require("process_extras").importView(exports), exports];
     const named = shaped || (exports !== null && typeof exports === "object" && exports.__esModule === true);
-    return [exports, named ? exports.default : exports];
+    return [exports, named ? exports.default : exports, internal.lateExports.get(exports)];
   };
 
   // --- uncaught errors --------------------------------------------------------

@@ -54,7 +54,7 @@ declare namespace BunWasm {
     resolveImport(specifier: string, referrer: string, mode: "inferred" | "text"): string;
     experimentalStreamIter?(): boolean;
     modulePath(name: string): string;
-    importModule(path: string): Promise<unknown>;
+    importModule(path: string, started?: () => void): Promise<unknown>;
     utf8Encode(value: string): Uint8Array<ArrayBuffer>;
     nodePath: {
       resolveWindows(cwd: Uint8Array, paths: Uint8Array[]): Uint8Array;
@@ -139,7 +139,7 @@ declare namespace BunWasm {
     /** Builtins whose `default` key is their default export: mock.module() results. */
     readonly esmShapedBuiltins: Set<string>;
     /** A builtin's exports and default export, for import. */
-    builtinImport(id: string): [unknown, unknown];
+    builtinImport(id: string): [exports: unknown, defaultExport: unknown, late?: ReadonlySet<string>];
     /** bun_test.js: a mock.module() key's exports for import. */
     mockImport?: (id: string) => unknown;
     readonly realTimers: import("./immediate_queue-types").ImmediateTimers;
