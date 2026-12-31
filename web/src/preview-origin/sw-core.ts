@@ -245,7 +245,11 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     attachment.watched = false;
   }
 
-  /** Runs `open` once the IDE page has room for another exchange. A request that is aborted or loses its port before that leaves at once. */
+  /**
+   * Runs `open` once the IDE page has room for another exchange. A request that loses its port before
+   * that leaves at once, and so does an aborted one where the browser reports the abort. Chromium 156,
+   * Firefox 157 and WebKit 27.2 don't report it here, so there it is still sent when its turn comes.
+   */
   function withSlot(attachment: Attachment, context: RequestContext, open: () => Promise<Response>): Promise<Response> {
     if (attachment.slots.size < MAX_EXCHANGES) return open();
     return new Promise<Response>(resolve => {
