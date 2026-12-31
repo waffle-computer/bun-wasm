@@ -174,11 +174,12 @@ test("closed send reports callback or error asynchronously, never both", async (
   expect(fake.open()).toBe(0);
 });
 
-test("serialization rejects advanced mode, handles and invalid JSON before writing", async () => {
+test("handles, values without a form in JSON and unknown serializations are refused before writing", async () => {
   const { fake, pump, child, record, descriptors, module } = setup();
-  expect(() => module.nodeChildProcess().fork("child.ts", [], { serialization: "advanced" })).toThrow(/Advanced/);
+  expect(() => module.nodeChildProcess().fork("child.ts", [], { serialization: "binary" })).toThrow("The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received 'binary'");
+  expect(() => module.spawn({ cmd: ["bun"], ipc() {}, serialization: "binary" })).toThrow('serialization must be "json" or "advanced"');
   expect(() => child.send({ a: 1 }, {})).toThrow(/handle passing/);
-  expect(() => child.send(undefined)).toThrow(/IPC message/);
+  expect(() => child.send(undefined)).toThrow('The "message" argument must be specified');
   expect(() => child.send({ bigint: 1n })).toThrow();
   const cycle: { self?: unknown } = {}; cycle.self = cycle;
   expect(() => child.send(cycle)).toThrow();
@@ -208,7 +209,7 @@ test("child listener-held liveness follows actual message/disconnect listener co
   const input = fake.native.procPipe(true) as [number, number];
   const output = fake.native.procPipe(false) as [number, number];
   const target = new EventEmitter();
-  const channel = ipc.open(target, { input: input[0], output: output[1] }, true);
+  const channel = ipc.open(target, { input: input[0], output: output[1], serialization: "json" }, true);
   expect(waiters[0]!.ref).toBe(false);
   const listener = () => {};
   target.on("message", listener);
@@ -235,7 +236,7 @@ test("a message that comes before the child listens waits for its listener", asy
   const input = fake.native.procPipe(true) as [number, number];
   const output = fake.native.procPipe(false) as [number, number];
   const target = new EventEmitter();
-  const channel = ipc.open(target, { input: input[0], output: output[1] }, true);
+  const channel = ipc.open(target, { input: input[0], output: output[1], serialization: "json" }, true);
   fake.native.procWrite(input[1], new TextEncoder().encode('"early"\n'));
   await pump();
   expect(waiters[0]!.subscriptions!().length).toBe(0);
@@ -392,4 +393,113 @@ test("a long message that nobody takes any more is one error", async () => {
   fake.exit(record, 0);
   await pump();
   expect(errors).toEqual([expect.objectContaining({ code: "ERR_IPC_CHANNEL_CLOSED" })]);
+});
+
+/** The two ends of a channel as `fork` or `Bun.spawn` makes it, where the child sends back what it gets. */
+function echoing(start: (module: ReturnType<typeof load>["module"]) => { pid: number }) {
+  const fake = service();
+  const loaded = load(fake);
+  const child = start(loaded.module);
+  const record = fake.children.get(child.pid)!;
+  const { input, output, serialization } = JSON.parse(record.request.env.BUNWASM_IPC_CHANNEL!);
+  const answer = async () => {
+    const line = fake.childRead(record, input);
+    if (line) fake.childWrite(record, output, line);
+    loaded.pumpTurn();
+    await Promise.resolve();
+  };
+  const end = async () => {
+    fake.exit(record, 0);
+    await loaded.pump();
+    expect(fake.open()).toBe(0);
+  };
+  return { ...loaded, child, serialization, answer, end };
+}
+
+const graph = () => {
+  const shared = { times: new Date(5) };
+  const value = { map: new Map<unknown, unknown>([[1n, new Set(["a"])]]), nothing: undefined, zero: -0, both: [shared, shared], bytes: Buffer.from("héy").subarray(1),
+    floats: new Float64Array([1.5]), wrong: new RangeError("far"), stopped: new DOMException("late", "AbortError"), self: null as unknown };
+  value.self = value;
+  return value;
+};
+function expectGraph(received: ReturnType<typeof graph>) {
+  expect(received.self).toBe(received);
+  expect(received.map.get(1n)).toEqual(new Set(["a"]));
+  expect(Object.hasOwn(received, "nothing")).toBe(true);
+  expect(Object.is(received.zero, -0)).toBe(true);
+  expect(received.both[0]).toBe(received.both[1]!);
+  expect(received.both[0]!.times.getTime()).toBe(5);
+  expect(Buffer.isBuffer(received.bytes)).toBe(true);
+  expect(received.bytes).toEqual(Buffer.from("héy").subarray(1));
+  expect(received.floats).toEqual(new Float64Array([1.5]));
+  expect(received.wrong).toBeInstanceOf(RangeError);
+  expect(received.wrong.message).toBe("far");
+  expect(received.stopped).toBeInstanceOf(DOMException);
+  expect(received.stopped.name).toBe("AbortError");
+}
+
+test("fork sends structured clones when it is told to, and JSON otherwise", async () => {
+  const { child, serialization, answer, end } = echoing(module => module.nodeChildProcess().fork("child.ts", [], { serialization: "advanced", silent: true }));
+  expect(serialization).toBe("advanced");
+  const messages: unknown[] = [];
+  const emitter = child as unknown as { on(name: string, listener: (value: unknown) => void): void; send(value: unknown): boolean };
+  emitter.on("message", message => messages.push(message));
+  emitter.send(graph());
+  await answer();
+  expect(messages).toHaveLength(1);
+  expectGraph(messages[0] as ReturnType<typeof graph>);
+  await end();
+  expect(echoing(module => module.nodeChildProcess().fork("child.ts", [], { silent: true })).serialization).toBe("json");
+});
+
+test("Bun.spawn sends structured clones unless it is told otherwise, and calls its listener as Bun does", async () => {
+  const calls: { receiver: unknown; args: unknown[] }[] = [];
+  const disconnects: unknown[][] = [];
+  function ipc(this: unknown, ...args: unknown[]) { calls.push({ receiver: this, args }); }
+  const { child, serialization, answer, end } = echoing(module => module.spawn({ cmd: ["bun"], ipc, onDisconnect: (...args: unknown[]) => { disconnects.push(args); } }));
+  expect(serialization).toBe("advanced");
+  const sender = child as unknown as { connected: boolean; send(value: unknown): boolean; disconnect(): void };
+  sender.send(graph());
+  await answer();
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.receiver).toBe(child);
+  expect(calls[0]!.args).toHaveLength(3);
+  expect(calls[0]!.args[1]).toBe(child);
+  expectGraph(calls[0]!.args[0] as ReturnType<typeof graph>);
+  sender.disconnect();
+  sender.disconnect();
+  expect(sender.connected).toBe(false);
+  expect(() => sender.send("late")).toThrow("Subprocess.send() can only be used if an IPC channel is open.");
+  await end();
+  expect(disconnects).toEqual([[true]]);
+  expect(echoing(module => module.spawn({ cmd: ["bun"], ipc, serialization: "json" })).serialization).toBe("json");
+});
+
+test("what can't be cloned is refused before writing, and the channel goes on", async () => {
+  const { child, answer, end } = echoing(module => module.nodeChildProcess().fork("child.ts", [], { serialization: "advanced", silent: true }));
+  const emitter = child as unknown as { on(name: string, listener: (value: unknown) => void): void; send(value: unknown): boolean };
+  const messages: unknown[] = [];
+  emitter.on("message", message => messages.push(message));
+  for (const value of [() => 1, { run() {} }, { symbol: Symbol("s") }, Promise.resolve(), [new WeakMap()], new Headers()]) {
+    expect(() => emitter.send(value)).toThrow("The object can not be cloned.");
+  }
+  expect(() => emitter.send(1n)).toThrow('The "message" argument must be one of type string, object, number, or boolean. Received type bigint (1n)');
+  expect(() => emitter.send(undefined)).toThrow('The "message" argument must be specified');
+  emitter.send(null);
+  await answer();
+  expect(messages).toEqual([null]);
+  await end();
+});
+
+test("a child without a channel says that it is closed", async () => {
+  const fake = service();
+  const { module, pump } = load(fake);
+  const child = module.spawn({ cmd: ["bun"] });
+  expect(child.connected).toBe(false);
+  expect(() => child.send("x")).toThrow("Subprocess.send() can only be used if an IPC channel is open.");
+  child.disconnect();
+  fake.exit(fake.children.get(child.pid)!, 0);
+  await pump();
+  expect(fake.open()).toBe(0);
 });

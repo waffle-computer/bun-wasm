@@ -57,7 +57,9 @@ test("only messages of ports and workerData can have shared memory", () => {
   const graph = sourceCodec(copy).encode(shared), strict = sourceCodec();
   expect(() => strict.encode(shared)).toThrow("can not be cloned");
   const v8 = sourceV8(objectPort().port);
-  expect(() => v8.serialize(shared)).toThrow();
+  // It leaves the process, so it is a copy, as in Bun.
+  new Uint8Array(shared)[1] = 7;
+  expect(v8.deserialize(v8.serialize(shared))).toEqual(new Uint8Array(16).fill(7, 1, 2).buffer);
   const bytes = Buffer.from("bun-wasm:structured\0" + JSON.stringify({ root: graph.root, nodes: graph.nodes }));
   expect(() => v8.deserialize(bytes)).toThrow("Invalid worker message");
   expect(() => runtime.internal.clonePorts?.(shared, {})).toThrow("can not be cloned");

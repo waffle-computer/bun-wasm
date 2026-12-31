@@ -1,15 +1,19 @@
 import { readFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import * as nodePath from "node:path";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 import { EventEmitter } from "node:events";
 import * as nodeStream from "node:stream";
+import { inspect } from "node:util";
 import { resourceFrames, type ContextSlot } from "./resource-frame-source";
 
 // spawn.ts against an in-memory kernel: descriptors, pipes with reference counts, and waiting.
 // The real natives are covered by the tests of `bunwasm-process` and by the browser suites.
-const factoryOf = (name: string) => new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${readFileSync(
-  new URL(`../crates/bunwasm-runtime/src/js/${name}.ts`, import.meta.url), "utf8")}`);
+const factoryOf = (name: string) => {
+  const text = readFileSync(new URL(`../crates/bunwasm-runtime/src/js/${name}.ts`, import.meta.url), "utf8");
+  // Types can stand before the factory.
+  return new Bun.Transpiler({ loader: "ts" }).transformSync(text.replace(/^\(function/m, "globalThis.factory = (function"));
+};
 const source = factoryOf("spawn");
 interface Poll {
   readable(fd: number): Uint8Array;
@@ -22,12 +26,23 @@ interface Lines { add(bytes: Uint8Array): void; next(): string | null; clear(): 
 /** poll.ts itself, for fakes of the runtime's `require`. */
 export const poll: Poll = runInNewContext(factoryOf("poll"), { Uint8Array, Int32Array })();
 /** message_lines.ts itself. */
-export const messageLines: { open(): Lines; pieces(line: string): string[]; readonly LONGEST_TEXT: number } = runInNewContext(factoryOf("message_lines"), { TextDecoder })();
+export const messageLines: { open(): Lines; pieces(line: string): string[]; readonly LONGEST_TEXT: number; readonly TOO_LARGE: string } = runInNewContext(factoryOf("message_lines"), { TextDecoder })();
 /** The kind and the descriptor or process of each subscription. */
 export function decode(subscriptions: Uint8Array): [kind: number, id: number][] {
   const words = new Int32Array(subscriptions.slice().buffer);
   return Array.from({ length: words.length / 2 }, (_, index) => [words[index * 2]!, words[index * 2 + 1]!]);
 }
+
+/** received_value.ts itself. */
+const { describeReceived } = runInNewContext(factoryOf("received_value"))({
+  stringIntrinsics: { slice: (text: string, from: number, to: number) => text.slice(from, to), indexOf: (text: string, part: string) => text.indexOf(part) },
+});
+/** The natives of worker_codec.ts. */
+const encodings = {
+  base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  base64Decode: (text: string) => new Uint8Array(Buffer.from(text, "base64")),
+  transferArrayBuffers() {},
+};
 
 const EAGAIN = -6;
 const ECHILD = -12;
@@ -229,7 +244,8 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
   const internal = {
     primordials: { Boolean },
     programIdentity: () => [41, 1],
-    native: fake.native,
+    describeReceived,
+    native: Object.assign(fake.native, encodings),
     web: { ReadableStream, Response },
     realTimers: options.timers ?? { setTimeout, clearTimeout, setImmediate },
     toUint8: (value: ArrayBufferView) => new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
@@ -243,6 +259,12 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
     },
   };
   modules.child_ipc = runInNewContext(factoryOf("child_ipc"), { TextEncoder })(internal);
+  modules.inspect = { nodeInspect: inspect };
+  // One context for both halves of the clone, whose values are those of the test.
+  const clones = createContext({ ArrayBuffer, SharedArrayBuffer, DataView, Uint8Array, Map, Set, Date, RegExp, Error, TypeError, RangeError, DOMException, Blob, EventTarget, WebAssembly, Object, Array, Number, String, BigInt, Symbol, Promise });
+  modules.structured_clone = runInContext(factoryOf("structured_clone"), clones)(internal);
+  modules.worker_codec = runInContext(factoryOf("worker_codec"), clones)(internal);
+  modules.value_codec = runInContext(factoryOf("value_codec"), clones)(internal);
   const module = factory(internal);
   /** Match pumpIo: remove a throwing waiter before handing the error to its fail handler. */
   const pumpTurn = () => {
@@ -265,5 +287,5 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
     }
     throw new Error("waiters did not finish");
   };
-  return { module, process, internal, waiters, pump, pumpTurn, ipc: modules.child_ipc as { open(target: EventEmitter, descriptors: { input: number; output: number }, childSide?: boolean): { connected: boolean; send(message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean; disconnect(): void; close(): void; ref(): unknown; unref(): unknown } } };
+  return { module, process, internal, waiters, pump, pumpTurn, ipc: modules.child_ipc as { open(target: EventEmitter, ends: { input: number; output: number; serialization: "json" | "advanced" }, childSide?: boolean): { connected: boolean; send(message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean; disconnect(): void; close(): void; ref(): unknown; unref(): unknown } } };
 }

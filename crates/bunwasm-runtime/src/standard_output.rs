@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 const CAPACITY: usize = 16 * 1024;
 /// How many writes in a row leave at once. A program that prints more is in a burst.
-const AT_ONCE: u32 = 64;
+const AT_ONCE: u32 = 8;
 /// Longer than this nothing waits in a burst for the next write.
 const LONGEST_WAIT: Duration = Duration::from_millis(5);
 

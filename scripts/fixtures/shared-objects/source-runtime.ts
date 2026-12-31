@@ -79,6 +79,7 @@ function sourceWeb() {
 function codecModule(name: string): unknown {
   if (name === "process") return { env: {} };
   if (name === "message_lines") return factory(name)();
+  if (name === "structured_clone") return factory(name)({ primordials: { Boolean }, native });
   throw new Error(`Unexpected module ${name}`);
 }
 export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<CodecHooks> = {}): Codec {
@@ -93,7 +94,7 @@ export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<C
 export function sourceV8(sharedObjects: SharedObjects): { serialize(value: unknown): Uint8Array; deserialize(value: Uint8Array): unknown } {
   const internal = { primordials: { Boolean }, native, sharedObjects, require(name: string) {
     if (name === "buffer") return { Buffer };
-    if (name === "worker_codec") return factory(name)(internal);
+    if (name === "worker_codec" || name === "value_codec") return factory(name)(internal);
     return codecModule(name);
   } };
   return factory("v8")(internal);
