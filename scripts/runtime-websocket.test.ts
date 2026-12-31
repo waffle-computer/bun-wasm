@@ -46,7 +46,7 @@ test("WebSocket rejects unsupported TLS options before native connection or head
 // handshake (docs/bun-patches/typed-websocket-byte-stream-adapter.md). Updated for the lint-only `void` on the error
 // handler's result. Updated when close() began waiting for queued sends, terminate() began
 // ending that wait and cork() began passing its socket.
-const originalHash = "67ea2b5e94cefb33f5e7569505f68769911f66387a53c1dcd133c5255c29c8a7";
+const originalHash = "368c1dd375f8e2de5c2f8704f30c91d469cb6bc1186dda27843e35f0e0920374";
 const sourcePath = join(root, "crates/bunwasm-runtime/src/js/websocket.ts");
 
 function emittedSource() {
@@ -135,7 +135,7 @@ function originalStateSyntax(text: string) {
   }
   visit(parsed);
   expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue[0]", "this._peer", "this._peer"]);
-  expect(edits).toHaveLength(13);
+  expect(edits).toHaveLength(12);
   edits.sort((left, right) => right.start - left.start);
   for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
   return text;
@@ -455,15 +455,20 @@ test("WebSocket terminate does not wait for the answer to a close frame", async 
   expect(events).toEqual([["close", 1006, false]]);
 });
 
-test("WebSocket close gives up on a Blob that never finishes", async () => {
+test("WebSocket close gives a slow Blob its time and limits only the wait for the answer", async () => {
   const timers: (() => void)[] = [];
-  const { socket, frames, events } = openClient(timers);
-  call(socket, "send", [new HeldBlob(["one"])]);
+  const { socket, frames, events, closeSent } = openClient(timers);
+  const blob = new HeldBlob(["one"]);
+  call(socket, "send", [blob]);
   call(socket, "close", [4002, "bye"]);
+  expect(timers).toEqual([]);
+  blob.release();
+  await closeSent;
+  expect(frames).toEqual([{ opcode: 2, payload: Buffer.from("one") }, closeFrame]);
+  expect(events).toEqual([]);
   expect(timers).toHaveLength(1);
   timers[0]?.();
   timers[1]?.();
-  expect(frames).toEqual([]);
   expect(events).toEqual([["close", 1006, false]]);
   expect(field(socket, "bufferedAmount")).toBe(0);
 });

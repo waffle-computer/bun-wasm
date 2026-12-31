@@ -7,7 +7,6 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const MAX_PAYLOAD = 16 * 1024 * 1024;
-  const CLOSE_TIMEOUT_MS = 10000;
   const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
   function present<T>(value: T | null | undefined): T {
@@ -207,13 +206,8 @@
       const bytes = code === null ? new Uint8Array(0) : closePayload(code, reason);
       if (this.state !== 1) return;
       this.state = 2;
-      this.limitClose();
+      this.closeTimer = setTimeout(() => this.conn.destroy(), 10000);
       this.sendFrame(8, bytes);
-    }
-    // Ends the connection when closing takes too long.
-    limitClose() {
-      clearTimeout(this.closeTimer ?? undefined);
-      this.closeTimer = setTimeout(() => this.conn.destroy(), CLOSE_TIMEOUT_MS);
     }
     terminate() {
       this.conn.destroy();
@@ -487,11 +481,7 @@
         this._state = 2;
         // close() with no code sends no status, as browsers and Bun do; a reason alone needs 1000.
         const request = { code: code ?? (size ? 1000 : null), reason: text };
-        if (this._sending) {
-          this._pendingClose = request;
-          this._peer.limitClose();
-          return;
-        }
+        if (this._sending) { this._pendingClose = request; return; }
         this._peer.close(request.code, request.reason);
       }
       terminate() { this._abort(); }
