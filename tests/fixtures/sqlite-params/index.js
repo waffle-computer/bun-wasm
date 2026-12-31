@@ -154,6 +154,11 @@ attempt("prepare number:", () => db.prepare("select ? as v", 5).get());
 for (const [label, args] of Object.entries({ "good call": ["x"], "failed call": [new Date(0)] })) {
   attempt(`${label} while iterating:`, () => {
     const rows = db.prepare("select ? as v union all select 2");
-    for (const _ of rows.iterate("i")) attempt(`${label}:`, () => JSON.stringify(rows.get(...args)));
+    let seen = 0;
+    for (const _ of rows.iterate("i")) {
+      attempt(`${label}:`, () => JSON.stringify(rows.get(...args)));
+      // A restarted cursor would never end.
+      if (++seen === 3) return "restarted";
+    }
   });
 }
