@@ -79,11 +79,11 @@ function sourceWeb() {
 function codecModule(name: string): unknown {
   if (name === "process") return { env: {} };
   if (name === "message_lines") return factory(name)();
-  if (name === "structured_clone") return factory(name)({ primordials: { Boolean }, native });
+  if (name === "structured_clone") return factory(name)({ primordials: { Boolean }, web: globalThis, native });
   throw new Error(`Unexpected module ${name}`);
 }
 export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<CodecHooks> = {}): Codec {
-  return factory("worker_codec")({ primordials: { Boolean }, native, require: codecModule }).create({
+  return factory("worker_codec")({ primordials: { Boolean }, web: globalThis, native, require: codecModule }).create({
     isPort: () => false,
     prepare() { throw new Error("Unexpected port transfer"); },
     restore() { throw new Error("Unexpected port restore"); },
@@ -92,7 +92,7 @@ export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<C
   });
 }
 export function sourceV8(sharedObjects: SharedObjects): { serialize(value: unknown): Uint8Array; deserialize(value: Uint8Array): unknown } {
-  const internal = { primordials: { Boolean }, native, sharedObjects, require(name: string) {
+  const internal = { primordials: { Boolean }, web: globalThis, native, sharedObjects, require(name: string) {
     if (name === "buffer") return { Buffer };
     if (name === "worker_codec" || name === "value_codec") return factory(name)(internal);
     return codecModule(name);
@@ -141,7 +141,7 @@ export interface TransferHooks {
 export function sourceChannel(pipes: object, link?: ObjectLink): Channel {
   const modules: Record<string, unknown> = { poll: factory("poll")(), message_lines: factory("message_lines")() };
   return factory("worker_channel")({
-    primordials: { Boolean }, native: { ...native, ...pipes }, concatBytes: (parts: Uint8Array[]) => Buffer.concat(parts),
+    primordials: { Boolean }, web: globalThis, native: { ...native, ...pipes }, concatBytes: (parts: Uint8Array[]) => Buffer.concat(parts),
     require: (name: string) => modules[name],
   }).open(0, 1, link);
 }
@@ -198,7 +198,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: 
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],
     ["worker_channel", { open: (_input: number, _output: number, link?: ObjectLink) => typeof options.channel === "function" ? options.channel(link) : options.channel }], ["process_warning", { configure() {}, emitWarning() {} }], ["poll", factory("poll")()],
-    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, native: runtimeNative, require: codecModule }).create(hooks); return codec; } }],
+    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, web: globalThis, native: runtimeNative, require: codecModule }).create(hooks); return codec; } }],
   ]);
   const lifecycle: Pick<BunWasm.Internal, "workerStartup" | "workerErrorData" | "clonePorts" | "workerExit"> = {};
   const clock = sourceImmediateClock(options.active);

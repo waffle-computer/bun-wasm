@@ -26,6 +26,7 @@ function codec() {
   });
   const implementation = factory({
     primordials: { Boolean },
+    web: { DOMException, EventTarget },
     native: {
       base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
       base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),

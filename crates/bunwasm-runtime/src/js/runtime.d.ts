@@ -312,7 +312,7 @@ declare namespace BunWasm {
       addAbortSignal: unknown;
     };
   }
-  interface Internal { web: Pick<typeof globalThis, "CloseEvent" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
+  interface Internal { web: Pick<typeof globalThis, "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
   type HTMLHandlerKind = "element" | "comments" | "text" | "doctype" | "end" | "endTag";
   interface HTMLStepEvent { handler: number; kind: HTMLHandlerKind }
   interface HTMLStep { output: Uint8Array; event?: HTMLStepEvent }

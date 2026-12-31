@@ -1,7 +1,7 @@
 // A DOM for tests puts its own events over the globals. The events of ports, workers and sockets stay the runtime's.
 import { MessageChannel, Worker } from "node:worker_threads";
 
-const names = ["CloseEvent", "ErrorEvent", "Event", "EventTarget", "MessageEvent"] as const;
+const names = ["CloseEvent", "DOMException", "ErrorEvent", "Event", "EventTarget", "MessageEvent"] as const;
 const replace = `for (const name of ${JSON.stringify(names)}) globalThis[name] = class { constructor(type) { this.type = type; } };`;
 const inWorker = `${replace}
 const { parentPort, MessageChannel } = require("node:worker_threads");
@@ -51,9 +51,19 @@ async function socket(): Promise<void> {
   await closed;
 }
 
+/** The copy of a value, or what refuses it, by the runtime's own classes. */
+function copied(value: unknown): string {
+  try {
+    const copy = structuredClone(value) as Error;
+    return `${copy instanceof OwnException} ${copy.name}: ${copy.message}`;
+  } catch (error) { return `refused by ${(error as Error).name}, ${error instanceof OwnException}`; }
+}
+
 await threads();
+const OwnException = DOMException, own = [new DOMException("late", "AbortError"), new EventTarget(), () => 1];
 const Replaced = class { constructor(readonly type: string) {} };
 for (const name of names) Object.defineProperty(globalThis, name, { value: Replaced, configurable: true, writable: true });
+console.log("copies:", own.map(copied));
 await ports();
 await web();
 await socket();

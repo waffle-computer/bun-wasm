@@ -246,7 +246,7 @@ export function load(fake: ReturnType<typeof service>, options: { Error?: new(me
     programIdentity: () => [41, 1],
     describeReceived,
     native: Object.assign(fake.native, encodings),
-    web: { ReadableStream, Response },
+    web: { ReadableStream, Response, DOMException, EventTarget },
     realTimers: options.timers ?? { setTimeout, clearTimeout, setImmediate },
     toUint8: (value: ArrayBufferView) => new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
     concatBytes: (chunks: Uint8Array[]) => Buffer.concat(chunks),

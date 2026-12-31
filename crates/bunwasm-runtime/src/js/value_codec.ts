@@ -4,6 +4,7 @@
 (function (internal: BunWasm.Internal): BunWasm.WorkerCodec {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { DOMException } = internal.web;
   const { Buffer } = internal.require("buffer");
   return internal.require("worker_codec").create({
     copiesShared: true,

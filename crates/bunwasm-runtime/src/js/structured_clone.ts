@@ -12,6 +12,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
 (function (internal: StructuredCloneInternal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { DOMException, EventTarget } = internal.web;
 
   interface Callable { apply(receiver: unknown, args: unknown[]): unknown }
   interface CodedError extends Error { code?: string | number }
@@ -63,13 +64,8 @@ type StructuredCloneInternal = BunWasm.Internal & {
 
   const kErrorNames: ErrorName[] = ["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"];
 
-  function dataCloneError(message?: string): Error | DOMException {
-    const text = message || "The object can not be cloned.";
-    if (typeof DOMException === "function") return new DOMException(text, "DataCloneError");
-    const err: CodedError = new Error(text);
-    err.name = "DataCloneError";
-    err.code = 25;
-    return err;
+  function dataCloneError(message = "The object can not be cloned."): DOMException {
+    return new DOMException(message, "DataCloneError");
   }
 
   function brand(method: Callable | undefined, value: unknown, args?: unknown[]): boolean {
@@ -106,7 +102,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
       return true;
     }
     if (typeof WeakRef === "function" && brand(WeakRef.prototype.deref, value)) return true;
-    if (typeof EventTarget === "function" && value instanceof EventTarget) return true;
+    if (value instanceof EventTarget) return true;
     return kUncloneableTags.has(objectToString.call(value).slice(8, -1));
   }
 

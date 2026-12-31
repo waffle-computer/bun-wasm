@@ -1,6 +1,7 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { DOMException, EventTarget } = internal.web;
   type Graph = BunWasm.WorkerGraph;
   type Node = BunWasm.WorkerNode;
   type PackedGraph = BunWasm.PackedGraph;

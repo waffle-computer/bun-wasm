@@ -8,4 +8,4 @@ See [Worker threads](../worker-threads.md) and the [browser adapter](../engine-b
 
 ## A program that replaces the events
 
-A DOM for tests, such as happy-dom, puts its own `Event`, `MessageEvent` and `EventTarget` over the globals. Bun's native ports, workers and sockets go on with their own classes. `worker_threads.ts`, `web_worker.ts` and `websocket.ts` therefore take these classes from `internal.web`, and never from the globals. `tests/fixtures/worker-replaced-events` compares this with Bun on Linux.
+A DOM for tests, such as happy-dom, puts its own `Event`, `MessageEvent`, `EventTarget` and `DOMException` over the globals. Bun's native ports, workers and sockets go on with their own classes. `worker_threads.ts`, `web_worker.ts`, `websocket.ts` and the code that copies values (`structured_clone.ts`, `worker_codec.ts`, `value_codec.ts`) therefore take these classes from `internal.web`, and never from the globals. `tests/fixtures/worker-replaced-events` compares this with Bun on Linux.
