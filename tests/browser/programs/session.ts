@@ -21,6 +21,9 @@ const VARIES: readonly (readonly [RegExp, string])[] = [
   [/\(node:\d+\)/g, "(node:<pid>)"],
   [/\[Nest\] \d+/g, "[Nest] <pid>"],
   [/\r/g, ""],
+  // Of what a bundler built from a folder with another name.
+  [/\bmain\.[\da-f]{8}\./g, "main.<hash>."],
+  [/^(Files|Errors): +/gm, "$1: "],
   [/[ \t]+$/gm, ""],
 ];
 const LISTENING_TRIES = 600;
@@ -31,7 +34,7 @@ export class Session {
   readonly folder: string;
   private readonly said: string;
 
-  constructor(readonly desk: Desk, readonly id: string, private readonly tell: (step: Step) => void, readonly preview?: Previewed) {
+  constructor(readonly desk: Desk, readonly id: string, private readonly tell: (step: Step) => void, readonly preview?: (port: number) => Promise<Previewed>) {
     this.folder = `${desk.home}/${id}`;
     this.said = `${desk.home}/.said`;
   }
@@ -40,6 +43,7 @@ export class Session {
   async install(): Promise<void> {
     await putFiles(this.desk, join(PROJECTS, this.id), this.folder);
     await this.run("install", `cd ${this.folder} && bun install --frozen-lockfile`, { isCompared: false });
+    if (this.failed("install")) await this.run("install, not frozen", "bun install", { isCompared: false });
   }
   /** Runs a line, and answers what it printed. `isCompared: false` keeps only its status, for what tells of packages, sizes or places. */
   async run(name: string, line: string, { isCompared = true }: { readonly isCompared?: boolean } = {}): Promise<string> {
@@ -81,6 +85,8 @@ export class Session {
     await this.desk.write(path, text.replace(from, to));
     this.expect(name, text.includes(from));
   }
+  /** Whether a step has gone wrong, for a person's way around it. */
+  failed(name: string): boolean { return this.steps.find(step => step.name === name)?.status !== 0; }
   /** Something that the step was for, beside what it printed. */
   expect(name: string, isRight: boolean, said = ""): void {
     this.keep({ name, line: "", status: isRight ? 0 : 1, said, ms: 0 });

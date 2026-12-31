@@ -23,9 +23,9 @@ async function runServer(tab: Tab, name: string): Promise<void> {
   await tab.page.locator(`#tabs [title="${HOME}/${name}"]`).click();
   await tab.run.click();
 }
-const linkOf = (tab: Tab, port: number): Promise<string> =>
+export const linkOf = (tab: Tab, port: number): Promise<string> =>
   tab.page.evaluate(at => Reflect.get(globalThis.playground!, "previews").linkUrl(at) as string, port);
-async function openLink(visit: Visit, link: string): Promise<Previewed> {
+export async function openLink(visit: Visit, link: string): Promise<Previewed> {
   const page = await visit.context.newPage();
   await page.goto(link);
   return new Previewed(page, LINKED);

@@ -41,7 +41,7 @@ async function vitest(session: Session): Promise<void> {
   await session.run("run in one process", `bunx vitest run src --no-isolate --no-file-parallelism ${VERBOSE}`);
   await session.run("a wrong test", "bunx vitest run wrong");
   await session.run("only some", `bunx vitest run -t 'adds up' --reporter=json > /dev/null; bun -e 'const { numPassedTests, numPendingTests, success } = await Bun.file(".vitest/json/output.json").json(); console.log(numPassedTests, numPendingTests, success)'`);
-  await session.use("watch", "bunx vitest --watch src/cart.test.ts", async () => {
+  await session.use("watch", "bunx vitest --watch --pool=threads src/cart.test.ts", async () => {
     await desk.shows("Waiting for file changes");
     await session.edit("break it", "src/cart.ts", "sum + cents, 0", "sum + cents, 1");
     await desk.shows("Tests  2 failed");
@@ -61,6 +61,7 @@ async function webpack(session: Session): Promise<void> {
 async function elysia(session: Session): Promise<void> {
   await session.run("its tests", "bun test 2>&1 | grep -v '^bun test'");
   await session.start("start", "bun run dev", "listening on");
+  if (session.failed("start")) await session.start("start, not watching", "bun src/index.ts", "listening on");
   await session.run("use it", "bun client.ts");
   await session.edit("edit", "src/app.ts", "Hello from Elysia", "Changed");
   await session.run("it loads again", `n=0; until bun -e 'process.exit(await (await fetch("http://localhost:48301/")).text() === "Changed" ? 0 : 1)' 2>/dev/null || [ $n -gt 50 ]; do sleep 0.2; n=$((n+1)); done; [ $n -le 50 ]`);
@@ -73,10 +74,11 @@ async function express(session: Session): Promise<void> {
   await session.start("start", "bun run start", "listening");
   await session.run("use it", "bun client.js");
   if (session.preview) {
-    await session.preview.tells(() => document.title, undefined, title => title === "Chat over websocket");
-    await session.preview.click("#say");
-    await session.preview.shows("#say", "heard 13");
-    await session.preview.says("from the page");
+    const page = await session.preview(48302);
+    await page.tells(() => document.title, undefined, title => title === "Chat over websocket");
+    await page.click("#say");
+    await page.shows("#say", "heard 13");
+    await page.says("from the page");
     session.expect("a page in the preview", true);
   }
   await session.stop("stop", "TERM", !session.preview);

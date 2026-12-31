@@ -5,6 +5,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { deskOf } from "../desk.ts";
+import { linkOf, openLink } from "../playground/preview-cases.ts";
 import { Visit } from "../playground/visit.ts";
 import { runCases } from "../visitors.ts";
 import { Session, type Step } from "./session.ts";
@@ -32,7 +33,7 @@ const caseOf = (id: string, { use, hasProject = true }: Program) => async (visit
   const session: Session = new Session(deskOf(tab, STEP_MS), id, ({ name, status, ms }) => {
     console.log(`${id}: ${name} → ${status} (${ms} ms)`);
     void Bun.write(join(RECORDS, browser, `${id}.json`), JSON.stringify(session.steps, undefined, 1));
-  }, tab.previewPage);
+  }, async port => openLink(visit, await linkOf(tab, port)));
   if (hasProject) await session.install();
   await use(session);
   const there = new Map(native.map(step => [step.name, step]));
