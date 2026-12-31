@@ -187,10 +187,9 @@ completion. `ref()` and `unref()` control the parent's lifetime.
 Incoming messages stay queued while dependencies and preloads load. Delivery
 starts after the entry's synchronous code runs, including before a top-level
 `await` settles. After that point, messages with no handler are dropped.
-Messages
-posted to a running worker before a broadcast arrive before it, so installing a handler from
-the broadcast callback does not revive earlier messages. While the worker is still starting,
-a broadcast can overtake them, as in Bun. See
+Messages posted to a running worker before a broadcast arrive before it, so installing a
+handler from the broadcast callback does not revive earlier messages. While the worker is still
+starting, a broadcast can overtake them, as in Bun. See
 [order between ports and broadcasts](#order-between-ports-and-broadcasts).
 
 Inside a web worker, `self` is the global object. `postMessage`, `onmessage`,
@@ -261,18 +260,32 @@ directions, and for a `MessagePort` between two workers:
 - A broadcast waits for every message its port has accepted. Each message is its own task, but
   the messages accepted before the broadcast run ahead of it, even when they arrived while an
   earlier batch was being delivered.
-- Where messages travel in lanes and broadcasts on the control pipe, the broadcast frame names
-  how many messages its sender had posted on each of its lanes (`sent`). The receiver reads
-  lanes and pipes first, accepts the messages up to that count, then the broadcast, then
-  later messages.
+- Where messages travel in lanes and broadcasts on the control pipe, the receiver reads the
+  pipes first and the lanes after them. A broadcast then goes behind every message read so far,
+  on all ports and from any thread, except messages that say they were posted after it.
+- For that, the root numbers every broadcast, and a lane message carries how many broadcasts its
+  thread had sent and the number of the last one it had read (`after`). A message that names a
+  broadcast the receiver has not read yet waits for one more read of the pipes. It never waits
+  longer, because the root may be blocked.
 - After 1024 messages in a row a port gives other immediates and due timers a turn, then goes
   on with the same batch. No message is dropped by that.
-- A worker's `error` event comes after the messages the worker posted before it failed.
+- A worker's `error` event comes after the messages the worker posted before it failed, within
+  the same limit of 1024.
 
-One order is weaker than Bun's. A broadcast that has to pass through the root thread (between
-two workers, or from a nested parent to its worker) can arrive after a message its sender
-posted later, because the message goes to the receiver directly. The receiver does not wait
-for such a broadcast: the root may be blocked, and Bun would deliver the message.
+What remains weaker than one queue per thread:
+
+- As in Bun, a message may join a delivery that is already due, a broadcast or `error` can pass
+  what is left of a backlog after 1024 messages, and a worker that is still starting can see a
+  broadcast before earlier messages.
+- Unlike Bun, a message can pass an earlier broadcast that the root has not yet handed to the
+  receiver. This needs a broadcast between two workers, or from a nested parent to its worker, and
+  a root that is busy for longer than the receiver's one extra read. It also covers a message that
+  a third thread posts because it received that broadcast first.
+- Unlike Bun, on Browser hosts with shared objects, a broadcast can pass an earlier message that
+  is still waiting for a shared buffer to attach, or that went through the page's mailbox because
+  its port has no lane.
+- When reading a lane fails, that read's messages come with the next one, so a broadcast can pass
+  them.
 
 ## Shared-group lanes
 

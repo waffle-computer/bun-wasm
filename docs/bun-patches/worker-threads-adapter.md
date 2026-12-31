@@ -27,8 +27,8 @@ messages survive a failed continuation while later packets stay discarded.
 Selected continuations retain their batch order ahead of unrelated immediate
 work, including BroadcastChannel gates. Synchronous receives consume the same
 finite selection allowance; new packets start another ordinary batch unless a later
-broadcast extends the running one. Broadcast frames carry the sender's message count for each
-of its lanes, and lane frames are accepted after the control pipes are read. Together these
+broadcast extends the running one. Lanes are read after the control pipes, and a broadcast goes
+behind every message read by then, except those whose `after` note names it. Together these
 keep the order Bun gets from one task queue per context (`WorkerMessagingProxy.cpp`,
 `MessagePortPipe.cpp`, `BunBroadcastChannelRegistry.cpp`);
 `scripts/worker-broadcast-order.test.ts` forces each interleaving, and the

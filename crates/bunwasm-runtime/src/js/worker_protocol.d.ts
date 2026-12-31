@@ -101,7 +101,14 @@ declare namespace BunWasm {
     | ["port", Omit<PortSnapshot, "queue" | "lane" | "groupLane"> & { side?: never; poolIndex?: never; lane?: never }, number]
     | ["port", Omit<PortSnapshot, "queue" | "lane" | "groupLane"> & { side: 0 | 1; poolIndex: number | null; lane?: never }, number, number]
     | ["port", Omit<PortSnapshot, "queue" | "lane" | "groupLane"> & { side?: never; poolIndex?: never; lane: [slot: number, generation: number, side: 0 | 1, epoch: number] }, number];
-  interface WorkerGraph { root: number; nodes: WorkerNode[]; }
+  /**
+   * A broadcast: the thread that sent it, its count there, and its number among all broadcasts,
+   * which the root assigns. On a message: its sender, how many that had sent, and the last it had
+   * read.
+   */
+  type BroadcastStamp = [thread: number, count: number, number: number];
+  /** `after`: the broadcasts posted before this message, when it travels apart from them. */
+  interface WorkerGraph { root: number; nodes: WorkerNode[]; after?: BroadcastStamp; }
   interface PortTransfer {
     snapshot: PortSnapshot;
     validate(): void;
