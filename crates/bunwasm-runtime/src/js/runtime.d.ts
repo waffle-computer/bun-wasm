@@ -110,6 +110,7 @@ declare namespace BunWasm {
     runMicrotasks(): void;
     isExecutionUnwind?(error: unknown): boolean;
     exit(code?: number): never;
+    abort(): never;
   }
 
   type GlobScanOptions = Parameters<Native["globScan"]> extends [pattern: string, ...options: infer Options] ? Options : never;
@@ -189,7 +190,7 @@ declare namespace BunWasm {
   interface Internal {
     require(name: "events"): { new(options?: { captureRejections?: boolean }): NodeEmitter; call(target: object): void; prototype: NodeEmitter };
     require(name: "v8"): { serialize(value: unknown): BufferBytes; deserialize(value: unknown): unknown };
-    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown };
+    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown; readonly uncloneableTags: ReadonlySet<string> };
     /** The ports and broadcast channels that keep the loop alive. A set, so that taking and
      * dropping a reference are each one operation that does nothing when repeated. */
     messagePortRefs: Set<object>;

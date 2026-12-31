@@ -55,19 +55,19 @@ test("actual startup bootstrap loads the production immediate queue for schedule
 test("only messages of ports and workerData can have shared memory", () => {
   const runtime = sharingSender(), shared = new SharedArrayBuffer(16);
   const graph = sourceCodec(copy).encode(shared), strict = sourceCodec();
-  expect(() => strict.encode(shared)).toThrow("cannot be cloned");
+  expect(() => strict.encode(shared)).toThrow("can not be cloned");
   const v8 = sourceV8(objectPort().port);
   expect(() => v8.serialize(shared)).toThrow();
   const bytes = Buffer.from("bun-wasm:structured\0" + JSON.stringify({ root: graph.root, nodes: graph.nodes }));
   expect(() => v8.deserialize(bytes)).toThrow("Invalid worker message");
-  expect(() => runtime.internal.clonePorts?.(shared, {})).toThrow("cannot be cloned");
+  expect(() => runtime.internal.clonePorts?.(shared, {})).toThrow("can not be cloned");
   expect(runtime.internal.workerErrorData?.(new Error("not cloneable", { cause: shared })).code).toBe("ERR_WORKER_UNSERIALIZABLE_ERROR");
   const child = new runtime.MessageChannel(), transfer = runtime.codec.encode(child.port2, [child.port2]);
   cleanup.add(() => child.port1.close());
   runtime.__fixtureChild(linkedChannel([], []), transfer);
   const channel = new runtime.BroadcastChannel("strict");
   cleanup.add(() => channel.close());
-  expect(() => channel.postMessage(shared)).toThrow("cannot be cloned");
+  expect(() => channel.postMessage(shared)).toThrow("can not be cloned");
 });
 
 test("a worker's script and its preloads wait for the shared memory of workerData, and then run once", async () => {

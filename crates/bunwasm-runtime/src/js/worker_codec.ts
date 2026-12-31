@@ -15,7 +15,7 @@
     Uint8ClampedArray: (b, o, n) => new Uint8ClampedArray(b, o, n),
     Int16Array: (b, o, n) => new Int16Array(b, o, n / 2), Uint16Array: (b, o, n) => new Uint16Array(b, o, n / 2),
     Int32Array: (b, o, n) => new Int32Array(b, o, n / 4), Uint32Array: (b, o, n) => new Uint32Array(b, o, n / 4),
-    Float32Array: (b, o, n) => new Float32Array(b, o, n / 4), Float64Array: (b, o, n) => new Float64Array(b, o, n / 8),
+    Float16Array: (b, o, n) => new Float16Array(b, o, n / 2), Float32Array: (b, o, n) => new Float32Array(b, o, n / 4), Float64Array: (b, o, n) => new Float64Array(b, o, n / 8),
     BigInt64Array: (b, o, n) => new BigInt64Array(b, o, n / 8), BigUint64Array: (b, o, n) => new BigUint64Array(b, o, n / 8),
     DataView: (b, o, n) => new DataView(b, o, n),
   };
@@ -28,9 +28,16 @@
     try { sharedByteLength.call(value); return true; }
     catch { return false; }
   }
-  function cloneError(message = "The object cannot be cloned") { return new DOMException(message, "DataCloneError"); }
-  const { LONGEST_TEXT } = internal.require("message_lines");
-  function tooLarge() { return cloneError(`The message is too large: as text it has more than ${LONGEST_TEXT} characters`); }
+  function cloneError(message = "The object can not be cloned.") { return new DOMException(message, "DataCloneError"); }
+  const sharedTags = new Set(["SharedArrayBuffer", "Symbol", "WebAssembly.Module", "WebAssembly.Memory", "WebAssembly.Table", "WebAssembly.Global"]);
+  /** By its tag alone, because every plain object comes here. */
+  function isUncloneable(object: object) {
+    const name = tag(object);
+    if (name === "Object") return false;
+    return object instanceof EventTarget || sharedTags.has(name) || internal.require("structured_clone").uncloneableTags.has(name);
+  }
+  const { LONGEST_TEXT, TOO_LARGE } = internal.require("message_lines");
+  function tooLarge() { return cloneError(TOO_LARGE); }
   /** The root and the nodes as JSON. An engine has errors of its own for a text that is too long for it. */
   function textOf({ root, nodes }: Graph) {
     let text = "";
@@ -82,6 +89,10 @@
       function shared(object: SharedObject) {
         if (!copyShared) throw cloneError();
         return objects.push(object) - 1;
+      }
+      function sharedNode(buffer: SharedArrayBuffer): Node {
+        if (hooks.copiesShared) return ["buffer", base64(new Uint8Array(buffer)), 0];
+        return ["shared", shared(buffer), sharedByteLength!.call(buffer)];
       }
       function memoryNode(memory: WebAssembly.Memory, implicit: boolean): Node {
         if (!isSharedBuffer(memory.buffer)) throw cloneError();
@@ -157,18 +168,19 @@
         if (object === processEnv) return ["object", entries(object, implicit)];
         if (internal.isProxy?.(object)) throw cloneError();
         if (object instanceof WebAssembly.Table || object instanceof WebAssembly.Global) throw cloneError("WebAssembly tables and globals cannot be cloned");
-        if (isSharedBuffer(object)) return ["shared", shared(object), sharedByteLength!.call(object)];
+        if (isSharedBuffer(object)) return sharedNode(object);
         if (object instanceof WebAssembly.Module) return ["wasm-module", shared(object)];
         if (object instanceof WebAssembly.Memory) return memoryNode(object, implicit);
         const hosted = hostObjectNode(object, base64);
         if (hosted) return hosted;
         if (isArrayBuffer(object)) return bufferViews.has(object) ? ["buffer", "", 0] : encodeBuffer(object);
-        if (ArrayBuffer.isView(object) && hooks.buffer?.isBuffer(object)) return bufferView(object, implicit);
+        if (ArrayBuffer.isView(object) && isArrayBuffer(object.buffer) && hooks.buffer?.isBuffer(object)) return bufferView(object, implicit);
         if (ArrayBuffer.isView(object)) return ["view", tag(object), visit(object.buffer, implicit), object.byteOffset, object.byteLength];
         if (object instanceof Date) return ["date", String(object.getTime())];
         if (object instanceof RegExp) return ["regexp", object.source, object.flags];
         if (object instanceof Map) return ["map", Array.from(object, ([key, value]): [number, number] => [visit(key, implicit), visit(value, implicit)])];
         if (object instanceof Set) return ["set", Array.from(object, value => visit(value, implicit))];
+        if (object instanceof DOMException) return ["exception", object.name, object.message, object.stack ?? null];
         if (object instanceof Error) {
           const name = object.name;
           const message = `${object.message}`;
@@ -178,7 +190,7 @@
         }
         if (Array.isArray(object)) return ["array", object.length, entries(object, implicit)];
         if (object instanceof Number || object instanceof String || object instanceof Boolean || tag(object) === "BigInt") return ["boxed", visit(object.valueOf(), implicit)];
-        if (object instanceof EventTarget || ["SharedArrayBuffer", "Promise", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Symbol", "WebAssembly.Module", "WebAssembly.Memory", "WebAssembly.Table", "WebAssembly.Global"].includes(tag(object))) throw cloneError();
+        if (isUncloneable(object)) throw cloneError();
         return ["object", entries(object, implicit)];
       }
       function visit(value: unknown, implicit = false, bufferView = false): number {
@@ -303,6 +315,11 @@
             const cause = read(node[4]); if (cause !== undefined) Object.defineProperty(error, "cause", { value: cause, writable: true, configurable: true });
             return error;
           }
+          case "exception": {
+            result = new DOMException(node[2], node[1]);
+            if (node[3] !== null) Object.defineProperty(result, "stack", { value: node[3], writable: true, configurable: true });
+            break;
+          }
           case "boxed": result = Object(read(node[1])); break;
           case "port": {
             const queue: unknown[] = [];
@@ -415,6 +432,7 @@
         case "node-buffer": return validNodeBuffer(node);
         case "view": return validViewNode(node);
         case "error": return validError(node);
+        case "exception": return node.length === 4 && strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string");
         case "boxed": return ref(node[1]);
         case "port": return node.length === 3 && ref(node[2]) && validPort(node[1], depth, nodeBuffer, objects);
         default: return false;

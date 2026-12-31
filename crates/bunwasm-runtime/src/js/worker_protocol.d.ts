@@ -18,7 +18,7 @@ declare namespace BunWasm {
     | ["blob", string, string] | ["crypto-key", string] | ["buffer", string, number] | ["view", string, number, number, number]
     | ["node-buffer", number, number, number] | ["shared", number, number]
     | ["wasm-module", number] | ["wasm-memory", number, number]
-    | ["error", string, string, string | null, number] | ["boxed", number]
+    | ["error", string, string, string | null, number] | ["exception", string, string, string | null] | ["boxed", number]
     | ["port", Omit<PortSnapshot, "queue" | "pending"> & { pending: [number, PackedGraph][] }, number];
   /** What JSON can't carry, and only the page can hand from one Worker to another (web/src/shared-objects). */
   type SharedObject = SharedArrayBuffer | WebAssembly.Module | WebAssembly.Memory;
@@ -40,6 +40,8 @@ declare namespace BunWasm {
   interface WorkerCodecHooks {
     /** Without it a message can't have shared memory or modules. */
     copyShared?: SharedObjects["copy"];
+    /** Shared memory goes as a buffer of its own with the same bytes. */
+    copiesShared?: true;
     buffer?: { isBuffer(value: unknown): boolean; from(buffer: ArrayBuffer, offset: number, length: number): Uint8Array };
     isPort(value: unknown): boolean;
     prepare(value: unknown): PortTransfer;
@@ -207,6 +209,8 @@ declare namespace BunWasm {
      * easily. Whoever sends one checks this. The other end takes what comes.
      */
     readonly LONGEST_TEXT: number;
+    /** What the error about a longer one says. */
+    readonly TOO_LARGE: string;
     /** A line cut into texts for one write each. No character is cut in two. */
     pieces(line: string): string[];
     open(): {
@@ -223,6 +227,7 @@ declare namespace BunWasm {
     programIdentity(): [pid: number, parentPid: number];
     require(name: "process"): GuestProcess;
     require(name: "worker_codec"): { create(hooks: WorkerCodecHooks): WorkerCodec };
+    require(name: "value_codec"): WorkerCodec;
     require(name: "worker_channel"): { open(input: number, output: number, link?: ObjectLink): WorkerChannel };
     require(name: "worker_threads"): { isMainThread: boolean; initialize(): void; Worker: new(filename: unknown, options?: unknown) => ThreadWorker };
     require(name: "net"): NetWaiterModule;

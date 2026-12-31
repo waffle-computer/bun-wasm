@@ -44,6 +44,8 @@
     stdout?: unknown;
     stderr?: unknown;
     ipc?: unknown;
+    onDisconnect?: unknown;
+    serialization?: unknown;
     signal?: AbortSignal;
     killSignal?: string | number;
     timeout?: number;
@@ -72,7 +74,7 @@
     stdinFd: number;
     outputFds: number[];
     worker: BunWasm.IpcDescriptors | null;
-    ipc: BunWasm.IpcDescriptors | null;
+    ipc: BunWasm.IpcEnds | null;
   }
   type SinkCallback = (error?: unknown) => void;
   interface Sink {
@@ -176,7 +178,6 @@
     options = options || {};
     if (!Array.isArray(cmd) || !cmd.length) throw new TypeError("cmd must be a non-empty array");
     validateCommandLength(cmd);
-    if (options.serialization !== undefined && options.serialization !== "json") throw unsupported("Advanced child process serialization");
     if (options.ipc !== undefined && typeof options.ipc !== "function") throw new TypeError("ipc must be a function");
     if (sync && (options._ipc || options.ipc)) throw unsupported("Synchronous child process IPC");
     const argv = internal.require("package_scripts").spawnArguments(cmd.map(String), options.cwd);
@@ -221,6 +222,7 @@
     const spec = normalize(cmd, options, sync);
     if (spec.options.signal && spec.options.signal.aborted) throw spec.options.signal.reason;
     if (spec.options.killSignal !== undefined) signalNumber(spec.options.killSignal);
+    const serialization = spec.options._ipc || spec.options.ipc ? internal.require("child_ipc").bunSerialization(spec.options.serialization) : null;
     const held = new Set<number>();
     const release = (fd: number) => { if (held.delete(fd)) native.procClose(fd); };
     const pipe = (keepWrite: boolean): [number, number] => {
@@ -259,7 +261,7 @@
         else outputFds[fd - 1] = read;
       }
       const worker = isWorker ? channel("BUNWASM_WORKER_CONTROL", { program: internal.programIdentity() }) : null;
-      const ipc = spec.options._ipc || spec.options.ipc ? channel("BUNWASM_IPC_CHANNEL") : null;
+      const ipc = serialization ? { ...channel("BUNWASM_IPC_CHANNEL", { serialization }), serialization } : null;
       const detached = Boolean(spec.options.detached);
       const pid = native.procSpawn(argv[0], spec.meta.env.PATH, argv, env, cwd, descriptors, detached);
       if (pid < 0) throw processError(pid, "spawn", argv[0]);
@@ -568,15 +570,7 @@
       resourceUsage() { return undefined; },
       async [Symbol.asyncDispose]() { if (!settled) child.kill(); await exited; },
     };
-    let ipc: BunWasm.ChildIpc | undefined;
-    if (spec.ipc) {
-      const target = spec.options._ipcTarget || new (internal.require("events"))();
-      ipc = internal.require("child_ipc").open(target, spec.ipc);
-      Object.defineProperty(child, "connected", { get: () => ipc!.connected });
-      child.send = ipc.send;
-      child.disconnect = ipc.disconnect;
-      if (typeof spec.options.ipc === "function") target.on("message", message => (spec.options.ipc as (message: unknown, child: Child) => void)(message, child));
-    }
+    const ipc = openIpc(spec, child);
     function clearExitHooks() {
       if (timer) internal.realTimers.clearTimeout(timer);
       if (abort) spec.options.signal!.removeEventListener("abort", abort);
@@ -717,6 +711,28 @@
     return child;
   }
 
+  /** Opens the channel of a child that has one. Its messages go to the ChildProcess of `node:child_process`, or to the options of `Bun.spawn`. */
+  function openChannel({ ipc: ends, options }: Started, child: Child): BunWasm.ChildIpc | undefined {
+    if (!ends) return undefined;
+    const target = options._ipcTarget ?? new (internal.require("events"))();
+    const { ipc: listener, onDisconnect } = options;
+    if (typeof listener === "function") target.on("message", message => Reflect.apply(listener, child, [message, child, undefined]));
+    if (typeof listener === "function" && typeof onDisconnect === "function") target.on("disconnect", () => Reflect.apply(onDisconnect, child, [true]));
+    return internal.require("child_ipc").open(target, ends);
+  }
+
+  /** Every child has these methods, as in Bun. Without a channel they say that it is closed. */
+  function openIpc(spec: Started, child: Child): BunWasm.ChildIpc | undefined {
+    const ipc = openChannel(spec, child);
+    Object.defineProperty(child, "connected", { get: () => ipc?.connected ?? false });
+    child.send = (message, handle, sendOptions, callback) => {
+      if (ipc?.connected) return ipc.send(message, handle, sendOptions, callback);
+      throw Object.assign(new Error("Subprocess.send() can only be used if an IPC channel is open."), { code: "ERR_IPC_CHANNEL_CLOSED" });
+    };
+    child.disconnect = () => { if (ipc?.connected) ipc.disconnect(); };
+    return ipc;
+  }
+
   function spawnSync(cmd: unknown, options?: SpawnOptions): Loose {
     validateCommandLength(cmd);
     const spec = start(cmd, options, true);
@@ -813,13 +829,13 @@
     const { Readable, Writable } = internal.builtin("node:stream");
 
     function nodeOptions(options: Loose = {}) {
-      if (options.serialization !== undefined && options.serialization !== "json") throw unsupported("Advanced child process serialization");
       const io = options.stdio === undefined ? "pipe" : options.stdio;
       const stdio = Array.isArray(io) ? io : [io, io, io];
       const channels = stdio.filter((mode: unknown) => mode === "ipc").length;
       if (channels > 1) throw new TypeError("Only one IPC channel is allowed");
       if (stdio.slice(0, 3).includes("ipc")) throw unsupported("IPC in stdin/stdout/stderr");
-      return Object.assign({}, options, { stdio, _ipc: channels === 1 });
+      const serialization = options.serialization === undefined && channels === 0 ? undefined : internal.require("child_ipc").nodeSerialization(options.serialization);
+      return Object.assign({}, options, { stdio, serialization, _ipc: channels === 1 });
     }
 
     function nodeArgv(command: string, args: string[], options: Loose) {

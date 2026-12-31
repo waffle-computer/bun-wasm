@@ -475,7 +475,7 @@
       internal.exitStarted = true;
       native.exit(byte);
     },
-    abort: () => { internal.traceExit("process.abort", 134); internal.exitStarted = true; native.exit(134); },
+    abort: () => { internal.traceExit("process.abort", 134); internal.exitStarted = true; native.abort(); },
     // Bun's contract where the process image cannot be replaced (its Windows build):
     // workers are rejected first, then the main thread warns once and throws.
     execve() {

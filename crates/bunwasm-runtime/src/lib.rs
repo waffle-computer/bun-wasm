@@ -11,9 +11,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::rc::Rc;
 use std::time::Instant;
+
+use standard_output::StandardOutput;
 
 mod archive;
 mod bun_hash;
@@ -55,6 +57,7 @@ mod semver;
 mod source_column;
 mod sourcemap;
 mod sqlite;
+mod standard_output;
 mod streams;
 mod test_diff;
 mod tls;
@@ -135,7 +138,7 @@ pub(crate) struct State {
     last_original: RefCell<Option<(String, Rc<str>)>>,
     /// Cached line spans and UTF-16 column checkpoints for stack-frame lookups.
     source_columns: RefCell<source_column::SourceIndexCache>,
-    stdout: RefCell<BufWriter<io::Stdout>>,
+    stdout: RefCell<StandardOutput<io::Stdout>>,
     /// Set when `process.nextTick` queued work.
     tick_pending: Cell<bool>,
     fds: RefCell<natives::FdTable>,
@@ -177,7 +180,7 @@ impl State {
             source_generation: Cell::new(0),
             last_original: RefCell::new(None),
             source_columns: RefCell::new(source_column::SourceIndexCache::default()),
-            stdout: RefCell::new(BufWriter::with_capacity(16 * 1024, io::stdout())),
+            stdout: RefCell::new(StandardOutput::new(io::stdout())),
             tick_pending: Cell::new(false),
             fds: RefCell::new(natives::FdTable::default()),
             directories: Rc::new(RefCell::new(directory::Directories::default())),
@@ -203,7 +206,7 @@ impl State {
     }
 
     pub(crate) fn write_stdout(&self, bytes: &[u8]) -> io::Result<()> {
-        self.stdout.borrow_mut().write_all(bytes)
+        self.stdout.borrow_mut().write(bytes)
     }
 
     pub(crate) fn write_stderr(&self, bytes: &[u8]) -> io::Result<()> {

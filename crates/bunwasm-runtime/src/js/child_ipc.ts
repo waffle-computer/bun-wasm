@@ -7,6 +7,9 @@
   const frames = internal.require("resource_frame");
   const poll = internal.require("poll");
   const lines = internal.require("message_lines");
+  /** How messages are written, named as in the option of `fork` and `Bun.spawn`. */
+  const Serialization = { JSON: "json", ADVANCED: "advanced" } as const;
+  type Serialization = BunWasm.IpcSerialization;
   type Callback = (error: Error | null) => void;
   /** A message, cut into what one write takes at most. The offset is one in the first of these. */
   interface Write { readonly pieces: Uint8Array[]; offset: number; callback?: Callback }
@@ -23,13 +26,13 @@
   }
 
   function tooLarge() {
-    return channelError("ERR_IPC_MESSAGE_TOO_LARGE", `The message is too large: as text it has more than ${lines.LONGEST_TEXT} characters`);
+    return channelError("ERR_IPC_MESSAGE_TOO_LARGE", lines.TOO_LARGE);
   }
 
   /** What V8, SpiderMonkey and JavaScriptCore say when a text is too long for a string of theirs. */
   const TOO_LONG_FOR_ENGINE = new Set(["Invalid string length", "allocation size overflow", "Out of memory"]);
   /** The message as JSON. An error of the message's own code stays as it is. */
-  function textOf(message: unknown) {
+  function jsonOf(message: unknown) {
     // Quoting it would only take time.
     if (typeof message === "string" && message.length > lines.LONGEST_TEXT) throw tooLarge();
     try { return JSON.stringify(message); }
@@ -39,18 +42,60 @@
     }
   }
 
-  function serialize(message: unknown) {
-    const kind = typeof message;
-    if (kind !== "object" && kind !== "string" && kind !== "number" && kind !== "boolean") {
-      throw Object.assign(new TypeError("IPC message must be an object, string, number or boolean"), { code: "ERR_INVALID_ARG_TYPE" });
+  /** The message as the graph of its structured clone, which is JSON too. */
+  function graphOf(message: unknown) {
+    try { return internal.require("value_codec").encode(message, undefined, { asText: true }).text; }
+    catch (error) {
+      if ((error as Error | null | undefined)?.message === lines.TOO_LARGE) throw tooLarge();
+      throw error;
     }
-    const json = textOf(message);
-    if (json === undefined) throw Object.assign(new TypeError("IPC message is not JSON serializable"), { code: "ERR_INVALID_ARG_TYPE" });
-    if (json.length > lines.LONGEST_TEXT) throw tooLarge();
-    return lines.pieces(json + "\n").map(piece => encoder.encode(piece));
   }
 
-  function open(target: BunWasm.NodeEmitter, descriptors: BunWasm.IpcDescriptors, childSide = false): BunWasm.ChildIpc {
+  function invalidMessage(message: unknown) {
+    const text = `The "message" argument must be one of type string, object, number, or boolean. Received ${internal.describeReceived(message, String)}`;
+    return Object.assign(new TypeError(text), { code: "ERR_INVALID_ARG_TYPE" });
+  }
+
+  /** The two forms refuse the same primitives. A function is an object that can't be cloned, and nothing at all in JSON. */
+  function checkMessage(message: unknown, serialization: Serialization) {
+    if (message === undefined) throw Object.assign(new TypeError('The "message" argument must be specified'), { code: "ERR_MISSING_ARGS" });
+    const isUnknownFunction = typeof message === "function" && serialization === Serialization.JSON;
+    if (typeof message === "bigint" || typeof message === "symbol" || isUnknownFunction) throw invalidMessage(message);
+  }
+
+  function serialize(message: unknown, serialization: Serialization) {
+    checkMessage(message, serialization);
+    const text = serialization === Serialization.ADVANCED ? graphOf(message) : jsonOf(message);
+    if (text === undefined) throw Object.assign(new TypeError("IPC message is not JSON serializable"), { code: "ERR_INVALID_ARG_TYPE" });
+    if (text.length > lines.LONGEST_TEXT) throw tooLarge();
+    return lines.pieces(text + "\n").map(piece => encoder.encode(piece));
+  }
+
+  function deserialize(line: string, serialization: Serialization): unknown {
+    const value: unknown = JSON.parse(line);
+    return serialization === Serialization.ADVANCED ? internal.require("value_codec").decode(value) : value;
+  }
+
+  const isSerialization = (value: unknown): value is Serialization => value === Serialization.JSON || value === Serialization.ADVANCED;
+
+  /** The option of `Bun.spawn`, whose messages are advanced unless it says otherwise. */
+  function bunSerialization(value: unknown): Serialization {
+    if (value === undefined || value === null || value === "") return Serialization.ADVANCED;
+    if (isSerialization(value)) return value;
+    const text = typeof value === "string" ? 'serialization must be "json" or "advanced"' : "Expected serialization to be a string for 'spawn'.";
+    throw Object.assign(new TypeError(text), { code: "ERR_INVALID_ARG_TYPE" });
+  }
+
+  /** The option of `node:child_process`, whose messages are JSON unless it says otherwise. */
+  function nodeSerialization(value: unknown): Serialization {
+    if (value === undefined) return Serialization.JSON;
+    if (isSerialization(value)) return value;
+    const text = `The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received ${internal.require("inspect").nodeInspect(value)}`;
+    throw Object.assign(new TypeError(text), { code: "ERR_INVALID_ARG_VALUE" });
+  }
+
+  function open(target: BunWasm.NodeEmitter, ends: BunWasm.IpcEnds, childSide = false): BunWasm.ChildIpc {
+    const { serialization, ...descriptors } = ends;
     internal.require("net");
     const queue: Write[] = [];
     let state: "open" | "draining" | "closed" = "open";
@@ -119,7 +164,7 @@
     }
     function deliverLines() {
       for (let line = incoming.next(); line !== null; line = incoming.next()) {
-        const message: unknown = JSON.parse(line);
+        const message = deserialize(line, serialization);
         frame.run(queueMessage, undefined, [message]);
       }
     }
@@ -144,9 +189,9 @@
       send(message, handle, options, callback) {
         const done = callbackOf(handle, options, callback);
         if (handle !== undefined && handle !== null && typeof handle !== "function") throw channelError("ERR_NOT_SUPPORTED_IN_WASM", "IPC handle passing is not supported in bun-wasm");
-        if (state !== "open") { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel is closed")); return false; }
-        const pieces = serialize(message);
-        if (!channel.connected) { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel is closed")); return false; }
+        if (state !== "open") { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed")); return false; }
+        const pieces = serialize(message, serialization);
+        if (!channel.connected) { complete(done, channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed")); return false; }
         queue.push({ pieces, offset: 0, callback: done });
         for (const { length } of pieces) queuedBytes += length;
         const accepted = queuedBytes < HIGH_WATER_MARK;
@@ -155,7 +200,7 @@
         return state === "open" && accepted;
       },
       disconnect() {
-        if (state !== "open") { complete(undefined, channelError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
+        if (state !== "open") { target.emit("error", channelError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
         state = "draining";
         flush();
       },
@@ -191,14 +236,15 @@
     if (encoded === undefined) return;
     delete process.env.BUNWASM_IPC_CHANNEL;
     const value: unknown = JSON.parse(encoded);
-    if (!value || typeof value !== "object" || !("input" in value) || !("output" in value)) throw new TypeError("Invalid IPC descriptors");
-    const { input, output } = value;
+    if (!value || typeof value !== "object" || !("input" in value) || !("output" in value) || !("serialization" in value)) throw new TypeError("Invalid IPC descriptors");
+    const { input, output, serialization } = value;
+    if (!isSerialization(serialization)) throw new TypeError("Invalid IPC serialization");
     if (typeof input !== "number" || typeof output !== "number" || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input < 3 || output < 3 || input === output) throw new TypeError("Invalid IPC descriptors");
     for (const fd of [input, output]) if (native.procAdopt(fd) < 0) throw new TypeError("Invalid IPC descriptors");
-    const channel = open(process, { input, output }, true);
+    const channel = open(process, { input, output, serialization }, true);
     Object.assign(process, { send: channel.send, disconnect: channel.disconnect });
     process.once("exit", () => channel.close());
   }
 
-  return { open, initialize };
+  return { open, initialize, bunSerialization, nodeSerialization };
 })

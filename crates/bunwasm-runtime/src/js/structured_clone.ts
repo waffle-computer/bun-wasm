@@ -51,6 +51,14 @@ type StructuredCloneInternal = BunWasm.Internal & {
     "EventTarget",
     "AbortSignal",
     "AbortController",
+    "URL",
+    "URLSearchParams",
+    "Headers",
+    "Request",
+    "Response",
+    "FormData",
+    "TextEncoder",
+    "TextDecoder",
   ]);
 
   const kErrorNames: ErrorName[] = ["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"];
@@ -255,5 +263,5 @@ type StructuredCloneInternal = BunWasm.Internal & {
     return result;
   }
 
-  return { structuredClone };
+  return { structuredClone, uncloneableTags: kUncloneableTags };
 });

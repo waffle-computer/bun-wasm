@@ -565,6 +565,12 @@ pub fn kill(pid: i32, signal: i32) -> Result<(), Errno> {
     Ok(())
 }
 
+/// Ends this process with SIGABRT, whatever it does with this signal otherwise.
+pub fn abort() -> Result<(), Errno> {
+    set_disposition(libc::SIGABRT, Disposition::Default)?;
+    kill(id(), libc::SIGABRT)
+}
+
 // ── signals ───────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]

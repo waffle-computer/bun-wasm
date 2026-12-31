@@ -80,4 +80,4 @@ declare namespace BunWasm {
   }
 }
 interface String { toWellFormed(): string }
-declare const Float16Array: Function;
+declare const Float16Array: Function & (new(buffer: ArrayBufferLike, byteOffset?: number, length?: number) => ArrayBufferView);

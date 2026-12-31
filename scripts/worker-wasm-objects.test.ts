@@ -54,12 +54,12 @@ test("a memory may grow while its message is under way", () => {
 test("what can't be shared is refused before anything is copied", () => {
   let copies = 0;
   const codec = sourceCodec(objects => { copies++; return objects; }), input = values();
-  expect(() => sourceCodec().encode(input)).toThrow("cannot be cloned");
-  expect(() => sourceCodec().encode(new SharedArrayBuffer(8))).toThrow("cannot be cloned");
-  expect(() => codec.encode(new WebAssembly.Memory({ initial: 1 }))).toThrow("cannot be cloned");
+  expect(() => sourceCodec().encode(input)).toThrow("can not be cloned");
+  expect(() => sourceCodec().encode(new SharedArrayBuffer(8))).toThrow("can not be cloned");
+  expect(() => codec.encode(new WebAssembly.Memory({ initial: 1 }))).toThrow("can not be cloned");
   expect(() => codec.encode(input, [input.module])).toThrow("Invalid transferable object");
   expect(() => codec.encode(input, [input.memory])).toThrow("Invalid transferable object");
-  expect(() => codec.encode({ ...input, bad() {} })).toThrow("cannot be cloned");
+  expect(() => codec.encode({ ...input, bad() {} })).toThrow("can not be cloned");
   expect(copies).toBe(0);
 });
 

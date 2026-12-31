@@ -58,7 +58,7 @@ test("process.env keeps object cloning when its tag says Promise, Error, or BigI
 
 test("ordinary proxies remain uncloneable", () => {
   const { implementation, ordinaryProxy } = codec();
-  expect(() => implementation.encode(ordinaryProxy)).toThrow("The object cannot be cloned");
+  expect(() => implementation.encode(ordinaryProxy)).toThrow("The object can not be cloned.");
 });
 
 test("error fields match Bun structuredClone after JSON graph serialization", () => {
