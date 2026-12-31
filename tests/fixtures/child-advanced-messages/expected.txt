@@ -1,0 +1,63 @@
+== fork
+a Map with a Set: [ 'a Map', Map(2) { 'a' => Set(2) { 1, 2n }, { key: 1 } => null } ]
+dates: [ 'object', [ 1970-01-01T00:00:00.000Z, Invalid Date ] ]
+numbers and undefined: [ 'object', { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [ 1, <1 empty item>, 3 ] } ]
+bytes: [ 'object', [ Uint8Array(3) [ 7, 7, 7 ], <Buffer 68 c3 a9 79>, Float64Array(1) [ 1.5 ], Float16Array(1) [ 0.5 ], BigInt64Array(1) [ -1n ], ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 }, DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } } ] ]
+shared memory: [ 'object', Uint8Array(2) [ 9, 9 ] ]
+errors: [ 'object', [ TypeError: wrong [DOMException [AbortError]: late] ] ]
+others: [ 'object', [ /a/gi, [Number: 1], [String: 's'], ' \ud800' ] ]
+null: [ 'object', null ]
+a cycle: true one object twice: true of its own: true
+a function: DataCloneError 25: The object can not be cloned.
+a method: DataCloneError 25: The object can not be cloned.
+a symbol in it: DataCloneError 25: The object can not be cloned.
+a promise: DataCloneError 25: The object can not be cloned.
+a WeakMap: DataCloneError 25: The object can not be cloned.
+a URL: DataCloneError 25: The object can not be cloned.
+headers: DataCloneError 25: The object can not be cloned.
+a bigint alone: TypeError ERR_INVALID_ARG_TYPE: The "message" argument must be one of type string, object, number, or boolean. Received type bigint (1n)
+a symbol alone: TypeError ERR_INVALID_ARG_TYPE: The "message" argument must be one of type string, object, number, or boolean. Received type symbol (Symbol(s))
+undefined: TypeError ERR_MISSING_ARGS: The "message" argument must be specified
+the child sends a function: 'DataCloneError'
+large: true
+closed: false false
+told: ERR_IPC_CHANNEL_CLOSED
+exit: 0,
+== spawn
+a Map with a Set: [ 'a Map', Map(2) { 'a' => Set(2) { 1, 2n }, { key: 1 } => null } ]
+dates: [ 'object', [ 1970-01-01T00:00:00.000Z, Invalid Date ] ]
+numbers and undefined: [ 'object', { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [ 1, <1 empty item>, 3 ] } ]
+bytes: [ 'object', [ Uint8Array(3) [ 7, 7, 7 ], <Buffer 68 c3 a9 79>, Float64Array(1) [ 1.5 ], Float16Array(1) [ 0.5 ], BigInt64Array(1) [ -1n ], ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 }, DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } } ] ]
+shared memory: [ 'object', Uint8Array(2) [ 9, 9 ] ]
+errors: [ 'object', [ TypeError: wrong [DOMException [AbortError]: late] ] ]
+others: [ 'object', [ /a/gi, [Number: 1], [String: 's'], ' \ud800' ] ]
+null: [ 'object', null ]
+a cycle: true one object twice: true of its own: true
+a function: DataCloneError 25: The object can not be cloned.
+a method: DataCloneError 25: The object can not be cloned.
+a symbol in it: DataCloneError 25: The object can not be cloned.
+a promise: DataCloneError 25: The object can not be cloned.
+a WeakMap: DataCloneError 25: The object can not be cloned.
+a URL: DataCloneError 25: The object can not be cloned.
+headers: DataCloneError 25: The object can not be cloned.
+a bigint alone: TypeError ERR_INVALID_ARG_TYPE: The "message" argument must be one of type string, object, number, or boolean. Received type bigint (1n)
+a symbol alone: TypeError ERR_INVALID_ARG_TYPE: The "message" argument must be one of type string, object, number, or boolean. Received type symbol (Symbol(s))
+undefined: TypeError ERR_MISSING_ARGS: The "message" argument must be specified
+the child sends a function: 'DataCloneError'
+large: true
+closed: false false
+told: ERR_IPC_CHANNEL_CLOSED
+exit: 0,
+== fork without the option: [ 'object', { at: '1970-01-01T00:00:00.000Z', map: {} } ]
+== Bun.spawn, as it is: [ [ 'object', { at: 1970-01-01T00:00:00.000Z, map: Map(1) { 1 => 2n }, nothing: undefined } ], true, true ]
+closed: false Error ERR_IPC_CHANNEL_CLOSED: Subprocess.send() can only be used if an IPC channel is open.
+exit: 0
+== Bun.spawn, advanced: [ [ 'object', { at: 1970-01-01T00:00:00.000Z, map: Map(1) { 1 => 2n }, nothing: undefined } ], true, true ]
+closed: false Error ERR_IPC_CHANNEL_CLOSED: Subprocess.send() can only be used if an IPC channel is open.
+exit: 0
+== Bun.spawn, json: [ [ 'object', { at: '1970-01-01T00:00:00.000Z', map: {} } ], true, true ]
+closed: false Error ERR_IPC_CHANNEL_CLOSED: Subprocess.send() can only be used if an IPC channel is open.
+exit: 0
+binary | TypeError ERR_INVALID_ARG_VALUE: The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received 'binary' | TypeError ERR_INVALID_ARG_TYPE: serialization must be "json" or "advanced"
+1 | TypeError ERR_INVALID_ARG_VALUE: The property 'options.serialization' must be one of: undefined, 'json', 'advanced'. Received 1 | TypeError ERR_INVALID_ARG_TYPE: Expected serialization to be a string for 'spawn'.
+no channel: false Error ERR_IPC_CHANNEL_CLOSED: Subprocess.send() can only be used if an IPC channel is open. undefined

@@ -1,0 +1,10 @@
+its own signal: null SIGTERM, 1 lines, last bye
+its own signal, again, from the handler of the first: null SIGTERM, 1 lines, last bye
+a signal that nobody can handle: null SIGKILL, 1 lines, last bye
+a signal for its group: null SIGUSR1, 1 lines, last bye
+many lines and its own signal: null SIGINT, 5000 lines, last 4998,4999
+abort: null SIGABRT, 1 lines, last bye
+reallyExit: 4 null, 1 lines, last bye
+from outside, at work: null SIGTERM, 2 lines, last one,two
+from outside, at work in a timer: null SIGKILL, 2 lines, last one,two
+from outside, asleep: null SIGTERM, 2 lines, last one,two
