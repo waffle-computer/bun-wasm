@@ -1,0 +1,1 @@
+{"owner":"native","path":"tests/fixtures/worker-broadcast-order","engines":["quickjs","jsc","browser","spidermonkey"]}

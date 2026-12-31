@@ -131,9 +131,9 @@ existing subprocess hosts. It copies no upstream implementation.
 
 ```sh
 source env.sh
-scripts/test.sh --no-build worker-threads worker-execution worker-port-closure worker-review
-scripts/test.sh --no-build --engine jsc worker-threads worker-execution worker-port-closure worker-review
-scripts/test.sh --no-build --engine browser worker-threads worker-execution worker-port-closure worker-review
+scripts/test.sh --no-build worker-threads worker-execution worker-port-closure worker-broadcast-order worker-review
+scripts/test.sh --no-build --engine jsc worker-threads worker-execution worker-port-closure worker-broadcast-order worker-review
+scripts/test.sh --no-build --engine browser worker-threads worker-execution worker-port-closure worker-broadcast-order worker-review
 scripts/test-web.sh
 ```
 
@@ -187,8 +187,10 @@ completion. `ref()` and `unref()` control the parent's lifetime.
 Incoming messages stay queued while dependencies and preloads load. Delivery
 starts after the entry's synchronous code runs, including before a top-level
 `await` settles. After that point, messages with no handler are dropped.
-An accepted port batch drains through microtasks before later broadcast tasks,
-so installing a handler from a broadcast callback does not revive earlier messages.
+Messages
+posted to a running worker before a broadcast arrive before it, so installing a handler from
+the broadcast callback does not revive earlier messages. While the worker is still starting, a broadcast can overtake them,
+as in Bun. See [order between ports and broadcasts](#order-between-ports-and-broadcasts).
 
 Inside a web worker, `self` is the global object. `postMessage`, `onmessage`,
 `onmessageerror`, `addEventListener`, `removeEventListener`, `dispatchEvent`,
@@ -244,6 +246,32 @@ without GSAB keep their existing small-message path. Native public backing
 identity, fixed-length stock quotas and fresh-backing attachment limits do not
 change. Private slots are never application-visible shared objects. This bounded
 policy does not promise native burst parity or qualify framework memory usage.
+
+## Order between ports and broadcasts
+
+Bun queues a thread's port messages and broadcasts on that thread's one task queue. What
+another thread posted first arrives first, with two exceptions: a message may join a delivery
+that is already due and so pass a broadcast posted before it, and one delivery stops after
+1024 messages, so a broadcast can pass the rest of a longer backlog.
+
+This runtime keeps the same order. The rules hold between parent and worker, in both
+directions, and for a `MessagePort` between two workers:
+
+- A broadcast waits for every message its port has accepted. Each message is its own task, but
+  the messages accepted before the broadcast run ahead of it, even when they arrived while an
+  earlier batch was being delivered.
+- Where messages travel in lanes and broadcasts on the control pipe, the broadcast frame names
+  how many messages its sender had posted on each of its lanes (`sent`). The receiver reads
+  lanes and pipes first, accepts the messages up to that count, then the broadcast, then
+  later messages.
+- After 1024 messages in a row a port gives other immediates and due timers a turn, then goes
+  on with the same batch. No message is dropped by that.
+- A worker's `error` event comes after the messages the worker posted before it failed.
+
+One order is weaker than Bun's. A broadcast that has to pass through the root thread (between
+two workers, or from a nested parent to its worker) can arrive after a message its sender
+posted later, because the message goes to the receiver directly. The receiver does not wait
+for such a broadcast: the root may be blocked, and Bun would deliver the message.
 
 ## Shared-group lanes
 

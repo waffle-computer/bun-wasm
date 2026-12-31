@@ -1,0 +1,5 @@
+{
+  "owner": "web",
+  "path": "scripts/worker-broadcast-order.test.ts",
+  "localRuntime": true
+}

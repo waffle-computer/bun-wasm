@@ -16,7 +16,10 @@ forever. Ordinary setImmediate and due-timeout order are unchanged.
 Only remaining MessagePort steps use the private selected operation. A complete
 promise and nextTick checkpoint still runs between messages. The finite selected
 batch keeps its order ahead of an already queued BroadcastChannel gate, without
-giving newly arriving packets that priority. Synchronous receive from the same
+giving newly arriving packets that priority. Receiving a broadcast first extends each
+running batch to what its port has accepted, so those messages stay ahead of it too. After
+1024 messages, Bun's `drainBatchLimit`, the next step is an ordinary task, so a batch that
+keeps being extended cannot starve timers or immediates. Synchronous receive from the same
 selected queue consumes one positive allowance. Initial delivery, new batches,
 local close and terminal notifications remain ordinary tasks.
 

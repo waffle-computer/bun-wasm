@@ -1,0 +1,3 @@
+messages stay before a later broadcast in both directions
+messages between workers stay before a later broadcast
+messages stay before the error that follows them
