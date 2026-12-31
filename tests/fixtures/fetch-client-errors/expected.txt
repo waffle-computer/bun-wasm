@@ -16,3 +16,5 @@ redirect "error", 302 without Location: {"name":"TypeError","code":"UnexpectedRe
 follow to file:/etc/hosts: {"name":"TypeError","code":"UnsupportedRedirectProtocol","message":"UnsupportedRedirectProtocol fetching \"URL\". For more information, pass `verbose: true` in the second argument to fetch()"}
 follow to file:hosts: {"name":"TypeError","code":"UnsupportedRedirectProtocol","message":"UnsupportedRedirectProtocol fetching \"URL\". For more information, pass `verbose: true` in the second argument to fetch()"}
 follow to data:text/plain,hi: {"name":"TypeError","code":"UnsupportedRedirectProtocol","message":"UnsupportedRedirectProtocol fetching \"URL\". For more information, pass `verbose: true` in the second argument to fetch()"}
+refused Bun.connect: ECONNREFUSED no callback
+refused Bun.connect: ECONNREFUSED connectError

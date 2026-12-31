@@ -217,7 +217,9 @@
         const fd = this.#open("read");
         let buffer = bufferOrOptions;
         if (!ArrayBuffer.isView(buffer)) [buffer, offset, length, position] = deps.readParameters(bufferOrOptions);
-        const bytesRead = deps.readSync(fd, buffer, offset, length, position);
+        else if (offset && typeof offset === "object") [, offset, length, position] = deps.readParameters({ ...offset, buffer });
+        // readSync would take a null offset for missing options, and a null length for zero.
+        const bytesRead = deps.readSync(fd, buffer, offset ?? 0, length ?? undefined, position);
         return { bytesRead, buffer };
       }
       async readv(buffers: unknown, position?: unknown) {

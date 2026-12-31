@@ -19,14 +19,4 @@ await promise;
 assert.equal(text, "hellotail");
 assert.equal(client.bytesWritten, 5);
 server.stop(true);
-
-const seen = [];
-const note = name => () => { seen.push(name); };
-const handlers = { open: note("open"), data: note("data"), end: note("end"), error: note("error"), close: note("close") };
-for (const socket of [handlers, { ...handlers, connectError: note("connectError") }]) {
-  // The listener above has stopped, so nothing answers on its port.
-  await assert.rejects(Bun.connect({ hostname: "127.0.0.1", port: server.port, socket }), { code: "ECONNREFUSED" });
-  await new Promise(resolve => setTimeout(resolve, 20));
-}
-assert.deepEqual(seen, ["connectError"]);
 console.log("Bun TCP callbacks, data and half-close ok");

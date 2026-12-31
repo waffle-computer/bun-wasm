@@ -38,6 +38,8 @@ reference. The local changes:
 - `read(options)` follows Bun's `FileHandle.read` at `a7733435c`: a first argument that is
   not a view is the options object, and a missing buffer is a fresh 16 KiB one. It shares
   `readParameters` in `node_fs.js` with the callback `fs.read(fd, options, callback)`.
+  Both take a null offset for zero. A null length is the rest of the buffer here, and zero
+  for `fs.read`, as in Bun.
 
 ## mkdtemp
 

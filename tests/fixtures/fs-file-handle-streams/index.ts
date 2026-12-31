@@ -143,6 +143,12 @@ const describe = (error: any) => `${error.name} ${error.code} ${error.syscall ??
   console.log("read(options) at an offset", partly.bytesRead, JSON.stringify(partly.buffer.toString()));
   const own = await fh.read({ position: 3 });
   console.log("read(options) without a buffer", own.bytesRead, own.buffer.byteLength, own.buffer.subarray(0, 7).toString());
+  for (const [offset, length] of [[null, 0], [null, 2], [1, null]]) {
+    const target = Buffer.alloc(5, "-");
+    const { bytesRead } = await fh.read({ buffer: target, offset, length, position: 3 } as any);
+    const next = await fh.read(Buffer.alloc(1), null as any, 1, null);
+    console.log(`read(options) with offset ${offset} and length ${length}`, bytesRead, target.toString(), "then", next.buffer.toString());
+  }
   await fh.read(5 as any).catch(error => console.log("read(5)", describe(error)));
   await fh.close();
 }

@@ -44,3 +44,18 @@ await outcome(`redirect "error", 302 without Location:`, head("302 Found", ""), 
 for (const location of ["file:/etc/hosts", "file:hosts", "data:text/plain,hi"]) {
   await outcome(`follow to ${location}:`, head("302 Found", `Location: ${location}\r\n`));
 }
+
+// Bun.connect calls connectError, and neither error nor close, when nothing answers.
+{
+  const { server } = await rawServer("");
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise(resolve => server.close(resolve));
+  const seen: string[] = [];
+  const note = (name: string) => () => { seen.push(name); };
+  const handlers = { open: note("open"), data: note("data"), end: note("end"), error: note("error"), close: note("close") };
+  for (const socket of [handlers, { ...handlers, connectError: note("connectError") }]) {
+    const failure = await Bun.connect({ hostname: "127.0.0.1", port, socket }).then(() => "none", error => error.code);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    console.log("refused Bun.connect:", failure, seen.splice(0).join(", ") || "no callback");
+  }
+}

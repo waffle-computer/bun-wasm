@@ -333,6 +333,37 @@ test("public empty-length I/O matches native Node and Bun on closed descriptors"
   }
 });
 
+test("a null offset or length has its default before the file is read", async () => {
+  // The native read that each call makes: its length, and its position or -1 for the cursor.
+  // tests/fixtures/fs-file-handle-streams compares the bytes with Bun.
+  type Read = [length: number, position: number];
+  const rows: [args: [offset: number | null, length: number | null, position: number | null], handle: Read[], callback: Read[]][] = [
+    [[null, 0, 3], [], []],
+    [[null, 2, null], [[2, -1]], [[2, -1]]],
+    [[null, null, null], [[5, -1]], []],
+    [[1, null, 3], [[4, 3]], []],
+  ];
+  const fromHandle = (read: (handle: Awaited<ReturnType<LooseFs["promises"]["open"]>>, buffer: Buffer) => unknown) =>
+    async (fs: LooseFs, buffer: Buffer) => read(await fs.promises.open("/file", "r"), buffer);
+  for (const [args, handle, callback] of rows) {
+    const [offset, length, position] = args;
+    const ways: [string, Read[], (fs: LooseFs, buffer: Buffer) => unknown][] = [
+      ["FileHandle.read(options)", handle, fromHandle((file, buffer) => file.read({ buffer, offset, length, position }))],
+      ["FileHandle.read(buffer, options)", handle, fromHandle((file, buffer) => file.read(buffer, { offset, length, position }))],
+      ["FileHandle.read(buffer, ...)", handle, fromHandle((file, buffer) => file.read(buffer, ...args))],
+      ["fs.read(options)", callback, (fs, buffer) => fs.read(37, { buffer, offset, length, position }, () => {})],
+      ["fs.read(buffer, options)", callback, (fs, buffer) => fs.read(37, buffer, { offset, length, position }, () => {})],
+      ["fs.read(buffer, ...)", callback, (fs, buffer) => fs.read(37, buffer, ...args, () => {})],
+    ];
+    for (const [name, expected, read] of ways) {
+      const runtime = fixture([]);
+      await read(runtime.fs, Buffer.alloc(5));
+      runtime.flush();
+      expect(runtime.syncReads.map(call => call.slice(1)), `${name} ${JSON.stringify(args)}`).toEqual(expected);
+    }
+  }
+});
+
 test("callback readv stdin shares the process waiter and scatters one short read", () => {
   const runtime = fixture([-6, Buffer.from("abc")]);
   const first = Buffer.alloc(2, "."), backing = Buffer.alloc(6, ".");

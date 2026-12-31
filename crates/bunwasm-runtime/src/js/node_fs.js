@@ -1069,11 +1069,13 @@
   function readParameters(params) {
     if (params !== undefined && (typeof params !== "object" || Array.isArray(params))) throw invalidArg("options", "of type object", params);
     const { buffer = Buffer.alloc(16384), offset = 0, length = buffer?.byteLength - offset, position = null } = params ?? {};
-    return [buffer, offset, length, position];
+    // A null offset is zero. readSync would take it for missing options.
+    return [buffer, offset ?? 0, length, position];
   }
 
   // Bun's fs.read(fd, callback) and fs.read(fd, options, callback).
   function readCallArguments(args) {
+    if (args.length > 4 && args[2] === null) args[2] = 0;
     if (args.length > 3 || args.length < 2 || (args.length === 3 && ArrayBuffer.isView(args[1]))) return args;
     const callback = args[args.length - 1];
     return [args[0]].concat(readParameters(args.length === 3 ? args[1] : undefined), callback);
