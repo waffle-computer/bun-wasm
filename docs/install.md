@@ -29,15 +29,16 @@ registry = "https://registry.npmjs.org"
 The installer fetches npm packuments, resolves versions and workspaces with upstream `bun_install` and `bun_semver`,
 verifies SHA-512 integrity (SHA-1 for older registry records), and extracts tarballs with Rust `flate2` and `tar`
 through upstream `bun_libarchive`'s path normalization and deferred-symlink checks. Both hoisted and isolated linkers
-are supported. Platform selection uses the guest's advertised `linux` OS and `wasm32` architecture and substitutes
-official WASM companion packages (such as `esbuild-wasm`, `@rollup/wasm-node`, and `@next/swc-wasm-nodejs`) when
-applicable. Matching upstream Bun, required dependencies whose `os`/`cpu` metadata excludes `linux`/`wasm32` produce
+are supported. Platform selection uses the guest's advertised `linux` OS and `wasm32` architecture. A package whose
+program can't run in a page is installed as its official WebAssembly build
+([WebAssembly distributions](#webassembly-distributions)). Matching upstream Bun, required dependencies whose `os`/`cpu` metadata excludes `linux`/`wasm32` produce
 an `unsupported platform` warning and are skipped without failing the install.
 
 New lockfiles use Bun's text `bun.lock` format. Existing locked resolutions and integrity hashes are reused, including
-when a dist-tag changes. `--frozen-lockfile` and `bun ci` reject missing or out-of-date lockfiles (including native
-lockfiles that require WASM platform reconciliation) before installation or writes. `--production` omits dev
-dependencies and preserves the full lockfile.
+when a dist-tag changes. `--frozen-lockfile` and `bun ci` reject an out-of-date lockfile before installation or writes,
+and like Bun on Linux they install a project that has none, without writing one. `--production` omits dev
+dependencies and preserves the full lockfile. A lockfile means the same here and on Linux
+([one lockfile for all computers](#one-lockfile-for-all-computers)).
 
 Tarballs and packuments are cached in `$BUN_INSTALL_CACHE_DIR`, or
 `$HOME/.bun/install/cache` (`node_modules/.bun-cache` when `HOME` is absent).
@@ -136,29 +137,70 @@ what it refuses.
 
 ## Tests
 
-Unit tests in `crates/bunwasm-pm` cover platform substitutions, Wasm binding promotion, archive extraction and the
+Unit tests in `crates/bunwasm-pm` cover the table of WebAssembly builds, archive extraction and the
 command line: `cargo test --locked --offline -p bunwasm-pm`. `tests/browser/cases/install-packages`
-adds, lists, reinstalls and removes packages in a page, against a registry that it starts itself, and the cases of
-`tests/browser/sandbox/` install real projects from npm.
+adds, lists, reinstalls and removes packages in a page, against a registry that it starts itself.
+`tests/browser/cases/install-shared-lock` does so with lockfiles from Linux. Its output up to `# earlier` is what Bun on
+Linux prints for the same script. The cases of `tests/browser/sandbox/` install real projects from npm.
 
 ## WebAssembly distributions
 
-On wasm32-wasip1, the installer selects official WebAssembly distributions at
-exactly the version selected for the requested dependency:
+Some packages come as a program for each kind of processor, and none of those runs in a page. For the packages below the
+installer puts the official WebAssembly build into `node_modules`:
 
-| Requested package | Official distribution |
+| Package | What a page gets |
 | --- | --- |
-| `rollup` 4.x | `@rollup/wasm-node` |
-| `esbuild` | `esbuild-wasm` |
+| `esbuild` | `esbuild-wasm`, in the folder `esbuild` |
+| `lightningcss` | `lightningcss-wasm`, in the folder `lightningcss` |
+| `rollup` 4.x | `@rollup/wasm-node`, in the folder `rollup` |
+| `next` 15 and 16 | also `@next/swc-wasm-nodejs` |
+| `rolldown`, `oxc-parser`, `oxc-transform` | also `@<name>/binding-wasm32-wasi`, for the versions that don't list it |
 
-This policy applies to root and transitive dependencies. Projects keep their
-existing dependency names and imports. Each distribution installs at the
-requested package path, such as `node_modules/esbuild`.
-The distribution's original package name, files, tarball integrity, and version remain intact.
-The lockfile records the actual distribution identity under that path. Frozen
-reinstalls use that identity. Rollup versions before 4 keep their original
-JavaScript distribution. A missing same-version wasm distribution fails install.
+A build has exactly the version of the package that it stands for, and its files are unchanged. If that version of it
+isn't published, the install fails. This holds for dependencies of dependencies too. Projects keep their names and
+imports. Rollup before version 4 is JavaScript and stays as it is. A package with `wasm32` in its `cpu` field needs no
+entry in this table: `@rolldown/binding-wasm32-wasi` and its like are installed because they fit. With `--cpu` for
+another processor nothing is exchanged. The table is in `crates/bunwasm-pm/src/platform_manifest.rs`.
 
 The browser compiles and runs their WebAssembly itself. `esbuild-wasm` starts its service as a child process: its Node
 API spawns `node`, which is Bun here, and that process runs `esbuild.wasm`. Parent and child talk over pipes and share the
 file system.
+
+## One lockfile for all computers
+
+`bun.lock` is a file of the project. The people who work on it use Linux, macOS or a page, so a page reads and writes it
+as Bun on Linux does:
+
+- The lockfile names `esbuild`, not `esbuild-wasm`, and all the packages for other processors. An install in a page
+  leaves a lockfile alone that it can use, and otherwise writes what Bun on Linux would write.
+- `--frozen-lockfile` and `bun ci` refuse exactly what they refuse on Linux.
+- Versions are the locked ones.
+
+The WebAssembly builds are an addition for this computer. After resolving, and after the check of a frozen lockfile, the
+installer makes a copy of the lockfile in memory, exchanges the packages of the table above there, and installs from the
+copy. The lockfile itself is what it compares and saves.
+
+### What pins a WebAssembly build
+
+A lockfile from Linux has no digest for a package that it doesn't name:
+
+- **Named in the lockfile**, like `@rolldown/binding-wasm32-wasi`, which `rolldown` lists: the lockfile has its version and
+  its digest, and those of what it needs. Bun on Linux knows no processor `wasm32` and writes `"cpu": "none"`. A page
+  takes that for WebAssembly if the name of the package has `wasm32` in it, and writes the same when it saves.
+- **Not named**, like `esbuild-wasm`: its version is the locked version of `esbuild`. The first install takes the SHA-512
+  digest that the registry has for that version and checks the archive against it. What it needs in turn, like
+  `napi-wasm` for `lightningcss-wasm`, resolves within its range.
+
+An install keeps the copy with all of these versions and digests in `node_modules/.bun-wasm.lock`, as npm keeps
+`node_modules/.package-lock.json`. The next install of the same `bun.lock` takes them from there and asks no registry,
+not even with an empty cache. If `bun.lock` has changed, the versions below a WebAssembly build stay as long as they
+fit, and an install fails if the registry has another digest for a version that is recorded. A new clone of a project
+has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too, name the build in
+`package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers use the
+WebAssembly build as well.
+
+`bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
+WebAssembly builds that are in use.
+
+An earlier version of the installer wrote `esbuild-wasm` into `bun.lock` itself. Such a lockfile installs as before, and
+is left as it is. Delete it and run `bun install` to get one for all computers.

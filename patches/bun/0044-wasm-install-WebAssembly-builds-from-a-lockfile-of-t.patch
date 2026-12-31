@@ -1,4 +1,4 @@
-From 0184456adfce5f70b17417ba0d02fe0439640d4c Mon Sep 17 00:00:00 2001
+From f60d0489a1881727e9c76359daa7b5ea9adf0720 Mon Sep 17 00:00:00 2001
 From: Shaul Lavochkin <shaul9191@gmail.com>
 Date: Thu, 31 Dec 2026 17:41:57 +0200
 Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
@@ -7,16 +7,16 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
 ---
  .../PackageManager/PackageManagerEnqueue.rs   |  92 +---
  .../PackageManager/PackageManagerOptions.rs   |  11 -
- .../PackageManager/install_with_manager.rs    | 108 ++---
- src/install/PackageManager/page_lockfile.rs   | 456 ++++++++++++++++++
+ .../PackageManager/install_with_manager.rs    | 108 ++--
+ src/install/PackageManager/page_lockfile.rs   | 485 ++++++++++++++++++
  .../PackageManager/security_scanner.rs        |  21 +
  src/install/lockfile/bun.lock.rs              |  12 +-
  src/install/lockfile/bun.lockb.rs             |   6 +
  src/install/npm.rs                            |   3 +-
  src/install/prune.rs                          |   9 +-
- src/install/wasi_platform.rs                  | 340 ++++++-------
+ src/install/wasi_platform.rs                  | 340 ++++++------
  src/install_types/resolver_hooks.rs           |  27 +-
- 11 files changed, 737 insertions(+), 348 deletions(-)
+ 11 files changed, 766 insertions(+), 348 deletions(-)
  create mode 100644 src/install/PackageManager/page_lockfile.rs
 
 diff --git a/src/install/PackageManager/PackageManagerEnqueue.rs b/src/install/PackageManager/PackageManagerEnqueue.rs
@@ -394,10 +394,10 @@ index 54bdb5e7..3b090e30 100644
                  crate::Error::SecurityScannerInWorkspace => {
 diff --git a/src/install/PackageManager/page_lockfile.rs b/src/install/PackageManager/page_lockfile.rs
 new file mode 100644
-index 00000000..f5512993
+index 00000000..8be6204c
 --- /dev/null
 +++ b/src/install/PackageManager/page_lockfile.rs
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,485 @@
 +//! The packages that an install in a page puts into `node_modules`.
 +//!
 +//! `bun.lock` is what Bun on Linux would write: it names `esbuild`, whose program no page can run.
@@ -407,11 +407,13 @@ index 00000000..f5512993
 +//! with the same `bun.lock` asks no registry.
 +
 +use bun_core::fmt::PathSep;
++use bun_semver::semver_string::Builder;
 +use bun_sys::{Fd, File};
 +
 +use super::*;
-+use crate::lockfile_real::{PatchedDep, bun_lock as TextLockfile};
++use crate::config_version::ConfigVersion;
 +use crate::dependency::Behavior;
++use crate::lockfile_real::{PatchedDep, bun_lock as TextLockfile};
 +use crate::npm::MinimumReleaseAgeExcludes;
 +use crate::wasi_platform::PackageChange;
 +
@@ -456,7 +458,9 @@ index 00000000..f5512993
 +            bun_wyhash::hash(text.as_bytes())
 +        })
 +        .collect();
-+    let mut key = packages.iter().fold(0u64, |sum, &hash| sum.wrapping_add(hash));
++    let mut key = packages
++        .iter()
++        .fold(0u64, |sum, &hash| sum.wrapping_add(hash));
 +    for (id, rows) in lockfile.packages.items_dependencies().iter().enumerate() {
 +        for row in rows.begin() as usize..rows.end() as usize {
 +            let dependency = &lockfile.buffers.dependencies[row];
@@ -491,8 +495,7 @@ index 00000000..f5512993
 +        let _store = bun_ast::DisableStoreReset::new();
 +        let mut log = bun_ast::Log::init();
 +        let source = Source::init_path_string(FILE.as_bytes(), text.as_slice());
-+        let parsed =
-+            bun_parsers::json::ParsedJson::parse_package_json(&source, &mut log).ok()?;
++        let parsed = bun_parsers::json::ParsedJson::parse_package_json(&source, &mut log).ok()?;
 +        let mut lockfile: Box<Lockfile> = Box::default();
 +        TextLockfile::parse_into_binary_lockfile(
 +            &mut lockfile,
@@ -558,7 +561,10 @@ index 00000000..f5512993
 +        };
 +        core::mem::swap(other, &mut manager.lockfile);
 +        let lockfile = &mut manager.lockfile;
-+        core::mem::swap(&mut lockfile.trusted_dependencies, &mut other.trusted_dependencies);
++        core::mem::swap(
++            &mut lockfile.trusted_dependencies,
++            &mut other.trusted_dependencies,
++        );
 +        core::mem::swap(&mut lockfile.scripts, &mut other.scripts);
 +        core::mem::swap(
 +            &mut lockfile.package_extensions.rules,
@@ -566,7 +572,11 @@ index 00000000..f5512993
 +        );
 +        // The digest of a tarball that no registry describes is known once it was downloaded.
 +        for id in 0..lockfile.packages.len() {
-+            if lockfile.packages.items_meta()[id].integrity.tag.is_supported() {
++            if lockfile.packages.items_meta()[id]
++                .integrity
++                .tag
++                .is_supported()
++            {
 +                continue;
 +            }
 +            if let Some(same) = package_after_clean(lockfile, other, id as PackageID) {
@@ -591,7 +601,7 @@ index 00000000..f5512993
 +            return;
 +        };
 +        let mut text = format!("{HEADER}{:016x}\n", key(&saved)).into_bytes();
-+        let config_version = manager.options.config_version.unwrap_or_default();
++        let config_version = manager.options.config_version.unwrap_or(ConfigVersion::CURRENT);
 +        TextLockfile::Stringifier::save_from_binary(
 +            &mut manager.lockfile,
 +            &lockfile::LoadResult::NotFound,
@@ -605,7 +615,10 @@ index 00000000..f5512993
 +
 +    /// The scan before this one saw what `bun.lock` names.
 +    fn scan(&self, manager: &mut PackageManager, ctx: Command::Context, original_cwd: &[u8]) {
-+        let Some(saved) = self.other.as_ref().filter(|_| manager.options.security_scanner.is_some())
++        let Some(saved) = self
++            .other
++            .as_ref()
++            .filter(|_| manager.options.security_scanner.is_some())
 +        else {
 +            return;
 +        };
@@ -630,7 +643,11 @@ index 00000000..f5512993
 +    }
 +    lockfile.linked_members = saved.linked_members.clone();
 +    lockfile.patched_dependencies = Default::default();
-+    let patches = saved.patched_dependencies.keys().iter().zip(saved.patched_dependencies.values());
++    let patches = saved
++        .patched_dependencies
++        .keys()
++        .iter()
++        .zip(saved.patched_dependencies.values());
 +    for (key, patch) in patches {
 +        let path = lockfile.string_buf().append(saved.str(&patch.path))?;
 +        let mut copy = PatchedDep::with_path(path);
@@ -643,7 +660,9 @@ index 00000000..f5512993
 +    let saved = core::mem::replace(&mut manager.lockfile, lockfile);
 +
 +    manager.ensure_preinstall_state_list_capacity(manager.lockfile.packages.len());
-+    manager.preinstall_state.fill(crate::PreinstallState::Unknown);
++    manager
++        .preinstall_state
++        .fill(crate::PreinstallState::Unknown);
 +    rebind_to_cleaned_lockfile(manager, &saved);
 +    manager.lockfile.mark_loaded_packages()?;
 +    Ok(saved)
@@ -662,7 +681,14 @@ index 00000000..f5512993
 +    manager.lockfile.mark_loaded_packages()?;
 +    manager.lockfile.sanitize_lockfile_urls()?;
 +
-+    let changes = changes(&manager.lockfile);
++    let mut changes = changes(&manager.lockfile);
++    let overrides = &manager.lockfile.overrides;
++    for (_, change) in &mut changes {
++        // The project's own `overrides` go first.
++        (change.pinned).take_if(|(name, _)| {
++            overrides.has_rule_for_name(Builder::string_hash(name.as_bytes()))
++        });
++    }
 +    let wanted = Wanted::enqueue(manager, &changes, recorded, root, log_level)?;
 +    for (id, change) in &changes {
 +        apply(manager, *id, change, &wanted)?;
@@ -699,14 +725,19 @@ index 00000000..f5512993
 +            if packages.iter().any(|package| *package.0 == *name) {
 +                continue;
 +            }
-+            let row = manager.lockfile.push_unowned_row(&name, &version, Behavior::OPTIONAL, log)?;
++            let row =
++                manager
++                    .lockfile
++                    .push_unowned_row(&name, &version, Behavior::OPTIONAL, log)?;
 +            // It may be needed no more, so its tarball waits until it is placed.
 +            (manager.lockfile).mark_unplaced_subtree(lockfile::DependencySlice::new(row, 1));
 +            rows.push(row);
 +        }
 +        let mut wanted = Wanted(Vec::new());
 +        for (name, version) in packages {
-+            let row = manager.lockfile.push_unowned_row(name, version, Behavior::PROD, log)?;
++            let row = manager
++                .lockfile
++                .push_unowned_row(name, version, Behavior::PROD, log)?;
 +            wanted.0.push((name, version, row));
 +            rows.push(row);
 +        }
@@ -737,9 +768,7 @@ index 00000000..f5512993
 +    let buf = recorded.buffers.string_bytes.as_slice();
 +    (0..recorded.packages.len())
 +        .filter(|&id| recorded.packages.items_resolution()[id].tag == ResolutionTag::Npm)
-+        .filter(|&id| {
-+            package_after_clean(recorded, &manager.lockfile, id as PackageID).is_none()
-+        })
++        .filter(|&id| package_after_clean(recorded, &manager.lockfile, id as PackageID).is_none())
 +        .filter_map(|id| {
 +            let name = core::str::from_utf8(recorded.packages.items_name()[id].slice(buf)).ok()?;
 +            let version = recorded.packages.items_resolution()[id].npm().version;
@@ -803,7 +832,7 @@ index 00000000..f5512993
 +    }
 +    if let Some((name, version)) = change.pinned {
 +        let target = wanted.resolved(lockfile, name, version)?;
-+        let hash = bun_semver::semver_string::Builder::string_hash(name.as_bytes());
++        let hash = Builder::string_hash(name.as_bytes());
 +        let rows = lockfile.packages.items_dependencies()[id as usize];
 +        for row in rows.begin() as usize..rows.end() as usize {
 +            if lockfile.buffers.dependencies[row].name_hash == hash {
@@ -828,7 +857,7 @@ index 00000000..f5512993
 +        };
 +        let now = &lockfile.packages.items_meta()[id].integrity;
 +        let before = &recorded.packages.items_meta()[before as usize].integrity;
-+        if !before.tag.is_supported() || !now.tag.is_supported() || before.eql(now) {
++        if !before.tag.is_supported() || !now.tag.is_supported() || before == now {
 +            continue;
 +        }
 +        if log_level != Options::LogLevel::Silent {

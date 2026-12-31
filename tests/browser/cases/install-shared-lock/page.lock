@@ -1,0 +1,29 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "esbuild": "^0.1.0",
+        "lightningcss": "^1.0.0",
+        "rolldown": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@rolldown/binding-linux-x64": ["@rolldown/binding-linux-x64@1.0.0", "http://127.0.0.1:4874/@rolldown/binding-linux-x64/-/binding-linux-x64-1.0.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-Yv1UskWd8Te0qaxsBslwoOCGVz+oL69neTUnNxYqlxFZNu4dFhPTuv3Fobc7cLHXkRijXyvolGNrhJ2A24EdIA=="],
+
+    "@rolldown/binding-wasm32-wasi": ["@rolldown/binding-wasm32-wasi@1.0.0", "http://127.0.0.1:4874/@rolldown/binding-wasm32-wasi/-/binding-wasm32-wasi-1.0.0.tgz", { "dependencies": { "helper": "^1.0.0" }, "cpu": "wasm32" }, "sha512-7yR0WoG+kqnKzxt/BjP3lRk6VtRsm7//OC+RrrddPbdXSIhiPnoC1mmOxUNht1758Sa9ixqtyMSTVXZqfIxdRQ=="],
+
+    "esbuild": ["esbuild-wasm@0.1.0", "http://127.0.0.1:4874/esbuild-wasm/-/esbuild-wasm-0.1.0.tgz", {}, "sha512-DaF36YCsbuXs8W6FKpH7jvlEVTV82ajSvafOWphDzfZkPH/4WwF/EH1DtAPvJms+gghdrQv86E8alyKRNVwIHw=="],
+
+    "helper": ["helper@1.0.0", "http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz", {}, "sha512-r93WPDPPBqYr1NBhmb0Y4OtQNkzCgkuSK2yE4YDdMtGXHcVfuOfdxsVEQe8iqbDKivsisii7sfQRcswRGhPK1g=="],
+
+    "lightningcss": ["lightningcss-wasm@1.0.0", "http://127.0.0.1:4874/lightningcss-wasm/-/lightningcss-wasm-1.0.0.tgz", { "dependencies": { "napi-wasm": "^1.0.0" } }, "sha512-eRKm0yTSjPNwKjisZBGDQbNCYHzrHz69sKAmtXU2m8vTNI1SE8zcJF+vLOBj4cs8RMHINMN16EQaTeGpIYffZA=="],
+
+    "napi-wasm": ["napi-wasm@1.0.0", "http://127.0.0.1:4874/napi-wasm/-/napi-wasm-1.0.0.tgz", {}, "sha512-R3C4X1o0I2+MSD65c4zMoqW+s3oF5qYZZJwOFlvBMs/rtx9xmtvEuQNmMVjMiGXyJFN5XIiwOajf/C7FhcSn1Q=="],
+
+    "rolldown": ["rolldown@1.0.0", "http://127.0.0.1:4874/rolldown/-/rolldown-1.0.0.tgz", { "dependencies": { "@rolldown/binding-wasm32-wasi": "1.0.0" }, "optionalDependencies": { "@rolldown/binding-linux-x64": "1.0.0" } }, "sha512-R5HtX0lh1TWmn0UIRvRgP8jVieHhO+QcIBrbxpDJ8TWq2hGfIH+i8JDHRWUHPLKbSXlHSaiHTSvnH1fjsleeeA=="],
+  }
+}

@@ -19,9 +19,9 @@ with `exec` for `bun install` and the like, so a page loads it only then.
   normalization, permission calculation, and deferred-symlink validation helpers.
 - `crates/bunwasm-pm/src/wasi_spawn.rs`: implements `bun_spawn`'s and `PosixBufferedReader`'s hooks over
   `crates/bunwasm-process`.
-- `crates/bunwasm-pm/src/platform_manifest.rs`: declarative table of official WASM
-  companion packages (Next 15/16 SWC, Rollup, Oxc, LightningCSS, Tailwind Oxide, esbuild,
-  Parcel Watcher, Rolldown) exposed to upstream `bun_install` via `__bun_wasi_extra_dependencies`.
+- `crates/bunwasm-pm/src/platform_manifest.rs`: the tables of official WebAssembly builds (esbuild, Lightning CSS,
+  Rollup, Next 15/16 SWC, Rolldown, Oxc) and of temporary pins, which [0044](0044-page-lockfile.md) asks for, and
+  the pruning and credential check of registry metadata.
 - `crates/bunwasm-pm/src/wasi_glue.rs`: minimal symbol shims required to link `bun_install`
   without JavaScriptCore or a native runtime.
 - `crates/bunwasm-runtime/src/bunx.rs`: `bun x` installs into its cache with `process.execPath install`,

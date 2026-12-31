@@ -460,12 +460,15 @@ pub fn pinned_dependency(
     version: &str,
     listed: &[Listed<'_>],
 ) -> Option<(&'static str, &'static str)> {
-    let range_of =
-        |name: &str| (listed.iter().find(|(listed, ..)| *listed == name)).map(|(_, range, _)| *range);
+    let range_of = |name: &str| {
+        (listed.iter().find(|(listed, ..)| *listed == name)).map(|(_, range, _)| *range)
+    };
     DEPENDENCY_VERSION_PINS
         .iter()
         .filter(|pin| pin.package == package_name && pin.version == version)
-        .filter(|pin| (pin.required_peers.iter()).all(|(name, range)| range_of(name) == Some(*range)))
+        .filter(|pin| {
+            (pin.required_peers.iter()).all(|(name, range)| range_of(name) == Some(*range))
+        })
         .find(|pin| range_of(pin.dependency).is_some_and(|it| pin.from_ranges.contains(&it)))
         .map(|pin| (pin.dependency, pin.pinned))
 }
