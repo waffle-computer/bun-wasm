@@ -232,8 +232,8 @@ tool runs
 }
 # binary
 bun install → 0
-bunfig.toml
 bun.lockb
+bunfig.toml
 node_modules
 package.json
 esbuild runs

@@ -1,7 +1,7 @@
 # Projects that Linux and a page share. Up to `earlier`, every line is what Bun on Linux prints too.
 here=$(pwd | sed 's,/$,,')
 bun registry.ts & server=$!; while ! [ -s up ]; do sleep 0.02; done
-export BUN_CONFIG_REGISTRY=http://127.0.0.1:4874 BUN_INSTALL_CACHE_DIR=$here/cache
+export LC_ALL=C BUN_CONFIG_REGISTRY=http://127.0.0.1:4874 BUN_INSTALL_CACHE_DIR=$here/cache
 ask() { bun -e 'process.stdout.write(await (await fetch(process.argv[1])).text())' "$BUN_CONFIG_REGISTRY/$1"; }
 install() { bun "$@" > "$here/log" 2>&1; echo "bun $* → $?"; }
 same() { if [ "$(cksum < "$1")" = "$(cksum < "$2")" ]; then echo "$1 is as before"; else echo "$1 has changed"; fi; }
