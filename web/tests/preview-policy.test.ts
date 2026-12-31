@@ -47,7 +47,7 @@ function worker(base: string, mount: string, contentType = "text/html", encoding
       }; },
     },
     async fetch(request: Request | string) { requests.push(typeof request === "string" ? request : request.url); return new Response("app chunk", { headers: upstream }); },
-    URL, Response, Request, Headers, ReadableStream, TextEncoder, TextDecoder, MessageChannel, Uint8Array, setTimeout, clearTimeout,
+    URL, Response, Request, Headers, ReadableStream, TransformStream, TextEncoder, TextDecoder, MessageChannel, Uint8Array, setTimeout, clearTimeout,
   });
   if (mount === "__preview") {
     handlers.get("message")?.({
