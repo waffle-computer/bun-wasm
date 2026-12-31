@@ -1,0 +1,26 @@
+~/terminal $ bun leaves.ts "by itself" 2> errors; bun next.ts
+by itself true
+next:
+by itself 
+"by itself\n"
+~/terminal $ bun leaves.ts "with exit" 2> errors; bun next.ts
+with exit true
+next:
+with exit 
+"with exit\n"
+~/terminal $ bun leaves.ts "with an error" 2> errors; bun next.ts
+with an error true
+next:
+with an error 
+"with an error\n"
+~/terminal $ bun leaves.ts "after destroy" 2> errors; bun next.ts
+after destroy true
+next:
+after destroy 
+"after destroy\n"
+~/terminal $ bun leaves.ts "on another descriptor" 2> errors; bun next.ts
+on another descriptor true
+next:
+on another descriptor 
+"on another descriptor\n"
+~/terminal $

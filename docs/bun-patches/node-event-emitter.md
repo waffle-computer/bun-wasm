@@ -7,7 +7,8 @@ handling from Bun `src/js/node/events.ts` at that same pin. `once` is an async
 function and validates options before registering listeners. `on` preserves
 `nodejs.kFirstEventParam`, validates positive safe-integer watermarks, pauses above
 the high watermark, and resumes below the low watermark. The iterator shows both, its
-size and whether it has paused under `nodejs.watermarkData`. Closing clears the paused
+size and whether it has paused under `nodejs.watermarkData`, from the file at
+`a7733435cf40429e3b35c36072769df2052b80f1`. Closing clears the paused
 state before queued events drain. A fired once wrapper clears its emitter reference
 while retaining its public `.listener`, original receiver, and removal ordering.
 EventTarget limits use the exported limit symbol and reject unwritable storage.

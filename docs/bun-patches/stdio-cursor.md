@@ -22,8 +22,7 @@ Invalid callbacks use the existing `internal.describe` received-value message.
 Relative movement takes only the first matching branch on each axis, preserving
 reference coercion order for JavaScript callers.
 Writer construction, lazy stdio getters, input reads, headers and TTY flags are
-unchanged. These methods are available on both existing writers, including pipes;
-this does not claim that native Bun exposes them on redirected stdout.
+unchanged. As in Bun, the methods are there only when the writer is a terminal.
 
 `scripts/stdio-cursor.test.ts` loads the actual factory through the production
 TypeScript-erasure script and uses fake native writers. It covers bytes on both

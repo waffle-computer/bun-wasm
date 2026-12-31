@@ -24,7 +24,8 @@ init) with a user ReadableStream body"), checked against native Bun 1.4.4.
   tees a stream over it, as Bun does: both bodies read it as it arrives, and a pipe that never
   ends is never read whole. A stream over a descriptor is not lifted back to the file.
 - The stream of `Bun.stdin` over a terminal, a pipe or a socket waits for input without stopping the program: timers
-  and servers go on, as in Bun. It takes a chunk only when somebody reads.
+  and servers go on, as in Bun. There is one such stream, and `process.stdin` reads it too
+  ([standard input](process-stdin-identity.md)).
 - Under `bun --hot`, `dev_html.ts` reads a Bun.file() HTML body (the usual
   `new Response(Bun.file("index.html"))`) within its 256 KiB limit to inject the dev client,
   without using the response.

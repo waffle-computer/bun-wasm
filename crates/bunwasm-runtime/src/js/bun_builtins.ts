@@ -5,9 +5,7 @@
   const names = native.bunBuiltinNames();
   const cache = new Map<number, unknown>();
   const loading = new Set<number>();
-  // Bun's builtins reach Promise.resolve and then() under JSC's private names. No other engine has those, so
-  // these two are the public methods.
-  const privateNames = new Map<string, PropertyKey>([["resolve", "resolve"], ["then", "then"]]);
+  const privateNames = new Map<string, symbol>();
   const apply = Reflect.apply;
   const call = Function.prototype.call;
   const functionApply = Function.prototype.apply;
@@ -56,7 +54,7 @@
     rawModeStateSize: 0,
     setRawMode(fd: number, raw: boolean) {
       const result = native.terminalSetRawMode(fd, raw);
-      return result < 0 ? -(internal.require("process_stdin").readError(result).errno ?? result) : 0;
+      return result < 0 ? -(internal.require("live_input").readError(result).errno ?? result) : 0;
     },
     getWindowSize(fd: number, size: number[]) {
       const found = native.terminalSize(fd);

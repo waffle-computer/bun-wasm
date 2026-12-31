@@ -848,6 +848,13 @@ thread_local! {
     static COOKED: RefCell<Option<(i32, libc::termios)>> = const { RefCell::new(None) };
 }
 
+/// Whether `fd` is a terminal. A number that is no open descriptor is none.
+#[must_use]
+pub fn is_terminal(fd: i32) -> bool {
+    // SAFETY: takes any number, and refuses one that is no open descriptor with EBADF.
+    unsafe { libc::isatty(fd) == 1 }
+}
+
 /// Turns the raw mode of the terminal at `fd` on, or puts back the settings from before.
 pub fn set_raw_mode(fd: i32, raw: bool) -> Result<(), Errno> {
     if !raw {
@@ -867,12 +874,17 @@ pub fn set_raw_mode(fd: i32, raw: bool) -> Result<(), Errno> {
     set_terminal(fd, &settings)
 }
 
-/// Does nothing unless the raw mode is on.
+/// Does nothing unless the raw mode is on. The program may have closed the descriptor that turned it on.
 pub fn restore_terminal() -> Result<(), Errno> {
     let Some((fd, settings)) = COOKED.take() else {
         return Ok(());
     };
-    set_terminal(fd, &settings)
+    let standard = [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO];
+    standard
+        .into_iter()
+        .fold(set_terminal(fd, &settings), |done, other| {
+            done.or_else(|_| set_terminal(other, &settings))
+        })
 }
 
 /// How many columns and rows the terminal at `fd` has.

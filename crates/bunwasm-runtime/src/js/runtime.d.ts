@@ -304,7 +304,10 @@ declare namespace BunWasm {
     };
     require(name: "node_stream_core"): Record<string, unknown>;
     builtin(name: "node:readline"): { Interface: new(options: { input: unknown; crlfDelay: number }) => object };
-    builtin(name: "node:tty"): { ReadStream: { prototype: object } };
+    builtin(name: "node:tty"): {
+      ReadStream: new (fd: number) => ProcessReader;
+      WriteStream: { prototype: { getColorDepth(env?: unknown): number; hasColors(count?: unknown, env?: unknown): boolean } };
+    };
     builtin(name: "node:stream"): {
       Duplex: unknown;
       Transform: CompressionConstructor;
@@ -444,7 +447,7 @@ declare namespace BunWasm {
       Map: MapConstructor; Object: ObjectConstructor; Proxy: ProxyConstructor;
       RangeError: RangeErrorConstructor; Reflect: typeof Reflect; Set: SetConstructor;
       String: StringConstructor; Symbol: SymbolConstructor; TypeError: TypeErrorConstructor;
-      URIError: URIErrorConstructor;
+      Uint8Array: Uint8ArrayConstructor; URIError: URIErrorConstructor;
     };
     builtin(name: "node:fs"): ShellFs;
     builtin(name: "node:os" | "node:crypto" | "node:zlib"): { readonly constants: object };
@@ -528,17 +531,21 @@ declare namespace BunWasm {
   type ProcessWriteCallback = Function;
   type ProcessCursorCallback = (error?: unknown) => void;
   interface ProcessWriter extends NodeEmitter {
-    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns?: number; rows?: number;
+    fd: number; writable: boolean; destroyed: boolean; isTTY?: boolean; columns?: number; rows?: number;
     _refreshSize?(): void;
     write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean;
     end(chunk?: unknown, encoding?: unknown, callback?: unknown): ProcessWriter;
     cork(): void; uncork(): void; setDefaultEncoding(): ProcessWriter;
+    destroy(error?: unknown): ProcessWriter; destroySoon(error?: unknown): ProcessWriter;
+    _writableState: { ended: boolean };
+  }
+  /** What process.stdout and process.stderr have on a terminal, and nowhere else until node:tty is loaded. */
+  interface ProcessTerminalWriter extends ProcessWriter {
     clearLine(direction: number, callback?: ProcessCursorCallback): boolean;
     clearScreenDown(callback?: ProcessCursorCallback): boolean;
     cursorTo(x?: number, y?: number | ProcessCursorCallback, callback?: ProcessCursorCallback): boolean;
     moveCursor(dx: number, dy: number, callback?: ProcessCursorCallback): boolean;
-    getColorDepth(): number; hasColors(): boolean; getWindowSize(): (number | undefined)[];
-    _writableState: { ended: boolean };
+    getColorDepth(env?: unknown): number; hasColors(count?: unknown, env?: unknown): boolean; getWindowSize(): (number | undefined)[];
   }
   interface NodeReadable extends WorkerReadable {
     readonly destroyed: boolean;
@@ -551,11 +558,21 @@ declare namespace BunWasm {
     read(size?: number): string | BufferBytes | null;
     [Symbol.asyncIterator](): AsyncGenerator<string | BufferBytes>;
   }
+  /** What reads a descriptor for everybody who has the stream (input_source.ts). */
+  interface InputSource {
+    readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>;
+    start(): void;
+    stop(): void;
+    updateRef(isReferenced: boolean): void;
+  }
   interface ProcessReader extends NodeReadable {
-    fd: number; isTTY: boolean; readable: boolean;
-    isRaw: boolean;
-    setRawMode(raw: boolean): ProcessReader;
-    ref(): ProcessReader; unref(): ProcessReader;
+    fd: number; isTTY?: boolean; readable: boolean;
+    isRaw?: boolean;
+    setRawMode?(raw: boolean): ProcessReader;
+    ref?(): ProcessReader; unref?(): ProcessReader;
+    isPaused(): boolean;
+    readonly _readableState: { reading: boolean };
+    _undestroy(): void;
     [Symbol.asyncIterator](): AsyncGenerator<string | BufferBytes>;
   }
   interface ProcessWarningOptions { type?: unknown; code?: unknown }
@@ -612,14 +629,23 @@ declare namespace BunWasm {
     traceExit(reason: string, code: number): void;
     getMainModule(): unknown;
     listenerChanged?: (target: object, name?: string | symbol) => void;
-    require(name: "live_input"): (fd: number, deliver: (chunk: Uint8Array<ArrayBuffer> | undefined) => void, fail: (error: unknown) => void) => () => void;
+    require(name: "live_input"): {
+      readonly CHUNK_BYTES: number;
+      readError(result: number, syscall?: string): Error & { errno?: number };
+      takeInput(fd: number): Uint8Array<ArrayBuffer> | null | undefined;
+      readiness(fd: number): Uint8Array;
+      waitForInput(fd: number, deliver: (chunk: Uint8Array<ArrayBuffer> | null) => void, fail: (error: unknown) => void): () => void;
+    };
+    require(name: "input_source"): { open(fd: number): InputSource; standard(): InputSource };
     require(name: "terminal_streams"): object;
     require(name: "bun_builtin_errors"): {
       makeAbortError(message?: string, options?: ErrorOptions): Error;
       makeBuiltinError(code: string, variant: number, args: readonly unknown[]): Error | undefined;
       readonly validators: Readonly<Record<string, unknown>>;
     };
-    require(name: "process_stdin"): { makeReader(): ProcessReader; readError(result: number): Error & { errno?: number } };
+    require(name: "process_stdin"): () => ProcessReader;
+    /** Gives process.stdout and process.stderr the prototype of `tty.WriteStream`. */
+    adoptWriters(prototype: object): void;
     require(name: "console_lines"): (console: object) => AsyncGenerator<string>;
     require(name: "process_signals"): (process: NodeEmitter, names: ReadonlyMap<number, readonly string[]>, handled?: () => boolean) => () => boolean;
     /** Loading it installs the default 'warning' listener on the process global. */

@@ -48,7 +48,7 @@ No native hook is needed by `internal:freelist`, the initial loader probe. Engin
 | bunBuiltinHookName | Generated JS2Native dispatch names | Implemented. |
 | bunBuiltinErrorCode | Bun's error-code ordering, including alternate constructors | Implemented. |
 | $toClass | Port of jsFunctionToClass | Implemented. |
-| $then, $resolve | The public methods of the same name | Implemented. |
+| $then, $resolve | The engine's own functions, taken before the program runs | Implemented. |
 | createBunTTYFunctions, jsFunctionBunStringWidth | The runtime's terminal natives and `Bun.stringWidth` | Implemented. |
 | isPromise, isProxy, isError | Existing Engine methods through engine_natives.rs | Implemented. |
 | Other Bun JS2Native IDs | Generated names in catalog.json | Stubs. Function invocation or binding-object initialization throws ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |

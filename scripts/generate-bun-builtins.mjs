@@ -125,6 +125,9 @@ function lowerExport(node, factory, visit) {
   return factory.createReturnStatement(ts.visitNode(marker.arguments[0], visit));
 }
 
+/** JavaScriptCore's own methods of `Promise`, which builtins take only from there: `Promise.$resolve`, `Promise.prototype.$then`. */
+const promiseMethods = { resolve: "promiseResolve", then: "promiseThen" };
+
 function builtinTransformer(context) {
   const f = context.factory;
   const intrinsic = name => f.createPropertyAccessExpression(f.createIdentifier("intrinsics"), name);
@@ -147,6 +150,7 @@ function builtinTransformer(context) {
   }
   function property(node) {
     const name = intrinsicName(node.name);
+    if (Object.hasOwn(promiseMethods, name)) return intrinsic(promiseMethods[name]);
     const target = ts.visitNode(node.expression, visit);
     if (["call", "apply", "bind"].includes(name)) return f.createCallExpression(intrinsic("uncurry"), undefined, [target, f.createStringLiteral(name)]);
     return f.createElementAccessExpression(target, privateName(name));

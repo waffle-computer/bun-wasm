@@ -4,6 +4,8 @@ City? [Haifa]
 Sure? [y/N] y
 Read this. [Enter] 
 ["Ann","Haifa",true,null]
+Nothing? And now? something
+[null,"something"]
 lines: first
 got first
 end

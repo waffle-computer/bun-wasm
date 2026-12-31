@@ -776,11 +776,7 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
         ok()
     });
     t.add("isatty", |a| {
-        use std::{io::IsTerminal, os::fd::BorrowedFd};
-        let fd = a.i32(0)?;
-        // SAFETY: only asked about, and a number that is no open descriptor is no terminal.
-        let is_terminal = fd >= 0 && unsafe { BorrowedFd::borrow_raw(fd) }.is_terminal();
-        Ok(is_terminal.into())
+        Ok(bunwasm_process::is_terminal(a.i32(0)?).into())
     });
     let st = state.clone();
     t.add("readStdin", move |_| {

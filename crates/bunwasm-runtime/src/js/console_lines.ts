@@ -3,32 +3,48 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const LINE_FEED = 0x0a;
+  type Bytes = Uint8Array<ArrayBuffer>;
 
   return function linesOf(console: object): AsyncGenerator<string> {
-    const stream = Bun.stdin.stream();
+    const { stream } = internal.require("input_source").standard();
     const decoder = new TextDecoder("utf-8", { fatal: false });
-    // A loop that ends early leaves the rest of its chunk to the next one.
-    let rest: Uint8Array | undefined;
+    // A loop that ends early leaves both to the next one: the rest of its chunk, and the pieces of a line before that.
+    let chunk: Bytes | undefined;
+    let pieces: Bytes[] = [];
 
-    function takeLine(): string | undefined {
-      const end = rest?.indexOf(LINE_FEED) ?? -1;
-      if (rest === undefined || end < 0) return undefined;
-      const line = rest.subarray(0, end);
-      rest = rest.subarray(end + 1);
+    /** The pieces are joined once, when the line is complete. */
+    function completeLine(last: Bytes): string {
+      const line = pieces.length > 0 ? internal.concatBytes(pieces.concat([last])) : last;
+      pieces = [];
       return decoder.decode(line);
     }
-
+    function takeLine(): string | undefined {
+      if (!chunk) return undefined;
+      const end = chunk.indexOf(LINE_FEED);
+      if (end < 0) {
+        pieces.push(chunk);
+        chunk = undefined;
+        return undefined;
+      }
+      const last = chunk.subarray(0, end);
+      chunk = chunk.subarray(end + 1);
+      return completeLine(last);
+    }
+    async function* linesFrom(reader: ReadableStreamDefaultReader<Bytes>): AsyncGenerator<string> {
+      while (true) {
+        for (let line = takeLine(); line !== undefined; line = takeLine()) yield line;
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunk = value;
+      }
+      // Bun answers what follows the last line feed, even when that is nothing.
+      const last = pieces.pop();
+      if (last) yield completeLine(last);
+    }
     async function* ConsoleAsyncIterator(): AsyncGenerator<string> {
       const reader = stream.getReader();
       try {
-        while (true) {
-          for (let line = takeLine(); line !== undefined; line = takeLine()) yield line;
-          const { done, value } = await reader.read();
-          if (done) break;
-          rest = rest?.length ? internal.concatBytes([rest, value]) : value;
-        }
-        // Bun answers what follows the last line feed, even when that is nothing.
-        if (rest !== undefined) yield decoder.decode(rest);
+        yield* linesFrom(reader);
       } finally {
         reader.releaseLock();
       }

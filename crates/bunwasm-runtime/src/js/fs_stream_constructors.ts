@@ -2,6 +2,7 @@
   "use strict";
   const { Boolean } = internal.primordials;
 
+  const STDIN = 0;
   const kFs = Symbol("kFs");
   const kIsPerformingIO = Symbol("kIsPerformingIO");
   const kIoDone = Symbol("kIoDone");
@@ -308,8 +309,10 @@
 
     function closeStreamHandle(stream: BaseFileStream, error: unknown, callback: (error?: unknown) => void) {
       const fd = stream.fd;
-      stream.fd = null;
       stream.pending = false;
+      // As in Bun, no stream closes standard input.
+      if (fd === STDIN) { callback(error); return; }
+      stream.fd = null;
       const customFs = stream[kFs];
       if (customFs) { closeCustomStreamHandle(customFs, fd, stream.flush, error, callback); return; }
       let finalError = error;

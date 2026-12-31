@@ -1,0 +1,130 @@
+// The input of a descriptor as a web stream, which is all that reads from it. The one of `Bun.stdin` belongs to everybody who
+// reads standard input: process.stdin, readline, `for await (… of console)` and Bun.stdin.stream(). The lock of the stream
+// says whose turn it is. See docs/bun-patches/process-stdin-identity.md.
+(function (internal: BunWasm.Internal) {
+  "use strict";
+  const STDIN = 0;
+  const { apply } = Reflect;
+  const { CHUNK_BYTES, readiness, takeInput } = internal.require("live_input");
+  const { ReadableStream } = internal.require("streams");
+  const { getReader } = ReadableStream.prototype;
+
+  /** As in Bun, which opens /dev/null at its start for a descriptor that is closed, such an input is empty. */
+  function takeFrom(fd: number) {
+    try {
+      return takeInput(fd);
+    } catch (error) {
+      if ((error as { code?: string }).code === "EBADF") return null;
+      throw error;
+    }
+  }
+
+  function open(fd: number): BunWasm.InputSource {
+    const subscription = readiness(fd);
+    // Bun's source reads on while somebody has the stream, whether or not a read asks for it. So it also finds the end.
+    const ahead: Uint8Array<ArrayBuffer>[] = [];
+    let aheadBytes = 0;
+    let isReferenced = true;
+    let hasEnded = false;
+    let waiter: BunWasm.IoWaiter | undefined;
+    let controller: ReadableByteStreamController;
+    /** The read of the stream that waits. */
+    let settlePull: (() => void) | undefined;
+
+    function finishPull() {
+      const settle = settlePull;
+      settlePull = undefined;
+      settle?.();
+    }
+    function closeStream() {
+      controller.close();
+      controller.byobRequest?.respond(0);
+    }
+    function serve() {
+      if (!settlePull) return;
+      const chunk = ahead.shift();
+      if (chunk) {
+        aheadBytes -= chunk.length;
+        controller.enqueue(chunk);
+      } else if (hasEnded) closeStream();
+      else return;
+      finishPull();
+    }
+    function step() {
+      if (aheadBytes >= CHUNK_BYTES) return false;
+      const chunk = takeFrom(fd);
+      if (chunk === undefined) return false;
+      if (chunk === null) hasEnded = true;
+      else {
+        ahead.push(chunk);
+        aheadBytes += chunk.length;
+      }
+      if (hasEnded) stop();
+      serve();
+      return hasEnded || "progress";
+    }
+    function fail(error: unknown) {
+      hasEnded = true;
+      waiter = undefined;
+      controller.error(error);
+      finishPull();
+    }
+    function start() {
+      if (hasEnded || waiter) return;
+      waiter = internal.addIoWaiter({
+        step,
+        fail,
+        // The only reason why input keeps the program alive.
+        get ref() { return isReferenced && stream.locked; },
+        subscriptions: () => aheadBytes < CHUNK_BYTES ? subscription : internal.require("poll").nothing,
+      });
+      internal.markIoDirty?.();
+    }
+    function stop() {
+      if (waiter) internal.removeIoWaiter(waiter);
+      waiter = undefined;
+    }
+
+    const stream = new ReadableStream({
+      type: "bytes",
+      start(given: ReadableByteStreamController) { controller = given; },
+      pull() {
+        return new Promise<void>(resolve => {
+          settlePull = resolve;
+          start();
+          serve();
+          internal.markIoDirty?.();
+        });
+      },
+      cancel() {
+        hasEnded = true;
+        ahead.length = aheadBytes = 0;
+        stop();
+        finishPull();
+      },
+    }, { highWaterMark: 0 });
+    Object.defineProperty(stream, "getReader", {
+      value: function (this: ReadableStream, options?: ReadableStreamGetReaderOptions) {
+        if (this.locked) throw Object.assign(new TypeError("Invalid state: ReadableStream is locked"), { code: "ERR_INVALID_STATE" });
+        const reader = apply(getReader, this, [options]);
+        isReferenced = true;
+        start();
+        return reader;
+      },
+      writable: true, configurable: true,
+    });
+    return {
+      stream,
+      start,
+      /** Takes the waiting read back. What was read before stays for the next reader. */
+      stop() {
+        stop();
+        finishPull();
+      },
+      updateRef(value: boolean) { isReferenced = value; },
+    };
+  }
+
+  let standard: BunWasm.InputSource | undefined;
+  return { open, standard: () => standard ??= open(STDIN) };
+})

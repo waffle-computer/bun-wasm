@@ -92,31 +92,28 @@
 
   /** Whether the target is the whole input of a terminal, a pipe or a socket. */
   function isLiveInput(target: Target, start: number, end: number | undefined): boolean {
-    return target === STDIN && start === 0 && end === undefined && (native.fstat(STDIN).mode & FILE_KIND) !== REGULAR_FILE;
+    if (target !== STDIN || start !== 0 || end !== undefined) return false;
+    try {
+      return (native.fstat(STDIN).mode & FILE_KIND) !== REGULAR_FILE;
+    } catch {
+      return true;
+    }
   }
 
-  const nextInput = () => new Promise<Uint8Array<ArrayBuffer> | undefined>((resolve, reject) => {
-    internal.require("live_input")(STDIN, resolve, reject);
-  });
-
   function stream(target: Target, start: number, end: number | undefined) {
+    if (isLiveInput(target, start, end)) return internal.require("input_source").open(STDIN).stream;
     const source = reader(target, start, end, true);
     const { ReadableStream } = internal.require("streams");
-    let isLive: boolean | undefined;
-    function deliver(controller: ReadableByteStreamController, bytes: Uint8Array<ArrayBuffer> | undefined) {
-      if (bytes === undefined) {
-        controller.close();
-        controller.byobRequest?.respond(0);
-        return;
-      }
-      controller.enqueue(bytes);
-    }
     return new ReadableStream({
       type: "bytes",
       pull(controller) {
-        isLive ??= isLiveInput(target, start, end);
-        if (!isLive) return deliver(controller, source.next());
-        return nextInput().then(bytes => deliver(controller, bytes));
+        const bytes = source.next();
+        if (bytes === undefined) {
+          controller.close();
+          controller.byobRequest?.respond(0);
+          return;
+        }
+        controller.enqueue(bytes);
       },
       cancel: source.close,
     }, { highWaterMark: 0 });

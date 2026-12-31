@@ -124,8 +124,9 @@ const originalTokens = {
   stack_trace: "aa68b7f2f1c4ebd5c1d74ea597d80294d3266f1b2d86ce4b936133f70208ef55",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation, and for
-  // node:readline and node:tty: $toClass, the public names of $then and $resolve, and the terminal's functions.
-  bun_builtins: "fc577475a66aac0e470935cf10376bf8068e0940d93a58b6810ac01a0eb5d2ea",
+  // node:readline and node:tty: $toClass and the terminal's functions. The methods of Promise come with the
+  // globals that bun_builtin_globals.ts keeps.
+  bun_builtins: "393c182c0c7bc1ea9e1f9e704ef8f30e99bdf912d072e444eb2ae2a52ab63b89",
 };
 const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 6398 };
 

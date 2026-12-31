@@ -1,0 +1,14 @@
+1 undefined 0
+2 undefined 0
+true WriteStream undefined undefined 7
+all 24 true true
+many 8 true true
+dumb 1 false false
+none 1 false false
+true WriteStream undefined undefined 7
+all 24 true true
+many 8 true true
+dumb 1 false false
+none 1 false false
+false true
+still open

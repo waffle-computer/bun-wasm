@@ -36,4 +36,7 @@ A stream closes its descriptor at once and tells of it on a later turn, as Bun d
 just read the last piece, such as a loop over the lines of a file, can then still wait for `close`. The fixture
 `file-handle-read-lines` compares this with Bun 1.4.5.
 
+No stream closes descriptor 0. Bun's `close` in `src/js/internal/fs/streams.ts` tests `if (!stream.fd)`, so there it is
+the same. The fixture `stdin-owner` compares it.
+
 [Ledger scope and pinned revisions](scope.md).

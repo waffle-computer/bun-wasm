@@ -212,8 +212,9 @@
 
   // stdout/stderr: synchronous writers with the bits of the stream API that
   // CLI programs actually touch.
+  let writerPrototype: object = EventEmitter.prototype;
   function makeWriter(fd: number) {
-    const streamBase: BunWasm.NodeEmitter = Object.create(EventEmitter.prototype);
+    const streamBase: BunWasm.NodeEmitter = Object.create(writerPrototype);
     EventEmitter.call(streamBase);
     const write = fd === 1 ? native.writeStdout : native.writeStderr;
     type Failure = { error: unknown; callbacks: BunWasm.ProcessWriteCallback[] };
@@ -231,7 +232,6 @@
       fd,
       writable: true,
       destroyed: false,
-      isTTY: native.isatty(fd),
       write(chunk: unknown, encoding?: unknown, callback?: unknown) {
         if (typeof encoding === "function") callback = encoding;
         if (failure) {
@@ -263,18 +263,40 @@
       setDefaultEncoding() {
         return stream;
       },
-      clearLine,
-      clearScreenDown,
-      cursorTo,
-      moveCursor,
-      getColorDepth: () => (stream.isTTY ? 8 : 1),
-      hasColors: () => stream.isTTY,
-      getWindowSize: () => [stream.columns, stream.rows],
+      destroy,
+      destroySoon: destroy,
       _writableState: { ended: false },
     });
-    if (stream.isTTY) followSize(stream);
+    /** As in Bun, these streams stay open, whatever closes them. */
+    function destroy(error?: unknown) {
+      internal.nextTick(() => {
+        if (error) stream.emit("error", error);
+        stream.emit("close");
+      });
+      return stream;
+    }
+    if (native.isatty(fd)) makeTerminal(stream);
     return stream;
   }
+
+  function makeTerminal(stream: BunWasm.ProcessWriter) {
+    const terminal = () => internal.builtin("node:tty").WriteStream.prototype;
+    Object.assign(stream, {
+      isTTY: true,
+      clearLine, clearScreenDown, cursorTo, moveCursor,
+      getColorDepth: (env?: unknown) => terminal().getColorDepth.call(stream, env),
+      hasColors: (count?: unknown, env?: unknown) => terminal().hasColors.call(stream, count, env),
+      getWindowSize: () => [stream.columns, stream.rows],
+    });
+    followSize(stream);
+  }
+
+  // The writers are no streams of node:fs, but answer to `instanceof` as those of Bun do. Only node:tty is worth the time
+  // that loading the streams takes, and it calls this.
+  internal.adoptWriters = prototype => {
+    writerPrototype = prototype;
+    for (const writer of [stdout, stderr]) if (writer) Object.setPrototypeOf(writer, prototype);
+  };
 
   // As Bun's tty.WriteStream and getStdioWriteStream: the size is the terminal's own, whatever COLUMNS says.
   function followSize(stream: BunWasm.ProcessWriter) {
@@ -287,10 +309,6 @@
     readSize();
     stream._refreshSize = () => { if (readSize()) stream.emit("resize"); };
     process.on("SIGWINCH", () => stream._refreshSize?.());
-  }
-
-  function makeReader() {
-    return internal.require("process_stdin").makeReader();
   }
 
   let stdout: BunWasm.ProcessWriter | undefined;
@@ -582,7 +600,7 @@
   Object.defineProperties(process, {
     stdout: { get: () => stdout || (guardedStdio() ? (stdout = makeWriter(1)) : undefined), configurable: true, enumerable: true },
     stderr: { get: () => stderr || (guardedStdio() ? (stderr = makeWriter(2)) : undefined), configurable: true, enumerable: true },
-    stdin: { get: () => stdin || (guardedStdio() ? (stdin = makeReader()) : undefined), configurable: true, enumerable: true },
+    stdin: { get: () => stdin || (guardedStdio() ? (stdin = internal.require("process_stdin")()) : undefined), configurable: true, enumerable: true },
     // Another program becomes the parent when the first one ends.
     ppid: { get: () => internal.programIdentity()[1], configurable: true, enumerable: true },
     mainModule: lazyData("mainModule", () => internal.getMainModule()),

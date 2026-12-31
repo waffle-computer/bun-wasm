@@ -1434,6 +1434,9 @@ class EngineHost {
       catch (error) { recordCleanupError(error); }
       try { this.flush(); }
       catch (error) { recordCleanupError(error); }
+      // The next program has the same terminal, and begins at once.
+      try { this.native?.restoreTerminal(); }
+      catch (error) { recordCleanupError(error); }
       if (this.timer !== null) nativeClearTimeout(this.timer);
       this.newsListener?.stop();
       if (this.postGcTimer !== null) {

@@ -339,3 +339,19 @@ fn a_child_starts_with_every_signal_at_its_default() {
         }
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_an_open_descriptor_can_be_a_terminal() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: takes flags and makes a new descriptor, which nobody else has.
+    let terminal = unsafe { OwnedFd::from_raw_fd(libc::posix_openpt(libc::O_RDWR)) };
+    let fd = terminal.as_raw_fd();
+    assert!(is_terminal(fd));
+    let (reader, writer) = pipe(Keep::Read).expect("a pipe");
+    assert!(!is_terminal(reader) && !is_terminal(writer));
+    close(reader)
+        .and(close(writer))
+        .expect("both ends are open");
+    assert!([reader, -1, 99_999].iter().all(|&fd| !is_terminal(fd)));
+}

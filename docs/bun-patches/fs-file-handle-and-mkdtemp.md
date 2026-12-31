@@ -10,7 +10,7 @@
 | `crates/bunwasm-runtime/src/js/uv_errors.ts` | Original adapter | libuv's error table for `process.binding("uv")` and fs error messages. |
 | `crates/bunwasm-runtime/src/js/process.ts` | Original adapter | `process.binding("uv")`. |
 
-Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`. Behaviour was
+Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`, and `a7733435cf40429e3b35c36072769df2052b80f1` for `readLines`. Behaviour was
 compared with native Bun 1.4.4. No upstream file is patched.
 
 ## FileHandle

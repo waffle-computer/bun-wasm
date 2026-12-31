@@ -21,9 +21,9 @@
   Object.setPrototypeOf(ReadStream, fs.ReadStream);
   ReadStream.prototype = Object.assign(Object.create(fs.ReadStream.prototype), {
     _read(this: FileStream) {
-      waits.set(this, internal.require("live_input")(this.fd, chunk => {
+      waits.set(this, internal.require("live_input").waitForInput(this.fd, chunk => {
         waits.delete(this);
-        this.push(chunk === undefined ? null : Buffer.from(chunk));
+        this.push(chunk && Buffer.from(chunk));
       }, error => this.destroy(error)));
     },
     _destroy(this: FileStream, error: unknown, callback: (error?: unknown) => void) {
@@ -32,5 +32,7 @@
       fs.ReadStream.prototype._destroy.call(this, error, callback);
     },
   });
+  // Bun adds what a terminal can do to this prototype, and process.stdout and process.stderr have it as well.
+  internal.adoptWriters(fs.WriteStream.prototype);
   return { ReadStream, WriteStream: fs.WriteStream };
 })

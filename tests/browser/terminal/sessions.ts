@@ -95,11 +95,26 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
     await desk.type(`y${Key.Enter}`);
     await desk.shows("Read this.");
     await desk.type(Key.Enter);
+    await desk.shows("Nothing?");
+    await desk.type(Key.End);
+    await desk.shows("And now?");
+    await desk.type(`something${Key.Enter}`);
     await desk.shows("lines:");
     await desk.type(`first${Key.Enter}`);
     await desk.shows("got first");
     await desk.type(`end${Key.Enter}`);
     await left;
+  },
+  async "the next program"(desk) {
+    for (const way of ["by itself", "with exit", "with an error", "after destroy", "on another descriptor"]) {
+      const left = desk.submit(`bun leaves.ts "${way}" 2> errors; bun next.ts`);
+      await desk.shows(`${way} true\nnext:`);
+      await desk.paste(`${way}x${Key.Rubout}\n`);
+      await left;
+    }
+  },
+  async writers(desk) {
+    await desk.submit("bun writers.ts");
   },
   async "a terminal that it opens"(desk) {
     const left = desk.submit("echo piped | bun own.ts; echo status $?");
