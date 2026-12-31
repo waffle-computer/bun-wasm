@@ -1,6 +1,7 @@
 /** What people do with each program first. The projects are in `projects/`, and nothing in them knows where it runs. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Desk } from "../desk.ts";
 import type { Session } from "./session.ts";
 
 const ENTER = "\r";
@@ -123,6 +124,20 @@ async function createVite(session: Session): Promise<void> {
   await session.run("what was built", "ls dist && grep -c '<script' dist/index.html");
 }
 
+const SEND_LOOKS = 30;
+const LOOK_MS = 100;
+/** Gemini CLI has the text when its input is empty again or it has gone on. Until it has drawn a frame it drops Enter, and a person presses again. */
+async function sendToGemini(desk: Desk, text: string): Promise<void> {
+  const isSent = (screen: string): boolean => screen.includes("Type your message") || screen.includes("Allow execution");
+  await desk.type(text);
+  await desk.shows(text);
+  for (let look = 0; ; look++) {
+    if (look % SEND_LOOKS === 0) await desk.type(ENTER);
+    await Bun.sleep(LOOK_MS);
+    if (isSent(await desk.shows(""))) return;
+  }
+}
+
 async function gemini(session: Session): Promise<void> {
   const { desk, folder } = session;
   const GEMINI = "../../node_modules/.bin/gemini";
@@ -131,9 +146,7 @@ async function gemini(session: Session): Promise<void> {
   await session.run("version", `${GEMINI} --version`);
   await session.use("work with it", `${GEMINI} -m gemini-2.5-flash`, async () => {
     await desk.shows("Type your message");
-    await desk.type("Change the greeting");
-    await desk.shows("Change the greeting");
-    await desk.type(ENTER);
+    await sendToGemini(desk, "Change the greeting");
     await desk.shows("Allow execution");
     await desk.type(ENTER);
     await desk.shows("Apply this change");
