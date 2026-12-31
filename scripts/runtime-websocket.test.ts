@@ -346,13 +346,20 @@ class HeldBlob extends Blob {
 let openSource: string | undefined;
 
 // A client past its handshake. `events` holds what the program sees, `frames` what the server would get.
+// `closed` and `closeSent` resolve with the close event and the close frame, however many turns they take.
 function openClient(timers?: (() => void)[]) {
   openSource ??= emittedSource();
   const socket = client(openSource, timers);
   const connection = field(socket, "_conn");
   const frames: ReturnType<typeof maskedFrame>[] = [];
   const events: unknown[] = [];
-  setField(connection, "write", (bytes: Uint8Array) => { frames.push(maskedFrame(bytes)); });
+  const closed = Promise.withResolvers<void>();
+  const closeSent = Promise.withResolvers<void>();
+  setField(connection, "write", (bytes: Uint8Array) => {
+    const frame = maskedFrame(bytes);
+    frames.push(frame);
+    if (frame.opcode === 8) closeSent.resolve();
+  });
   function destroy() {
     if (field(connection, "closed")) return;
     setField(connection, "closed", true);
@@ -362,15 +369,18 @@ function openClient(timers?: (() => void)[]) {
   setField(connection, "end", destroy);
   call(socket, "addEventListener", ["message", (event: Event) => events.push(["message", field(event, "data")])]);
   call(socket, "addEventListener", ["error", (event: Event) => events.push(["error", field(event, "message")])]);
-  call(socket, "addEventListener", ["close", (event: Event) => events.push(["close", field(event, "code"), field(event, "wasClean")])]);
+  call(socket, "addEventListener", ["close", (event: Event) => {
+    events.push(["close", field(event, "code"), field(event, "wasClean")]);
+    closed.resolve();
+  }]);
   const accept = createHash("sha1").update(`${field(socket, "_key")}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
   call(socket, "_handshake", [new TextEncoder().encode(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)]);
-  return { socket, connection, frames, events, destroy };
+  return { socket, connection, frames, events, destroy, closed: closed.promise, closeSent: closeSent.promise };
 }
 const closeFrame = { opcode: 8, payload: Buffer.concat([Buffer.from([4002 >> 8, 4002 & 255]), Buffer.from("bye")]) };
 
 test("WebSocket close waits for the messages queued behind a Blob, and nothing later joins them", async () => {
-  const { socket, connection, frames, events } = openClient();
+  const { socket, connection, frames, events, closeSent } = openClient();
   const blob = new HeldBlob(["one"]);
   call(socket, "send", [blob]);
   call(socket, "send", ["two"]);
@@ -381,7 +391,7 @@ test("WebSocket close waits for the messages queued behind a Blob, and nothing l
   call(connection, "onData", [new Uint8Array([0x81, 1, 120])]);
   expect(events).toEqual([]);
   blob.release();
-  await Bun.sleep(0);
+  await closeSent;
   expect(frames).toEqual([{ opcode: 2, payload: Buffer.from("one") }, { opcode: 1, payload: Buffer.from("two") }, closeFrame]);
   expect(field(socket, "_pendingBytes")).toBe(0);
   call(connection, "onClose");
@@ -404,7 +414,7 @@ test("WebSocket queues the bytes of every type as they are at send()", async () 
     given => { structuredClone(given.buffer, { transfer: [given.buffer] }); },
   ];
   for (const [name, expected, view] of views) for (const change of changes) for (const [verb, opcode] of [["send", 2], ["ping", 9], ["pong", 10]] as const) {
-    const { socket, frames, destroy } = openClient();
+    const { socket, frames, destroy, closeSent } = openClient();
     const blob = new HeldBlob(["one"]);
     const given = bytes();
     call(socket, "send", [blob]);
@@ -412,7 +422,7 @@ test("WebSocket queues the bytes of every type as they are at send()", async () 
     call(socket, "close", [4002, "bye"]);
     change(given);
     blob.release();
-    await Bun.sleep(1);
+    await closeSent;
     expect([name, frames]).toEqual([name, [{ opcode: 2, payload: Buffer.from("one") }, { opcode, payload: Buffer.from(expected) }, closeFrame]]);
     destroy();
   }
@@ -420,12 +430,12 @@ test("WebSocket queues the bytes of every type as they are at send()", async () 
 
 test("WebSocket terminate ends a close that waits for a Blob, and the Blob is never sent", async () => {
   for (const calls of [["close", "terminate"], ["terminate"], ["terminate", "close", "terminate"]]) {
-    const { socket, frames, events } = openClient();
+    const { socket, frames, events, closed } = openClient();
     const blob = new HeldBlob(["one"]);
     call(socket, "send", [blob]);
     call(socket, "send", ["two"]);
     for (const name of calls) call(socket, name);
-    await Bun.sleep(5);
+    await closed;
     expect(events).toEqual([["close", 1006, false]]);
     blob.release();
     await Bun.sleep(5);
@@ -437,10 +447,10 @@ test("WebSocket terminate ends a close that waits for a Blob, and the Blob is ne
 });
 
 test("WebSocket terminate does not wait for the answer to a close frame", async () => {
-  const { socket, frames, events } = openClient();
+  const { socket, frames, events, closed } = openClient();
   call(socket, "close", [4002, "bye"]);
   call(socket, "terminate");
-  await Bun.sleep(5);
+  await closed;
   expect(frames).toEqual([closeFrame]);
   expect(events).toEqual([["close", 1006, false]]);
 });
@@ -466,13 +476,15 @@ test("WebSocket reports one end when the peer goes away while a Blob is read, wh
   const outcomes: ((blob: HeldBlob) => void)[] = [blob => blob.release(), blob => blob.read.reject(new Error("read failed"))];
   const cases = ends.flatMap(([expected, end]) => outcomes.flatMap(settle => [true, false].map(closing => ({ expected, end, settle, closing }))));
   for (const { expected, end, settle, closing } of cases) {
-    const { socket, connection, frames, events, destroy } = openClient();
+    const { socket, connection, frames, events, destroy, closed } = openClient();
     const blob = new HeldBlob(["one"]);
     call(socket, "send", [blob]);
     call(socket, "send", ["two"]);
     if (closing) call(socket, "close", [4002, "bye"]);
     end(connection, destroy);
     settle(blob);
+    await closed;
+    // Time for a second event, which must not come.
     await Bun.sleep(5);
     expect(events).toEqual([expected]);
     expect(frames.filter(({ opcode }) => opcode !== 8)).toEqual([]);
@@ -482,12 +494,14 @@ test("WebSocket reports one end when the peer goes away while a Blob is read, wh
 
 test("WebSocket fails once when a Blob cannot be read", async () => {
   for (const closing of [true, false]) {
-    const { socket, frames, events } = openClient();
+    const { socket, frames, events, closed } = openClient();
     const blob = new HeldBlob(["one"]);
     call(socket, "send", [blob]);
     call(socket, "send", ["two"]);
     if (closing) call(socket, "close", [4002, "bye"]);
     blob.read.reject(new Error("read failed"));
+    await closed;
+    // Time for a second event, which must not come.
     await Bun.sleep(5);
     expect(frames).toEqual([]);
     expect(events).toEqual([["error", "read failed"], ["close", 1006, false]]);
