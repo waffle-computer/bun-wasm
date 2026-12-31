@@ -1,0 +1,14 @@
+~/terminal $ bun shell.ts; echo status $?
+calc> one
+3
+calc> three
+5
+calc> ask
+child? from here
+child has from here
+calc> back
+4
+calc> 
+bye
+status 0
+~/terminal $
