@@ -105,6 +105,7 @@
 
   return {
     RESET,
+    isTruthy: truthy,
     get stdout() {
       return decide().stdout;
     },

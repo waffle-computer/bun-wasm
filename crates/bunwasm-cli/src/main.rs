@@ -30,6 +30,8 @@ Flags:
   -v, --version                  Print version and exit
       --revision                 Print version with revision and exit
   -h, --help                     Display this menu and exit
+      --watch                    Start the program again when a file that it loaded changes
+      --no-clear-screen          Keep the terminal's text when --watch starts the program again
       --hot                      Reload an ESM server in the same process
       --conditions <condition>   Add a package-export resolution condition
 
@@ -621,6 +623,19 @@ struct RunFlags {
     experimental_stream_iter: bool,
 }
 
+impl RunFlags {
+    /// For a program of ours, which has no file that somebody edits.
+    fn unwatched(self) -> RunFlags {
+        match self.mode {
+            RunMode::Watch => RunFlags {
+                mode: RunMode::Once,
+                ..self
+            },
+            RunMode::Once | RunMode::Hot => self,
+        }
+    }
+}
+
 /// `bun exec <script>`: the script runs in the system shell (bash-web), as package scripts do.
 const EXEC: &str = "const shell = Bun.which(\"bash\") ?? Bun.which(\"sh\") ?? \"/bin/sh\";\n\
     const child = Bun.spawn([shell, \"-c\", process.argv[1]], { stdio: [\"inherit\", \"inherit\", \"inherit\"] });\n\
@@ -1029,7 +1044,14 @@ fn parse_command_with_flags(
                 exec_argv.push(arg);
                 continue;
             }
-            "--watch" => return usage_error("--watch restart mode is not supported in bun-wasm"),
+            // As in Bun, `--hot` wins over `--watch`.
+            "--watch" => {
+                if flags.mode == RunMode::Once {
+                    flags.mode = RunMode::Watch;
+                }
+                exec_argv.push(arg);
+                continue;
+            }
             "-v" | "--version" => {
                 return run_info_flag(resolve_info_flag(
                     InfoFlag::Version,
@@ -1099,6 +1121,10 @@ fn parse_command_with_flags(
             }
             "lint" | "fmt" | "check" => return Command::HandOver(Companion::Tools),
             "test" => {
+                if flags.mode == RunMode::Once && rest.as_slice().iter().any(|arg| arg == "--watch")
+                {
+                    flags.mode = RunMode::Watch;
+                }
                 return run_command(
                     Entry::Test(rest.collect()),
                     Vec::new(),
@@ -1107,7 +1133,11 @@ fn parse_command_with_flags(
                     flags,
                 );
             }
-            "build" | "bun" => return Command::Build(rest.collect()),
+            // `bun --watch build` is `bun build --watch`.
+            "build" | "bun" => {
+                let watch = (flags.mode == RunMode::Watch).then(|| "--watch".to_owned());
+                return Command::Build(watch.into_iter().chain(rest).collect());
+            }
             "install" | "i" | "ci" | "add" | "a" | "remove" | "rm" | "r" | "uninstall" | "pm"
             | "update" | "up" => return Command::HandOver(Companion::PackageManager),
             "x" | "bunx" => return x_command(rest.collect()),
@@ -1119,7 +1149,7 @@ fn parse_command_with_flags(
                     rest.collect(),
                     conditions,
                     exec_argv,
-                    flags,
+                    flags.unwatched(),
                 );
             }
             "exec" => {
@@ -1131,7 +1161,7 @@ fn parse_command_with_flags(
                     vec![script],
                     conditions,
                     exec_argv,
-                    flags,
+                    flags.unwatched(),
                 );
             }
             "upgrade" | "link" | "unlink" | "outdated" | "publish" | "patch" | "patch-commit"
@@ -1279,6 +1309,12 @@ fn main() {
         Command::Run(entry, args, conditions, exec_argv, flags) => {
             (entry, args, conditions, exec_argv, flags)
         }
+    };
+    // The program that made this worker starts it anew.
+    let flags = if std::env::var_os("BUNWASM_WORKER_INIT").is_some() {
+        flags.unwatched()
+    } else {
+        flags
     };
     let code = bunwasm_runtime::run(Options {
         entry,

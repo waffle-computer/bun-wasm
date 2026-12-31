@@ -25,7 +25,7 @@ function fixture(runMain: () => unknown) {
     isExecutionUnwind: (error: unknown) => error instanceof ProgramIsOver };
   const host = new EngineHost(options, done.resolve, done.reject);
   host.entry = { kind: "script", main: "/app/build" };
-  host.native = { tlsDispose() { cleanup.push("tls"); }, closeAllDirs() { cleanup.push("dirs"); }, flushOutput() { cleanup.push("flush"); } };
+  host.native = { runMode: () => "once", tlsDispose() { cleanup.push("tls"); }, closeAllDirs() { cleanup.push("dirs"); }, flushOutput() { cleanup.push("flush"); } };
   host.internal = { runMain, handleUncaught(error: unknown) { errors.push(error); return false; }, workerStartup: { cancel() { cleanup.push("startup"); } } };
   host.disposeNativeStreams = context.installNativeStreamState();
   const result = done.promise.then(code => ({ code }), error => ({ error }));
@@ -48,6 +48,23 @@ for (const mode of ["sync", "async"] as const) {
     expect(f.errors).toEqual([]);
   });
 }
+
+test("a program that another one follows leaves with the kernel's own error, and does nothing more", async () => {
+  const control = new ProgramIsOver("process image replaced");
+  const f = fixture(() => f.host.replaceProgram(() => { throw control; }));
+  f.host.runEntry();
+  f.host.pump();
+  await Promise.resolve();
+  expect(f.host.exited).toBe(true);
+  expect([f.errors, f.exits, f.cleanup]).toEqual([[], [], []]);
+  expect(() => f.host.replaceProgram(() => { throw control; })).toThrow(control);
+});
+
+test("a program that can't be followed goes on, and hears why", () => {
+  const f = fixture(() => undefined);
+  expect(f.host.replaceProgram(() => "no such file")).toBe("no such file");
+  expect(f.host.exited).toBe(false);
+});
 
 for (const error of [new Error("native failed"), { message: "process image replaced" }, 143]) {
   test(`ordinary throw ${Bun.inspect(error)} still reaches the guest error handler and exit 1`, async () => {
@@ -278,7 +295,7 @@ function tickHostHarness(extraContext: Record<string, unknown> = {}) {
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
+  host.native = { runMode: () => "once", tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
   const baseInternal = {
     pumpSignals: () => false,
     untilNextTimer: () => -1,
@@ -512,7 +529,7 @@ test("native.gc() schedules one unref'd post-turn collection and cancels it on e
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
+  host.native = { runMode: () => "once", tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
   const natives = host.valueNatives(() => undefined);
 
   natives.gc();

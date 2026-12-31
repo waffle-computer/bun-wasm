@@ -10,7 +10,7 @@ The runtime prepares the complete static graph before running application bodies
 
 The first subset supports file ESM, static imports, JSON and explicit text imports, re-exports, cycles, top-level await and session-local dynamic imports. Repeated imports in one evaluation share a namespace. Later evaluations get fresh file modules, but builtin exports remain process-owned.
 
-A package script may run its literal `bun --hot run server.ts` command. An outer `bun --hot run dev` request for a package script is not supported. `--watch` restart mode is also unsupported.
+A package script may run its literal `bun --hot run server.ts` command. An outer `bun --hot run dev` request for a package script is not supported. With `--watch` the program starts again instead: [Watched runs](watch-run.md).
 
 CommonJS graphs and file `require`, including `createRequire` and `Module.require`, are rejected in hot application context. Builtin requires remain available. Other excluded forms are eval, stdin, workers, tests, multiple servers, port zero, changed listener addresses, TLS, Unix listeners, routes, HTMLBundle entries and application WebSocket replacement.
 

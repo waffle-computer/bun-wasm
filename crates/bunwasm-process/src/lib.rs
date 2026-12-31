@@ -472,6 +472,39 @@ pub fn exec(file: &str, argv: &[String]) -> Errno {
     last_errno()
 }
 
+/// Becomes the program in `file` as if a parent had started it: of all descriptors it gets the standard
+/// streams and those in `kept`, and no signal is blocked. Comes back only when that fails.
+pub fn exec_afresh(file: &str, argv: &[String], kept: &[i32]) -> Errno {
+    // The new program can do without any of the three, and without this one only as it is.
+    restore_terminal().ok();
+    leave_descriptors(kept).ok();
+    Signals::none().change_mask(libc::SIG_SETMASK).ok();
+    exec(file, argv)
+}
+
+/// Only the standard streams and `kept` stay open for the next program of this process.
+fn leave_descriptors(kept: &[i32]) -> io::Result<()> {
+    let mut open = Vec::new();
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        open.extend(
+            entry?
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<i32>().ok()),
+        );
+    }
+    for fd in open.into_iter().filter(|&fd| fd > libc::STDERR_FILENO) {
+        let flag = if kept.contains(&fd) {
+            0
+        } else {
+            libc::FD_CLOEXEC
+        };
+        // SAFETY: changes a flag of a descriptor number. The one of the list above is closed by now.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, flag) };
+    }
+    Ok(())
+}
+
 // `posix_spawnp` with a search path of its own.
 #[cfg(target_os = "wasi")]
 unsafe extern "C" {
@@ -608,6 +641,11 @@ impl Signals {
         Ok(())
     }
 
+    fn has(&self, signal: i32) -> Result<bool, Errno> {
+        // SAFETY: an initialized set.
+        Ok(checked(unsafe { libc::sigismember(&self.0, signal) })? != 0)
+    }
+
     fn change_mask(&self, how: i32) -> Result<(), Errno> {
         // SAFETY: an initialized set, and no wish for the old one.
         checked(unsafe { libc::sigprocmask(how, &self.0, std::ptr::null_mut()) })?;
@@ -630,6 +668,14 @@ struct Inbox {
     watched: Signals,
     handled: Vec<i32>,
     arrived: VecDeque<i32>,
+    held: Option<Held>,
+}
+
+/// A signal without a handler that waits for [`release`].
+#[derive(Clone, Copy)]
+struct Held {
+    signal: i32,
+    has_come: bool,
 }
 
 thread_local! {
@@ -652,6 +698,7 @@ impl Inbox {
             watched,
             handled: Vec::new(),
             arrived: VecDeque::new(),
+            held: None,
         })
     }
 
@@ -674,6 +721,7 @@ impl Inbox {
         set_action(signal, libc::SIG_DFL)?;
         self.update()?;
         self.handled.push(signal);
+        self.held = self.held.filter(|held| held.signal != signal);
         Ok(())
     }
 
@@ -704,7 +752,39 @@ impl Inbox {
         }
     }
 
+    /// Does nothing for one that somebody handles.
+    fn hold(&mut self, signal: i32) -> Result<(), Errno> {
+        if self.handled.contains(&signal) {
+            return Ok(());
+        }
+        // Blocked first: otherwise one that comes in between would end the process.
+        Signals::only(signal)?.change_mask(libc::SIG_BLOCK)?;
+        if !self.watched.has(signal)? {
+            self.watched.add(signal)?;
+            self.update()?;
+        }
+        let has_come = false;
+        self.held = Some(Held { signal, has_come });
+        Ok(())
+    }
+
+    fn release(&mut self) -> Result<bool, Errno> {
+        if self.held.is_none() {
+            return Ok(false);
+        }
+        self.receive();
+        let Some(Held { signal, has_come }) = self.held.take() else {
+            return Ok(false);
+        };
+        Signals::only(signal)?.change_mask(libc::SIG_UNBLOCK)?;
+        Ok(has_come)
+    }
+
     fn keep(&mut self, signal: i32) {
+        if let Some(held) = self.held.as_mut().filter(|held| held.signal == signal) {
+            held.has_come = true;
+            return;
+        }
         if self.handled.contains(&signal) && !self.arrived.contains(&signal) {
             self.arrived.push_back(signal);
         }
@@ -754,6 +834,17 @@ pub fn set_disposition(signal: i32, disposition: Disposition) -> Result<(), Errn
         Signals::only(signal)?.change_mask(libc::SIG_UNBLOCK)?;
     }
     Ok(())
+}
+
+/// Until [`release`], `signal` doesn't do what it does without a handler. For the time that a program
+/// waits in its event loop: while it computes, nobody would ask for a signal.
+pub fn hold(signal: i32) -> Result<(), Errno> {
+    with_inbox(|inbox| inbox.hold(signal))
+}
+
+/// Ends what [`hold`] began. Answers whether the signal came since.
+pub fn release() -> Result<bool, Errno> {
+    with_inbox(Inbox::release)
 }
 
 /// The next signal that somebody handles, in the order of their arrival.

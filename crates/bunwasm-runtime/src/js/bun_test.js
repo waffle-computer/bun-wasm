@@ -3158,6 +3158,7 @@
       else if (flag === "--max-concurrency") options.maxConcurrency = Number(value());
       else if (flag === "--todo") options.runTodo = true;
       else if (flag === "--update-snapshots" || flag === "-u") options.updateSnapshots = true;
+      else if (flag === "--watch-kill-signal") value();
       else if (arg.startsWith("-")) continue;
       else filters.push(arg);
     }
@@ -3246,6 +3247,7 @@
       return true;
     } catch (error) {
       reportUnhandledError(error);
+      internal.watchRun?.failed(error);
       summary.fail++;
       return false;
     } finally {
@@ -3317,6 +3319,7 @@
     const state = discover(cwd, filters);
     if (state.files.length === 0) {
       printNoTestsFound(filters, state);
+      internal.watchRun?.stop();
       globalThis.process.exitCode = 1;
       return;
     }

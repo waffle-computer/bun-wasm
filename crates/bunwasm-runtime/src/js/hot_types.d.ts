@@ -119,7 +119,7 @@ declare namespace BunWasm {
     mapPosition(name: string, line: number, column: number): [number, number] | undefined;
     hotMapLookup?: Native["mapPosition"];
     randomBytes(length: number): Uint8Array;
-    runMode(): "hot" | "once";
+    runMode(): "hot" | "once" | "watch";
     hotPrepare(generation: number, name: string): HotSource;
     hotDigest(path: string): string;
     hotMapPosition(record: string | undefined, map: string | undefined, shift: number, offset: number, line: number, column: number): [number, number];

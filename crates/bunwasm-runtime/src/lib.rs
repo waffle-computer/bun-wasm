@@ -60,6 +60,7 @@ mod test_diff;
 mod tls;
 pub mod transpiler;
 mod watch_natives;
+mod watch_run;
 mod x509;
 mod zlib_ffi;
 
@@ -89,7 +90,10 @@ pub enum Entry {
 pub enum RunMode {
     #[default]
     Once,
+    /// A changed module replaces the old one in the running program.
     Hot,
+    /// A changed file starts the program again.
+    Watch,
 }
 
 pub struct Options {
@@ -146,6 +150,8 @@ pub(crate) struct State {
     exec_argv: Vec<String>,
     experimental_stream_iter: bool,
     mode: RunMode,
+    /// Only with [`RunMode::Watch`].
+    watch: Option<RefCell<watch_run::WatchRun>>,
 }
 
 impl State {
@@ -187,6 +193,7 @@ impl State {
             exec_argv,
             experimental_stream_iter,
             mode: RunMode::Once,
+            watch: None,
         }
     }
 
@@ -301,6 +308,9 @@ fn new_state(
         transpiler,
     );
     state.mode = mode;
+    if mode == RunMode::Watch {
+        state.start_watching();
+    }
     let state = Rc::new(state);
     *state.main.borrow_mut() = main_path.clone();
     if let Entry::File(arg) = entry {

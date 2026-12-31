@@ -1152,7 +1152,11 @@
       internal.hotRun = internal.require("hot_run");
       return internal.hotRun.run(path);
     }
-    if (typeof path !== "string") return scripts.run(path);
+    if (typeof path !== "string") {
+      // As in Bun, a package script runs once: the programs that it starts have flags of their own.
+      internal.watchRun?.stop();
+      return scripts.run(path);
+    }
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
@@ -1305,23 +1309,36 @@
   }
 
   // Plain messages like `Module not found "x"` print without a stack.
-  function printFatal(err) {
+  function printFatal(err, versionLine = true) {
+    const version = versionLine ? `Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n` : "";
     if (err && err.name === "ResolveMessage" && Array.isArray(err.notes)) {
-      native.writeStderr(`${internal.require("resolve_message").format(err)}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(internal.require("resolve_message").format(err) + version);
       return;
     }
     if (err && typeof err.__bunwasmFormatted === "string") {
-      native.writeStderr(`${err.__bunwasmFormatted}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(err.__bunwasmFormatted + version);
       return;
     }
     if (err && err.__bunwasmPlain) {
       native.writeStderr(`error: ${err.message}\n\nBun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
       return;
     }
-    printError(err);
+    printError(err, versionLine);
   }
 
-  internal.reportHotError = printFatal;
+  internal.reportHotError = (err) => printFatal(err);
+
+  // With --watch an error ends the program, but not the process: that waits for a change, and what
+  // the program has left behind goes on (loopStopped). As in Bun, a missing entry ends both.
+  // Answers whether it is so.
+  function survivesError(err) {
+    if (!internal.watchRun || err?.__bunwasmPlain) return false;
+    printFatal(err, false);
+    unclaimedErrors++;
+    internal.watchRun.failed(err);
+    if (native.wake) native.wake(0);
+    return true;
+  }
 
   internal.handleUncaught = function handleUncaught(err) {
     // Bun's test runner reports uncaught exceptions itself; the program's own listeners and
@@ -1335,7 +1352,7 @@
     const claimed = origin
       ? internal.runInContext(origin.context, () => dispatchUncaught(err, false), undefined, [])
       : dispatchUncaught(err, false);
-    if (claimed) return true;
+    if (claimed || survivesError(err)) return true;
     fatalExit("uncaught-exception", 1, err);
     return false;
   };
@@ -1361,6 +1378,7 @@
       return true;
     } catch (inner) {
       if (internal.exitStarted) throw inner;
+      if (survivesError(inner)) return false;
       fatalExit(reason, code, inner);
       return false;
     }
@@ -1418,6 +1436,7 @@
       }
       return true;
     }
+    if (survivesError(reason)) return true;
     if (internal.workerError) internal.workerError(reason);
     internal.traceExit("unhandled-rejection", 1, reason);
     if (!internal.workerError) printFatal(reason);

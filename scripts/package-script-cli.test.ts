@@ -21,7 +21,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
         pub fn executable() -> Result<String, i32> { Ok("/bin/bun".into()) }
         pub fn exec(_path: &str, _argv: &[String]) -> i32 { 2 }
       }
-      #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
+      #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot, Watch }
       enum Entry { File(String), Eval(String), Test(Vec<String>) }
       mod tool_args { ${toolArgs} }
       const HELP: &str = "help";

@@ -7,7 +7,7 @@ use crate::natives::Table;
 /// The C library for the guest has no `sys/inotify.h`, so these are the kernel's own calls. They
 /// answer negated error numbers.
 #[cfg(target_os = "wasi")]
-mod inotify {
+pub(crate) mod inotify {
     pub const CLOEXEC: i32 = 1;
     pub const NONBLOCK: i32 = 2;
 
@@ -38,7 +38,7 @@ mod inotify {
 }
 
 #[cfg(target_os = "linux")]
-mod inotify {
+pub(crate) mod inotify {
     pub const CLOEXEC: i32 = libc::IN_CLOEXEC;
     pub const NONBLOCK: i32 = libc::IN_NONBLOCK;
 

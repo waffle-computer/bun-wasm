@@ -436,6 +436,7 @@ impl State {
     }
 
     fn read_source(&self, path: &str) -> Result<(Rc<str>, Format), NativeError> {
+        self.watch_module(path);
         if let Some(code) = self.load_text_module(path)? {
             return Ok((Rc::from(code), Format::Esm));
         }

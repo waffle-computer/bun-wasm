@@ -12,7 +12,7 @@ const parser = source.slice(source.indexOf("enum Command {"), source.indexOf("//
 const tool = readFileSync(new URL("../crates/bunwasm-cli/src/tool_args.rs", import.meta.url), "utf8");
 const file = join(scratch, "args.rs");
 writeFileSync(file, `#![allow(dead_code)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot, Watch }
 enum Entry { File(String), Eval(String), Test(Vec<String>) }
 mod bunwasm_runtime { pub const BUN_VERSION: &str = "test"; pub const BUN_REVISION: &str = "test"; }
 mod bunwasm_process { pub fn executable() -> Result<String, i32> { Err(0) } pub fn exec(_: &str, _: &[String]) -> i32 { 0 } }
@@ -39,12 +39,30 @@ fn operands_and_conditions() {
     assert!(!run_flags.experimental_stream_iter); assert_eq!(conditions, ["--experimental-stream-iter"]);
 }
 fn unsupported() {
-    for argv in [vec!["--hot", "-e", "1"], vec!["--hot", "test"], vec!["--hot", "run", "-"], vec!["--watch", "entry.ts"], vec!["--hot", "build", "entry.ts"]] {
+    for argv in [vec!["--hot", "-e", "1"], vec!["--hot", "test"], vec!["--hot", "run", "-"], vec!["--hot", "build", "entry.ts"]] {
         assert!(matches!(parse_command(argv.into_iter().map(String::from).collect(), false), Command::Exit(1)));
     }
 }
+fn mode_of(argv: &[&str]) -> (RunMode, Vec<String>) {
+    let Command::Run(_, _, _, flags, run_flags) = parse_command(argv.iter().map(|arg| arg.to_string()).collect(), false) else { panic!("nothing to run: {argv:?}"); };
+    (run_flags.mode, flags)
+}
+fn watch_forms() {
+    for argv in [&["--watch", "entry.ts"][..], &["--watch", "run", "entry.ts"], &["run", "--watch", "entry.ts"], &["--watch", "-e", "1"], &["--watch", "-"], &["--watch", "test"]] {
+        assert_eq!(mode_of(argv), (RunMode::Watch, vec!["--watch".to_string()]), "{argv:?}");
+    }
+    assert_eq!(mode_of(&["test", "--watch"]).0, RunMode::Watch);
+    assert_eq!(mode_of(&["entry.ts", "--watch"]).0, RunMode::Once);
+    assert_eq!(mode_of(&["--watch", "repl"]).0, RunMode::Once);
+    for argv in [["--watch", "--hot", "entry.ts"], ["--hot", "--watch", "entry.ts"]] {
+        assert_eq!(mode_of(&argv).0, RunMode::Hot, "{argv:?}");
+    }
+    let build = parse_command(["--watch", "build", "entry.ts"].map(String::from).to_vec(), false);
+    assert!(matches!(build, Command::Build(args) if args == ["--watch", "entry.ts"]));
+}
 fn main() {
     hot_forms();
+    watch_forms();
     operands_and_conditions();
     unsupported();
     println!("hot CLI parser controls pass");

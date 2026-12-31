@@ -639,6 +639,7 @@ pub fn table(state: &Rc<State>) -> Table {
     crate::network_natives::install(&mut t);
     crate::process_natives::install(&mut t, state);
     crate::watch_natives::install(&mut t);
+    crate::watch_run::install(&mut t, state);
     crate::sqlite::install(&mut t);
     // Last, so it sees every native that can create a path.
     forget_required_after_path_changes(&mut t, state);
@@ -729,10 +730,10 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     t.add("mainArg", move |_| Ok(st.main_arg.borrow().clone().into()));
     let st = state.clone();
     t.add("runMode", move |_| {
-        Ok(if st.mode == crate::RunMode::Hot {
-            "hot"
-        } else {
-            "once"
+        Ok(match st.mode {
+            crate::RunMode::Once => "once",
+            crate::RunMode::Hot => "hot",
+            crate::RunMode::Watch => "watch",
         }
         .into())
     });

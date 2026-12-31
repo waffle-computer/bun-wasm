@@ -306,7 +306,7 @@ function errorFixture() {
   f.internal.workerError = (error: unknown) => f.context.forwarded.push(error);
 
   // Execute the actual bootstrap error-policy section against the actual process/EventEmitter.
-  const start = bootstrapSource.indexOf("  internal.handleUncaught =");
+  const start = bootstrapSource.indexOf("  // With --watch an error ends the program");
   const end = bootstrapSource.indexOf("  internal.beforeExit = function", start);
   if (start < 0 || end < 0) throw new Error("bootstrap error section missing");
   f.context.internal = f.internal;

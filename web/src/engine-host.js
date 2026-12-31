@@ -51,6 +51,8 @@ const nativeRevokeObjectURL = globalThis.URL && globalThis.URL.revokeObjectURL ?
 const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 // What the runtime's runTimers returns when an unclaimed error stopped the loop.
 const LOOP_STOPPED = -2;
+// What `runMode` says of a program that starts again when a file changes.
+const WATCH = "watch";
 const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const nativeDateNow = globalThis.Date.now.bind(globalThis.Date);
 const nativeQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
@@ -609,7 +611,8 @@ class EngineHost {
     if (typeof hostV8 === "string") native.engineVersion = ["v8", hostV8];
     native.DOMException = NativeDOMException;
     native.PlatformRequest = NativeRequest;
-    const mapPosition = native.mapPosition;
+    const { mapPosition, watchRestart } = native;
+    if (watchRestart) native.watchRestart = () => this.replaceProgram(watchRestart);
     Object.assign(native, this.valueNatives((name, line, col) => name.startsWith("bunwasm:hot:") && native.hotMapLookup ? native.hotMapLookup(name, line, col) : mapPosition(name, line, col)));
     return native;
   }
@@ -623,6 +626,7 @@ class EngineHost {
       ...createScriptEvaluation((code, filename) => host.evalAt(code, filename), mapPosition),
       sharedObjects,
       exit(code) {
+        host.internal?.replaceProgram?.();
         const status = (code | 0) & 0xff;
         host.exit(status);
         throw new ExitSignal(status);
@@ -1180,9 +1184,14 @@ class EngineHost {
   runEntry() {
     this.enterRoot();
     const { entry, internal } = this;
+    const isTest = entry.kind === "test";
+    if (this.native.runMode() === WATCH) {
+      this.guard(() => { internal.watchRun = internal.require("watch_run").start(this.native.execArgv().concat(isTest ? entry.args : []), isTest); });
+      if (this.exited) return;
+    }
     const run = () => {
       if (entry.kind === "eval") return this.importKey(entry.main);
-      if (entry.kind === "test") return internal.runTests(entry.args);
+      if (isTest) return internal.runTests(entry.args);
       return internal.runMain(entry.main);
     };
     let started;
@@ -1291,6 +1300,8 @@ class EngineHost {
     const step = fn => (this.ticks ? this.ticks.runTask(fn) : fn());
     // Read before anything looks at the kernel, so that news in between ends the next wait.
     const seenNews = this.o.news ? nativeAtomicsLoad(this.o.news, 0) : 0;
+    this.guard(() => this.internal.watchRun?.awake());
+    if (this.exited) return;
     const signalled = step(() => this.guard(() => this.internal.pumpSignals(), true));
     if (this.exited) return;
     // Drain ticks queued during the previous turn's host microtask checkpoint (including
@@ -1302,31 +1313,37 @@ class EngineHost {
       this.idleWait = false;
       return this.schedule(0);
     }
-    if (this.testComplete) return this.finish();
+    const { watchRun } = this.internal;
+    if (this.testComplete && !watchRun) return this.finish(seenNews);
     this.internal.ioPumped = false;
     let next = step(() => this.guard(() => this.internal.runTimers(), 0));
     if (this.exited) return;
     const io = this.guard(() => this.internal.ioPending(), 0);
     const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;
-    // A waiter without a reference doesn't keep the loop alive, but is served while something does.
-    const pumpsIo = isAlive && !(next === 0 && this.internal.ioPumped);
+    // A waiter without a reference doesn't keep the loop alive, but is served while something does, as `--watch`.
+    const pumpsIo = (isAlive || watchRun !== undefined) && !(next === 0 && this.internal.ioPumped);
     if (pumpsIo && step(() => this.guard(() => this.internal.pumpIo(next !== 0), true)) && next !== 0) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
     this.flush();
     if (this.exited) return;
     // Bun's is_event_loop_alive: an error an 'unhandledRejection' listener threw and no handler
     // claimed stops the loop, without 'beforeExit' (bootstrap.js loopStopped).
-    if (next === LOOP_STOPPED) return this.finish(true);
-    if (!isAlive) return this.finish();
+    if (next === LOOP_STOPPED) return this.finish(seenNews, true);
+    if (!isAlive && next !== 0) return this.finish(seenNews);
     this.idleWait = false;
     this.beforeExitRan = false;
     if (next === 0 || signalled) return this.schedule(0);
-    this.newsListener?.listen(seenNews);
+    this.awaitNews(seenNews);
     // A timer without a reference doesn't keep the loop alive, but comes due while something else does. Its
     // own wake() is not enough: `schedule` drops that while the host waits for something earlier.
     const untilTimer = next > 0 ? next : this.internal.untilNextTimer();
     if (untilTimer > 0) this.schedule(untilTimer);
     return undefined;
+  }
+
+  awaitNews(seenNews) {
+    this.guard(() => this.internal.watchRun?.asleep());
+    this.newsListener?.listen(seenNews);
   }
 
   // Every turn is a host task with an empty stack: the scheduler's MessageChannel and
@@ -1347,7 +1364,7 @@ class EngineHost {
     internal.ioEndPump = progressed => gate.endPump(progressed);
   }
 
-  finish(stopped = false) {
+  finish(seenNews, stopped = false) {
     // Chromium reports unhandled rejections in a later task: look once more
     // after one before deciding the program is done.
     if (!this.idleWait) {
@@ -1364,9 +1381,20 @@ class EngineHost {
       if (this.exited) return undefined;
       if (this.beforeExitRan) return this.schedule(0);
     }
+    if (this.internal.watchRun) return this.standBy(seenNews, stopped);
     this.beforeExitRan = false;
     const code = this.guard(() => this.internal.beforeExit(), 1);
     this.exit(typeof code === "number" ? code : 0);
+    return undefined;
+  }
+
+  // The program of `--watch` has nothing left to do, and the process waits for a change of its files.
+  // Whatever comes for the program meanwhile is served, and only after that 'beforeExit' comes again.
+  standBy(seenNews, stopped) {
+    this.beforeExitRan = true;
+    this.awaitNews(seenNews);
+    const untilTimer = stopped ? -1 : this.internal.untilNextTimer();
+    if (untilTimer > 0) this.schedule(untilTimer);
     return undefined;
   }
 
@@ -1407,6 +1435,19 @@ class EngineHost {
     if (!this.o.isExecutionUnwind?.(error)) return false;
     this.exit(undefined, { error });
     return true;
+  }
+
+  // `start` starts another program in this process, and comes back only when that fails. The other one
+  // begins once this Worker is gone, and one that stands still has two seconds for that in Chromium. So
+  // this one leaves with the kernel's own error, and the page ends the Worker between two tasks.
+  replaceProgram(start) {
+    this.o.sharedObjects?.settle();
+    try {
+      return start();
+    } catch (error) {
+      if (this.o.isExecutionUnwind?.(error)) this.exited = true;
+      throw error;
+    }
   }
 
   exit(code, result = { code }) {
