@@ -115,6 +115,30 @@ test("an I/O yield does not grant a second signal-driven deferral before callbac
   expect(pending).toBe(true);
 });
 
+test("the I/O of an iteration has a turn of its own, also after a callback that threw", () => {
+  const order: string[] = [];
+  const work = [() => { order.push("callback"); }, () => { order.push("throws"); throw new Error("callback"); }, () => { order.push("callback"); }];
+  const internal = {
+    callbacksLeft: () => false,
+    immediateBatches: 0,
+    pumpSignals: () => false,
+    pumpIo() { order.push("io"); return true; },
+    runTimers() { work.shift()?.(); return work.length > 0 ? 0 : -1; },
+  };
+  install(internal);
+  /** As the host calls: the microtasks run between two turns. */
+  function turn() {
+    order.push("turn");
+    try {
+      return internal.runTimers();
+    } catch {
+      return 0;
+    }
+  }
+  while (turn() === 0);
+  expect(order).toEqual(["turn", "callback", "turn", "io", "turn", "throws", "turn", "io", "turn", "callback"]);
+});
+
 for (const executable of [process.execPath, "node"]) {
   test(`native ${executable} reaches an immediate during microtask self-signalling`, () => {
     const guest = `

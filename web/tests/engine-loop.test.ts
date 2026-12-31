@@ -110,10 +110,10 @@ test("a turn that ran a signal's listener comes back at once, because its promis
   }
 });
 
-test("between two immediates descriptors are looked at only if something happened", () => {
+test("between two immediates the host comes back at once and leaves I/O to the scheduler", () => {
   const { host, order, delays } = engine({ next: 0, io: 1 });
   host.pump();
-  expect(order).toEqual(["signals", "timers", "io false"]);
+  expect(order).toEqual(["signals", "timers"]);
   expect(delays).toEqual([0]);
 });
 

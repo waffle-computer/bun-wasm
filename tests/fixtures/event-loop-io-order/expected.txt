@@ -1,3 +1,5 @@
 immediates 1 2 3 4 5 data next
 immediates 1 2 3 4 5 data next
 timers 1 2 3 4 5 next data
+immediates with jobs 1 tick1 job1 2 tick2 job2 data next
+timers with jobs 1 tick1 job1 2 tick2 job2 next data

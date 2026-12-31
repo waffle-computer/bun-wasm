@@ -8,6 +8,9 @@ Bun serves I/O once in an iteration, and so does the scheduler: after the timers
 were due and the immediates that were queued, one callback in a turn. What they queue
 waits until I/O had its turn, so callbacks that keep queuing immediates or timers
 cannot starve it (`tests/fixtures/event-loop-io-order`, `event-loop-io-fairness`).
+While callbacks are ready, the scheduler alone gives I/O its turn, and that turn comes after
+the microtasks of the last callback: a socket's data never overtakes a promise job that was
+queued before it arrived. The host looks at I/O itself only when it would wait anyway.
 Input that overtook a queued immediate made React programs handle a key with the state
 of the frame before. Immediate callbacks queued during an
 existing batch wait for the next batch, so due timers can run. Like Node's

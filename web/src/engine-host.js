@@ -1303,14 +1303,13 @@ class EngineHost {
       return this.schedule(0);
     }
     if (this.testComplete) return this.finish();
-    this.internal.ioPumped = false;
     let next = step(() => this.guard(() => this.internal.runTimers(), 0));
     if (this.exited) return;
     const io = this.guard(() => this.internal.ioPending(), 0);
     const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;
-    // A waiter without a reference doesn't keep the loop alive, but is served while something does.
-    const pumpsIo = isAlive && !(next === 0 && this.internal.ioPumped);
-    if (pumpsIo && step(() => this.guard(() => this.internal.pumpIo(next !== 0), true)) && next !== 0) next = 0;
+    // A waiter without a reference doesn't keep the loop alive, but is served while something does. While
+    // callbacks are ready, loop_scheduler.ts gives I/O its turn.
+    if (isAlive && next !== 0 && step(() => this.guard(() => this.internal.pumpIo(true), true))) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
     this.flush();
     if (this.exited) return;
