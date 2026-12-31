@@ -290,7 +290,7 @@
   }
 
   function makeReader() {
-    return internal.require("process_stdin")();
+    return internal.require("process_stdin").makeReader();
   }
 
   let stdout: BunWasm.ProcessWriter | undefined;

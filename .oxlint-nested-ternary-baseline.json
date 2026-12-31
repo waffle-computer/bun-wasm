@@ -18,9 +18,6 @@
     "crates/bunwasm-runtime/src/js/bun_file.ts": [
       "292bb8cc03233653"
     ],
-    "crates/bunwasm-runtime/src/js/bun_provided_internals.ts": [
-      "60899a5faae58a37"
-    ],
     "crates/bunwasm-runtime/src/js/bun_tcp.ts": [
       "52da3e59f5e73d29",
       "95c1b35b881d5921"

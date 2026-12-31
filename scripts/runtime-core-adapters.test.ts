@@ -60,7 +60,7 @@ function withoutBuiltinLoaderDeltas(source: string) {
   expect(property.getText(file).replace(/\s/g, "")).toBe('processBindingConstants:{getfs(){returninternal.require("node_fs").fs.constants;},}');
   expect(source[property.end]).toBe(",");
   // Internal modules the runtime serves itself (scripts/bun-builtins.json runtimeProvided).
-  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:errors":fetchInternal("internal:errors"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:validators":fetchInternal("internal:validators"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
+  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:abort_listener":fetchInternal("internal:abort_listener"),"internal:errors":fetchInternal("internal:errors"),"internal:fs/streams":()=>internal.require("terminal_streams"),"internal:repl/node-shims":fetchInternal("internal:repl/node-shims"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:util/inspect":fetchInternal("internal:util/inspect"),"internal:validators":fetchInternal("internal:validators"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
   expect(providedMap.end).toBeLessThan(property.pos);
   const providedLookup = "      const provided = runtimeProvided[name];\n      if (provided) return provided();\n";
   expect(source.split(providedLookup)).toHaveLength(2);
@@ -123,10 +123,11 @@ const originalTokens = {
   // a formatter that is read from its data descriptor.
   stack_trace: "aa68b7f2f1c4ebd5c1d74ea597d80294d3266f1b2d86ce4b936133f70208ef55",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
-  // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
-  bun_builtins: "341a3728030e1f67d86136785317e332213bab8e0ba90b35f0cb65c74c7bc6fa",
+  // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation, and for
+  // node:readline and node:tty: $toClass, the public names of $then and $resolve, and the terminal's functions.
+  bun_builtins: "fc577475a66aac0e470935cf10376bf8068e0940d93a58b6810ac01a0eb5d2ea",
 };
-const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 5250 };
+const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 6398 };
 
 for (const [label, before, after] of [
   ["true names", "return this.#frame.name || null;", 'return this.#frame.name || "";'],

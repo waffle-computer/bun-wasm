@@ -143,6 +143,7 @@
     write(...args: unknown[]) {
       for (const a of args) native.writeStdout(typeof a === "string" ? a : internal.toUint8(a));
     },
+    [Symbol.asyncIterator](this: object) { return internal.require("console_lines")(this); },
   };
 
   // --- console.table: Bun's box-drawing layout ------------------------------

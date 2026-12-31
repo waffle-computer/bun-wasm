@@ -6,7 +6,8 @@ The async helper correction adapts `once`, `on`, `_onceWrap`, and listener-limit
 handling from Bun `src/js/node/events.ts` at that same pin. `once` is an async
 function and validates options before registering listeners. `on` preserves
 `nodejs.kFirstEventParam`, validates positive safe-integer watermarks, pauses above
-the high watermark, and resumes below the low watermark. Closing clears the paused
+the high watermark, and resumes below the low watermark. The iterator shows both, its
+size and whether it has paused under `nodejs.watermarkData`. Closing clears the paused
 state before queued events drain. A fired once wrapper clears its emitter reference
 while retaining its public `.listener`, original receiver, and removal ordering.
 EventTarget limits use the exported limit symbol and reject unwritable storage.

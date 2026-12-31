@@ -47,8 +47,11 @@ No native hook is needed by `internal:freelist`, the initial loader probe. Engin
 | bunBuiltinNames | Generated upstream registry names | Implemented. |
 | bunBuiltinHookName | Generated JS2Native dispatch names | Implemented. |
 | bunBuiltinErrorCode | Bun's error-code ordering, including alternate constructors | Implemented. |
+| $toClass | Port of jsFunctionToClass | Implemented. |
+| $then, $resolve | The public methods of the same name | Implemented. |
+| createBunTTYFunctions, jsFunctionBunStringWidth | The runtime's terminal natives and `Bun.stringWidth` | Implemented. |
 | isPromise, isProxy, isError | Existing Engine methods through engine_natives.rs | Implemented. |
-| Bun JS2Native IDs 0 through 235 | Generated names in catalog.json | Stubs. Function invocation or binding-object initialization throws ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
+| Other Bun JS2Native IDs | Generated names in catalog.json | Stubs. Function invocation or binding-object initialization throws ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
 
 The catalog is the complete hook inventory. The following groups block the next module switches.
 
@@ -62,7 +65,6 @@ The catalog is the complete hook inventory. The following groups block the next 
 | buffer | Native module NodeBuffer, with additional engine-specific allocation and encoding hooks. |
 | stream | Native stream transfer and sink bindings, async context, validators, buffer dependency. |
 | timers | Shared native hooks and timer semantics. Existing timer natives can back the eventual adapter. |
-| readline | Stream, terminal, native string-width and validator hooks. |
 | fs, net, http, child_process | Native filesystem and socket bindings, streams, and process facilities. WASI host restrictions still apply. |
 
 ## Per-module status
@@ -82,7 +84,7 @@ The catalog is the complete hook inventory. The following groups block the next 
 | buffer | Blocked | Native module and allocation bindings. |
 | stream | Blocked | Native streams and dependencies. |
 | timers | Ours | Shared-hook and behavior comparison pending. |
-| readline | Blocked | Stream and terminal dependencies. |
+| readline, readline/promises, tty | Bun's | Over the runtime's own streams and terminal functions. See [the record](bun-patches/readline-input.md). |
 | console | Bun's constructor | The global singleton remains ours. ConsoleObject.ts is a global-object builtin, outside the module registry. |
 | Remaining public modules | Ours | Not switched by the loader mechanism. |
 

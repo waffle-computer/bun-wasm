@@ -133,20 +133,20 @@ export const CASES: Record<string, string> = {
     storage.run("S", () => ipc.finish());`,
   // stdin: data and end run in the frame of the read that delivered them (native Bun).
   "stdin construct A, read B": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => { stdin.on("data", chunk => see("data", String(chunk))); stdin.on("end", () => see("end")); stdin.resume(); });
     state.reads.push(Buffer.from("one"), 0);`,
   "stdin construct root, read B": `
-    const stdin = storage.run(undefined, () => modules.process_stdin());
+    const stdin = storage.run(undefined, () => modules.process_stdin.makeReader());
     storage.run("B", () => { stdin.on("data", chunk => see("data", String(chunk))); stdin.on("end", () => see("end")); stdin.resume(); });
     state.reads.push(Buffer.from("one"), 0);`,
   "stdin construct A, read root": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run(undefined, () => { stdin.on("data", chunk => see("data", String(chunk))); stdin.on("end", () => see("end")); stdin.resume(); });
     state.reads.push(Buffer.from("one"), 0);`,
   // After the first data, a read(0) in D starts the next read: the rest arrives in D.
   "stdin next read D": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => {
       stdin.on("data", chunk => { see("data", String(chunk)); if (String(chunk) === "one") { storage.run("D", () => stdin.read(0)); internal.realTimers.setImmediate(() => state.reads.push(Buffer.from("two"), 0)); } });
       stdin.on("end", () => see("end"));
@@ -155,7 +155,7 @@ export const CASES: Record<string, string> = {
     state.reads.push(Buffer.from("one"));`,
   // Paused in C, resumed in D, more input only after: the rest arrives in D.
   "stdin pause C, resume D": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => {
       stdin.on("data", chunk => {
         see("data", String(chunk));
@@ -169,7 +169,7 @@ export const CASES: Record<string, string> = {
     state.reads.push(Buffer.from("one"));`,
   // Resumed in C, then a read(0) in D while C's read is pending: the rest arrives in C.
   "stdin resume C, read D pending": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => {
       stdin.on("data", chunk => {
         see("data", String(chunk));
@@ -187,7 +187,7 @@ export const CASES: Record<string, string> = {
   // A data listener destroys stdin and then throws: the read's failure is its own, with nothing
   // more to deliver, and close keeps the read's frame.
   "stdin destroyed in data, then throws": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => {
       stdin.on("data", () => { see("data"); stdin.destroy(); throw new Error("listener"); });
       stdin.on("error", error => see("error", error.message));
@@ -196,7 +196,7 @@ export const CASES: Record<string, string> = {
     });
     state.reads.push(Buffer.from("one"));`,
   "stdin read error": `
-    const stdin = modules.process_stdin();
+    const stdin = modules.process_stdin.makeReader();
     storage.run("B", () => { stdin.on("error", error => see("error", error.code)); stdin.on("close", () => see("close")); stdin.resume(); });
     state.reads.push(-29);`,
   // Bun.serve: an explicit frame at serve() is where its requests run. Routes dispatch before any
@@ -316,13 +316,13 @@ export const RETIREMENT: Record<string, readonly string[]> = {
   ],
   "stdin destroyed with a read pending": [
     `var stdin = storage.run({ frame: "marker" }, () => { globalThis.marker = new WeakRef(storage.getStore());
-      const stream = modules.process_stdin(); stream.on("data", () => {}); stream.resume(); return stream; });
+      const stream = modules.process_stdin.makeReader(); stream.on("data", () => {}); stream.resume(); return stream; });
      internal.runTicks();`,
     "stdin.destroy();",
   ],
   "stdin read to its end": [
     `var stdin = storage.run({ frame: "marker" }, () => { globalThis.marker = new WeakRef(storage.getStore());
-      const stream = modules.process_stdin(); stream.on("data", () => {}); stream.resume(); return stream; });
+      const stream = modules.process_stdin.makeReader(); stream.on("data", () => {}); stream.resume(); return stream; });
      internal.runTicks();`,
     "state.reads.push(Buffer.from('x'), 0); internal.pumpIo();",
     "internal.pumpIo();",

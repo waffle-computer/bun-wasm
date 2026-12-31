@@ -12,16 +12,22 @@ space. This lets timers run between chunks and bounds default buffering to the
 Readable high water mark. Node's builtin handles pause/resume, encoding across
 chunks, readable events, EOF and async iteration.
 
-`ref` and `unref` update the current waiter's loop reference. Explicit pause
-releases that reference even if a read is waiting on an empty open pipe. Resume
-restores the caller's reference preference without closing or losing input. Destroy removes
+Who may read is as in Bun's `getStdinStream` (`src/js/builtins/ProcessObjectInternals.ts` at
+`a7733435cf40429e3b35c36072769df2052b80f1`), whose rules are adapted here. The stream owns the descriptor from
+`resume`, a `readable` listener, `ref` or a `read` that takes something. A tick after `pause`, unless it flows again,
+it gives it up: the waiter goes, and nothing is taken from the descriptor until something owns it again. A child with
+the same input or the shell then gets what is typed next. A read that the stream asked for meanwhile starts at that
+time. `ref` after `pause` owns the descriptor and so keeps the program alive, as in Bun; Node ends there.
+
+On a terminal the stream has the prototype of [`tty.ReadStream`](readline-input.md).
+
+`ref` and `unref` update the current waiter's loop reference. Destroy removes
 that reference immediately, prevents any further read and closes only fd 0. A canceled
 waiter retires at the next I/O pump without reading or subscribing again. The unrelated synchronous
 `readStdin` data native remains for explicit whole-file APIs and CLI input.
 
 The lifetime control also uses the generated guest stream bundle and actual
-net I/O waiter core to check pause, resume and explicit ref/unref. Native Node
-and Bun children exit after pause/ref with their parent write endpoint open.
+net I/O waiter core to check pause, resume and explicit ref/unref.
 These controls are not compiled-guest acceptance.
 
 The source factory controls use the real host Readable implementation with a
@@ -34,8 +40,7 @@ or native Bun control is not a substitute for those gates.
 Each pending read captures the async-context frame current when it starts
 ([resource frames](0008-await-context-hooks.md)); its data and end run in that frame, as native Bun 1.4.4
 reports (Node reports the frame `process.stdin` was first read in). A read requested while one is pending
-joins it, so a later `read(0)` does not move it. The shipped stream core reads ahead while paused, where Bun
-does not read: such a read belongs to the frame that resumes, with a new waiter. Finishing a read and destroy
+joins it, so a later `read(0)` does not move it. Finishing a read and destroy
 release its frame in a `finally`; a destroyed stream's retained waiter holds none.
 
 | Patch or source | Class | Change |

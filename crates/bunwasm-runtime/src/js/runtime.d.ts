@@ -187,7 +187,7 @@ declare namespace BunWasm {
     setMaxListeners(this: object, count: number): unknown;
   }
   interface Internal {
-    require(name: "events"): { new(options?: { captureRejections?: boolean }): NodeEmitter; call(target: object): void; prototype: NodeEmitter };
+    require(name: "events"): { new(options?: { captureRejections?: boolean }): NodeEmitter; call(target: object): void; prototype: NodeEmitter; addAbortListener(signal: AbortSignal, listener: (event?: Event) => void): object };
     require(name: "v8"): { serialize(value: unknown): BufferBytes; deserialize(value: unknown): unknown };
     require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown };
     /** The ports and broadcast channels that keep the loop alive. A set, so that taking and
@@ -303,6 +303,8 @@ declare namespace BunWasm {
       constructNativeReadable(target: Function, args: unknown[], newTarget: Function, original: unknown, onController: (controller: object, error: (reason: unknown) => void) => void): object;
     };
     require(name: "node_stream_core"): Record<string, unknown>;
+    builtin(name: "node:readline"): { Interface: new(options: { input: unknown; crlfDelay: number }) => object };
+    builtin(name: "node:tty"): { ReadStream: { prototype: object } };
     builtin(name: "node:stream"): {
       Duplex: unknown;
       Transform: CompressionConstructor;
@@ -509,6 +511,7 @@ declare namespace BunWasm {
 interface Blob { _bytes(): Uint8Array }
 
 declare var Bun: {
+  readonly stdin: { stream(): ReadableStream<Uint8Array<ArrayBuffer>> };
   inspect(value: unknown): string;
   stringWidth(value: string, options?: { ambiguousIsNarrow?: boolean; countAnsiEscapeCodes?: boolean }): number;
 };
@@ -541,6 +544,7 @@ declare namespace BunWasm {
     readonly destroyed: boolean;
     readonly readableLength: number;
     readonly readableEnded: boolean;
+    readonly readableFlowing: boolean | null;
     readable: boolean;
     setEncoding(encoding: unknown): this;
     resume(): this; pause(): this;
@@ -608,7 +612,15 @@ declare namespace BunWasm {
     traceExit(reason: string, code: number): void;
     getMainModule(): unknown;
     listenerChanged?: (target: object, name?: string | symbol) => void;
-    require(name: "process_stdin"): () => ProcessReader;
+    require(name: "live_input"): (fd: number, deliver: (chunk: Uint8Array<ArrayBuffer> | undefined) => void, fail: (error: unknown) => void) => () => void;
+    require(name: "terminal_streams"): object;
+    require(name: "bun_builtin_errors"): {
+      makeAbortError(message?: string, options?: ErrorOptions): Error;
+      makeBuiltinError(code: string, variant: number, args: readonly unknown[]): Error | undefined;
+      readonly validators: Readonly<Record<string, unknown>>;
+    };
+    require(name: "process_stdin"): { makeReader(): ProcessReader; readError(result: number): Error & { errno?: number } };
+    require(name: "console_lines"): (console: object) => AsyncGenerator<string>;
     require(name: "process_signals"): (process: NodeEmitter, names: ReadonlyMap<number, readonly string[]>, handled?: () => boolean) => () => boolean;
     /** Loading it installs the default 'warning' listener on the process global. */
     require(name: "process_warning"): {

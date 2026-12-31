@@ -664,6 +664,12 @@
       [Symbol.asyncIterator]() {
         return this;
       },
+      [Symbol.for("nodejs.watermarkData")]: {
+        get size() { return queue.length; },
+        get low() { return low; },
+        get high() { return high; },
+        get isPaused() { return paused; },
+      },
     };
     function resumeIfNeeded() {
       if (!paused || queue.length >= low) return;

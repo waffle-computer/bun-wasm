@@ -1,0 +1,7 @@
+Sure? [y/N] Capital? [y/N] Windows? [y/N] Empty? [y/N] A word? [y/N] Confirm [y/N] [true,true,true,false,false,false]
+Read this. [Enter] Alert [Enter] [null,null]
+Name? Empty? Empty, with a default? [Ann] Windows? [x] Empty on Windows? [x] Prompt ["日本 👍",null,"Ann","x y","x","nothing"]
+Long? Not ended? At the end? [x] At the end? [y/N] [5000,null,null,false]
+alert function alert 1 true
+confirm function confirm 1 true
+prompt function prompt 1 true

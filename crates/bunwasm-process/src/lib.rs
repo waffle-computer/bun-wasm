@@ -150,9 +150,21 @@ pub fn close(fd: i32) -> Result<(), Errno> {
 /// would wait.
 pub fn read(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
     // Other programs share the standard streams, so their flags stay as they are.
-    if fd <= libc::STDERR_FILENO && !is_ready(fd, libc::POLLIN)? {
+    if fd <= libc::STDERR_FILENO {
+        return read_when_ready(fd, room);
+    }
+    read_now(fd, room)
+}
+
+/// The same for a descriptor that waits by itself, such as a terminal that the program has opened.
+pub fn read_when_ready(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
+    if !is_ready(fd, libc::POLLIN)? {
         return Err(libc::EAGAIN);
     }
+    read_now(fd, room)
+}
+
+fn read_now(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
     let mut bytes = vec![0; room];
     // SAFETY: `bytes` is writable for its length.
     let count = unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), room) };

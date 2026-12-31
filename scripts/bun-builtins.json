@@ -6,7 +6,10 @@
     "internal:streams/fast-utf8-stream",
     "node:querystring",
     "node:punycode",
+    "node:readline",
+    "node:readline/promises",
     "node:stream/iter",
+    "node:tty",
     "node:wasi",
     "node-fetch",
     "undici",
@@ -14,7 +17,10 @@
     "vercel_fetch"
   ],
   "runtimeProvided": [
+    "internal:abort_listener",
     "internal:errors",
+    "internal:fs/streams",
+    "internal:repl/node-shims",
     "internal:streams/add-abort-signal",
     "internal:streams/destroy",
     "internal:streams/duplex",
@@ -22,6 +28,7 @@
     "internal:streams/readable",
     "internal:streams/writable",
     "internal:tls",
+    "internal:util/inspect",
     "internal:validators",
     "internal:webstreams_adapters"
   ]

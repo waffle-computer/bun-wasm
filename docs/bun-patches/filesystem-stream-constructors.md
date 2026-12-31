@@ -32,4 +32,8 @@ The missing exports broke destroy 1.2.0 `index.js` when compression 1.8.2 `index
 | [Filesystem stream constructors](#filesystem-stream-constructors) | Host feature | Original TypeScript callable `ReadStream`/`WriteStream` scaffolding over the shipped Node stream lifecycle and WASI descriptor operations. |
 | [`crates/bunwasm-runtime/src/js/fs_stream_constructors.ts`](#filesystem-stream-constructors) | Port | Adapts `ReadStream.prototype.close` and `WriteStream` custom `options.fs`/`_writev`/`flush`/deferred `_destroy`/short-write retry state machines from Bun `src/js/internal/fs/streams.ts` (`9510e74152073d850a18758ca41114d8f214ffa6`). |
 
+A stream closes its descriptor at once and tells of it on a later turn, as Bun does after `fs.close`. Code that has
+just read the last piece, such as a loop over the lines of a file, can then still wait for `close`. The fixture
+`file-handle-read-lines` compares this with Bun 1.4.5.
+
 [Ledger scope and pinned revisions](scope.md).

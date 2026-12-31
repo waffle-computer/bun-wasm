@@ -21,7 +21,7 @@ function fixture() {
   const closes: number[] = [];
   let netLoaded = false;
   const internal = {
-    primordials: { Boolean },
+    primordials: { Boolean }, nextTick: process.nextTick,
     native: { isatty: () => false, wake() {},
       procRead: () => chunks.shift() ?? -6, procClose(fd: number) { closes.push(fd); return 0; } },
     web: { Request, Response, Headers }, ioPending: () => 0, pumpIo: () => false,
@@ -40,7 +40,7 @@ function fixture() {
     },
   };
   const core = factory("node_stream_core.js")(internal);
-  const stdin = factory("process_stdin.ts")(internal)();
+  const stdin = factory("process_stdin.ts")(internal).makeReader();
   return { stdin, internal, chunks, closes };
 }
 
@@ -54,8 +54,13 @@ test("pause releases empty-open-pipe keepalive without close; resume retains inp
   await tick(); f.internal.pumpIo();
   expect(f.internal.ioPending()).toBe(0);
   expect(f.closes).toEqual([]);
+  // As in Bun, a paused stream that is referenced again reads again.
   f.stdin.ref();
+  expect(f.internal.ioPending()).toBe(1);
+  f.stdin.pause().unref();
+  await tick();
   expect(f.internal.ioPending()).toBe(0);
+  f.stdin.ref().pause();
   f.chunks.push(Buffer.from("later"));
   f.stdin.resume();
   await tick(); f.internal.pumpIo(); await tick();

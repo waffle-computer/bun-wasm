@@ -4,8 +4,8 @@
 // src/js/internal/webstreams_adapters.ts (ReadableFromWeb),
 // src/js/internal/tls.ts (nodeClientTlsToNative), and
 // src/js/internal/validators.ts; see
-// docs/bun-patches/bun-thirdparty-fetch-builtins.md and
-// docs/bun-patches/bun-fast-utf8-stream.md.
+// docs/bun-patches/bun-thirdparty-fetch-builtins.md,
+// docs/bun-patches/bun-fast-utf8-stream.md and docs/bun-patches/readline-input.md.
 (function (internal: BunWasm.Internal) {
   "use strict";
   type ReadableOptions = { objectMode?: boolean; highWaterMark?: number; encoding?: string; signal?: AbortSignal; responseBody?: boolean };
@@ -138,54 +138,7 @@
     return innerError || outerError;
   }
 
-  function inspectArg(value: unknown): string {
-    if (typeof value === "string") return `'${value}'`;
-    if (typeof value === "number" || typeof value === "boolean" || value === null || value === undefined) return String(value);
-    if (typeof value === "bigint") return `${value}n`;
-    return internal.describe(value);
-  }
-
-  function formatExpected(expected: unknown): string {
-    if (!Array.isArray(expected)) return String(expected);
-    if (expected.length === 1) return String(expected[0]);
-    if (expected.length === 2) return `${expected[0]} or ${expected[1]}`;
-    return `one of ${expected.slice(0, -1).join(", ")}, or ${expected[expected.length - 1]}`;
-  }
-
-  function makeAbortError(message?: string, options?: ErrorOptions) {
-    const err = new Error(message ?? "The operation was aborted", options);
-    err.name = "AbortError";
-    return Object.assign(err, { code: "ABORT_ERR" });
-  }
-
-  function makeBuiltinError(code: string, variant: number, args: readonly unknown[]): Error | undefined {
-    if (code === "ERR_INVALID_ARG_TYPE") {
-      const [name, expected, actual] = args;
-      const kind = String(name).includes(".") ? "property" : "argument";
-      return Object.assign(new TypeError(`The "${name}" ${kind} must be ${formatExpected(expected)}. Received ${internal.describe(actual)}`), { code });
-    }
-    if (code === "ERR_INVALID_ARG_VALUE") {
-      const [name, value, reason = "is invalid"] = args;
-      const kind = String(name).includes(".") ? "property" : "argument";
-      const Ctor = variant === 1 ? RangeError : TypeError;
-      return Object.assign(new Ctor(`The ${kind} '${name}' ${reason}. Received ${inspectArg(value)}`), { code });
-    }
-    if (code === "ERR_OUT_OF_RANGE") {
-      const [name, range, received] = args;
-      return Object.assign(new RangeError(`The value of "${name}" is out of range. It must be ${range}. Received ${inspectArg(received)}`), { code });
-    }
-    if (code === "ERR_INVALID_RETURN_VALUE") {
-      const [input, name, value] = args;
-      return Object.assign(new TypeError(`Expected ${input} to be returned from the "${name}" function but got ${internal.describe(value)}.`), { code });
-    }
-    if (code === "ERR_INVALID_STATE") {
-      const Ctor = variant === 2 ? RangeError : variant === 1 ? TypeError : Error;
-      return Object.assign(new Ctor(`Invalid state: ${String(args[0] ?? "")}`), { code });
-    }
-    if (code === "ERR_OPERATION_FAILED") return Object.assign(new Error(`Operation failed: ${String(args[0] ?? "")}`), { code });
-    if (code === "ERR_STREAM_WRITE_AFTER_END") return Object.assign(new Error("write after end"), { code });
-    return undefined;
-  }
+  const errors = internal.require("bun_builtin_errors");
 
   type StreamCore = {
     validators: Record<string, unknown>;
@@ -206,10 +159,37 @@
       kValidateObjectAllowArray: 2,
       kValidateObjectAllowFunction: 4,
       ...streamCore().validators,
+      ...errors.validators,
     });
   }
 
+  const Shown = { Wide: /^\p{Emoji_Presentation}$/u, Nothing: /^[\p{Cc}\p{Cf}\p{Me}\p{Mn}\p{Emoji_Modifier}]$/u } as const;
+  const SOFT_HYPHEN = "\u00ad";
+  function columnsOf(character: string): number {
+    if (Shown.Wide.test(character) || Bun.stringWidth(character) === 2) return 2;
+    return character !== SOFT_HYPHEN && Shown.Nothing.test(character) ? 0 : 1;
+  }
+  /** `getStringWidth` in Bun's src/js/internal/util/inspect.js. As in Node, each code point counts, also in an emoji of several. */
+  function getStringWidth(text: string, removeControlChars = true): number {
+    const { stripVTControlCharacters } = internal.builtin("node:util") as { stripVTControlCharacters(text: string): string };
+    const shown = removeControlChars ? stripVTControlCharacters(text) : text;
+    return Array.from(shown.normalize("NFC"), columnsOf).reduce((width, columns) => width + columns, 0);
+  }
+
+  // What readline takes from Bun's shims for node:repl. A guest has no permission model.
+  const nodeShims = {
+    debuglog: (section: string) => (internal.builtin("node:util") as { debuglog(section: string): unknown }).debuglog(section),
+    isEnabled: () => false,
+    has: () => true,
+  };
+
   return {
+    "internal:abort_listener": { get addAbortListener() { return internal.require("events").addAbortListener; } },
+    "internal:repl/node-shims": nodeShims,
+    get "internal:util/inspect"() {
+      const { inspect } = internal.builtin("node:util") as { inspect: unknown };
+      return { inspect, getStringWidth };
+    },
     "internal:webstreams_adapters": { _ReadableFromWeb: ReadableFromWeb },
     "internal:tls": { nodeClientTlsToNative },
     "internal:errors": { aggregateTwoErrors },
@@ -219,7 +199,7 @@
     get "internal:streams/end-of-stream"() { return streamCore().eos; },
     get "internal:streams/add-abort-signal"() { return { addAbortSignal: nodeStream().addAbortSignal }; },
     get "internal:streams/destroy"() { return { destroyer: streamCore().Stream.destroy }; },
-    makeAbortError,
-    makeBuiltinError,
+    makeAbortError: errors.makeAbortError,
+    makeBuiltinError: errors.makeBuiltinError,
   } as Record<string, unknown>;
 })

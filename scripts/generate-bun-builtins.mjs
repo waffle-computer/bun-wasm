@@ -111,6 +111,14 @@ function isExportMarker(node) {
   return ts.isExpressionStatement(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "$$EXPORT_END$$";
 }
 
+/** `Object.defineProperty(f, "prototype", { get() … })`, which only JavaScriptCore's builtin functions allow. */
+function definesPrototypeGetter(node) {
+  if (!ts.isCallExpression(node) || node.expression.getText?.() !== "Object.defineProperty") return false;
+  const [, name, descriptor] = node.arguments;
+  return ts.isStringLiteral(name) && name.text === "prototype" && ts.isObjectLiteralExpression(descriptor)
+    && descriptor.properties.some(property => property.name?.getText() === "get");
+}
+
 function lowerExport(node, factory, visit) {
   const marker = node.expression.expression;
   if (!ts.isCallExpression(marker) || marker.expression.text !== "$$EXPORT$$" || marker.arguments.length !== 1) throw new Error("Unexpected export marker");
@@ -122,17 +130,26 @@ function builtinTransformer(context) {
   const intrinsic = name => f.createPropertyAccessExpression(f.createIdentifier("intrinsics"), name);
   function visit(node) {
     if (isExportMarker(node)) return lowerExport(node, f, visit);
+    if (definesPrototypeGetter(node)) {
+      const [target, , descriptor] = node.arguments;
+      return f.createCallExpression(intrinsic("definePrototypeGetter"), undefined, [target, descriptor].map(part => ts.visitNode(part, visit)));
+    }
     if (ts.isPropertyAccessExpression(node) && intrinsicName(node.name)) return property(node);
+    if (ts.isPropertyAssignment(node) && intrinsicName(node.name)) return literalProperty(node);
     const name = intrinsicName(node);
     if (name) return intrinsic(name);
     if (ts.isIdentifier(node) && node.text.startsWith("__no_intrinsic__")) return f.createIdentifier(node.text.slice(16));
     return ts.visitEachChild(node, visit, context);
   }
+  const privateName = name => f.createCallExpression(intrinsic("privateName"), undefined, [f.createStringLiteral(name)]);
+  function literalProperty(node) {
+    return f.createPropertyAssignment(f.createComputedPropertyName(privateName(intrinsicName(node.name))), ts.visitNode(node.initializer, visit));
+  }
   function property(node) {
     const name = intrinsicName(node.name);
     const target = ts.visitNode(node.expression, visit);
     if (["call", "apply", "bind"].includes(name)) return f.createCallExpression(intrinsic("uncurry"), undefined, [target, f.createStringLiteral(name)]);
-    return f.createElementAccessExpression(target, f.createCallExpression(intrinsic("privateName"), undefined, [f.createStringLiteral(name)]));
+    return f.createElementAccessExpression(target, privateName(name));
   }
   return node => ts.visitNode(node, visit);
 }

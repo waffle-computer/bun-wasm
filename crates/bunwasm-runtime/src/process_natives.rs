@@ -93,15 +93,20 @@ pub(crate) fn subscriptions(watches: &[Watch]) -> Val {
     Val::Bytes(bytes.collect())
 }
 
+/// `procRead(fd, room, waits)`: `waits` when the descriptor is no pipe of this program, so that a read could wait.
 fn read(args: Args<'_>) -> NativeResult {
     let room = args.opt_num(1).unwrap_or(DEFAULT_READ_BYTES);
-    Ok(
-        match process::read(args.i32(0)?, room.clamp(1.0, MAX_READ_BYTES) as usize) {
-            Ok(bytes) if bytes.is_empty() => 0.into(),
-            Ok(bytes) => Val::Bytes(bytes),
-            Err(errno) => refused(errno),
-        },
-    )
+    let room = room.clamp(1.0, MAX_READ_BYTES) as usize;
+    let read = if args.bool(2) {
+        process::read_when_ready
+    } else {
+        process::read
+    };
+    Ok(match read(args.i32(0)?, room) {
+        Ok(bytes) if bytes.is_empty() => 0.into(),
+        Ok(bytes) => Val::Bytes(bytes),
+        Err(errno) => refused(errno),
+    })
 }
 
 fn write(fd: i32, bytes: &[u8]) -> i32 {

@@ -289,11 +289,16 @@
     return false;
   }
 
+  const MODIFIER_BASE = /^\p{Emoji_Modifier_Base}$/u;
+  function isSkinTone(cp) {
+    return cp >= 0x1f3fb && cp <= 0x1f3ff;
+  }
+
   function isZeroWidth(cp) {
     return (
       cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x200b && cp <= 0x200f) ||
       (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0x20d0 && cp <= 0x20ff) || cp === 0x2060 || cp === 0xfeff ||
-      (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0000 && cp <= 0xe007f)
+      cp === 0xad || (cp >= 0xe0000 && cp <= 0xe007f)
     );
   }
 
@@ -302,6 +307,8 @@
     const ambiguousIsNarrow = options.ambiguousIsNarrow !== false;
     void ambiguousIsNarrow;
     let width = 0;
+    let previous = "";
+    let previousWidth = 0;
     let previousZwj = false;
     for (const ch of text) {
       const cp = ch.codePointAt(0);
@@ -312,10 +319,19 @@
       if (previousZwj) {
         // Joined emoji sequences render as one glyph.
         previousZwj = false;
+        previous = ch;
+        continue;
+      }
+      // A skin tone belongs to the figure before it, and is one of its own without any.
+      if (isSkinTone(cp)) {
+        width += MODIFIER_BASE.test(previous) ? 2 - previousWidth : 2;
+        [previous, previousWidth] = ["", 2];
         continue;
       }
       if (isZeroWidth(cp)) continue;
-      width += isWide(cp) ? 2 : 1;
+      previous = ch;
+      previousWidth = isWide(cp) ? 2 : 1;
+      width += previousWidth;
     }
     return width;
   }

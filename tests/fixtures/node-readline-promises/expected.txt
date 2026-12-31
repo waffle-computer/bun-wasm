@@ -1,0 +1,19 @@
+one module: true true
+names: ["Interface","clearLine","clearScreenDown","createInterface","cursorTo","emitKeypressEvents","moveCursor","promises"] ["Interface","Readline","createInterface"] "Interface" "Interface"
+an answer: "one" "First? " true
+taken back: ["AbortError","ABORT_ERR","The operation was aborted","enough"]
+taken back before: ["AbortError","ABORT_ERR","The operation was aborted","AbortError"]
+closed: "waits for ever"
+after close: ["Error","ERR_USE_AFTER_CLOSE","readline was closed",null]
+promisify: "Ann"
+a completer that answers later: "hello"
+nothing yet: ""
+commit: "\u001b[2K\u001b[3;2H\u001b[1D\u001b[1B\u001b[0J"
+rollback: ""
+at once: "\u001b[5G"
+refused: ["TypeError","ERR_INVALID_ARG_TYPE","The \"stream\" argument must be of type Writable. Received an instance of Object",null]
+TypeError [ERR_INVALID_ARG_TYPE]: The "x" argument must be of type number. Received type symbol (Symbol(s))
+TypeError [ERR_INVALID_ARG_TYPE]: The "x" argument must be of type number. Received type string ('1')
+TypeError [ERR_INVALID_ARG_TYPE]: The "x" argument must be of type number. Received null
+RangeError [ERR_OUT_OF_RANGE]: The value of "x" is out of range. It must be an integer. Received 1.5
+RangeError [ERR_OUT_OF_RANGE]: The value of "x" is out of range. It must be an integer. Received NaN
