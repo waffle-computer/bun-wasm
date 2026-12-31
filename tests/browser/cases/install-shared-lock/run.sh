@@ -5,7 +5,7 @@ export BUN_CONFIG_REGISTRY=http://127.0.0.1:4874 BUN_INSTALL_CACHE_DIR=$here/cac
 ask() { bun -e 'process.stdout.write(await (await fetch(process.argv[1])).text())' "$BUN_CONFIG_REGISTRY/$1"; }
 install() { bun "$@" > "$here/log" 2>&1; echo "bun $* → $?"; }
 same() { if [ "$(cksum < "$1")" = "$(cksum < "$2")" ]; then echo "$1 is as before"; else echo "$1 has changed"; fi; }
-runs() { for name in "$@"; do echo "$name $(bun -p "require('$name')")"; done; }
+runs() { for name in "$@"; do echo "$name $(bun -e "console.log(require('$name'))")"; done; }
 project() { mkdir -p "$here/$1"; cd "$here/$1"; echo "$2" > package.json; echo "# $1"; }
 
 app='{"name":"app","dependencies":{"esbuild":"^0.1.0","lightningcss":"^1.0.0","rolldown":"^1.0.0","next":"^16.0.0"}}'
@@ -63,7 +63,7 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   # A lockfile says nothing about a WebAssembly build, but the last install does.
   project replaced '{"name":"replaced","dependencies":{"esbuild":"^0.1.0"}}'
   install install; ask other-bytes; rm -rf node_modules/esbuild "$here/cache"
-  install add helper; grep -o 'other bytes for .*' "$here/log"; bun -p 'Object.keys(require("./package.json").dependencies)'
+  install add helper; grep -o 'other bytes for .*' "$here/log"; bun -e 'console.log(Object.keys(require("./package.json").dependencies))'
   rm -rf node_modules; install install; runs esbuild
 fi
 kill $server; wait $server 2> /dev/null; echo "registry → $?"

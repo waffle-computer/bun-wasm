@@ -1,4 +1,4 @@
-From f60d0489a1881727e9c76359daa7b5ea9adf0720 Mon Sep 17 00:00:00 2001
+From 0305407130a903611cd4ea1e9910778903515e66 Mon Sep 17 00:00:00 2001
 From: Shaul Lavochkin <shaul9191@gmail.com>
 Date: Thu, 31 Dec 2026 17:41:57 +0200
 Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
@@ -12,11 +12,11 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
  .../PackageManager/security_scanner.rs        |  21 +
  src/install/lockfile/bun.lock.rs              |  12 +-
  src/install/lockfile/bun.lockb.rs             |   6 +
- src/install/npm.rs                            |   3 +-
+ src/install/npm.rs                            |   4 +-
  src/install/prune.rs                          |   9 +-
- src/install/wasi_platform.rs                  | 340 ++++++------
+ src/install/wasi_platform.rs                  | 343 ++++++-------
  src/install_types/resolver_hooks.rs           |  27 +-
- 11 files changed, 766 insertions(+), 348 deletions(-)
+ 11 files changed, 766 insertions(+), 352 deletions(-)
  create mode 100644 src/install/PackageManager/page_lockfile.rs
 
 diff --git a/src/install/PackageManager/PackageManagerEnqueue.rs b/src/install/PackageManager/PackageManagerEnqueue.rs
@@ -972,7 +972,7 @@ index 29e29599..eddb8e7f 100644
      // < Bun v1.0.4 stopped right here when reading the lockfile
      // So we add an extra 8 byte tag to say "hey, there's more data here"
 diff --git a/src/install/npm.rs b/src/install/npm.rs
-index 7b6bad6a..feb9f915 100644
+index 7b6bad6a..f0b7bdea 100644
 --- a/src/install/npm.rs
 +++ b/src/install/npm.rs
 @@ -1176,9 +1176,10 @@ pub mod package_manifest {
@@ -987,6 +987,14 @@ index 7b6bad6a..feb9f915 100644
  
          // Field order is hardcoded (descending alignment). Re-verify if the
          // layout changes.
+@@ -2470,7 +2471,6 @@ impl PackageManifest {
+         // `'static` references here (PORTING.md §Forbidden lifetime extension).
+         #[cfg(target_os = "wasi")]
+         let adapted_json = crate::wasi_platform::adapt_packument_json(
+-            expected_name,
+             json_buffer,
+             &scope.token,
+             &scope.auth,
 diff --git a/src/install/prune.rs b/src/install/prune.rs
 index e225258b..49498c2f 100644
 --- a/src/install/prune.rs
@@ -1021,7 +1029,7 @@ index e225258b..49498c2f 100644
          }
      };
 diff --git a/src/install/wasi_platform.rs b/src/install/wasi_platform.rs
-index 07fe1e50..98f5f479 100644
+index 07fe1e50..c2f219b5 100644
 --- a/src/install/wasi_platform.rs
 +++ b/src/install/wasi_platform.rs
 @@ -1,15 +1,13 @@
@@ -1046,7 +1054,15 @@ index 07fe1e50..98f5f479 100644
  use crate::resolution::Tag as ResolutionTag;
  use crate::{DependencyID, PackageID, invalid_package_id};
  
-@@ -33,6 +31,12 @@ unsafe extern "Rust" {
+@@ -20,7 +18,6 @@ unsafe extern "Rust" {
+     ) -> Option<&'static str>;
+ 
+     fn __bun_wasi_adapt_packument_json(
+-        expected_name: &[u8],
+         json_buffer: &[u8],
+         scope_token: &[u8],
+         scope_auth: &[u8],
+@@ -33,6 +30,12 @@ unsafe extern "Rust" {
          existing_deps: &[(&[u8], &[u8], bool)],
      ) -> Vec<(&'static str, String)>;
  
@@ -1059,7 +1075,7 @@ index 07fe1e50..98f5f479 100644
      fn __bun_wasi_has_ephemeral_cache() -> bool;
  
      fn __bun_wasi_is_bunx_install() -> bool;
-@@ -48,25 +52,6 @@ pub(crate) fn is_bunx_install() -> bool {
+@@ -48,25 +51,6 @@ pub(crate) fn is_bunx_install() -> bool {
      unsafe { __bun_wasi_is_bunx_install() }
  }
  
@@ -1085,7 +1101,23 @@ index 07fe1e50..98f5f479 100644
  pub(crate) fn substitute_package(
      package_name: &[u8],
      version_literal: &[u8],
-@@ -94,59 +79,120 @@ pub(crate) fn adapt_packument_json(
+@@ -76,7 +60,6 @@ pub(crate) fn substitute_package(
+ }
+ 
+ pub(crate) fn adapt_packument_json(
+-    expected_name: &[u8],
+     json_buffer: &[u8],
+     scope_token: &[u8],
+     scope_auth: &[u8],
+@@ -85,7 +68,6 @@ pub(crate) fn adapt_packument_json(
+     // SAFETY: linked by `bunwasm-pm`.
+     unsafe {
+         __bun_wasi_adapt_packument_json(
+-            expected_name,
+             json_buffer,
+             scope_token,
+             scope_auth,
+@@ -94,59 +76,120 @@ pub(crate) fn adapt_packument_json(
      }
  }
  
@@ -1249,7 +1281,7 @@ index 07fe1e50..98f5f479 100644
  }
  
  fn strip_url_userinfo(raw: &[u8]) -> Option<Vec<u8>> {
-@@ -223,6 +269,7 @@ fn build_wasi_dependency_row(
+@@ -223,6 +266,7 @@ fn build_wasi_dependency_row(
      lockfile: &mut Lockfile,
      name_str: &str,
      version_str: &str,
@@ -1257,7 +1289,7 @@ index 07fe1e50..98f5f479 100644
      log: &mut bun_ast::Log,
  ) -> Result<Dependency, AllocError> {
      let name_bytes = name_str.as_bytes();
-@@ -234,7 +281,7 @@ fn build_wasi_dependency_row(
+@@ -234,7 +278,7 @@ fn build_wasi_dependency_row(
      Ok(Dependency {
          name,
          name_hash,
@@ -1266,7 +1298,7 @@ index 07fe1e50..98f5f479 100644
          version: dependency::parse_with_tag(
              name,
              Some(name_hash),
-@@ -249,27 +296,8 @@ fn build_wasi_dependency_row(
+@@ -249,27 +293,8 @@ fn build_wasi_dependency_row(
  }
  
  impl Lockfile {
@@ -1296,7 +1328,7 @@ index 07fe1e50..98f5f479 100644
      }
  
      /// Validates and sanitizes every resolution and dependency URL in a
-@@ -346,7 +374,7 @@ impl Lockfile {
+@@ -346,7 +371,7 @@ impl Lockfile {
      }
  
      /// Strips URL userinfo from existing lockfile package URLs in place.
@@ -1305,7 +1337,7 @@ index 07fe1e50..98f5f479 100644
          let pkg_count = self.packages.len();
          for id in 0..pkg_count {
              if !package_url_has_userinfo(self, id) {
-@@ -384,111 +412,45 @@ impl Lockfile {
+@@ -384,111 +409,45 @@ impl Lockfile {
          Ok(())
      }
  

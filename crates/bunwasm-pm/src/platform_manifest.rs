@@ -337,7 +337,6 @@ fn collect_configured_secrets<'a>(token: &'a [u8], auth: &'a [u8], user: &'a [u8
 }
 
 pub fn adapt_packument_with_secrets(
-    expected_name: &str,
     json_buffer: &[u8],
     secrets: &[&str],
 ) -> Result<Option<Vec<u8>>, ()> {
@@ -385,8 +384,8 @@ pub fn adapt_packument_with_secrets(
 }
 
 #[cfg(test)]
-pub fn adapt_packument_bytes(expected_name: &str, json_buffer: &[u8]) -> Option<Vec<u8>> {
-    adapt_packument_with_secrets(expected_name, json_buffer, &[])
+pub fn adapt_packument_bytes(json_buffer: &[u8]) -> Option<Vec<u8>> {
+    adapt_packument_with_secrets(json_buffer, &[])
         .ok()
         .flatten()
 }
@@ -403,17 +402,13 @@ pub fn __bun_wasi_substitute_package(
 
 #[unsafe(no_mangle)]
 pub fn __bun_wasi_adapt_packument_json(
-    expected_name: &[u8],
     json_buffer: &[u8],
     scope_token: &[u8],
     scope_auth: &[u8],
     scope_user: &[u8],
 ) -> Result<Option<Vec<u8>>, ()> {
-    let Ok(name) = core::str::from_utf8(expected_name) else {
-        return Ok(None);
-    };
     let secrets = collect_configured_secrets(scope_token, scope_auth, scope_user);
-    adapt_packument_with_secrets(name, json_buffer, &secrets)
+    adapt_packument_with_secrets(json_buffer, &secrets)
 }
 
 /// A dependency as a lockfile lists it: the name, the version and whether it is optional.
@@ -557,7 +552,7 @@ mod tests {
                 } }
             });
             let raw = serde_json::to_vec(&packument).unwrap();
-            assert!(adapt_packument_bytes(name, &raw).is_none());
+            assert!(adapt_packument_bytes(&raw).is_none());
         }
     }
 
@@ -636,7 +631,7 @@ mod tests {
             }
         });
         let raw = serde_json::to_vec(&packument).unwrap();
-        let adapted = adapt_packument_with_secrets("repro-dep", &raw, &[])
+        let adapted = adapt_packument_with_secrets(&raw, &[])
             .unwrap()
             .expect("unsafe 1.0.0 entry should be pruned");
         let text = String::from_utf8(adapted).unwrap();
@@ -658,7 +653,7 @@ mod tests {
             }
         });
         let raw_bad = serde_json::to_vec(&only_unsafe).unwrap();
-        assert!(adapt_packument_with_secrets("only-bad", &raw_bad, &[]).is_err());
+        assert!(adapt_packument_with_secrets(&raw_bad, &[]).is_err());
     }
 
     fn acorn_import_attributes(dev_url: &str) -> Value {
@@ -687,7 +682,7 @@ mod tests {
         let git_ref = "https://github.com/tc39/test262#47ab262658cd97ae35c9a537808cac18fa4ab567";
         let packument = acorn_import_attributes(git_ref);
         let raw = serde_json::to_vec(&packument).unwrap();
-        let effective = adapt_packument_with_secrets("acorn-import-attributes", &raw, &[])
+        let effective = adapt_packument_with_secrets(&raw, &[])
             .expect("dev-only URLs must not reject the packument")
             .unwrap_or(raw);
         let parsed: Value = serde_json::from_slice(&effective).unwrap();
@@ -700,9 +695,7 @@ mod tests {
         installed["versions"]["1.9.5"]["dependencies"] =
             installed["versions"]["1.9.5"]["devDependencies"].clone();
         let raw_installed = serde_json::to_vec(&installed).unwrap();
-        assert!(
-            adapt_packument_with_secrets("acorn-import-attributes", &raw_installed, &[]).is_err()
-        );
+        assert!(adapt_packument_with_secrets(&raw_installed, &[]).is_err());
     }
 
     #[test]
@@ -719,8 +712,7 @@ mod tests {
         ] {
             let raw = serde_json::to_vec(&acorn_import_attributes(dev_url)).unwrap();
             assert!(
-                adapt_packument_with_secrets("acorn-import-attributes", &raw, &["fixture-secret"])
-                    .is_err(),
+                adapt_packument_with_secrets(&raw, &["fixture-secret"]).is_err(),
                 "{dev_url}"
             );
         }
@@ -747,7 +739,7 @@ mod tests {
             }
         });
         let raw = serde_json::to_vec(&benign).unwrap();
-        let adapted = adapt_packument_with_secrets("desc-pkg", &raw, &["sample"])
+        let adapted = adapt_packument_with_secrets(&raw, &["sample"])
             .expect("unused description must not trigger secret rejection")
             .expect("unused fields should be pruned");
         let parsed: Value = serde_json::from_slice(&adapted).unwrap();
@@ -775,6 +767,6 @@ mod tests {
             }
         });
         let raw_echo = serde_json::to_vec(&echoed_in_bin).unwrap();
-        assert!(adapt_packument_with_secrets("desc-pkg", &raw_echo, &["sample"]).is_err());
+        assert!(adapt_packument_with_secrets(&raw_echo, &["sample"]).is_err());
     }
 }
