@@ -7,7 +7,6 @@
 //! first), paths are absolute strings, and failures throw Node-style errors
 //! (`code`, `errno`, `syscall`, `path`). The Worker owns JavaScript values.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -678,27 +677,20 @@ fn ok() -> NativeResult {
     Ok(Val::Undefined)
 }
 
-/// So many bytes of `console.log` may find nobody who reads them. A program that prints a few lines more
-/// ends as it would have, as in Bun, and one that never stops printing doesn't run forever.
-const LONGEST_UNREAD: usize = 16 * 1024;
+/// The second argument asks for the error of a write. Without it nobody hears of one, as with `console.log` of Bun.
+fn written(result: io::Result<()>, args: Args) -> NativeResult {
+    match result {
+        Err(error) if args.bool(1) => Err(io_error(error, "write", None)),
+        _ => ok(),
+    }
+}
 
 fn install_process(t: &mut Table, state: &Rc<State>) {
-    let unread = Cell::new(0);
-    t.add("writeStdout", move |a| {
-        let bytes = a.bytes(0)?;
-        let Err(error) = crate::write_stdout(bytes) else {
-            return ok();
-        };
-        // `process.stdout` asks for the error.
-        if a.bool(1) || unread.get() >= LONGEST_UNREAD {
-            return Err(io_error(error, "write", None));
-        }
-        unread.set(unread.get() + bytes.len());
-        ok()
+    t.add("writeStdout", |a| {
+        written(crate::write_stdout(a.bytes(0)?), a)
     });
     t.add("writeStderr", |a| {
-        crate::write_stderr(a.bytes(0)?).map_err(|e| io_error(e, "write", None))?;
-        ok()
+        written(crate::write_stderr(a.bytes(0)?), a)
     });
     let st = state.clone();
     t.add("exit", move |a| st.exit(a.opt_num(0).unwrap_or(0.0) as i32));
@@ -2075,6 +2067,20 @@ mod builtin_tests {
 
     fn test_state() -> Rc<State> {
         Rc::new(State::new(Vec::new(), Box::new(PassthroughTranspiler)))
+    }
+
+    #[test]
+    fn only_a_caller_that_asks_hears_of_a_failed_write() {
+        for (code, name) in [(libc::EPIPE, "EPIPE"), (libc::ENOSPC, "ENOSPC")] {
+            let outcome = |throws: Val| {
+                let args = [Val::Undefined, throws];
+                written(Err(io::Error::from_raw_os_error(code)), Args(&args))
+            };
+            assert!(outcome(Val::Undefined).is_ok());
+            assert!(outcome(Val::Bool(false)).is_ok());
+            let error = outcome(Val::Bool(true)).unwrap_err();
+            assert!(error.props.contains(&("code".into(), name.into())));
+        }
     }
 
     #[test]

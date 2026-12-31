@@ -362,6 +362,19 @@ test("a chain is as long as the message allows, and getters run in the order of 
     return order;
   };
   expect(orderOf(runtime.serialize)).toEqual(orderOf(nativeV8.serialize));
+  // A getter can change the collection that it is in, which decides what comes next.
+  const changing = () => {
+    const map = new Map<unknown, unknown>([["a", { get x() { map.delete("b"); map.set("d", 4); return 1; } }], ["b", 2], ["c", 3]]);
+    const set = new Set<unknown>([{ get x() { set.delete(2); set.add(4); return 1; } }, 2, 3]);
+    const key = { get x() { keyed.set(key, "changed"); keyed.delete("next"); return 1; } };
+    const keyed = new Map<unknown, unknown>([[key, "as it was"], ["next", 1], ["last", { get x() { keyed.clear(); return 2; } }], ["never", 3]]);
+    const inner = { get x() { outer.delete("gone"); return 1; } };
+    const outer = new Map<unknown, unknown>([["deep", [new Set([[inner]])]], ["gone", 1], ["stays", 2]]);
+    return { map, set, keyed, outer };
+  };
+  const expected = nativeV8.deserialize(nativeV8.serialize(changing())) as ReturnType<typeof changing>;
+  expect([Array.from(expected.map.keys()), Array.from(expected.set).slice(1), expected.keyed.size]).toEqual([["a", "c", "d"], [3, 4], 2]);
+  expect(runtime.deserialize(runtime.serialize(changing()))).toEqual(expected);
 });
 
 test("runtime Buffer factory restores overlapping views without copying their storage", () => {

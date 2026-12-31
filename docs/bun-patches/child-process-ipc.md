@@ -30,6 +30,11 @@ of Node's `spawn()` doesn't, as in Bun.
 The program learns of the exit after the last message: the messages, `disconnect`, then `exited`, and last `onExit`.
 In Bun `disconnect` can come after `onExit`, when the parent was busy while the child left.
 
+When a write fails because the child has left, all queued messages fail once and later ones are refused. What the child
+has written before is still read, and `disconnect` and the exit come after it. Until then the channel stays
+`connected`, as in Bun and Node. A program that calls `disconnect()` in between gets no more messages, as in Bun too. A
+child without listeners reads from then on as well, because that is how it learns that its parent has left.
+
 A message that is still on its way when the child leaves or closes its end fails only the callback of its `send`.
 It is no `error` event, neither for `Bun.spawn` nor for a `ChildProcess`, as in Bun. (Bun doesn't call the callback
 then. Node emits `error` for a write that the child refuses.) A `send` on a `ChildProcess` whose channel is closed

@@ -10,6 +10,16 @@
   /** How messages are written, named as in the option of `fork` and `Bun.spawn`. */
   const Serialization = { JSON: "json", ADVANCED: "advanced" } as const;
   type Serialization = BunWasm.IpcSerialization;
+  /** What a channel still does. */
+  const State = {
+    OPEN: "open",
+    /** Nobody takes messages any more, but there can be some to read. */
+    READING: "reading",
+    /** The program has closed it, and messages of before are still on their way out. */
+    DRAINING: "draining",
+    CLOSED: "closed",
+  } as const;
+  type State = typeof State[keyof typeof State];
   type Callback = (error: Error | null) => void;
   /** A message, cut into what one write takes at most. The offset is one in the first of these. */
   interface Write { readonly pieces: Uint8Array[]; offset: number; callback?: Callback }
@@ -98,7 +108,7 @@
     const { serialization, ...descriptors } = ends;
     internal.require("net");
     const queue: Write[] = [];
-    let state: "open" | "draining" | "closed" = "open";
+    let state: State = State.OPEN;
     const incoming = lines.open();
     let queuedBytes = 0;
     let explicitRef: boolean | undefined;
@@ -110,7 +120,7 @@
     const hasListener = () => target.listenerCount("message") > 0 || target.listenerCount("disconnect") > 0;
     function isReferenced() {
       if (queue.length) return true;
-      if (state === "closed") return false;
+      if (state === State.CLOSED) return false;
       return explicitRef ?? (childSide ? hasListener() : isChildReferenced);
     }
     // Incoming messages and the channel's own disconnect (end of input, a read failure, the
@@ -120,11 +130,13 @@
     function complete(callback: Callback, error: Error | null) {
       internal.nextTick(() => callback(error));
     }
+    const canWrite = () => state === State.OPEN;
+    const isConnected = () => state === State.OPEN || state === State.READING;
     /** Without a callback only a message for a channel that is closed already is an error of the target. */
     function refuse(callback: Callback | undefined) {
       const error = channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed");
       if (callback) complete(callback, error);
-      else internal.nextTick(() => target.emit("error", error));
+      else if (!isConnected()) internal.nextTick(() => target.emit("error", error));
       return false;
     }
     function queueMessage(message: unknown) {
@@ -136,14 +148,18 @@
     function queueOwnDisconnect() {
       frame.run(queueDisconnect, undefined, []);
     }
+    function closeOutput(error: Error) {
+      native.procClose(descriptors.output);
+      for (const { callback } of queue.splice(0)) if (callback) complete(callback, error);
+      queuedBytes = 0;
+    }
     function shutdown(error: Error, disconnect: () => void) {
-      if (state === "closed") return;
-      state = "closed";
+      if (state === State.CLOSED) return;
+      const wasReading = state === State.READING;
+      state = State.CLOSED;
       try {
         native.procClose(descriptors.input);
-        native.procClose(descriptors.output);
-        for (const { callback } of queue.splice(0)) if (callback) complete(callback, error);
-        queuedBytes = 0;
+        if (!wasReading) closeOutput(error);
         incoming.clear();
         disconnect();
       } finally {
@@ -156,13 +172,21 @@
     function end(error: Error = channelError("ERR_IPC_CHANNEL_CLOSED", "Channel closed")) {
       shutdown(error, queueOwnDisconnect);
     }
+    /** What the other side has written before it left is still to be read. Then the channel ends. */
+    function failWrites(error: Error) {
+      if (state === State.DRAINING) { close(error); return; }
+      state = State.READING;
+      // Without a listener too, because a child whose parent has left learns of it here.
+      isHeard = true;
+      closeOutput(error);
+    }
     function flush() {
       let progressed = false;
       for (let turn = 0; turn < 32 && queue.length; turn++) {
         const write = queue[0], [bytes] = write.pieces;
         const count = native.procWrite(descriptors.output, bytes.subarray(write.offset));
         if (count === AGAIN || count === 0) break;
-        if (count < 0) { close(channelError(count === -64 ? "EPIPE" : "ERR_IPC_CHANNEL_CLOSED", "IPC write failed")); return true; }
+        if (count < 0) { failWrites(channelError(count === -64 ? "EPIPE" : "ERR_IPC_CHANNEL_CLOSED", "IPC write failed")); return true; }
         progressed = true;
         queuedBytes -= count;
         write.offset += count;
@@ -173,7 +197,7 @@
         queue.shift();
         if (write.callback) complete(write.callback, null);
       }
-      if (state === "draining" && !queue.length) close();
+      if (state === State.DRAINING && !queue.length) close();
       return progressed;
     }
     function deliverLines() {
@@ -184,7 +208,7 @@
     }
     function read(limit = 32) {
       let progressed = false;
-      for (let turn = 0; turn < limit && state !== "closed"; turn++) {
+      for (let turn = 0; turn < limit && state !== State.CLOSED; turn++) {
         const bytes = native.procRead(descriptors.input, 65536);
         if (bytes === AGAIN) break;
         if (typeof bytes !== "number") {
@@ -199,26 +223,29 @@
       return progressed;
     }
     const channel: BunWasm.ChildIpc = {
-      get connected() { return state === "open"; },
+      get connected() { return isConnected(); },
       send(message, handle, options, callback) {
         const done = callbackOf(handle, options, callback);
         if (handle !== undefined && handle !== null && typeof handle !== "function") throw channelError("ERR_NOT_SUPPORTED_IN_WASM", "IPC handle passing is not supported in bun-wasm");
-        if (state !== "open") return refuse(done);
+        if (!canWrite()) return refuse(done);
         const pieces = serialize(message, serialization);
-        if (!channel.connected) return refuse(done);
+        // A getter of the message can have closed it.
+        if (!canWrite()) return refuse(done);
         queue.push({ pieces, offset: 0, callback: done });
         for (const { length } of pieces) queuedBytes += length;
         const accepted = queuedBytes < HIGH_WATER_MARK;
         internal.markIoDirty?.();
         flush();
-        return state === "open" && accepted;
+        return canWrite() && accepted;
       },
       disconnect() {
-        if (state !== "open") { target.emit("error", channelError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
-        state = "draining";
+        if (!isConnected()) { target.emit("error", channelError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
+        // As in Bun, what hasn't been read by now is not read any more.
+        if (state === State.READING) { close(); return; }
+        state = State.DRAINING;
         flush();
       },
-      finish() { if (state !== "closed") read(Infinity); end(); },
+      finish() { read(Infinity); end(); },
       close,
       end,
       ref() { explicitRef = true; return channel; },
@@ -230,14 +257,14 @@
     internal.addIoWaiter({
       get ref() { return isReferenced(); },
       step() {
-        if (state === "closed") return true;
+        if (state === State.CLOSED) return true;
         isHeard ||= hasListener();
         const progress = isHeard && read();
         return flush() || progress ? "progress" : false;
       },
       fail(error) { end(error instanceof Error ? error : new Error(String(error))); },
       subscriptions() {
-        if (state === "closed") return poll.nothing;
+        if (state === State.CLOSED) return poll.nothing;
         const reading = isHeard ? poll.readable(descriptors.input) : poll.nothing;
         return queue.length ? internal.concatBytes([reading, poll.writable(descriptors.output)]) : reading;
       },

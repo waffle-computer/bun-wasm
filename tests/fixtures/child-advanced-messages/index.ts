@@ -43,12 +43,19 @@ async function talk(name: string, child: ChildProcess): Promise<void> {
   const [, copy] = await ask(child, cycle) as [string, { self: unknown; both: unknown[] }];
   console.log("a cycle:", copy.self === copy, "one object twice:", copy.both[0] === copy.both[1], "of its own:", copy.both[0] !== shared);
   console.log("a ring of 10000 objects:", await isRing(child, 10_000));
+  console.log("changed by its getters:", show(await ask(child, changing())));
   for (const [what, value] of Object.entries(refused)) console.log(`${what}:`, outcome(() => child.send(value as object)));
   console.log("the child sends a function:", show(await ask(child, "send a function")));
   console.log("large:", await isWhole(child));
   child.disconnect();
   console.log("closed:", child.connected, outcome(() => child.send("late", error => console.log("told:", (error as { code?: string }).code))));
   console.log("exit:", (await once(child, "exit")).join());
+}
+/** Collections whose members change them while they are sent. */
+function changing(): unknown[] {
+  const map = new Map<unknown, unknown>([["a", { get x() { map.delete("b"); map.set("d", 4); return 1; } }], ["b", 2], ["c", 3]]);
+  const set = new Set<unknown>([{ get x() { set.delete(2); set.add(4); return 1; } }, 2, 3]);
+  return [map, set];
 }
 /** Linked objects, of which the last one leads back to the first. */
 async function isRing(child: ChildProcess, count: number): Promise<boolean> {

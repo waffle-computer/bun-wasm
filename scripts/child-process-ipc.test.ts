@@ -290,13 +290,15 @@ test("a closed reader fails the callback of a send with EPIPE, and is no error o
   const errors: unknown[] = [];
   child.on("error", (error: unknown) => errors.push(["event", error]));
   expect(child.send({ rejected: true }, (error: unknown) => errors.push(error))).toBe(false);
-  expect(child.connected).toBe(false);
+  // The channel ends with what the child has written, as in Bun and Node.
+  expect(child.connected).toBe(true);
   expect(errors).toEqual([]);
   await Promise.resolve();
   expect(errors).toHaveLength(1);
   expect(errors[0]).toMatchObject({ code: "EPIPE" });
   fake.exit(record, 0);
   await pump();
+  expect(child.connected).toBe(false);
   expect(errors).toHaveLength(1);
   expect(fake.open()).toBe(0);
 });
@@ -453,6 +455,72 @@ for (const api of APIS) test(`${api}: the program learns of the exit after the l
   await Bun.sleep(0);
   expect(seen).toEqual(["last", "disconnect"].concat(api === "spawn" ? ["exit"] : ["exited", "onExit 3"]));
   expect(child.exitCode).toBe(3);
+});
+
+const LAST_MESSAGES = [
+  { name: "Bun.spawn", api: "Bun.spawn", options: {}, line: '{"root":0,"nodes":[["string","last"]]}\n' },
+  { name: "Bun.spawn with JSON", api: "Bun.spawn", options: { serialization: "json" }, line: '"last"\n' },
+  { name: "node with structured clones", api: "spawn", options: {}, line: '{"root":0,"nodes":[["string","last"]]}\n' },
+  { name: "node with JSON", api: "spawn", options: { serialization: "json" }, line: '"last"\n' },
+] as const;
+for (const { name, api, options, line } of LAST_MESSAGES) test(`${name}: a send that fails doesn't cost the last message of the child`, async () => {
+  const { fake, child, record, ends, seen, pump } = watched(api, options);
+  const said: unknown[] = [];
+  const callback = (which: string) => (error: { code?: string } | null) => said.push([which, error?.code]);
+  fake.childWrite(record, ends.output, line);
+  fake.exit(record, 3);
+  child.send(name.includes("JSON") ? "x".repeat(2 ** 20) : Buffer.alloc(2 ** 20));
+  child.send("small", callback("refused"));
+  // An error event without a listener would be thrown here.
+  child.send("without a callback");
+  expect(child.connected).toBe(true);
+  await pump();
+  await Bun.sleep(0);
+  expect(seen).toEqual(["last", "disconnect"].concat(api === "spawn" ? ["exit"] : ["exited", "onExit 3"]));
+  expect(said).toEqual([["refused", "ERR_IPC_CHANNEL_CLOSED"]]);
+  expect([child.connected, fake.open()]).toEqual([false, 0]);
+});
+
+test("writes that wait fail once when the child has left, and what it wrote comes after", async () => {
+  const { fake, child, record, ends, seen, pump } = watched("spawn");
+  const write = fake.native.procWrite;
+  fake.native.procWrite = () => -6;
+  for (const name of ["first", "second"]) child.send(name, (error: { code?: string } | null) => seen.push([name, error?.code]));
+  fake.native.procWrite = write;
+  for (const text of ["one", "two"]) fake.childWrite(record, ends.output, `{"root":0,"nodes":[["string","${text}"]]}\n`);
+  fake.exit(record, 0);
+  child.send("third", (error: { code?: string } | null) => seen.push(["third", error?.code]));
+  await pump();
+  expect(seen).toEqual([["first", "EPIPE"], ["second", "EPIPE"], ["third", "EPIPE"], "one", "two", "disconnect", "exit"]);
+});
+
+test("a program that disconnects after a failed send reads nothing any more, as in Bun", async () => {
+  const { fake, child, record, ends, seen, pump } = watched("spawn");
+  fake.childWrite(record, ends.output, '{"root":0,"nodes":[["string","last"]]}\n');
+  fake.exit(record, 0);
+  child.send("small");
+  child.disconnect();
+  expect(child.connected).toBe(false);
+  await pump();
+  expect(seen).toEqual(["disconnect", "exit"]);
+  expect(fake.open()).toBe(0);
+});
+
+test("a child without listeners learns from a failed send that its parent has left", async () => {
+  const { EventEmitter } = await import("node:events");
+  const fake = service();
+  const { ipc, pumpTurn } = load(fake);
+  const input = fake.native.procPipe(true) as [number, number];
+  const output = fake.native.procPipe(false) as [number, number];
+  const channel = ipc.open(new EventEmitter(), { input: input[0], output: output[1], serialization: "json" }, true);
+  fake.native.procClose(input[1]);
+  fake.native.procClose(output[0]);
+  pumpTurn();
+  expect(channel.connected).toBe(true);
+  channel.send("to nobody");
+  pumpTurn();
+  expect(channel.connected).toBe(false);
+  expect(fake.open()).toBe(0);
 });
 
 for (const api of APIS) test(`${api}: a child that leaves during a long send is no error`, async () => {

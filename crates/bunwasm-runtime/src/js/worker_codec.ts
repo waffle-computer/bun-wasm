@@ -43,14 +43,17 @@
    * children of a value for after it, and those of the latest value come first.
    */
   function walker() {
-    const open: { at: number; readonly count: number; readonly take: (at: number) => void }[] = [];
+    /** Each takes one child, or tells that there is none left. */
+    const open: (() => boolean)[] = [];
+    function later(count: number, take: (at: number) => void) {
+      let at = 0;
+      if (count) open.push(() => at < count && (take(at++), true));
+    }
     return {
-      later(count: number, take: (at: number) => void) { if (count) open.push({ at: 0, count, take }); },
+      later,
+      laterWhile(takeNext: () => boolean) { open.push(takeNext); },
       finish() {
-        for (let top = open.at(-1); top; top = open.at(-1)) {
-          if (top.at < top.count) top.take(top.at++);
-          else open.pop();
-        }
+        for (let top = open.at(-1); top; top = open.at(-1)) if (!top()) open.pop();
       },
     };
   }
@@ -139,7 +142,7 @@
         prepare(item);
       }
       const nodes: Node[] = [];
-      const { later, finish } = walker();
+      const { later, laterWhile, finish } = walker();
       const memory = new Map<object, number>();
       const bufferViews = new Map<ArrayBuffer, [BufferNode, ...BufferNode[]]>();
       const fullBuffers = new Set<ArrayBuffer>();
@@ -174,18 +177,34 @@
         later(keys.length, at => { found.push([keys[at], visit(Reflect.get(object, keys[at]), implicit)]); });
         return found;
       }
+      // A getter of a member can change the collection it is in, so the next member is looked up after it.
       function mapNode(map: Map<unknown, unknown>, implicit: boolean): Node {
-        const values = Array.from(map).flat(), pairs: [number, number][] = [];
-        later(values.length, at => {
-          const index = visit(values[at], implicit);
-          if (at % 2) pairs[pairs.length - 1][1] = index;
-          else pairs.push([index, index]);
+        const members = map.entries(), pairs: [number, number][] = [];
+        /** The member whose key has been visited and whose value has not. */
+        let half: [unknown, unknown] | null = null;
+        laterWhile(() => {
+          if (half) {
+            pairs[pairs.length - 1][1] = visit(half[1], implicit);
+            half = null;
+            return true;
+          }
+          const { done, value } = members.next();
+          if (done) return false;
+          half = value;
+          const key = visit(value[0], implicit);
+          pairs.push([key, key]);
+          return true;
         });
         return ["map", pairs];
       }
       function setNode(set: Set<unknown>, implicit: boolean): Node {
-        const values = Array.from(set), refs: number[] = [];
-        later(values.length, at => { refs.push(visit(values[at], implicit)); });
+        const members = set.values(), refs: number[] = [];
+        laterWhile(() => {
+          const { done, value } = members.next();
+          if (done) return false;
+          refs.push(visit(value, implicit));
+          return true;
+        });
         return ["set", refs];
       }
       function errorNode(error: Error, implicit: boolean): Node {

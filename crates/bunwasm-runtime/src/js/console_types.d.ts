@@ -47,7 +47,7 @@ declare namespace BunWasm {
   }
   interface Native {
     writeStdout(data: string | Uint8Array, throws?: boolean): void;
-    writeStderr(data: string | Uint8Array): void;
+    writeStderr(data: string | Uint8Array, throws?: boolean): void;
     now(): number;
   }
   interface Internal {

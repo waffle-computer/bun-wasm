@@ -9,8 +9,14 @@ taken back, spawn: waited for the child
 a timeout, Bun.spawn: the timeout keeps it alive, left before the child
 a timeout, spawn: left before the child
 == the last message
-Bun.spawn: the last message, exited 3, onExit 3
-spawn: the last message, exit 3
+Bun.spawn, json: the last message, exited 3, onExit 3
+Bun.spawn, advanced: the last message, exited 3, onExit 3
+spawn, json: the last message, exit 3
+spawn, advanced: the last message, exit 3
+Bun.spawn, json, answered: the last message, exited 3, onExit 3
+Bun.spawn, advanced, answered: the last message, exited 3, onExit 3
+spawn, json, answered: the last message, exit 3
+spawn, advanced, answered: the last message, exit 3
 == a message that is on its way when the child leaves
 Bun.spawn: 0
 fork: 0 []

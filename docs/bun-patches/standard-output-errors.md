@@ -16,9 +16,13 @@ An unhandled error ends the guest with status 1. A listener can handle the error
 `write_stdout` in `src/lib.rs` hands every write to the kernel at once, as Bun on Linux does. Nothing waits in the
 program, so a signal takes no line with it, and lines come in order with those of a child, of standard error and of
 whoever hears from the program over a channel. The `io::stdout()` of Rust isn't used, because it can keep what follows
-the last line break. `console.log` ignores that nobody reads its output any more, as in Bun, for up to 16 KiB. After
-that it throws the error, so a program that never stops printing ends, which it doesn't in Bun. `process.stdout` reports
-the first error as above. The fixture `pipe-closed-output` checks both.
+the last line break.
+
+The console ignores every error of a write, on both streams and however much a program prints, as in Bun: a closed
+pipe, a full device, a descriptor that can't be written. So a program that never stops printing doesn't end when its
+reader leaves, and whoever started it has to stop it, as on Linux. Only `console.write` throws the error.
+`process.stdout` and `process.stderr` report the first one as above. The fixture `pipe-closed-output` checks this with
+20,000 short lines, 40 of 64 KiB and one of 1 MiB, whose results come from Bun on Linux.
 
 There was a buffer that let the lines of a burst share writes. It lost the last of them when no other write followed.
 Without it a line costs 1 to 2 µs more. The time of 100,000 `console.log` calls with a short line, in ms, as the

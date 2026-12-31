@@ -588,7 +588,7 @@ declare namespace BunWasm {
     nanoseconds(): number;
     isatty(fd: number): boolean;
     writeStdout(bytes: string | Uint8Array, throws?: boolean): void;
-    writeStderr(bytes: string | Uint8Array, flush?: boolean): void;
+    writeStderr(bytes: string | Uint8Array, throws?: boolean): void;
     readStdin(): Uint8Array;
     memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   }

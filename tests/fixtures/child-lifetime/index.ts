@@ -52,16 +52,23 @@ function letGo(api: Api, { child: name, options, act }: Loose): void {
   process.on("exit", () => console.log(isOver ? "waited for the child" : "left before the child"));
 }
 
-/** The child has left before this program looks, so the message and the exit are there at the same time. */
-async function lastMessage(api: Api): Promise<void> {
+/**
+ * The child has left before this program looks, so the message and the exit are there at the same time.
+ * A `send` of the program finds nobody then.
+ */
+async function lastMessage(api: Api, serialization: "json" | "advanced", isAnswered: boolean, pause: Promise<void>): Promise<string> {
   const seen: string[] = [], over = Promise.withResolvers<void>();
   const ended = (what: string) => { seen.push(what); setTimeout(over.resolve, 50); };
-  const child = start(api, "sends the last message", { ipc: (message: string) => seen.push(message), onExit: (_: unknown, code: number) => ended(`onExit ${code}`) });
+  const child = start(api, "sends the last message", { serialization, ipc: (message: string) => seen.push(message), onExit: (_: unknown, code: number) => ended(`onExit ${code}`) });
   if (api === "spawn") child.on("message", message => seen.push(String(message))).on("exit", code => ended(`exit ${code}`));
   else void (child as unknown as { exited: Promise<number> }).exited.then(code => seen.push(`exited ${code}`));
-  Bun.sleepSync(1000);
+  await pause;
+  if (isAnswered) {
+    child.send("x".repeat(2 ** 20));
+    child.send("a small one", () => {});
+  }
   await over.promise;
-  console.log(`${api}:`, seen.join(", "));
+  return `${api}, ${serialization}${isAnswered ? ", answered" : ""}: ${seen.join(", ")}`;
 }
 
 async function unfinished(): Promise<void> {
@@ -117,7 +124,13 @@ async function main(): Promise<void> {
   const runs = Object.keys(loose).flatMap(name => APIS.map(api => ({ name, api, run: Bun.spawn({ cmd: [process.execPath, file, "lets go", api, name], stdout: "pipe" }) })));
   for (const { name, api, run } of runs) console.log(`${name}, ${api}:`, (await run.stdout.text()).trim().split("\n").join(", "));
   console.log("== the last message");
-  for (const api of APIS) await lastMessage(api);
+  const forms = APIS.flatMap(api => (["json", "advanced"] as const).map(serialization => ({ api, serialization })));
+  for (const isAnswered of [false, true]) {
+    // Once all four have started. Nothing is read between this and what follows it.
+    const pause = Promise.resolve().then(() => Bun.sleepSync(2000));
+    const reports = await Promise.all(forms.map(({ api, serialization }) => lastMessage(api, serialization, isAnswered, pause)));
+    console.log(reports.join("\n"));
+  }
   console.log("== a message that is on its way when the child leaves");
   await unfinished();
   console.log("== an onExit that throws");
