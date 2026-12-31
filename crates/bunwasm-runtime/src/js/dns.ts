@@ -1,7 +1,7 @@
 // Bun.dns, and the native resolver of Bun's own node:dns (`Resolver` of src/runtime/dns_jsc/dns.rs).
 // Names are looked up by the C library, which knows /etc/hosts and asks the servers of
-// /etc/resolv.conf. Records of other types need a DNS server that a page cannot reach: those queries
-// fail as they do on a machine whose DNS servers do not answer.
+// /etc/resolv.conf. A page reaches no DNS server by itself: what would need one (records of other types,
+// the name of an address that no file knows, servers of the program's own choice) says so.
 (function (internal: BunWasm.Internal) {
   "use strict";
 
@@ -15,6 +15,9 @@
   const Hint = { V4MAPPED: 8, ALL: 16, ADDRCONFIG: 32 } as const;
   const DNS_PORT = 53;
   const LOCAL_SERVER = "127.0.0.1";
+  const NO_SERVER = "a page reaches no DNS server by itself";
+  /** A socket with one of these takes whatever address the system chooses. */
+  const ANY_ADDRESS = ["0.0.0.0", "::"];
   /** c-ares' codes and numbers for a server that cannot be reached, a name that is not known and an address that is none. */
   const Failure = {
     Refused: { code: "ECONNREFUSED", errno: 11 },
@@ -52,6 +55,8 @@
     return later(() => lookupNow(hostname, family, options.flags ?? 0));
   }
 
+  const unsupported = (what: string) => internal.require("unsupported").error(what, NO_SERVER);
+
   function failure(syscall: string, hostname: string, { code, errno }: { code: string; errno: number }) {
     // Bun's own codes have this prefix, which its node:dns takes off.
     const error = Object.assign(new Error(`${syscall} ${code} ${hostname}`), { code: `DNS_${code}`, syscall, hostname, errno });
@@ -75,7 +80,7 @@
     if (typeof hostname !== "string") throw internal.require("node_checks").error("ERR_INVALID_ARG_TYPE", "TypeError", "hostname", "string", hostname);
     return later(() => {
       if (type in Families) return addresses(hostname, type);
-      throw failure(syscallOf(type), hostname, Failure.Refused);
+      throw unsupported(`A DNS query for ${type} records`);
     });
   }
 
@@ -95,16 +100,17 @@
     if (isIP(address) === 0) return Promise.reject(failure("getHostByAddr", address, Failure.NotImplemented));
     return later(() => {
       const names = hostsOf(address);
-      if (names.length === 0) throw failure("getHostByAddr", address, Failure.Refused);
+      if (names.length === 0) throw unsupported("dns.reverse() of an address that is not in /etc/hosts");
       return names;
     });
   }
 
-  /** getnameinfo(3): what has no name keeps its number. */
   function lookupService(address: string, port: number): Promise<[hostname: string, service: string]> {
     return later(() => {
       const service = linesOf("/etc/services").find(words => words[1] === `${port}/tcp`);
-      return [hostsOf(address)[0] ?? address, service?.[0] ?? String(port)];
+      const [name] = hostsOf(address);
+      if (name === undefined) throw unsupported("dns.lookupService() of an address that is not in /etc/hosts");
+      return [name, service?.[0] ?? String(port)];
     });
   }
 
@@ -120,6 +126,12 @@
     return family === 6 ? `[${address}]:${port}` : `${address}:${port}`;
   }
 
+  /** Queries take the system's way, so only its own servers can be set. */
+  function checkServers(servers: readonly Triple[]) {
+    const isConfigured = String(servers.map(serverText)) === String(configuredServers().map(serverText));
+    if (!isConfigured) throw unsupported("dns.setServers() with other servers than those of /etc/resolv.conf");
+  }
+
   function checkLocalAddress(address: string, families: Set<number>) {
     const family = internal.require("net_address").isIP(address);
     if (family === 0) throw Object.assign(new TypeError(`Invalid IP address: "${address}"`), { code: "ERR_INVALID_IP_ADDRESS" });
@@ -129,7 +141,6 @@
 
   /** One of Bun's native resolvers. No query of one stays open, so there is none to cancel. */
   function resolver() {
-    let servers: Triple[] | undefined;
     const records = RECORD_TYPES.filter(type => !(type in Families)).map(type => [
       `resolve${type[0]}${type.slice(1).toLowerCase()}`,
       (hostname: string) => query(hostname, type),
@@ -146,12 +157,13 @@
       },
       reverse,
       lookupService,
-      getServers: () => (servers ??= configuredServers()).map(serverText),
-      setServers(next: Triple[]) { servers = next; },
+      getServers: () => configuredServers().map(serverText),
+      setServers: checkServers,
       setLocalAddress(first: string, second?: string) {
         const families = new Set<number>();
         checkLocalAddress(first, families);
         if (second !== undefined) checkLocalAddress(second, families);
+        if (![first, second ?? first].every(address => ANY_ADDRESS.includes(address))) throw unsupported("dns.Resolver#setLocalAddress() with an address of its own");
       },
       cancel() {},
     };
@@ -164,9 +176,9 @@
     bunInstance = {
       lookup,
       ...queries,
-      // The page keeps the browser's own cache of names, which it tells nothing of.
+      // The names are kept outside the program, which hears nothing of it. A hint may go unused; numbers may not be made up.
       prefetch() {},
-      getCacheStats: () => ({ cacheHitsCompleted: 0, cacheHitsInflight: 0, cacheMisses: 0, size: 0, errors: 0, totalCount: 0 }),
+      getCacheStats: internal.require("unsupported").thrower("Bun.dns.getCacheStats", "the names are kept outside the program, which hears nothing of it"),
       ...Hint,
     };
     return bunInstance;

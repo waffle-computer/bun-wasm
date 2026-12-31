@@ -335,3 +335,14 @@ test("runtime Buffer factory restores overlapping views without copying their st
   output.b[0] = 78;
   expect(output.a[2]).toBe(78);
 });
+
+test("the runtime reads what bun:jsc wrote to shared memory, and says what it cannot read", () => {
+  const bytes = runtime.serialize({ id: 123 });
+  const shared = new SharedArrayBuffer(bytes.byteLength);
+  new Uint8Array(shared).set(bytes);
+  expect(runtime.deserialize(shared)).toEqual({ id: 123 });
+  expect(runtime.deserialize(new Uint8Array(shared))).toEqual({ id: 123 });
+  expect(runtime.deserialize(new ArrayBuffer(0))).toBeNull();
+  expect(() => runtime.deserialize(new SharedArrayBuffer(4))).toThrow("Unable to deserialize data.");
+  expect(() => runtime.deserialize("text")).toThrow("First argument must be an ArrayBuffer");
+});

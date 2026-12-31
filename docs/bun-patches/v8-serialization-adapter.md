@@ -11,6 +11,10 @@ graph as UTF-8 bytes in a Buffer. Its format marker identifies bun-wasm data.
 It does not read or produce V8 or JavaScriptCore wire bytes, negotiate formats,
 or fall back to a second serializer. Both fork processes use the same adapter.
 
+Reading accepts what Bun accepts: an ArrayBuffer, a SharedArrayBuffer, which is what `bun:jsc` writes by default,
+and views of either. Shared bytes are copied first, because some browsers decode no text from shared memory. No bytes
+read as `null`. `tests/fixtures/jsc-serialize` compares both modules with Bun on Linux.
+
 The graph preserves cycles, repeated object identity, undefined, NaN, negative
 zero, BigInt, Maps, Sets, typed arrays, and Error type and message. Serialization
 does not transfer or detach ArrayBuffers. MessagePorts remain unsupported and

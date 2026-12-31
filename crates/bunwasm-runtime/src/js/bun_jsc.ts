@@ -42,14 +42,13 @@
     return shared;
   }
 
-  const describe = (value: unknown) => String(value);
   function noFTL() {}
   function noInline() {}
   function noOSRExitFuzzing() {}
   function optimizeNextInvocation() {}
   const onlyInJavaScriptCore = throwers("bun:jsc", "a browser does not show its engine", [
-    "bytecodeOrderStats", "codeCoverageForFile", "estimateShallowMemoryUsageOf", "generateHeapSnapshotForDebugging", "getRandomSeed", "isRope",
-    "numberOfDFGCompiles", "profile", "releaseWeakRefs", "reoptimizationRetryCount", "samplingProfilerStackTraces", "setRandomSeed",
+    "bytecodeOrderStats", "codeCoverageForFile", "describe", "describeArray", "estimateShallowMemoryUsageOf", "generateHeapSnapshotForDebugging",
+    "getProtectedObjects", "getRandomSeed", "isRope", "jscDescribe", "jscDescribeArray", "numberOfDFGCompiles", "profile", "releaseWeakRefs", "reoptimizationRetryCount", "samplingProfilerStackTraces", "setRandomSeed",
     "startRemoteDebugger", "startSamplingProfiler", "totalCompileTime",
   ]);
   const onlyBetweenTasks = throwers("bun:jsc", "a browser runs its microtasks only when a task ends", ["drainMicrotasks"]);
@@ -63,12 +62,8 @@
     heapSize: () => heap().heapUsed,
     heapStats,
     memoryUsage,
+    // Bun's own answer where the system gives no number.
     percentAvailableMemoryInUse: () => null,
-    getProtectedObjects: () => [],
-    describe,
-    describeArray: describe,
-    jscDescribe: describe,
-    jscDescribeArray: describe,
     serialize,
     deserialize: internal.require("v8").deserialize,
     noFTL, noInline, noOSRExitFuzzing, optimizeNextInvocation,

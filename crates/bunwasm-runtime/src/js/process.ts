@@ -524,8 +524,8 @@
     // maxRSS is kilobytes. Linear memory never shrinks, so its current size is the peak.
     resourceUsage: () => ({ userCPUTime: 0, systemCPUTime: 0, maxRSS: memoryUsage.rss() / 1024 }),
     cpuUsage: (previous?: unknown) => internal.require("process_args").cpuUsage({ user: Math.floor(native.now() * 1000), system: 0 }, previous),
-    // The page tells no time of a thread's own.
-    threadCpuUsage: (previous?: unknown) => internal.require("process_args").cpuUsage({ user: Math.floor(native.now() * 1000), system: 0 }, previous),
+    // The system's clocks of CPU time count the time that this program waits, too.
+    threadCpuUsage(_previous?: unknown) { throw internal.require("unsupported").error("process.threadCpuUsage", "the system doesn't measure the CPU time of a thread"); },
     uptime: () => native.now() / 1000,
     umask: (mask?: unknown) => internal.require("process_args").umask(mask),
     // The credentials live in process_ids, which loads on first use.

@@ -7,13 +7,13 @@ Upstream: Bun `src/runtime/api/BunObject.rs`, `src/runtime/webcore/prompt.rs`, `
 - `bun_dialogs.ts`: the global `alert`, `confirm` and `prompt` on the terminal.
 - `bun_expect_type.ts`: `expectTypeOf`, whose calls do nothing at run time.
 - `bun_messages.ts`: `BuildMessage` and `ResolveMessage` for `instanceof`.
-- `bun_jsc.ts`: `bun:jsc`. What asks JavaScriptCore throws; hints to its compiler are taken.
+- `bun_jsc.ts`: `bun:jsc`. What asks JavaScriptCore throws, `describe` and `getProtectedObjects` too; hints to its compiler are taken.
 - `node_ffi.ts`: `bun:ffi` with its types, whose uses throw.
 - `web_extras.ts`: members of web classes that few programs call.
 - `bun_unsupported.ts` and `unsupported.ts`: names that cannot work here. Each says why at its first use, so that an
   import of one ends no program and no call pretends to succeed.
 
-Local changes: `fetch.preconnect` checks its arguments and opens nothing, as a page has no such call. `prompt` reads its
+Local changes: `Bun.unsafe.gcAggressionLevel` refuses every level but the lowest, as the browser decides when to collect. `fetch.preconnect` checks its arguments and opens nothing, as a page has no such call. `prompt` reads its
 line through the runtime's standard input.
 
 `tests/fixtures/bun-small-members` runs the same on Linux; `tests/fixtures/unsupported-names-say-so` has a wanted output of its own.

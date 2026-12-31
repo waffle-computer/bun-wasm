@@ -16,11 +16,6 @@ custom 1
 assert undefined
 assert throws Error ERR_ASSERTION assertion error
 assert throws Error ERR_ASSERTION msg
-cpu [ "user", "system" ]
-cpu number
-cpu bad throws TypeError ERR_INVALID_ARG_TYPE The "prevValue" argument must be of type object. Received type number (1)
-cpu bad throws RangeError ERR_INVALID_ARG_VALUE The property 'prevValue.user' is invalid. Received -1
-cpu bad throws TypeError ERR_INVALID_ARG_TYPE The "prevValue.system" property must be of type number. Received undefined
 ref'd
 ref undefined
 sym

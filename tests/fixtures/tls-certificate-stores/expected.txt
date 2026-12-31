@@ -1,0 +1,4 @@
+file: [ "CN=ca1", "CN=ca2" ] true true
+folder: [ "CN=ca1", "CN=agent1" ] true true
+both, with two folders: [ "CN=ca1", "CN=ca2", "CN=agent1" ] true true
+none: [] true true

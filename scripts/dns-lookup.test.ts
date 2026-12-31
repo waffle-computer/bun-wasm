@@ -93,3 +93,14 @@ test.each(["", null, undefined, false, 0])("falsy host %p answers null and all r
   expect(await promises.lookup(hostname)).toEqual({ address: null, family: 4 });
   expect(calls).toEqual([]);
 });
+
+test("a resolver with servers of its own is refused, and answers nothing from the system instead", async () => {
+  calls.length = 0;
+  const resolver = new dns.promises.Resolver({ tries: 1 });
+  expect(() => resolver.setServers(["127.0.0.1:1"])).toThrow(expect.objectContaining({ code: "ERR_NOT_SUPPORTED_IN_WASM" }));
+  expect(() => dns.setServers(["127.0.0.1:1"])).toThrow(expect.objectContaining({ code: "ERR_NOT_SUPPORTED_IN_WASM" }));
+  expect(resolver.getServers()).not.toContain("127.0.0.1:1");
+  resolver.setServers(resolver.getServers());
+  await expect(resolver.resolveMx("host.example")).rejects.toMatchObject({ code: "ERR_NOT_SUPPORTED_IN_WASM" });
+  expect(calls).toEqual([]);
+});

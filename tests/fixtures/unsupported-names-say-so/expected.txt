@@ -23,4 +23,16 @@ connect says so
 createServer says so
 createCachedData says so
 SourceTextModule says so
+describe says so
+getProtectedObjects says so
+gcAggressionLevel says so
+getCacheStats says so
+threadCpuUsage says so
+setServers says so
+Bun.dns.setServers says so
+setLocalAddress says so
+resolveMx says so
+reverse says so
+lookupService says so
 true 0
+false

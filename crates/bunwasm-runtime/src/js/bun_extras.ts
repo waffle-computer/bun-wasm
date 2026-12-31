@@ -8,7 +8,7 @@
   const UNKNOWN_ENCODING = "ERR_UNKNOWN_ENCODING";
   const LARGEST_BUFFER = 0xffff_ffff;
   const LINE_FEED = 0x0a;
-  const HIGHEST_AGGRESSION = 2;
+  const LOWEST_AGGRESSION = 0;
   const UUID_BYTES = 16;
   const HEX = "hex";
   const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -37,14 +37,12 @@
     return internal.require("buffer").Buffer.from(memory, byteOffset, byteLength).toString(buffer instanceof Uint16Array ? "utf16le" : "latin1");
   }
 
-  let aggression = 0;
-  /** Bun reads a level that it was given, and answers the one before. The browser alone decides when to collect. */
+  /** Bun answers the level before. The browser alone decides when to collect, so there is no other than the lowest. */
   function gcAggressionLevel(...given: unknown[]): number {
-    const before = aggression;
-    if (given.length === 0) return before;
+    if (given.length === 0) return LOWEST_AGGRESSION;
     if (typeof given[0] !== "number") throw invalidArgument("scale must be a number");
-    aggression = Math.min(Math.max(Math.trunc(given[0]), 0), HIGHEST_AGGRESSION);
-    return before;
+    if (Math.trunc(given[0]) > LOWEST_AGGRESSION) throw internal.require("unsupported").error("Bun.unsafe.gcAggressionLevel", "the browser decides when to collect");
+    return LOWEST_AGGRESSION;
   }
 
   function preconnect(...given: unknown[]): void {

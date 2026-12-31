@@ -18,6 +18,8 @@
     likePatternLength: 8, variableNumber: 9, triggerDepth: 10,
   };
   const READ_LIMIT = -1;
+  /** A form of `sql.rows` (src/sqlite.rs): each row is the array of its values. */
+  const ROWS_AS_ARRAYS = 2;
   const PERSISTENT = 1;
   const INT32_MIN = -(2 ** 31);
   const INT32_MAX = 2 ** 31 - 1;
@@ -280,7 +282,7 @@
 
     all(...args: unknown[]): Row[] {
       const { handle, values } = this.#start(args);
-      const rows = call(() => sql.rows(handle, values, 2, true)) ?? [];
+      const rows = call(() => sql.rows(handle, values, ROWS_AS_ARRAYS, true)) ?? [];
       const names = sql.columns(handle);
       return rows.map(row => this.#row(handle, row, names));
     }

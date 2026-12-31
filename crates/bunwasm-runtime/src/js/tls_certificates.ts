@@ -19,7 +19,19 @@
     "ecdhe-rsa-aes256-sha", "ecdhe-rsa-chacha20-poly1305", "psk-aes128-cbc-sha", "psk-aes256-cbc-sha",
   ] as const;
 
+  // Where the systems keep their certificates, from Bun's src/runtime/socket/system_certs.rs.
+  const SYSTEM_BUNDLES = [
+    "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/cert.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem", "/usr/local/etc/openssl/cert.pem",
+    "/usr/local/share/ca-certificates/ca-certificates.crt",
+  ] as const;
+  const SYSTEM_FOLDERS = [
+    "/etc/ssl/certs", "/etc/pki/tls/certs", "/usr/share/ca-certificates", "/usr/local/share/certs", "/etc/openssl/certs", "/var/ssl/certs",
+    "/usr/local/etc/openssl/certs", "/System/Library/OpenSSL/certs",
+  ] as const;
+
   let bundled: readonly string[] | undefined;
+  let system: readonly string[] | undefined;
   let extra: readonly string[] | undefined;
   let chosen: readonly string[] | undefined;
 
@@ -52,13 +64,41 @@
     return extra;
   }
 
+  /** The files of the program's own system. The browser doesn't list the certificates that it trusts itself. */
+  function systems(): readonly string[] {
+    if (system) return system;
+    const fs = internal.builtin("node:fs") as unknown as {
+      readFileSync(path: string): Uint8Array;
+      readdirSync(path: string): string[];
+      statSync(path: string, options: { throwIfNoEntry: false }): { isFile(): boolean } | undefined;
+    };
+    const orNone = <Value>(read: () => Value[]): Value[] => {
+      try {
+        return read();
+      } catch {
+        return []; // Bun passes over what it can't read.
+      }
+    };
+    const isFile = (path: string) => orNone(() => [fs.statSync(path, { throwIfNoEntry: false })])[0]?.isFile();
+    const filesOf = (folder: string) => {
+      const names = orNone(() => fs.readdirSync(folder));
+      names.sort();
+      return names.map(name => `${folder}/${name}`).filter(isFile);
+    };
+    const { SSL_CERT_FILE, SSL_CERT_DIR } = globalThis.process.env ?? {};
+    const bundles = SSL_CERT_FILE === undefined ? SYSTEM_BUNDLES : [SSL_CERT_FILE];
+    const folders = SSL_CERT_DIR === undefined ? SYSTEM_FOLDERS : SSL_CERT_DIR.split(":").filter(folder => folder !== "");
+    const paths = (bundles as readonly string[]).concat(folders.flatMap(filesOf));
+    system = Object.freeze(parse(paths.flatMap(path => orNone(() => [fs.readFileSync(path)]))));
+    return system;
+  }
+
   function getCACertificates(type: unknown = "default"): readonly string[] {
     checks.validateString(type, "type");
     if (type === "default") return chosen ? chosen.slice() : Object.freeze(roots().concat(extras()));
     if (type === "bundled") return roots();
     if (type === "extra") return extras();
-    // A browser does not list the certificates it trusts.
-    if (type === "system") return [];
+    if (type === "system") return systems();
     throw error("ERR_INVALID_ARG_VALUE", "TypeError", "type", type);
   }
 
