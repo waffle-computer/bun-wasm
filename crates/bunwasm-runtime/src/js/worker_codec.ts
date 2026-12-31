@@ -9,6 +9,17 @@
   type BufferNode = Extract<Node, ["node-buffer", number, number, number]>;
   const bufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
   const sharedByteLength = typeof SharedArrayBuffer === "function" ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get! : null;
+  const { entries: mapEntries } = Map.prototype, { values: setValues } = Set.prototype;
+  const { next: nextEntry } = new Map<unknown, unknown>().entries(), { next: nextValue } = new Set<unknown>().values();
+  /** The members themselves: a subclass, a getter or the program may have changed what these methods answer. */
+  function membersOf(map: Map<unknown, unknown>): () => IteratorResult<[unknown, unknown], undefined> {
+    const members = mapEntries.call(map);
+    return () => nextEntry.call(members);
+  }
+  function valuesOf(set: Set<unknown>): () => IteratorResult<unknown, undefined> {
+    const members = setValues.call(set);
+    return () => nextValue.call(members);
+  }
   const tag = (value: object) => Object.prototype.toString.call(value).slice(8, -1);
   const errors: Record<string, ErrorConstructor> = { Error, TypeError, RangeError, SyntaxError, ReferenceError, URIError, EvalError };
   const views: Record<string, (buffer: ArrayBufferLike, offset: number, bytes: number) => ArrayBufferView> = {
@@ -179,7 +190,7 @@
       }
       // A getter of a member can change the collection it is in, so the next member is looked up after it.
       function mapNode(map: Map<unknown, unknown>, implicit: boolean): Node {
-        const members = map.entries(), pairs: [number, number][] = [];
+        const next = membersOf(map), pairs: [number, number][] = [];
         /** The member whose key has been visited and whose value has not. */
         let half: [unknown, unknown] | null = null;
         laterWhile(() => {
@@ -188,7 +199,7 @@
             half = null;
             return true;
           }
-          const { done, value } = members.next();
+          const { done, value } = next();
           if (done) return false;
           half = value;
           const key = visit(value[0], implicit);
@@ -198,9 +209,9 @@
         return ["map", pairs];
       }
       function setNode(set: Set<unknown>, implicit: boolean): Node {
-        const members = set.values(), refs: number[] = [];
+        const next = valuesOf(set), refs: number[] = [];
         laterWhile(() => {
-          const { done, value } = members.next();
+          const { done, value } = next();
           if (done) return false;
           refs.push(visit(value, implicit));
           return true;

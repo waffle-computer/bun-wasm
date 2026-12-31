@@ -377,6 +377,28 @@ test("a chain is as long as the message allows, and getters run in the order of 
   expect(runtime.deserialize(runtime.serialize(changing()))).toEqual(expected);
 });
 
+test("the members of a Map and a Set are sent, whatever their methods answer", () => {
+  class OtherMap extends Map<unknown, unknown> { override entries() { return new Map<unknown, unknown>([["wrong", 2]]).entries(); } }
+  class OtherSet extends Set<unknown> { override values() { return new Set<unknown>(["wrong"]).values(); } }
+  const membersOf = (value: { map: Map<unknown, unknown>; set: Set<unknown> }) => {
+    const copy = runtime.deserialize(runtime.serialize(value)) as typeof value;
+    return [Array.from(copy.map), Array.from(copy.set)];
+  };
+  expect(membersOf({ map: new OtherMap([["right", 1]]), set: new OtherSet(["right"]) })).toEqual([[["right", 1]], ["right"]]);
+  expect(membersOf({ map: Object.assign(new Map([["right", 1]]), { entries: 3 }), set: Object.assign(new Set(["right"]), { values: 3 }) })).toEqual([[["right", 1]], ["right"]]);
+
+  // The first member replaces `next` of both iterators while it is read.
+  const iterators = [new Map().entries(), new Set().values()].map(iterator => Object.getPrototypeOf(iterator) as { next: unknown });
+  const before = iterators.map(({ next }) => next);
+  const replacing = () => ({ get x() { for (const iterator of iterators) iterator.next = () => ({ done: true }); return 1; } });
+  const sent = (value: object) => {
+    try { return runtime.serialize(value); }
+    finally { iterators.forEach((iterator, at) => { iterator.next = before[at]; }); }
+  };
+  expect((runtime.deserialize(sent(new Map<unknown, unknown>([["a", replacing()], ["b", 2]]))) as Map<unknown, unknown>).size).toBe(2);
+  expect((runtime.deserialize(sent(new Set<unknown>([replacing(), 2]))) as Set<unknown>).size).toBe(2);
+});
+
 test("runtime Buffer factory restores overlapping views without copying their storage", () => {
   const implementation = runtimeModules(true);
   const { Buffer: RuntimeBuffer } = implementation.require("buffer") as { Buffer: typeof Buffer };
