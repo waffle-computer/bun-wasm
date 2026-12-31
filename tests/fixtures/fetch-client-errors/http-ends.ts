@@ -3,8 +3,8 @@ import http from "node:http";
 import net from "node:net";
 
 /** How the program takes the response: some don't read it, and some don't even ask for it. */
-type Reader = "events" | "loop" | "nothing" | "nobody";
-type Moment = "before" | "waiting" | "data" | "end" | "later";
+type Reader = "events" | "loop" | "break" | "return" | "throw" | "nothing" | "nobody";
+type Moment = "before" | "waiting" | "response" | "data" | "end" | "later";
 type Act = (run: Run) => void;
 
 export interface Scenario {
@@ -58,6 +58,7 @@ const destroyWithError: Act = ({ request }) => { request.destroy(new Error("mine
 const destroyResponse: Act = ({ response }) => { response?.destroy(); };
 const destroyResponseWithError: Act = ({ response }) => { response?.destroy(new Error("mine")); };
 
+const LOOPS: ReadonlySet<Reader> = new Set(["loop", "break", "return", "throw"]);
 const READERS = ["events", "loop", "nothing", "nobody"] as const;
 const cutOff = READERS.flatMap((reader): Scenario[] => [
   { name: `fixed, cut with the last piece, read by ${reader}`, reply: [FIXED], cut: "with", reader },
@@ -79,22 +80,30 @@ const acts: [string, Act][] = [
 const responseActs: [string, Act][] = [
   ["destroy of the response", destroyResponse], ["destroy of the response with an error", destroyResponseWithError],
 ];
-const cancelled = acts.flatMap(([name, act]): Scenario[] => [
+const allActs = acts.concat(responseActs);
+const unanswered = acts.flatMap(([name, act]): Scenario[] => [
   { name: `${name} before it is sent`, at: "before", act },
   { name: `${name} while waiting`, at: "waiting", act },
-  { name: `${name} at the first data`, reply: [FIXED], at: "data", act },
-  { name: `${name} in the body`, reply: [FIXED], at: "later", act },
-  { name: `${name} in the body that nobody reads`, reply: [FIXED], at: "later", reader: "nobody", act },
-  { name: `${name} in the body, in a loop`, reply: [FIXED], at: "later", reader: "loop", act },
-  { name: `${name} at the end`, reply: [WHOLE], at: "end", act },
-  { name: `${name} at the end, on a kept connection`, reply: [KEPT], at: "end", keepAlive: true, act },
-  { name: `${name} after the end`, reply: [WHOLE], cut: "with", at: "later", act },
-  { name: `${name} after a response that nobody read`, reply: [WHOLE], cut: "with", at: "later", reader: "nobody", act },
-]).concat(responseActs.flatMap(([name, act]): Scenario[] => [
-  { name: `${name} at the first data`, reply: [FIXED], at: "data", act },
-  { name: `${name} in the body`, reply: [FIXED], at: "later", act },
-  { name: `${name} after the end`, reply: [WHOLE], cut: "with", at: "later", act },
-]));
+]);
+// Every way to stop reading, for a whole body and for one that is still coming.
+const stopped = [false, true].flatMap(keepAlive => [
+  { body: "a whole body", reply: [keepAlive ? KEPT : WHOLE], keepAlive },
+  { body: "a whole body in a later packet", reply: [keepAlive ? KEPT.slice(0, -3) : WHOLE.slice(0, -3), "abc"], keepAlive },
+  { body: "a partial body", reply: [FIXED], keepAlive },
+]).flatMap(({ body, reply, keepAlive }): Scenario[] => {
+  const where = keepAlive ? `${body} on a kept connection` : body;
+  const loops = (["break", "return", "throw"] as const).map((reader): Scenario => ({ name: `${reader} in a loop over ${where}`, reply, keepAlive, reader }));
+  const moments = (["response", "data", "end"] as const).filter(at => at !== "end" || body !== "a partial body");
+  return loops.concat(allActs.flatMap(([name, act]): Scenario[] => moments.map((at): Scenario => ({ name: `${name} at "${at}" of ${where}`, reply, keepAlive, at, act })).concat([
+    { name: `${name} after ${where}`, reply, keepAlive, at: "later", act },
+    { name: `${name} after ${where} in a loop`, reply, keepAlive, at: "later", reader: "loop", act },
+    { name: `${name} after ${where} that nobody read`, reply, keepAlive, at: "later", reader: "nothing", act },
+    { name: `${name} after ${where} that nobody asked for`, reply, keepAlive, at: "later", reader: "nobody", act, open: responseActs.some(([other]) => other === name) },
+  ])));
+});
+
+// Bun lets these errors escape from the socket, uncaught, so nothing can list them.
+const UNCAUGHT = new Set(["abort", "destroy with an error"].map(name => `${name} at "data" of a whole body on a kept connection`));
 
 export const scenarios: readonly Scenario[] = cutOff.concat([
   { name: "cut before the headers end", reply: ["HTTP/1.1 200"], cut: "with" },
@@ -102,16 +111,23 @@ export const scenarios: readonly Scenario[] = cutOff.concat([
   { name: "no answer yet", open: true },
   { name: "answered before the request ends", reply: [KEPT], early: true },
   { name: "answered before the request ends, on a kept connection", reply: [KEPT], early: true, keepAlive: true },
-], cancelled);
+  { name: "destroy at the response, with an invalid body", reply: [`${CHUNKED}zz\r\n`], at: "response", act: destroy },
+  { name: "destroy of the response at the response, with an invalid body", reply: [`${CHUNKED}zz\r\n`], at: "response", act: destroyResponse },
+], unanswered, stopped.filter(({ name }) => !UNCAUGHT.has(name)));
 
 function describe({ name, code, message }: Failure): string {
   // The parser's own words are not part of this contract.
   return code?.startsWith("HPE_") ? code : `${name} ${code} ${message}`;
 }
 
-async function readAll(response: http.IncomingMessage, note: (event: string) => void): Promise<void> {
+async function readAll(response: http.IncomingMessage, reader: Reader, note: (event: string) => void): Promise<void> {
   try {
-    for await (const chunk of response) note(`loop ${chunk}`);
+    for await (const chunk of response) {
+      note(`loop ${chunk}`);
+      if (reader === "break") break;
+      if (reader === "return") return;
+      if (reader === "throw") throw new Error("mine");
+    }
     note("loop done");
   } catch (error) { note(`loop threw ${describe(error as Failure)}`); }
 }
@@ -119,7 +135,7 @@ async function readAll(response: http.IncomingMessage, note: (event: string) => 
 function listen(run: Run, { reader, at, act }: Scenario, note: (event: string) => void): void {
   const response = run.response!;
   for (const event of ["aborted", "close"]) response.on(event, () => note(`response ${event}`));
-  if (reader === "loop") { void readAll(response, note); return; }
+  if (reader && LOOPS.has(reader)) { void readAll(response, reader, note); return; }
   response.on("error", (error: Failure) => note(`response error ${describe(error)}`));
   if (reader === "nothing") return;
   response.on("data", chunk => { note(`response data ${chunk}`); if (at === "data") act?.(run); });
@@ -140,7 +156,7 @@ export async function trace(scenario: Scenario, transport: Transport): Promise<s
   const received = () => closed || (request.socket?.bytesRead ?? 0) >= sent;
   request.on("error", (error: Failure) => note(`request error ${describe(error)}`));
   request.on("close", () => { closed = true; note("request close"); });
-  if (reader !== "nobody") request.on("response", response => { note("response"); run.response = response; listen(run, scenario, note); });
+  if (reader !== "nobody") request.on("response", response => { note("response"); run.response = response; listen(run, scenario, note); if (at === "response") act?.(run); });
   if (at === "before") act?.(run);
   if (early) request.flushHeaders();
   else request.end();
@@ -172,8 +188,7 @@ async function until(ready: () => boolean): Promise<void> {
   for (let turn = 0; turn < 5; turn++) await nextTurn();
 }
 
-/** The scenarios over real sockets, one after the other. */
-export async function overSockets(report: (name: string, events: string[]) => void): Promise<void> {
+async function lane(rest: Iterator<Scenario>, results: Map<string, string[]>): Promise<void> {
   let socket: net.Socket | undefined;
   let asked = false;
   const server = net.createServer(accepted => {
@@ -189,11 +204,19 @@ export async function overSockets(report: (name: string, events: string[]) => vo
     send: text => { socket?.write(text); },
     cut: () => { socket?.end(); },
   };
-  for (const scenario of scenarios) {
+  for (let next = rest.next(); !next.done; next = rest.next()) {
     asked = false;
-    report(scenario.name, await trace(scenario, transport));
+    results.set(next.value.name, await trace(next.value, transport));
     socket?.destroy();
     socket = undefined;
   }
   server.close();
+}
+
+/** The scenarios over real sockets, a few at a time, each on its own connection. */
+export async function overSockets(report: (name: string, events: string[]) => void): Promise<void> {
+  const rest = scenarios.values();
+  const results = new Map<string, string[]>();
+  await Promise.all(Array.from({ length: 8 }, () => lane(rest, results)));
+  for (const { name } of scenarios) report(name, results.get(name)!);
 }

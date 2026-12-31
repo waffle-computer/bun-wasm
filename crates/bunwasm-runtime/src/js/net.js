@@ -1586,12 +1586,15 @@
       }
       _respond(msg) {
         this.res = msg;
+        // A loop that stops early aborts the request through this, as in Bun.
+        msg.req = this;
         msg._onDestroy = error => { if (!msg.readableEnded) this._close(error); };
         msg.once("end", () => this._responseEnded());
         if (!this.emit("response", msg)) dump(msg);
       }
       // A connection that goes back to its agent waits for the end of the request's own body.
       _responseEnded() {
+        if (this.destroyed && this.res.aborted) return;
         if (!this._reusable) internal.nextTick(() => this._close());
         else if (this.destroyed) internal.nextTick(this._closed);
         else if (this.writableFinished) this._close();
@@ -1667,8 +1670,8 @@
       flushHeaders() { if (!this._sent) this._send().catch(err => this.destroy(err)); }
       _cancelHttp() {
         if (this._httpState.state !== "pending" && this._httpState.state !== "response") return;
-        this._httpState.state = "aborted";
         this._httpState.cleanup();
+        if (!this._httpState.consuming) this._httpState.state = "aborted";
       }
       _failHttp(err) {
         const exchange = this._httpState;
@@ -1681,10 +1684,20 @@
         try { this.emit("error", err); }
         catch (error) { internal.nextTick(() => { throw error; }); }
       }
+      // A request that stops inside a handler still takes the rest of that packet, as in Bun.
+      _receivePacket(chunk) {
+        const exchange = this._httpState;
+        try { this._receiveHttp(chunk); }
+        finally {
+          exchange.consuming = false;
+          if (this.destroyed) this._cancelHttp();
+        }
+      }
       _receiveHttp(chunk) {
         const exchange = this._httpState;
         if (!exchange || (exchange.state !== "pending" && exchange.state !== "response")) return;
         if (exchange.state === "response") {
+          exchange.consuming = true;
           this._consumeResponse(chunk);
           return;
         }
@@ -1732,6 +1745,7 @@
           return;
         }
         exchange.state = "response";
+        exchange.consuming = true;
         exchange.message = msg;
         exchange.framing = framing;
         exchange.decoder = new (internal.require("http_body").BodyDecoder)(framing);
@@ -1770,7 +1784,7 @@
             continue;
           }
           if (item.kind === "end") { this._finishResponse(); continue; }
-          if (msg.push(Buffer.from(item.bytes)) || failure) continue;
+          if (msg.push(Buffer.from(item.bytes)) || failure || this.destroyed) continue;
           exchange.paused = true;
           this.socket.pause();
           return;
@@ -1831,7 +1845,7 @@
         if (this.agent && !reused) this.agent._pool.track(key, socket);
         this.socket = this.connection = socket;
         this._clearTimeout();
-        const receive = chunk => this._receiveHttp(chunk);
+        const receive = chunk => this._receivePacket(chunk);
         const fail = err => this._failHttp(err);
         const eof = () => this._endHttp();
         const timeout = this._socketTimeout;

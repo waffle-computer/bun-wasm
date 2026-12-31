@@ -148,3 +148,18 @@ test("a fetch-backed request without a response listener closes and lets its sig
   expect(closed).toBe(true);
   expect(getEventListeners(signal, "abort")).toEqual([]);
 });
+
+test("leaving a loop over a fetch-backed response early is no error", async () => {
+  const state = fixture();
+  const seen: string[] = [];
+  const read = async (response: IncomingMessage) => {
+    for await (const chunk of response) { seen.push(String(chunk)); break; }
+  };
+  const request = state.http.request({ hostname: "localhost", protocol: "https:" }, response => { void read(response); });
+  for (const event of ["error", "close"]) request.on(event, () => seen.push(event));
+  request.end();
+  state.packets.push(Buffer.from("abc"));
+  await state.pump();
+  expect(seen).toEqual(["abc", "close"]);
+  expect(state.closed).toEqual([7]);
+});

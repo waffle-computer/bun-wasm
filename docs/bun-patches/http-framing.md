@@ -111,6 +111,10 @@ modules themselves need Bun's HTTP parser binding.
   the connection goes back to its agent. That waits for the end of the request's own body.
 - A response without a `response` listener is read and dropped, as Bun's `_dump()` does,
   so that its request closes and lets go of its signal and connection.
+- `response.req` is the request, as in Bun. The stream core aborts that request when a
+  `for await` loop over the response stops early, so this is no error for either of them.
+- A request that is destroyed inside a handler still takes the rest of the packet that the
+  handler was called for, as Bun's parser does. A body that ends there is complete.
 - A request destroyed before its headers arrive reports the given error, or `ECONNRESET`
   "socket hang up", then closes.
 - `signal` destroys the request with an `AbortError` that carries the reason, from
