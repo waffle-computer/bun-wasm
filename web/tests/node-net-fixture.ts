@@ -4,8 +4,9 @@ import { existsSync, readFileSync } from "node:fs";
 import type * as NodeNet from "node:net";
 import { STATUS_CODES } from "node:http";
 import type * as NodeHttp from "node:http";
-import { Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
+import { Readable, Stream, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
 import { runInNewContext } from "node:vm";
+import { runtimeInternal } from "../../scripts/runtime-module";
 import { fakeNetwork } from "./network-fake";
 
 // The real node:net and node:http, waiter scheduler and streams over a network in memory.
@@ -15,7 +16,7 @@ export function networkFixture() {
     wake() {}, getAsyncContext: () => undefined, cwd: () => "/work/project",
     latin1Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1"),
   }, network.natives);
-  const cache = new Map<string, unknown>();
+  const cache = new Map<string, unknown>([["node_checks", runtimeInternal().require("node_checks")]]);
   const internal = {
     primordials: { Boolean },
     native, web: { Request, Response, Headers }, builtinFactories: {}, nextTick: queueMicrotask,
@@ -24,7 +25,7 @@ export function networkFixture() {
     ioPending: () => 0, pumpIo: () => false,
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => fn.apply(receiver, args),
     builtin: (name: string) => {
-      if (name === "node:stream") return { Readable, Writable, Duplex, getDefaultHighWaterMark: () => getDefaultHighWaterMark(false) };
+      if (name === "node:stream") return Object.assign(class extends Stream {}, { Readable, Writable, Duplex, getDefaultHighWaterMark: () => getDefaultHighWaterMark(false) });
       if (name === "node:net") return net;
       if (name === "node:http") return { ...http, STATUS_CODES, maxHeaderSize: 16384 };
       throw new Error(`Unexpected builtin ${name}`);

@@ -5,8 +5,9 @@ import { createServer, request, Server } from "node:http";
 import { createConnection, createServer as createTcpServer, Socket, type AddressInfo, type Server as TcpServer } from "node:net";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { Duplex, Readable, Writable, getDefaultHighWaterMark } from "node:stream";
+import { Stream } from "node:stream";
 import { createContext, runInContext, type Context } from "node:vm";
+import { runtimeInternal } from "../../../scripts/runtime-module.ts";
 import { createScriptEvaluation } from "../../src/script-evaluation.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../../src/buffer-transfer.ts";
 import { createNodeAsyncContext } from "../../scripts/async-context.ts";
@@ -36,7 +37,7 @@ const KINDS: Kind[] = ["enterWith", "run", "ambient", "root", "error"];
 const DIAL_KINDS: Kind[] = ["enterWith", "run", "ambient", "root"];
 const REQUEST = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
 const MODULES = [
-  "net_port.ts", "net_address.ts", "net_hostname.ts", "net_path.ts", "net_listener.ts", "http_common.ts", "http_agent.ts",
+  "net_port.ts", "net_address.ts", "net_hostname.ts", "net_path.ts", "net_listener.ts", "http_common.ts", "http_outgoing.ts", "http_agent.ts",
   "serve_status_text.ts", "http_server_response.ts", "node_net_server.ts", "node_net_socket_state.ts", "node_net_socket_options.ts",
   "node_net_onread.ts", "node_net.js", "tls_transport.ts", "poll.ts", "io_pump.ts", "net.js",
 ];
@@ -171,7 +172,7 @@ function hostContext(native: boolean, kind: Kind): Context {
   const context = createContext({
     TextEncoder, TextDecoder, URL, Blob, MessageChannel, setTimeout, clearTimeout, queueMicrotask,
     createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
-    EventEmitter, Readable, Writable, Duplex, getDefaultHighWaterMark, Buffer,
+    EventEmitter, Stream, Buffer, checks: runtimeInternal().require("node_checks"),
     provider: native ? createNodeAsyncContext() : undefined, kind, REQUEST,
   });
   runInContext(`${engineHostSource()}
@@ -191,14 +192,14 @@ function hostContext(native: boolean, kind: Kind): Context {
       hostError: () => '{"name":"Error","message":"address in use","code":"EADDRINUSE"}',
     });
     host.native = native;
-    const modules = { events: EventEmitter, buffer: { Buffer }, websocket: { clientClass: () => undefined } };
+    const modules = { events: EventEmitter, buffer: { Buffer }, node_checks: checks, websocket: { clientClass: () => undefined } };
     const builtins = { "node:net": () => modules.net.nodeNet(), "node:http": () => ({ STATUS_CODES: { 200: "OK" } }) };
     // Ticks keep their registration frame, as bootstrap.js's nextTick does.
     const ticks = [];
     const internal = {
       primordials: { Boolean },
       native, builtinFactories: {}, web: {}, require: name => modules[name] ?? {},
-      builtin: name => builtins[name] ? builtins[name]() : { Readable, Writable, Duplex, getDefaultHighWaterMark },
+      builtin: name => builtins[name] ? builtins[name]() : Stream,
       nextTick: (fn, ...args) => { ticks.push([fn, args, native.getAsyncContext()]); native.scheduleTick(); },
       runTicks: () => { while (ticks.length) { const [fn, args, frame] = ticks.shift(); internal.runInContext(frame, fn, undefined, args); } },
       // A destroyed socket's close callback; the fixture runs it with the ticks.
