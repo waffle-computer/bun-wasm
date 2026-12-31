@@ -61,8 +61,8 @@ function acknowledge(port: MessagePort): SessionReply[] {
   return replies;
 }
 
-async function setup(identity = "workspace-1") {
-  const previews = new RootPreviews({ config, identity, ideOrigin: IDE, frameBase: `${IDE}/sandbox/`, relayTimeoutMs: 300 });
+async function setup(identity = "workspace-1", options: { persistCookies?: boolean } = {}) {
+  const previews = new RootPreviews({ config, identity, ideOrigin: IDE, frameBase: `${IDE}/sandbox/`, relayTimeoutMs: 300, ...options });
   const origin = previewOrigin(config, await previewOriginId(IDE, identity), 5173);
   return { previews, origin };
 }
@@ -140,14 +140,42 @@ test("a restarted service worker gets a new port and the old one is revoked", as
   await previews.dispose();
 });
 
-test("a dev server that restarts keeps its relay frame and gets a new port with a new grant", async () => {
+/** A dev server that signs every visitor in and records the Cookie header of each request. */
+function signingIn(seen: (string | undefined)[]): PreviewServer {
+  return {
+    request: () => false,
+    connect: (_port, sink) => ({
+      write(request) {
+        seen.push(/^cookie: (.*)$/im.exec(new TextDecoder().decode(request))?.[1]?.trim());
+        void sink.data(new TextEncoder().encode("HTTP/1.1 200 OK\r\nset-cookie: sid=abc; Path=/; HttpOnly\r\nset-cookie: theme=dark; Path=/\r\ncontent-length: 2\r\n\r\nok"));
+      },
+      close() {},
+    }),
+  };
+}
+
+/** Asks for `/` as the service worker does, and waits for the response head, which carries the cookies. */
+async function visit(port: MessagePort, replies: readonly SessionReply[], origin: string): Promise<void> {
+  port.postMessage({ t: "open", id: 1, url: `${origin}/`, method: "GET", headers: [], body: null, credentials: "include" });
+  while (!replies.some(reply => reply.t === "output" && reply.output.type === "head")) await Bun.sleep(1);
+}
+
+/** The names of the cookies the page may read, as the IDE sends them with a new port. */
+function pageCookies(replies: readonly SessionReply[]): string[] {
+  const [attached] = replies;
+  return attached?.t === "cookies" ? attached.cookies.map(({ name, value }) => `${name}=${value}`) : [];
+}
+
+test("a dev server that restarts keeps its relay frame and cookies and gets a new port with a new grant", async () => {
   const { previews, origin } = await setup();
-  const firstServer = server();
+  const seen: (string | undefined)[] = [];
+  const firstServer = signingIn(seen);
   const firstToken = previews.registerListener(5173, firstServer);
   await settle();
   deliver(frames[0]!, origin, { type: RELAY_MESSAGE, event: "ready" });
   const first = acknowledge(frames[0]!.posted[0]!.ports[0]!);
   expect(await previews.waitUntilRegistered(5173, firstToken)).toBe("ready");
+  await visit(frames[0]!.posted[0]!.ports[0]!, first, origin);
 
   previews.unregisterListener(5173, firstToken);
   await settle();
@@ -159,14 +187,83 @@ test("a dev server that restarts keeps its relay frame and gets a new port with 
   deliver(frames[0]!, origin, { type: RELAY_MESSAGE, event: "need-port" });
   expect(frames[0]!.posted.length).toBe(1);
 
-  const secondToken = previews.registerListener(5173, server());
+  const secondToken = previews.registerListener(5173, signingIn(seen));
   await settle();
   expect(frames.length).toBe(1);
   expect(frames[0]!.removed).toBe(false);
   expect(frames[0]!.posted.length).toBe(2);
-  acknowledge(frames[0]!.posted[1]!.ports[0]!);
+  const second = acknowledge(frames[0]!.posted[1]!.ports[0]!);
   expect(await previews.waitUntilRegistered(5173, secondToken)).toBe("ready");
   expect(await previews.waitUntilRegistered(5173, firstToken)).toBe("failed");
+  // The visitor is still signed in, and the page still reads only the cookie its scripts may see.
+  await visit(frames[0]!.posted[1]!.ports[0]!, second, origin);
+  expect(seen).toEqual([undefined, "sid=abc; theme=dark"]);
+  expect(pageCookies(second)).toEqual(["theme=dark"]);
+  await previews.dispose();
+});
+
+test("a restart in a kept workspace reads the cookies that another tab saved meanwhile", async () => {
+  const items = new Map<string, string>();
+  const store = {
+    get length() { return items.size; },
+    key: (index: number) => Array.from(items.keys())[index] ?? null,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => { items.set(key, value); },
+    removeItem: (key: string) => { items.delete(key); },
+  };
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: store });
+  try {
+    const { previews, origin } = await setup("workspace-1", { persistCookies: true });
+    const token = previews.registerListener(5173, signingIn([]));
+    await settle();
+    deliver(frames[0]!, origin, { type: RELAY_MESSAGE, event: "ready" });
+    await visit(frames[0]!.posted[0]!.ports[0]!, acknowledge(frames[0]!.posted[0]!.ports[0]!), origin);
+    previews.unregisterListener(5173, token);
+    for (const [key, value] of items) items.set(key, value.replace('"dark"', '"light"'));
+    previews.registerListener(5173, server());
+    await settle();
+    const replies = acknowledge(frames[0]!.posted[1]!.ports[0]!);
+    await settle();
+    expect(pageCookies(replies)).toEqual(["theme=light"]);
+    await previews.dispose();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  }
+});
+
+test("a relay frame that did not answer in time is replaced at the next restart, and its late answers count for nothing", async () => {
+  const { previews, origin } = await setup();
+  // The first frame never reports ready. The second takes a port, but no service worker confirms it.
+  const silent = previews.registerListener(5173, server());
+  expect(await previews.waitUntilRegistered(5173, silent)).toBe("failed");
+  expect(frames[0]!.removed).toBe(true);
+  deliver(frames[0]!, origin, { type: RELAY_MESSAGE, event: "ready" });
+  expect(frames[0]!.posted).toEqual([]);
+
+  const unconfirmed = previews.registerListener(5173, server());
+  await settle();
+  expect(frames.length).toBe(2);
+  deliver(frames[1]!, origin, { type: RELAY_MESSAGE, event: "ready" });
+  expect(await previews.waitUntilRegistered(5173, unconfirmed)).toBe("failed");
+  expect(frames[1]!.removed).toBe(true);
+
+  const working = previews.registerListener(5173, server());
+  await settle();
+  expect(frames.length).toBe(3);
+  const late = acknowledge(frames[1]!.posted[0]!.ports[0]!);
+  deliver(frames[0]!, origin, { type: RELAY_MESSAGE, event: "ready" });
+  await settle();
+  expect(late).toEqual([{ t: "detach" }]);
+  expect(frames[2]!.posted).toEqual([]);
+  expect(previews.isListenerReady(5173, working)).toBe(false);
+
+  deliver(frames[2]!, origin, { type: RELAY_MESSAGE, event: "ready" });
+  acknowledge(frames[2]!.posted[0]!.ports[0]!);
+  expect(await previews.waitUntilRegistered(5173, working)).toBe("ready");
+  expect(previews.isListenerReady(5173, silent)).toBe(false);
+  expect(previews.isListenerReady(5173, unconfirmed)).toBe(false);
   await previews.dispose();
 });
 
