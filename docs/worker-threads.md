@@ -189,8 +189,9 @@ starts after the entry's synchronous code runs, including before a top-level
 `await` settles. After that point, messages with no handler are dropped.
 Messages
 posted to a running worker before a broadcast arrive before it, so installing a handler from
-the broadcast callback does not revive earlier messages. While the worker is still starting, a broadcast can overtake them,
-as in Bun. See [order between ports and broadcasts](#order-between-ports-and-broadcasts).
+the broadcast callback does not revive earlier messages. While the worker is still starting,
+a broadcast can overtake them, as in Bun. See
+[order between ports and broadcasts](#order-between-ports-and-broadcasts).
 
 Inside a web worker, `self` is the global object. `postMessage`, `onmessage`,
 `onmessageerror`, `addEventListener`, `removeEventListener`, `dispatchEvent`,
