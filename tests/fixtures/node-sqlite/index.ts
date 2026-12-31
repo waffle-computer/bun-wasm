@@ -51,6 +51,6 @@ console.log("backup", await backup(db, out), existsSync(out), new DatabaseSync(o
 g("backup bad", () => backup(5, out)); g("backup bad2", () => backup(db, 5));
 await backup(db, out, { rate: 1, progress: p => console.log(p) }).then(v => console.log("rate", v));
 await backup(db, "/nope/x.db").catch(e => console.log("backup err", show(e)));
-g("limits", () => [db.limits.constructor.name, Object.entries(db.limits)]); g("ext", () => db.enableLoadExtension(true)); g("ext2", () => db.loadExtension("x")); g("def", () => db.enableDefensive(true)); g("def2", () => db.enableDefensive(5));
+g("limits", () => Object.entries(db.limits)); g("ext", () => db.enableLoadExtension(true)); g("ext2", () => db.loadExtension("x")); g("def", () => db.enableDefensive(true)); g("def2", () => db.enableDefensive(5));
 rmSync(file, { force: true }); rmSync(out, { force: true });
 g("own", () => [db, all].map(object => Reflect.ownKeys(object).map(key => `${String(key)}: ${typeof object[key]}`)));

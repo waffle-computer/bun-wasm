@@ -22,6 +22,12 @@
       "missing": {
         "readline/promises": "Readline"
       }
+    },
+    {
+      "why": "The loader reads this marker of a CommonJS module itself. A program that imports the module has every other name and its default.",
+      "missing": {
+        "bun:sqlite": "__esModule"
+      }
     }
   ],
   "members": [

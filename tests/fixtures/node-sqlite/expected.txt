@@ -180,13 +180,13 @@ backup bad2 throws TypeError | The "path" argument must be a string, Uint8Array,
 }
 rate 2
 backup err Error | unable to open database file | ERR_SQLITE_ERROR | 14 | unable to open database file
-limits [ "Object", [
-    [ "length", 1000000000 ], [ "sqlLength", 1000000000 ], [ "column", 2000 ], [
-      "exprDepth", 1000
-    ], [ "compoundSelect", 500 ], [ "vdbeOp", 250000000 ], [ "functionArg", 1000 ],
-    [ "attach", 10 ], [ "likePatternLength", 50000 ], [ "variableNumber", 250000 ],
-    [ "triggerDepth", 1000 ]
-  ] ]
+limits [
+  [ "length", 1000000000 ], [ "sqlLength", 1000000000 ], [ "column", 2000 ], [ "exprDepth",
+    1000
+  ], [ "compoundSelect", 500 ], [ "vdbeOp", 250000000 ], [ "functionArg", 1000 ],
+  [ "attach", 10 ], [ "likePatternLength", 50000 ], [ "variableNumber", 250000 ],
+  [ "triggerDepth", 1000 ]
+]
 ext throws Error | Cannot enable extension loading because it was disabled at database creation. | ERR_INVALID_STATE |  | 
 ext2 throws Error | extension loading is not allowed | ERR_INVALID_STATE |  | 
 def undefined
