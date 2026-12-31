@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { BunWasmAssetError, loadFile, type BunWasmFile } from "../../src/program-files.js";
 
 const KIB = 1024;
@@ -89,4 +89,19 @@ test("stops unpacking what grows beyond the size of the file", async () => {
   const compressed = Bun.gzipSync(new Uint8Array(512 * KIB));
   expect(compressed.length).toBeLessThan(64 * KIB);
   await expect(loadFile(file, answering(compressed))).rejects.toThrow("exceeds the declared size");
+});
+
+// Safari can hang for good in that call: https://bugs.webkit.org/show_bug.cgi?id=330031
+test("never releases a reader, whether the file is right or not", async () => {
+  const release = spyOn(ReadableStreamDefaultReader.prototype, "releaseLock");
+  try {
+    await loadFile(file, answering(wasm));
+    await loadFile(file, answering(Bun.gzipSync(wasm)));
+    for (const wrong of [new Uint8Array(128 * KIB), new Uint8Array(16), Bun.gzipSync(new Uint8Array(512 * KIB))]) {
+      await expect(loadFile(file, answering(wrong))).rejects.toBeInstanceOf(BunWasmAssetError);
+    }
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    release.mockRestore();
+  }
 });
