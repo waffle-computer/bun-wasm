@@ -100,7 +100,28 @@ function expectedStatus(mode: string, signal: "SIGINT" | "SIGTERM" | undefined) 
   if (mode === "failed-browser") return 137;
   return mode === "quick-launcher" ? 7 : 124;
 }
-export async function ownedScenario(mode: "launcher" | "browser" | "quick-launcher" | "failed-browser", runtime: "node" | "bun" = "node", signal?: "SIGINT" | "SIGTERM", env: NodeJS.ProcessEnv = {}) {
+/**
+ * Runs a command under a deadline that must find it up. Startup has no bound on a busy machine, and a
+ * command that dies while it starts says nothing about its teardown. `attempt` resolves to undefined
+ * for such a run, and the next one gets a longer deadline.
+ */
+export async function onceStarted<T>(seconds: number, attempt: (seconds: number) => Promise<T | undefined>): Promise<T> {
+  const last = seconds * 16;
+  for (let deadline = seconds; deadline <= last; deadline *= 4) {
+    const result = await attempt(deadline);
+    if (result !== undefined) return result;
+  }
+  throw new Error(`the command was not up within ${last}s`);
+}
+type Mode = "launcher" | "browser" | "quick-launcher" | "failed-browser";
+/** What the fixture writes once it handles SIGTERM. */
+const STARTED = { launcher: "worker-ready", browser: "ready" } as const;
+export async function ownedScenario(mode: Mode, runtime: "node" | "bun" = "node", signal?: "SIGINT" | "SIGTERM", env: NodeJS.ProcessEnv = {}) {
+  if (signal || mode === "failed-browser" || mode === "quick-launcher") { await scenario(mode, runtime, signal, env); return; }
+  await onceStarted(mode === "browser" ? 3 : 1, seconds => scenario(mode, runtime, undefined, env, { seconds, started: STARTED[mode] }));
+}
+/** Resolves to undefined when the deadline came before the fixture had started. */
+async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | "SIGTERM" | undefined, env: NodeJS.ProcessEnv, deadline?: { seconds: number; started: string }): Promise<true | undefined> {
   const scratch = await mkdtemp(join(existsSync("/work/tmp") ? "/work/tmp" : tmpdir(), "bw-dl-"));
   const controlDirectory = join(scratch, "control");
   const owned = new Map<number, Identity>(), controls = new Map<number, Identity>();
@@ -122,10 +143,8 @@ export async function ownedScenario(mode: "launcher" | "browser" | "quick-launch
     remember(control.pid, controls);
     timer = setInterval(() => { capture(scratch, owned); capture(controlDirectory, controls); }, 25);
     if (browser) await ready(controlDirectory);
-    const deadline = !signal && mode !== "failed-browser" && mode !== "quick-launcher";
-    const seconds = deadline ? mode === "browser" ? "3" : "1" : "30";
     const began = performance.now();
-    const child = Bun.spawn([runtime, wrapper, seconds, "node", fixture, mode, scratch], {
+    const child = Bun.spawn([runtime, wrapper, String(deadline?.seconds ?? 30), "node", fixture, mode, scratch], {
       stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
     });
     remember(child.pid, owned);
@@ -137,6 +156,10 @@ export async function ownedScenario(mode: "launcher" | "browser" | "quick-launch
     expect(code).toBe(expectedStatus(mode, signal));
     expect(deadline ? stderr.includes("command deadline exceeded") : stderr === "").toBe(true);
     expect(processIdentity(control.pid)?.live).toBe(true);
+    if (deadline && !existsSync(join(scratch, deadline.started))) {
+      expect(live(owned)).toEqual([]);
+      return undefined;
+    }
     if (browser) expect(processIdentity(Number(readFileSync(join(controlDirectory, "browser.pid"), "utf8")))?.live).toBe(true);
     if (mode === "launcher") {
       expect(readFileSync(join(scratch, "grace-complete"), "utf8")).toBe("complete");
@@ -147,6 +170,7 @@ export async function ownedScenario(mode: "launcher" | "browser" | "quick-launch
     const remaining = live(owned);
     console.info(JSON.stringify({ mode, runtime, signal, code, elapsedMs: performance.now() - began, remaining, scratch, unrelated: live(controls) }));
     expect(remaining).toEqual([]);
+    return true;
   } finally {
     await cleanup();
     process.off("SIGTERM", interrupted);
