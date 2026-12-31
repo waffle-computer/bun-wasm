@@ -4,6 +4,10 @@ tests/async-context-runtime/escaped-callsite.mjs
 tests/async-context-runtime/eval-callsite.mjs
 tests/async-context-runtime/yield-callsite.mjs
 tests/browser/playground/servers/probe.js
+tests/browser/programs/projects/eslint/eslint.config.js
+tests/browser/programs/projects/express/client.js
+tests/browser/programs/projects/express/server.js
+tests/browser/programs/projects/webpack/webpack.config.js
 tests/esbuild/check.cjs
 tests/esbuild/sync.cjs
 tests/esbuild/watch.cjs

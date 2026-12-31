@@ -12,10 +12,12 @@ const { positionals: [folder] } = parseArgs({ allowPositionals: true });
 if (folder) await mkdir(folder, { recursive: true });
 const steps: Promise<void>[] = [];
 const start = performance.now();
-await onLinux("pi", async desk => {
-  await usePi(desk, step => {
+try {
+  await onLinux("pi", desk => usePi(desk, step => {
     console.log(`${step} (${Math.round(performance.now() - start)} ms)`);
     if (folder) steps.push(writeFile(join(folder, `${steps.length + 1}-${step.replaceAll(/\W+/g, "-")}.txt`), `${desk.text()}\n`));
-  });
+  }));
   console.log("PASS");
-}).finally(() => Promise.all(steps));
+} finally {
+  await Promise.all(steps);
+}

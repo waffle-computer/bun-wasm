@@ -3,6 +3,5 @@ export async function later(text: string): Promise<string> {
   return answer;
 }
 export function start(): void {
-  later("never awaited");
+  void later("never awaited");
 }
-const unused = 1;

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post } from "@nestjs/common";
+// oxlint-disable-next-line typescript/consistent-type-imports -- Nest reads the class from the metadata of the constructor.
 import { CatsService } from "./cats.service";
 import { CreateCat } from "./create-cat.dto";
 

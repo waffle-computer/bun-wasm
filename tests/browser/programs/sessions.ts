@@ -19,6 +19,7 @@ async function typescript(session: Session): Promise<void> {
 }
 async function eslint(session: Session): Promise<void> {
   await session.run("version", "bunx eslint --version");
+  await session.edit("make mistakes", "src/late.ts", `  void later("never awaited");\n}\n`, `  later("never awaited");\n}\nconst unused = 1;\n`);
   await session.run("lint", "bunx eslint .");
   await session.run("lint as JSON", `bunx eslint . -f json | bun -e 'console.log((await Bun.stdin.json()).map(file => file.messages.map(one => one.ruleId + ":" + one.line)))'`);
   await session.run("fix", "bunx eslint --fix --cache .; cat src/late.ts");

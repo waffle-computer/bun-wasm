@@ -22,8 +22,8 @@
         "scripts/ci-report.ts",
         "scripts/page-sizes.ts",
         "tests/browser/page.ts",
-        "tests/browser/{pi,playground,sandbox}/run.ts",
-        "tests/browser/pi/native.ts",
+        "tests/browser/{pi,playground,programs,sandbox}/run.ts",
+        "tests/browser/{pi,programs}/native.ts",
         "tests/browser/pi/home/provider.ts"
       ],
       "project": [
@@ -31,7 +31,7 @@
         "scripts/**/*.{ts,mts,mjs,js}",
         "tests/package/**/*.ts",
         "tests/browser/*.ts",
-        "tests/browser/{pi,playground,sandbox}/*.ts"
+        "tests/browser/{pi,playground,programs,sandbox}/*.ts"
       ],
       "ignoreDependencies": [
         "^oxlint$",
