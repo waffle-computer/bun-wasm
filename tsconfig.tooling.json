@@ -24,6 +24,7 @@
     "**/node_modules/**",
     "**/dist/**",
     "tests/browser/cases/**",
+    "tests/browser/programs/projects/**",
     "web/tests/fixtures/**/*",
     ".internal/reproducers/**/*"
   ]

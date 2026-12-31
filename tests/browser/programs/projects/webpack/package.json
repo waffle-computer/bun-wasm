@@ -1,0 +1,1 @@
+{ "name": "bundled", "private": true, "scripts": { "build": "webpack --mode production" }, "devDependencies": { "css-loader": "^7.1.2", "html-webpack-plugin": "^5.6.4", "mini-css-extract-plugin": "^2.9.4", "ts-loader": "^9.5.4", "typescript": "6.0.3", "webpack": "5.114.5", "webpack-cli": "8.0.0", "webpack-dev-server": "6.5.0" } }

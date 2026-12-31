@@ -1,0 +1,138 @@
+/** What people do with each program first. The projects are in `projects/`, and nothing in them knows where it runs. */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Session } from "./session.ts";
+
+const ENTER = "\r";
+const DOWN = "\x1b[B";
+
+async function typescript(session: Session): Promise<void> {
+  await session.run("version", "bunx tsc --version");
+  await session.run("compile", "bunx tsc -p . --listEmittedFiles");
+  await session.run("run", "bun out/main.js; cat out/shapes.d.ts");
+  await session.run("compile again", "bunx tsc -p . --listEmittedFiles --extendedDiagnostics | grep -E '^(TSFILE|Files|Errors)'");
+  await session.start("watch", "bunx tsc -p . --watch --preserveWatchOutput", "Watching for file changes");
+  await session.run("break a type", `sed -i 's/side: 3/side: "3"/' src/main.ts`);
+  await session.logged("watch sees it", "Found 1 error");
+  await session.stop("stop watching", "INT");
+  await session.run("compile what is wrong", "bunx tsc -p . --noEmit --pretty");
+}
+async function eslint(session: Session): Promise<void> {
+  await session.run("version", "bunx eslint --version");
+  await session.run("lint", "bunx eslint .");
+  await session.run("lint as JSON", `bunx eslint . -f json | bun -e 'console.log((await Bun.stdin.json()).map(file => file.messages.map(one => one.ruleId + ":" + one.line)))'`);
+  await session.run("fix", "bunx eslint --fix --cache .; git diff --no-index /dev/null src/late.ts | tail -n +6");
+  await session.run("fixed", `sed -i 's/^  later/  void later/; /^const unused/d' src/late.ts; bunx eslint --cache --max-warnings 0 . && echo clean`);
+}
+async function prettier(session: Session): Promise<void> {
+  await session.run("version", "bunx prettier --version");
+  await session.run("check", "bunx prettier --check .");
+  await session.run("write", "bunx prettier --write . && cat src/table.tsx src/style.css README.md");
+  await session.run("check again", "bunx prettier --check .");
+  await session.run("standard input", "echo 'const a = {b:1,\"c\":[1,2 ,3]}' | bunx prettier --stdin-filepath a.ts");
+}
+const VERBOSE = "--reporter=verbose 2>&1 | grep -E '✓|×|Tests|Files|written' | sort";
+async function vitest(session: Session): Promise<void> {
+  const { desk } = session;
+  await session.run("run", `bun run test src ${VERBOSE}; cat src/__snapshots__/*`);
+  await session.run("run in threads", `bunx vitest run src --pool=threads ${VERBOSE}`);
+  await session.run("run in one process", `bunx vitest run src --no-isolate --no-file-parallelism ${VERBOSE}`);
+  await session.run("a wrong test", "bunx vitest run wrong");
+  await session.run("only some", `bunx vitest run -t 'adds up' --reporter=json > /dev/null; bun -e 'const { numPassedTests, numPendingTests, success } = await Bun.file(".vitest/json/output.json").json(); console.log(numPassedTests, numPendingTests, success)'`);
+  await session.use("watch", "bunx vitest --watch src/cart.test.ts", async () => {
+    await desk.shows("Waiting for file changes");
+    const cart = `${session.folder}/src/cart.ts`;
+    await desk.write(cart, (await desk.read(cart))!.replace("sum + cents, 0", "sum + cents, 1"));
+    await desk.shows("Tests  2 failed");
+    await desk.type("q");
+  });
+}
+async function webpack(session: Session): Promise<void> {
+  await session.run("build", "bun run build", { isCompared: false });
+  await session.run("what was built", "bun look.ts");
+  await session.start("dev server", "bunx webpack serve --mode development", "compiled successfully");
+  await session.run("ask it", `bun -e 'const page = await (await fetch("http://localhost:48231/")).text(); console.log(page); const [, script] = /src="(.*?)"/.exec(page); const code = await (await fetch("http://localhost:48231/" + script)).text(); console.log(code.includes("Hello from webpack"))'`);
+  await session.run("edit", "sed -i 's/Hello from webpack/Changed/' src/main.ts");
+  await session.logged("it builds again", "compiled successfully", 2);
+  await session.run("ask it again", `bun -e 'const page = await (await fetch("http://localhost:48231/")).text(); const [, script] = /src="(.*?)"/.exec(page); const code = await (await fetch("http://localhost:48231/" + script)).text(); console.log(code.includes("Changed"))'`);
+  await session.stop("stop", "INT", false);
+}
+async function elysia(session: Session): Promise<void> {
+  await session.run("its tests", "bun test 2>&1 | grep -v '^bun test'");
+  await session.start("start", "bun run dev", "listening on");
+  await session.run("use it", "bun client.ts");
+  await session.run("edit", "sed -i 's/Hello from Elysia/Changed/' src/app.ts");
+  await session.run("it loads again", `n=0; until bun -e 'process.exit(await (await fetch("http://localhost:48301/")).text() === "Changed" ? 0 : 1)' 2>/dev/null || [ $n -gt 50 ]; do sleep 0.2; n=$((n+1)); done; [ $n -le 50 ]`);
+  await session.stop("stop", "INT", false);
+}
+/** Lets a test ask the page in the preview. */
+const PROBE = join(import.meta.dir, "../playground/servers/probe.js");
+async function express(session: Session): Promise<void> {
+  await session.desk.write(`${session.folder}/public/probe.js`, readFileSync(PROBE, "utf8"));
+  await session.start("start", "bun run start", "listening");
+  await session.run("use it", "bun client.js");
+  if (session.preview) {
+    await session.preview.tells(() => document.title, undefined, title => title === "Chat over websocket");
+    await session.preview.click("#say");
+    await session.preview.shows("#say", "heard 13");
+    await session.preview.says("from the page");
+    session.expect("a page in the preview", true);
+  }
+  await session.stop("stop", "TERM", !session.preview);
+}
+async function nest(session: Session): Promise<void> {
+  await session.run("generate", "bunx nest generate service dogs --no-spec; cat src/dogs/dogs.service.ts src/app.module.ts");
+  await session.run("build", "bun run build && ls -R dist");
+  await session.start("start", "bun run start", "listening");
+  await session.run("use it", "bun client.ts");
+  await session.stop("stop", "TERM", false);
+  await session.start("start the sources", "bun src/main.ts", "listening");
+  await session.run("use the sources", "bun client.ts");
+  await session.stop("stop the sources", "TERM");
+}
+async function drizzle(session: Session): Promise<void> {
+  await session.run("generate", "bunx drizzle-kit generate --name first; cat drizzle/*.sql");
+  await session.run("migrate and ask", "bun src/main.ts");
+  await session.run("change the schema", "sed -i 's/title: text().notNull(),/title: text().notNull(), pages: integer().default(1),/' src/schema.ts; bunx drizzle-kit generate --name second; tail -n +1 drizzle/*.sql");
+  await session.run("check", "bunx drizzle-kit check");
+  await session.run("open it again", `bun -e 'import { Database } from "bun:sqlite"; const db = new Database("library.sqlite"); console.log(db.query("select name from sqlite_master order by name").all().map(({ name }) => name).join(), db.query("select count(*) as n from __drizzle_migrations").get())'`);
+}
+async function createVite(session: Session): Promise<void> {
+  const { desk } = session;
+  await session.run("folder", `mkdir -p ${session.folder}; cd ${session.folder}`);
+  await session.use("answer its questions", "bun create vite@9.4.2", async () => {
+    await desk.shows("Project name");
+    await desk.type(`my-app${ENTER}`);
+    await desk.shows("Select a framework");
+    await desk.type(ENTER);
+    await desk.shows("Select a variant");
+    await desk.type(ENTER);
+    await desk.shows("Add Vite DevTools");
+    await desk.type(ENTER);
+    await desk.shows("Install with");
+    await desk.type(`${DOWN}${ENTER}`);
+    await desk.shows("Done. Now run");
+  });
+  await session.run("its files", "cd my-app && ls -A . src && cat package.json");
+  await session.run("install", "bun install", { isCompared: false });
+  await session.run("build", "bun run build", { isCompared: false });
+  await session.run("what was built", "ls dist && grep -c '<script' dist/index.html");
+}
+
+export interface Program {
+  readonly use: (session: Session) => Promise<void>;
+  /** `false` when the program makes its project itself. */
+  readonly hasProject?: boolean;
+}
+export const sessions: Readonly<Record<string, Program>> = {
+  typescript: { use: typescript },
+  eslint: { use: eslint },
+  prettier: { use: prettier },
+  vitest: { use: vitest },
+  webpack: { use: webpack },
+  elysia: { use: elysia },
+  express: { use: express },
+  nest: { use: nest },
+  drizzle: { use: drizzle },
+  "create-vite": { use: createVite, hasProject: false },
+};

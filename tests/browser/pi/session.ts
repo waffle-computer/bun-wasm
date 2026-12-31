@@ -1,20 +1,7 @@
 /** A session with Pi, the same for a page and for Bun on Linux: install it, start it, let it work, and leave it. */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-
-/** A shell on a terminal, in a home folder of its own. */
-export interface Desk {
-  readonly home: string;
-  /** Enters a line at the prompt, and answers its exit status. */
-  submit(line: string): Promise<number>;
-  /** Presses keys. */
-  type(keys: string): Promise<void>;
-  /** Waits until the screen has the text, and answers all of it. */
-  shows(text: string): Promise<string>;
-  read(path: string): Promise<string | undefined>;
-  write(path: string, text: string): Promise<void>;
-}
+import { type Desk, putFiles } from "../desk.ts";
 
 const FILES = join(import.meta.dir, "home");
 const ENTER = "\r";
@@ -28,11 +15,7 @@ const LISTENS = "until grep -q listening provider.log; do sleep 0.1; kill -0 $! 
 /** `tell` hears the name of each step that is over. */
 export async function usePi(desk: Desk, tell: (step: string) => void): Promise<void> {
   const { home } = desk;
-  const files = readdirSync(FILES, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
-  for (const { parentPath, name } of files) {
-    const path = join(parentPath, name);
-    await desk.write(`${home}/${path.slice(FILES.length + 1)}`, readFileSync(path, "utf8"));
-  }
+  await putFiles(desk, FILES, home);
   assert.equal(await desk.submit("cd ~/tools && bun install --frozen-lockfile --ignore-scripts"), 0);
   tell("installed");
   assert.equal(await desk.submit(`cd ~ && { bun provider.ts > provider.log 2>&1 & } && ${LISTENS}`), 0);

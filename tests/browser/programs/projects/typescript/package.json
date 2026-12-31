@@ -1,0 +1,1 @@
+{ "name": "shapes", "private": true, "type": "module", "devDependencies": { "typescript": "6.0.3" } }
