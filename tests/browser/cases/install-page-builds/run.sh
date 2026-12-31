@@ -71,10 +71,10 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   install install; ask no-digest; fresh node_modules/esbuild
   install add helper; grep -o 'Integrity check failed.*' "$here/log"; install install --force; ls node_modules
   project first-without-digest '{"name":"app","dependencies":{"esbuild":"0.1.0"}}'
-  install install; runs esbuild; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/ .*, /, /'; grep -c sha512 bun.lock
+  install install; runs esbuild; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/".*"/ has a /'; grep -c sha512 bun.lock
   fresh node_modules/esbuild; install install; runs esbuild
   ask still-no-digest; fresh node_modules/esbuild; install install; grep -o 'Integrity check failed.*' "$here/log"
-  install install --linker isolated; fresh node_modules; install install --linker isolated; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/ .*, /, /'
+  install install --linker isolated; fresh node_modules; install install --linker isolated; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/".*"/ has a /'
 
   # No request for what is known.
   project remove '{"name":"app","dependencies":{"lightningcss":"1.0.0","helper":"1.0.0","for-wasm32":"1.0.0"}}'

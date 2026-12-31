@@ -172,3 +172,35 @@ bun install → 0
 bun add helper → 1
 Integrity check failed for tarball: esbuild-wasm
 bun install --force → 1
+helper
+# first-without-digest
+bun install → 0
+esbuild 0.1.0 runs
+esbuild-wasm@0.1.0 has a sha512
+2
+bun install → 0
+esbuild 0.1.0 runs
+bun install → 1
+Integrity check failed for tarball: esbuild-wasm
+bun install --linker isolated → 1
+bun install --linker isolated → 0
+esbuild-wasm@0.1.0 has a sha512
+# remove
+bun install → 0
+bun remove helper → 0
+requests: 0
+lightningcss 1.0.0 runs
+for-wasm32 1.0.0 runs
+for-any-and-wasm32
+for-wasm32
+for-wasm32-and-x64
+for-wasm32-not-x64
+bun install → 0
+requests: 0
+# missing
+bun install → 1
+error: esbuild@0.3.0 runs in a page as esbuild-wasm@0.3.0, which could not be resolved
+bun install → 0
+warn: esbuild@0.3.0 is left out, because esbuild-wasm@0.3.0, which a page needs for it, could not be resolved
+1
+registry → 143
