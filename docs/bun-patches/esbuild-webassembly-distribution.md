@@ -1,8 +1,8 @@
 ## esbuild WebAssembly distribution
 
-Class **Host feature**. The distribution selector in
-`crates/bunwasm-runtime/src/install/resolve.rs` maps `esbuild` to the matching
-`esbuild-wasm` version. The original subprocess adapter in
+Class **Host feature**. The table in `crates/bunwasm-pm/src/platform_manifest.rs` maps
+`esbuild` to `esbuild-wasm` of the same version, and [the lockfile of a page](0044-page-lockfile.md)
+installs it. The original subprocess adapter in
 `crates/bunwasm-runtime/src/js/spawn.ts` accepts `node` as a guest runtime name.
 The original stdin adapters in `crates/bunwasm-runtime/src/js/node_fs.js`,
 `crates/bunwasm-runtime/src/natives.rs`,
