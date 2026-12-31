@@ -11,4 +11,8 @@ const fd=async p=>{const f=await p;return j([...f].map(([k,v])=>[k,typeof v==="s
 await t("fd1",()=>fd(Bun.readableStreamToFormData(S("a=1&b=%20x")))); await t("fd2",()=>fd(Bun.readableStreamToFormData(S('--B\r\nContent-Disposition: form-data; name="k"\r\n\r\nv\r\n--B\r\nContent-Disposition: form-data; name="f"; filename="n.txt"\r\nContent-Type: text/plain\r\n\r\nhey\r\n--B--\r\n'),"B")));
 await t("fd3",()=>fd(Bun.readableStreamToFormData(S('--B\r\nContent-Disposition: form-data; name="k"\r\n\r\nv\r\n--B--\r\n'),"multipart/form-data; boundary=B")));
 await t("fd4",()=>fd(Bun.readableStreamToFormData("x")));await t("fd5",()=>fd(Bun.readableStreamToFormData(S("garbage"),"B")));await t("fd6",()=>fd(Bun.readableStreamToFormData(S("a=1"),new TextEncoder().encode("B"))));
-
+// Members that only a look at a real instance finds missing.
+await t("timingSafeEqual",()=>[crypto.timingSafeEqual(new Uint8Array([1,2]),new Uint8Array([1,2])),crypto.timingSafeEqual(new Uint8Array([1,2]),new Uint8Array([1,3]))].join());await t("timingSafeEqual",()=>crypto.timingSafeEqual(new Uint8Array(1),new Uint8Array(2)));
+await t("ws",()=>{const w=new WebSocket("ws://127.0.0.1:1");w.onerror=()=>{};w.close();return w.URL});
+const {OutgoingMessage}=await import("node:http");
+await t("message",()=>{const m=new OutgoingMessage();return j([m.closed,m.errored,m.socket,m.writableEnded,m.writableFinished,m.writableLength])});

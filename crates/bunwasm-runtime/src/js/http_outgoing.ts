@@ -23,16 +23,19 @@
     sendDate = false;
     shouldKeepAlive = true;
     writableHighWaterMark = DEFAULT_HIGH_WATER_MARK;
-    declare socket: Destroyable | null | undefined;
+    writableEnded = false;
+    writableFinished = false;
+    closed = false;
+    errored: unknown = null;
+    socket: Destroyable | null | undefined = null;
     declare req: unknown;
-    declare errored: unknown;
-    declare closed: boolean;
 
     get connection() { return this.socket; }
     set connection(socket) { this.socket = socket; }
     get writableObjectMode() { return false; }
     get writableNeedDrain() { return false; }
     get writableCorked() { return 0; }
+    get writableLength() { return 0; }
 
     setHeader(name: string, value: Value) {
       if (this.headersSent) throw sent("set");

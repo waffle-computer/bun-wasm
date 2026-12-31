@@ -19,9 +19,10 @@ async function httpInstances() {
   });
   await new Promise<void>(done => server.listen(0, done));
   const { port } = server.address() as net.AddressInfo;
-  const client = http.get({ port }, answer => answer.resume());
+  const { promise: answered, resolve: hasAnswered } = Promise.withResolvers<void>();
+  const client = http.get({ port }, answer => answer.resume().once("end", hasAnswered));
   const ends = await promise;
-  await new Promise(done => client.once("close", done));
+  await answered;
   server.close();
   return { ...ends, client, server };
 }

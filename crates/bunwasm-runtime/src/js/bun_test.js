@@ -1916,6 +1916,7 @@
     ["toReturn", "toHaveReturned"],
     ["toReturnWith", "toHaveReturnedWith"],
     ["nthReturnedWith", "toHaveNthReturnedWith"],
+    ["lastReturnedWith", "toHaveLastReturnedWith"],
   ]) {
     if (!(alias in expectProto)) expectProto[alias] = expectProto[target];
   }

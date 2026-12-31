@@ -15,6 +15,9 @@ Bun 1.4.5's `_http_*` modules are not used: they need its native `HTTPParser`.
 
 `tests/fixtures/http-agent-options` and the check of names compare with Linux.
 
+A message has `closed`, `errored`, `socket`, `writableEnded`, `writableFinished` and `writableLength` from the start, with Bun's
+values. `headers` and `chunkedEncoding` are missing; `tests/fixtures/builtin-names/exceptions.json` says so.
+
 ## Classification
 
 | Patch or source | Class | Change |

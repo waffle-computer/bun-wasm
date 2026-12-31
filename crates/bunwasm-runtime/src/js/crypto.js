@@ -939,6 +939,9 @@
       return subtleInstance;
     }
     set subtle(_value) {}
+    timingSafeEqual(a, b) {
+      return internal.builtin("node:crypto").timingSafeEqual(a, b);
+    }
     get [Symbol.toStringTag]() {
       return "Crypto";
     }
