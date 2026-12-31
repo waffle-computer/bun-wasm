@@ -10,6 +10,19 @@ The TypeScript conversion preserves the ported executable syntax, strict directi
 
 Iterator closure resets the live native statement in a `finally` block, including early break, explicit return, and loop-body exceptions. This original Rust reset adapter preserves bindings and execution metadata without finalizing the statement. Finalized, released, and force-closed statements are cleanup no-ops. The adapter ignores SQLite reset's previous-step status so cleanup does not replace the original error.
 
+## Which values a call binds
+
+`holdsNamedParameters`, `namedValue` and `missing` adapt `SQLiteBinder` and `SQLiteBindingsMap` in `JSSQLStatement.cpp`, checked against Bun 1.4.4:
+
+- A named parameter is read by its exact name (`$a`), then by its bare name (`a`). Strict mode reads the bare name first. `?` and `?NNN` go by position, counted from 0.
+- An array is a list of values. An object holds named parameters, except when it is a value of its own, such as a `Date`, a `Map` or an `ArrayBuffer`. Bun decides that by the engine's cell type. The port has no cell types, so it takes objects with `Object.prototype` or no prototype directly and compares the `Object.prototype.toString` tag of the others with a fixed list.
+- `ArrayBuffer` and `SharedArrayBuffer` bind as blobs. A `Date` throws a `TypeError`, wherever it is passed.
+- A missing parameter in strict mode is reported without its prefix, or as `?2` when it has no name. A statement that also has numbered parameters reports names as the SQL spells them.
+
+A class instance whose own `Symbol.toStringTag` is one of the listed names is refused here, while Bun reads named parameters from it.
+
+`tests/fixtures/sqlite-params` compares these cases with native Bun.
+
 ## Classification
 
 | Patch or source | Class | Change |

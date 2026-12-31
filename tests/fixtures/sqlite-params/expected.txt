@@ -66,10 +66,13 @@ empty blob: {
   v: Uint8Array(0) [],
   t: "blob",
 }
-Date: {
-  v: null,
-  t: "null",
+Date: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+ArrayBuffer: {
+  v: Uint8Array(3) [ 1, 2, 3 ],
+  t: "blob",
 }
+Map: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+URL: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
 symbol: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
 array arg: {
   v: 7,
@@ -87,6 +90,10 @@ array: {
   a: 3,
   b: 4,
 }
+ArrayBuffer second: {
+  a: "k",
+  b: Uint8Array(3) [ 1, 2, 3 ],
+}
 too many: Error: SQLite query expected 2 values, received 3
 too few: Error: SQLite query expected 2 values, received 1
 empty array: {
@@ -103,10 +110,23 @@ named: {
   c: 3,
 }
 named no prefix: {
-  a: null,
-  b: null,
-  c: null,
+  a: 1,
+  b: 2,
+  c: 3,
 }
+named exact wins: {
+  v: 2,
+}
+named exact wins, other order: {
+  v: 2,
+}
+named other prefix: {
+  v: null,
+}
+named instance: {
+  v: 5,
+}
+named Date: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
 named partial: {
   a: "only a",
   b: null,
@@ -116,14 +136,25 @@ strict named: {
   a: 1,
   b: 2,
 }
-strict with prefix: Error: Missing parameter "a"
+strict with prefix: {
+  a: 1,
+  b: 2,
+}
+strict bare wins: {
+  v: 1,
+}
 strict missing: Error: Missing parameter "b"
 strict positional: {
   x: "p",
   y: "q",
 }
-strict positional missing: Error: Missing parameter "2"
+strict positional missing: Error: Missing parameter "?2"
 strict numbered: Error: Missing parameter "?1"
+strict numbered from 0: {
+  x: "second",
+  y: "first",
+}
+strict numbered and named: Error: Missing parameter "$a"
 strict numbered array: {
   x: "second",
   y: "first",
@@ -151,6 +182,7 @@ run named: {
   changes: 1,
   lastInsertRowid: 3,
 }
+run Date: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
 run multi: {
   changes: 2,
   lastInsertRowid: 5,
@@ -165,6 +197,10 @@ rows: [
 prepare params: {
   bound: "at prepare",
 }
+prepare ArrayBuffer: {
+  h: "010203",
+}
+prepare Date: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
 prepare named params: {
   x: 9,
 }

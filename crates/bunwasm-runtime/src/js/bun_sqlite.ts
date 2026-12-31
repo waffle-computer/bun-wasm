@@ -131,55 +131,56 @@
     }
     if (value instanceof Uint8Array) return value;
     if (isTypedArray(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (isAnyArrayBuffer(value)) return new Uint8Array(value);
     throw new TypeError("Binding expected string, TypedArray, boolean, number, bigint or null");
   }
 
-  function missing(name: string | number) {
-    return new Error(`Missing parameter "${name}"`);
+  // A parameter's key without its prefix ($, :, @). `?` and `?NNN` go by position.
+  function bareKey(name: string | null, i: number) {
+    return name === null || name.startsWith("?") ? i : name.slice(1);
   }
 
-  // Parameter names after the prefix ($, :, @, ?) in strict mode.
-  function keyOf(name: string, strict: boolean) {
-    return strict ? name.slice(1) : name;
+  // Bun names a missing parameter without its prefix, unless the statement also has numbered ones.
+  function missing(names: readonly (string | null)[], i: number) {
+    const name = names[i];
+    if (name === null) return new Error(`Missing parameter "?${i + 1}"`);
+    const numbered = names.some((other) => other !== null && /^(?:\?|.(?:0|[1-9][0-9]*)$)/.test(other));
+    return new Error(`Missing parameter "${numbered ? name : name.slice(1)}"`);
   }
 
-  const isNumber = (key: string) => /^[0-9]+$/.test(key);
-
-  // Strict mode with `?NNN` parameters: keys are 1-based positions.
-  function hasNumberedNames(names: (string | null)[], strict: boolean) {
-    return strict && names.some((name) => name !== null && isNumber(name.slice(1)));
+  // The parameter's value: strict mode tries the bare key first, otherwise the
+  // exact name wins. Missing keys bind NULL, or throw in strict mode.
+  function namedValue(target: Record<string | number, unknown>, names: readonly (string | null)[], i: number, strict: boolean) {
+    const bare = bareKey(names[i], i);
+    const exact = names[i] ?? bare;
+    const first = strict ? bare : exact;
+    const second = strict ? exact : bare;
+    if (hasOwn(target, first)) return target[first];
+    if (hasOwn(target, second)) return target[second];
+    if (strict) throw missing(names, i);
+    return null;
   }
 
-  function numberedKey(name: string | null, i: number) {
-    if (name === null) return i;
-    const key = name.slice(1);
-    return isNumber(key) ? Number(key) - 1 : key;
-  }
+  // Objects that are a value (one that cannot be bound unless it holds bytes),
+  // not named parameters.
+  const valueTags = new Set(
+    ["Date", "RegExp", "Error", "Number", "String", "Boolean", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Promise", "ArrayBuffer", "SharedArrayBuffer",
+      "URL", "URLSearchParams", "Blob", "File", "FormData", "Headers", "Request", "Response"].map((name) => `[object ${name}]`),
+  );
 
-  // Positional values for an object of named (or indexed) parameters.
-  // Missing keys bind NULL, or throw in strict mode.
-  function objectValues(target: Record<string | number, unknown>, names: (string | null)[], strict: boolean, safeIntegers: boolean) {
-    const numbered = hasNumberedNames(names, strict);
-    const onlyIndexed = names.every((name) => name === null);
-    return Array.from(names, (name, i) => {
-      if (numbered) {
-        const key = numberedKey(name, i);
-        if (hasOwn(target, key)) return bindable(target[key], safeIntegers);
-        throw missing(name === null ? `?${i + 1}` : name);
-      }
-      const key = name === null ? i : keyOf(name, strict);
-      if (hasOwn(target, key)) return bindable(target[key], safeIntegers);
-      if (!strict) return null;
-      throw missing(onlyIndexed ? i + 1 : key);
-    });
+  function holdsNamedParameters(value: unknown): value is Record<string | number, unknown> {
+    if (value === null || typeof value !== "object" || isTypedArray(value)) return false;
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) return true;
+    return !valueTags.has(Object.prototype.toString.call(value));
   }
 
   // Positional values for `bindings` (an array or an object of named
   // parameters) given the statement's parameter names (null for `?`).
   function toValues(bindings: unknown, names: (string | null)[], strict: boolean, safeIntegers: boolean) {
     if (!isArray(bindings)) {
-      if (bindings === null || typeof bindings !== "object") throw new Error("Expected array");
-      return objectValues(bindings as Record<string | number, unknown>, names, strict, safeIntegers);
+      if (!holdsNamedParameters(bindings)) throw new Error("Expected array");
+      return Array.from(names, (_, i) => bindable(namedValue(bindings, names, i, strict), safeIntegers));
     }
     if (bindings.length === 0) return [];
     if (bindings.length !== names.length) {
@@ -193,8 +194,7 @@
   function bindingsOf(args: unknown[]) {
     if (args.length === 0) return undefined;
     const arg0 = args[0];
-    if (!isArray(arg0) && (!arg0 || typeof arg0 !== "object" || isTypedArray(arg0))) return args;
-    return arg0;
+    return isArray(arg0) || holdsNamedParameters(arg0) ? arg0 : args;
   }
 
   // --- Statement -------------------------------------------------------------
@@ -219,7 +219,7 @@
       statementCleanup.register(this, id);
       if (params === undefined || params === null) return;
       if (typeof params !== "object") throw new TypeError("Expected bindings to be an object or array");
-      sql.bind(id, toValues(params, this.#names, this.#strict, this.#safeIntegers));
+      sql.bind(id, toValues(bindingsOf([params]), this.#names, this.#strict, this.#safeIntegers));
     }
 
     // Values to bind for a call's arguments, or undefined to keep the
