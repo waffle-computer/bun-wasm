@@ -6,7 +6,8 @@ Class **Host feature**, **original adapters** in `src/js/net.js`,
 `src/js/body_streams.ts`,
 byte-stream metadata in `src/js/web.js`, socket-close
 completion in `src/js/node_net.js`, and the `node:http` registry
-in `src/js/builtins.js`. No upstream implementation is copied or patched.
+in `src/js/builtins.js`. No upstream implementation is copied or patched, except for
+the client request rules adapted from Bun below.
 Bun's `src/js/node/http.ts` depends on native HTTP bindings, so this change keeps
 the existing portable adapter over the socket ABI.
 
@@ -93,6 +94,29 @@ Node request dispatch retains its existing complete-upload behavior.
 
 Node HTTP responses preserve stream demand across the adapter boundaries. Raw responses pause their socket when `IncomingMessage.push()` is full and retain decoded output until `_read()` resumes it. Fetch-backed HTTPS responses use one body reader, stop after a full push, and cancel that reader on request or response destruction instead of awaiting `arrayBuffer()`. Server writes report backpressure, complete callbacks after their framed bytes are accepted, emit one drain after queued writes settle, and propagate cancellation to write and end callbacks once. `ClientRequest.setTimeout()` updates and disables inactivity timers before or after connection establishment; raw requests use the socket timer, while fetch-backed requests reset their own timer on response activity and clear it on completion or destruction. Raw socket attachment clears the provisional request timer and installs one timeout forwarder per exchange. Duration updates do not add forwarders; terminal cleanup removes the forwarder even after disabling the timer. These are original adapter changes with native Bun 1.4.4 and Node 26.12.1 behavioral controls, not copied upstream implementations.
 
+A client request ends for its owner in every case. These rules follow Bun's
+`src/js/node/_http_client.ts` (`ClientRequest`, `socketCloseListener`) and
+`src/js/node/_http_incoming.ts` (`IncomingMessage._destroy`) at
+`a7733435c`, adapted to the existing Writable request and body decoder; the
+modules themselves need Bun's HTTP parser binding.
+
+- A response whose body is cut off, or whose request is destroyed, emits `aborted`,
+  `error` with `ECONNRESET` and `close`, and keeps `complete` false. The error goes only
+  to a response that has a listener for it. The request then closes, with an error of its
+  own only for a parser or socket failure. The response goes once the connection has
+  closed, so a waiting reader still gets the bytes that came before.
+- A request destroyed before its headers arrive reports the given error, or `ECONNRESET`
+  "socket hang up", then closes.
+- `signal` destroys the request with an `AbortError` that carries the reason, from
+  construction until the response has ended. The shared stream helper is not used because
+  it lets go of the signal once the request body has been written.
+- `auth`, and otherwise the decoded credentials of a URL, become a Basic `Authorization`
+  header unless the caller set that header. `urlToHttpOptions` decodes them.
+
+`scripts/net-http-client-ends.test.ts` checks this over the modeled host ABI and
+`tests/fixtures/net-http-client-ends` over real sockets, with output from Bun 1.4.4.
+A request still emits no `close` after a complete response until it is destroyed.
+
 HTTPS requests continue to use the host's TLS fetch transport. The raw socket
 ABI has no TLS capability, so HTTPS upgrades without a caller-supplied connection
 fail with `ERR_TLS_NOT_SUPPORTED` instead of opening a plaintext connection.
@@ -107,6 +131,7 @@ The caller-supplied connection path retains caller ownership of TLS setup.
 | --- | --- | --- |
 | [Server response destruction](#server-response-destruction) | Host feature | Original typed response cancellation over the existing socket lifecycle. |
 | Request body copying in `web.js` and `body_streams.ts` | Host feature | Original reader-backed ownership transfer and inherited redirect state. |
+| Client request ends in `net.js` | Port | Bun's rules for cut-off responses, `destroy()`, `signal` and `auth`, adapted to the existing request adapter. |
 | [HTTP request and response framing](#http-framing) | Host feature | Original header state, validation, streaming bodies, response cancellation independent of transport disposal before and during writer ownership, Agent pool, client inactivity timer ownership and upgrade response adapters shared by all engines. |
 
 [Ledger scope and pinned revisions](scope.md).

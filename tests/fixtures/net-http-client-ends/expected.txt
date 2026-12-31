@@ -1,0 +1,14 @@
+cut /fixed {"request":["close"],"response":["data abc","aborted","Error ECONNRESET aborted","close","complete false"]}
+cut /chunked {"request":["close"],"response":["data abc","aborted","Error ECONNRESET aborted","close","complete false"]}
+cut /invalid {"request":["HPE_INVALID_CHUNK_SIZE","close"],"response":["data abc","aborted","Error ECONNRESET aborted","close","complete false"]}
+iterate ["abc","Error ECONNRESET aborted"]
+no error listener false true
+abort while waiting {"request":["AbortError ABORT_ERR The operation was aborted (stop)","close"],"response":[]}
+aborted before {"request":["AbortError ABORT_ERR The operation was aborted (early)","close"],"response":[]}
+abort in the body {"request":["AbortError ABORT_ERR The operation was aborted (stop)","close"],"response":["data abc","aborted","Error ECONNRESET aborted","close","complete false"]}
+abort after the end {"request":["close"],"response":["data abc","end","close","complete true"]}
+destroy while waiting {"request":["Error ECONNRESET socket hang up","close"],"response":[]}
+destroy with an error {"request":["Error undefined mine","close"],"response":[]}
+destroy in the body {"request":["close"],"response":["data abc","aborted","Error ECONNRESET aborted","close","complete false"]}
+destroy before the end ["Error ECONNRESET socket hang up","close"]
+authorization ["none","Basic dTpwQA==","Basic dTpw","Bearer token"]
