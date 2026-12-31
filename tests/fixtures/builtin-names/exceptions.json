@@ -81,6 +81,7 @@
     },
     {
       "why": "Each instance has it, as a property of its own and not on the prototype.",
+      "ofInstance": true,
       "missing": {
         "BroadcastChannel#": "onmessage onmessageerror",
         "BuildError#": "column level line notes position toJSON",
@@ -108,7 +109,6 @@
         "net.Server#": "listening",
         "net.Socket#": "bytesWritten remoteAddress remoteFamily remotePort",
         "string_decoder.StringDecoder#": "encoding lastChar",
-        "vm.Script#": "cachedData cachedDataProduced cachedDataRejected sourceMapURL",
         "worker_threads.Worker#": "stderr stdin stdout"
       }
     },

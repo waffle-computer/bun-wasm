@@ -4,10 +4,11 @@
 import members from "./members.json";
 import names from "./names.json";
 import exceptions from "./exceptions.json";
+import { makeInstances } from "./instances.ts";
 
 type Kinds = Record<string, readonly string[]>;
 /** Why names are missing, and which: those of each owner in one text. */
-type Reason = { why: string; missing: Record<string, string> };
+type Reason = { why: string; missing: Record<string, string>; ofInstance?: boolean };
 
 const isWasm = "wasi" in process.versions;
 const wrong: string[] = [];
@@ -84,10 +85,21 @@ async function checkMembers() {
   wrong.push(...list.unused.map(key => `exceptions.json, members: ${key} is there now`));
 }
 
+/** What a reason says of an instance is looked up on a real one. */
+async function checkInstances() {
+  const instances = await makeInstances();
+  const { missing } = (exceptions.members as unknown as Reason[]).find(reason => reason.ofInstance)!;
+  for (const [owner, names] of Object.entries(missing)) {
+    const instance = instances[owner.slice(0, -"#".length)] ?? {};
+    for (const name of names.split(" ")) if (!(name in instance)) wrong.push(`${owner} ${name}: an instance doesn't have it either`);
+  }
+}
+
 const count = (surface: Record<string, object>) => Object.values(surface).flatMap(kinds => Object.values(kinds as Kinds)).flat().length;
 
 await checkNames();
 await checkMembers();
+await checkInstances();
 if (wrong.length > 0) console.log(wrong.join("\n"));
 console.log(`${Object.keys(names).length} modules with ${count(names)} names, and ${count(members)} members`);
 console.log(wrong.length === 0 ? "Each is there or has its reason" : `${wrong.length} are wrong`);

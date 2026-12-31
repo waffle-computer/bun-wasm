@@ -126,16 +126,20 @@ async function createVite(session: Session): Promise<void> {
 
 const SEND_LOOKS = 30;
 const LOOK_MS = 100;
+const MOST_PRESSES = 30;
 /** Gemini CLI has the text when its input is empty again or it has gone on. Until it has drawn a frame it drops Enter, and a person presses again. */
 async function sendToGemini(desk: Desk, text: string): Promise<void> {
   const isSent = (screen: string): boolean => screen.includes("Type your message") || screen.includes("Allow execution");
   await desk.type(text);
   await desk.shows(text);
-  for (let look = 0; ; look++) {
+  for (let look = 0; look < MOST_PRESSES * SEND_LOOKS; look++) {
+    const screen = await desk.shows("");
+    if (look > 0 && isSent(screen)) return;
+    if (!screen.includes(text)) break; // It has ended, or asks something else: Enter would answer that.
     if (look % SEND_LOOKS === 0) await desk.type(ENTER);
     await Bun.sleep(LOOK_MS);
-    if (isSent(await desk.shows(""))) return;
   }
+  throw new Error(`Gemini CLI did not take ${JSON.stringify(text)}:\n${await desk.shows("")}`);
 }
 
 async function gemini(session: Session): Promise<void> {
