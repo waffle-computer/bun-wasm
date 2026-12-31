@@ -600,9 +600,6 @@
     "web/src/playground/editor-pane.tsx": [
       "e3e6eb035ca0bbb1"
     ],
-    "web/src/preview-origin/sw-core.ts": [
-      "51d6abd46f08bba2"
-    ],
     "web/src/preview-owner-client.ts": [
       "03591e22b56d87aa"
     ],

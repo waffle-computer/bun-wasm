@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   COOKIE_PATH, IDE_ONLY_MESSAGE, OWN_PAGE_ATTRIBUTE, RELAY_INSPECT_QUERY, RELAY_PATH, SHIM_PATH, SW_ATTACH, SW_COOKIES, SW_COOKIES_ACK, SW_NEED_PORT, SW_PATH, SW_SHIM, SW_SOCKET,
-  type SessionReply, type SessionRequest,
+  MAX_EXCHANGES, type SessionReply, type SessionRequest,
 } from "../src/preview-origin/protocol";
 import { insertAfterDoctype } from "../src/preview-html";
 import { createPreviewOriginServiceWorker, withoutFrameAncestors, type OriginClient } from "../src/preview-origin/sw-core";
@@ -86,13 +86,13 @@ function request(path: string, init: FakeRequest = {}): Request {
 const bytes = (value: string) => new TextEncoder().encode(value);
 
 /** Answers like Waffle's dispatcher: one body chunk per pull credit, which arrives once the page reads. */
-function respond(ide: Ide, id: number, headers: [string, string][], body: string[], status = 200): void {
+function respond(ide: Ide, id: number, headers: [string, string][], body: (string | Uint8Array<ArrayBuffer>)[], status = 200): void {
   const credits = ide.requests.filter(item => item.t === "input").length;
   void (async () => {
     ide.reply({ t: "output", id, output: { type: "accepted" } });
     ide.reply({ t: "output", id, output: { type: "head", status, statusText: "OK", headers } });
     for (const [index, chunk] of body.entries()) {
-      const data = bytes(chunk);
+      const data = typeof chunk === "string" ? bytes(chunk) : chunk;
       ide.reply({ t: "output", id, output: { type: "data", chunk: data } }, [data.buffer]);
       await ide.next("input", credits + index);
     }
@@ -245,6 +245,104 @@ test("a fetched HTML fragment keeps the app's own headers and bytes", async () =
   expect(response.headers.get("x-frame-options")).toBe("DENY");
   expect(response.headers.has("cross-origin-embedder-policy")).toBe(false);
   expect(await response.text()).toBe("<p>fragment</p>");
+  ide.port.close();
+});
+
+test("a dedicated worker's script gets the embedder policy its isolated page demands, and nothing else of the frame rules", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const kept: [string, string][] = [["content-type", "text/javascript"], ["x-frame-options", "DENY"], ["content-security-policy", "script-src 'self'; frame-ancestors 'none'"]];
+  const cases: [string, string | null, string | null][] = [
+    ["worker", null, "require-corp"],
+    ["worker", "unsafe-none", "require-corp"],
+    ["worker", "credentialless", "credentialless"],
+    ["script", null, null],
+    ["sharedworker", null, null],
+  ];
+  for (const [index, [destination, sent, expected]] of cases.entries()) {
+    const pending = worker.fetch(request("/worker.js", { destination, mode: "same-origin" }), "page")!;
+    const open = await ide.next("open", index);
+    respond(ide, open.id, sent === null ? kept : kept.concat([["cross-origin-embedder-policy", sent]]), ["postMessage('hi')"]);
+    const response = await pending;
+    expect(response.headers.get("cross-origin-embedder-policy")).toBe(expected);
+    for (const [name, value] of kept) expect(response.headers.get(name)).toBe(value);
+    expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
+    expect(await response.text()).toBe("postMessage('hi')");
+  }
+  ide.port.close();
+});
+
+test("requests over the IDE's exchange limit wait in order for the IDE to free a slot, and fail with the port", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const opened = () => ide.requests.filter(item => item.t === "open").map(item => new URL(item.url).pathname);
+  const answer = async (index: number, body: string) => respond(ide, (await ide.next("open", index)).id, [], [body]);
+  const held = Array.from({ length: MAX_EXCHANGES }, (_, index) => worker.fetch(request(`/held-${index}`), "page")!);
+  const cancelled = new AbortController();
+  const abandoned = worker.fetch(request("/abandoned", { signal: cancelled.signal }), "page")!;
+  const next = worker.fetch(request("/next", { method: "POST", body: "payload" }), "page")!;
+  const last = worker.fetch(request("/last"), "page")!;
+  await ide.next("open", MAX_EXCHANGES - 1);
+  await Bun.sleep(20);
+  expect(opened().length).toBe(MAX_EXCHANGES);
+  cancelled.abort();
+
+  // The response is complete, but the IDE still holds its exchange: one more request now would be its 257th.
+  const first = await ide.next("open", 0);
+  ide.reply({ t: "output", id: first.id, output: { type: "head", status: 200, statusText: "OK", headers: [] } });
+  ide.reply({ t: "output", id: first.id, output: { type: "end" } });
+  expect((await held[0]!).status).toBe(200);
+  await Bun.sleep(20);
+  expect(opened().length).toBe(MAX_EXCHANGES);
+  ide.reply({ t: "finish", id: first.id });
+
+  // The abandoned request takes no slot, so the one behind it gets this one.
+  const open = await ide.next("open", MAX_EXCHANGES);
+  expect(new URL(open.url).pathname).toBe("/next");
+  expect(new TextDecoder().decode(open.body!)).toBe("payload");
+  expect((await abandoned).status).toBe(503);
+  await answer(MAX_EXCHANGES, "waited");
+  const response = await next;
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe("waited");
+  expect(new URL((await ide.next("open", MAX_EXCHANGES + 1)).url).pathname).toBe("/last");
+
+  // The port ends while a request waits: it fails with the ones in flight, and is not sent anywhere.
+  const stranded = worker.fetch(request("/stranded"), "page")!;
+  await Bun.sleep(20);
+  ide.reply({ t: "detach" });
+  const failed = await Promise.all([stranded, last].concat(held.slice(1)));
+  expect(new Set(failed.map(item => item.status))).toEqual(new Set([502]));
+  expect(await failed[0]!.text()).toContain("disconnected");
+  expect(opened()).not.toContain("/stranded");
+  ide.port.close();
+});
+
+test("a gzip answer is decoded for the page, and a gzip document gets the page script like any other", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const compressed = async (value: string) => new Uint8Array(await new Response(new Blob([value]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  const halves = (value: Uint8Array<ArrayBuffer>) => [value.slice(0, 7), value.slice(7)];
+  const fetched = worker.fetch(request("/data.json"), "page")!;
+  respond(ide, (await ide.next("open")).id, [["content-type", "application/json"], ["content-encoding", "GZIP"]], halves(await compressed('{"hello":"world"}')));
+  expect(await (await fetched).json()).toEqual({ hello: "world" });
+
+  const framed = worker.fetch(request("/", { mode: "navigate", destination: "iframe" }), "")!;
+  respond(ide, (await ide.next("open", 1)).id, [["content-type", "text/html"], ["content-encoding", "gzip"]], halves(await compressed("<!doctype html><p>page</p>")));
+  const page = await framed;
+  expect(page.headers.has("content-encoding")).toBe(false);
+  expect(await page.text()).toMatch(new RegExp(`^<!doctype html><script src="${SHIM_PATH}"[^>]*></script><p>page</p>$`));
+
+  // A server that says gzip and sends no body: there is nothing to decode.
+  const empty = worker.fetch(request("/empty"), "page")!;
+  respond(ide, (await ide.next("open", 2)).id, [["content-encoding", "gzip"], ["content-length", "0"]], []);
+  expect(await (await empty).text()).toBe("");
+
+  // No browser is sure to decode another encoding, so its bytes and its header stay together.
+  const other = worker.fetch(request("/other", { mode: "navigate", destination: "iframe" }), "")!;
+  respond(ide, (await ide.next("open", 3)).id, [["content-type", "text/html"], ["content-encoding", "br"]], ["as sent"]);
+  expect((await other).headers.get("content-encoding")).toBe("br");
+  expect(await (await other).text()).toBe("as sent");
   ide.port.close();
 });
 

@@ -39,6 +39,9 @@ user-facing behavior.
   setting cookies, and `HttpOnly` values must never reach the untrusted preview origin.
 - Script cookie writes travel as `fetch` requests so they share the request queue and stay ordered
   with later requests.
+- The worker counts an exchange until the IDE's `finish`, not until the response ends, because that is
+  when the IDE frees the slot. A request that finds no free slot holds up the queue, so cookie writes
+  and new sockets behind it keep their order.
 - WebSockets use a direct `MessagePort` from page to IDE so hot-reload sockets survive service
   worker restarts.
 - The relay frame stays mounted across dev server restarts, and the IDE closes a port only after the

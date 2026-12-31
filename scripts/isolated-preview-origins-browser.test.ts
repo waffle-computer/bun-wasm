@@ -253,6 +253,7 @@ function app(name: string) {
       return new Response('document.querySelector("#asset").textContent = "asset-ok"; fetch("/api/hello").then(r => r.json()).then(v => { document.querySelector("#api").textContent = v.message; });', { headers: { "content-type": "text/javascript" } });
     }
     if (url.pathname === "/logo.svg") return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>', { headers: { "content-type": "image/svg+xml" } });
+    if (url.pathname === "/worker.js") return new Response('postMessage("worker-ok")', { headers: { "content-type": "text/javascript" } });
     if (url.pathname === "/api/hello") return Response.json({ message: "hello-from-" + name });
     if (url.pathname === "/api/request") return Response.json({ cookie: req.headers.get("cookie") ?? "", host: req.headers.get("host") ?? "", origin: req.headers.get("origin") ?? "" });
     if (url.pathname === "/api/log") return Response.json(log);
@@ -591,6 +592,15 @@ for (const browserName of browsers) {
         socket.onmessage = event => { done(String(event.data)); socket.close(); };
         socket.onerror = () => fail(new Error("socket error"));
       }), "socket echo failed")).toBe("echo:ping");
+
+      // The app's own workers start, though the server sends their script without an embedder policy.
+      for (const type of ["classic", "module"] as const) {
+        expect(await inPreview(tab, (kind: WorkerType) => new Promise<string>((done, fail) => {
+          const worker = new Worker("/worker.js", { type: kind });
+          worker.onmessage = (event) => { done(String(event.data)); worker.terminate(); };
+          worker.onerror = () => fail(new Error(`the ${kind} worker never started`));
+        }), `${type} worker failed`, { argument: type, timeout: 20_000 })).toBe("worker-ok");
+      }
 
       // A pushed path survives a reload: the server gets that path and the cookies with it.
       await inPreview(tab, () => { history.pushState({}, "", "/dashboard"); location.reload(); return true; }, "reload failed");

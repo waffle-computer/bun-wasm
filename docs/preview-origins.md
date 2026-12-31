@@ -45,11 +45,17 @@ preview frame ── fetch ──> service worker of the preview origin ── M
    page if a port closes in transit.
 3. The worker sends each request's method, unchanged URL, header pairs, and buffered body over the
    port. The IDE passes the request to Waffle with that port's single authorization grant and
-   streams the response back.
+   streams the response back. The IDE holds at most 256 requests per port. Further ones wait in the
+   worker, in order, until the IDE frees a slot.
 4. Browsers stop idle service workers and drop their ports. A restarted worker asks visible relay
    frames for a new one, and the IDE sends a fresh channel for that server.
 5. When several tabs share a workspace, only the tab running the dev server attaches the relay.
    Preview frames in other tabs load the same origin and route through that tab.
+
+The browser never decodes a service worker's response, so the worker undoes gzip and drops the
+`Content-Encoding` header. It adds `Cross-Origin-Embedder-Policy: require-corp` to framed documents
+and dedicated worker scripts that send no compatible policy, because the isolated IDE page's browser
+refuses them otherwise.
 
 Service workers cannot carry WebSockets, so the worker injects a script into HTML documents. It
 replaces same-origin `WebSocket` calls with a direct `MessagePort` to the IDE, so hot-reload sockets
