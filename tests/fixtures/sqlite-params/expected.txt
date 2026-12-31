@@ -223,3 +223,47 @@ unsafe big: {
 toggle safeIntegers: [ false, {
     n: 5n,
   }, true ]
+refused insert: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+rows after a refused insert: [
+  [ 17 ], [ null ]
+]
+refused value: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+refused value, again: {"x":"next","y":null}
+refused list value: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+refused list value, again: {"x":"next","y":null}
+too many values: Error: SQLite query expected 2 values, received 3
+too many values, again: {"x":null,"y":null}
+too few values: Error: SQLite query expected 2 values, received 1
+too few values, again: {"x":null,"y":null}
+throwing getter: Error: getter
+throwing getter, again: {"x":"next","y":null}
+missing name: Error: Missing parameter "y"
+missing name, again: {"x":"next","y":null}
+out of range: RangeError: BigInt value '9223372036854775808' is out of range
+out of range, again: {"x":null,"y":null}
+ArrayBuffer changed by the next getter: {"h":"414243","c":1}
+Uint8Array changed by the next getter: {"h":"414243","c":1}
+Buffer changed by the next getter: {"h":"414243","c":1}
+DataView changed by the next getter: {"h":"4243","c":1}
+detached: {
+  a: "blob",
+  b: "blob",
+}
+no parameters: {
+  v: 1,
+}
+no parameters, run: Error: SQLite query expected 0 values, received 1
+prepare one value for two: [
+  [ null, null ]
+]
+prepare one value for none: [
+  [ 1 ]
+]
+prepare list for two: Error: SQLite query expected 2 values, received 1
+prepare number: {
+  v: 5,
+}
+good call: {"v":"x"}
+good call while iterating: Error: This iterator was invalidated: its statement was run again. Use db.prepare() to get a statement with a cursor of its own.
+failed call: TypeError: Binding expected string, TypedArray, boolean, number, bigint or null
+failed call while iterating: Error: This iterator was invalidated: its statement was run again. Use db.prepare() to get a statement with a cursor of its own.

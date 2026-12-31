@@ -97,3 +97,63 @@ attempt("safe run:", () => safe.run("select 1"));
 attempt("unsafe big:", () => db.query("select 9007199254740993 as big").get());
 const toggled = db.query("select 5 as n");
 attempt("toggle safeIntegers:", () => [toggled.safeIntegers(), toggled.safeIntegers(true).get(), toggled.safeIntegers()]);
+
+// What a statement keeps bound after a call that failed: nothing old, only the values before the failure.
+const reused = new Database(":memory:");
+reused.run("create table r (v)");
+const insert = reused.query("insert into r values (?)");
+insert.run(17);
+attempt("refused insert:", () => insert.run(new Date(0)));
+insert.run();
+attempt("rows after a refused insert:", () => reused.query("select v from r").values());
+const failing = {
+  "refused value": [{ x: "next", y: new Date(0) }],
+  "refused list value": [["next", new Date(0)]],
+  "too many values": [1, 2, 3],
+  "too few values": [["next"]],
+  "throwing getter": [{ x: "next", get y() { throw new Error("getter"); } }],
+};
+for (const [label, args] of Object.entries(failing)) {
+  const pair = reused.prepare("select $x as x, $y as y");
+  pair.get("old", 17);
+  attempt(`${label}:`, () => pair.get(...args));
+  attempt(`${label}, again:`, () => JSON.stringify(pair.get()));
+}
+const strictPair = strict.prepare("select $x as x, $y as y");
+strictPair.get("old", 17);
+attempt("missing name:", () => strictPair.get({ x: "next" }));
+attempt("missing name, again:", () => JSON.stringify(strictPair.get()));
+const safePair = safe.prepare("select $x as x, $y as y");
+safePair.get("old", 17);
+attempt("out of range:", () => safePair.get("next", 2n ** 63n));
+attempt("out of range, again:", () => JSON.stringify(safePair.get()));
+
+// Bytes are bound as they are when they are read, before the next getter runs.
+function changedLater(view) {
+  const bytes = new Uint8Array([65, 66, 67]);
+  return { get data() { return view(bytes.buffer); }, get count() { bytes.fill(0); return 1; } };
+}
+for (const [label, view] of Object.entries({ ArrayBuffer: (buffer) => buffer, Uint8Array: (buffer) => new Uint8Array(buffer), Buffer: (buffer) => Buffer.from(buffer), DataView: (buffer) => new DataView(buffer, 1) })) {
+  attempt(`${label} changed by the next getter:`, () => JSON.stringify(db.query("select hex($data) as h, $count as c").get(changedLater(view))));
+}
+const detached = new ArrayBuffer(4);
+const detachedView = new DataView(detached);
+structuredClone(detached, { transfer: [detached] });
+attempt("detached:", () => db.query("select typeof(?) as a, typeof(?) as b").get(detached, detachedView));
+
+// A statement without parameters ignores arguments. prepare() drops a single value that does not fit.
+const buffer = new Uint8Array([1]).buffer;
+attempt("no parameters:", () => db.query("select 1 as v").get(buffer));
+attempt("no parameters, run:", () => db.run("select 1", buffer));
+attempt("prepare one value for two:", () => db.prepare("select ?, ?", buffer).values());
+attempt("prepare one value for none:", () => db.prepare("select 1", buffer).values());
+attempt("prepare list for two:", () => db.prepare("select ?, ?", [1]).values());
+attempt("prepare number:", () => db.prepare("select ? as v", 5).get());
+
+// A call on the same statement ends its running iterator, also when the call fails.
+for (const [label, args] of Object.entries({ "good call": ["x"], "failed call": [new Date(0)] })) {
+  attempt(`${label} while iterating:`, () => {
+    const rows = db.prepare("select ? as v union all select 2");
+    for (const _ of rows.iterate("i")) attempt(`${label}:`, () => JSON.stringify(rows.get(...args)));
+  });
+}

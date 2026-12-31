@@ -18,6 +18,12 @@ Iterator closure resets the live native statement in a `finally` block, includin
 - An array is a list of values. An object holds named parameters, except when it is a value of its own, such as a `Date`, a `Map` or an `ArrayBuffer`. Bun decides that by the engine's cell type. The port has no cell types, so it takes objects with `Object.prototype` or no prototype directly and compares the `Object.prototype.toString` tag of the others with a fixed list.
 - `ArrayBuffer` and `SharedArrayBuffer` bind as blobs. A `Date` throws a `TypeError`, wherever it is passed.
 - A missing parameter in strict mode is reported without its prefix, or as `?2` when it has no name. A statement that also has numbered parameters reports names as the SQL spells them.
+- Values are read once, in parameter order. Bytes are copied before the next getter can run. A detached buffer binds as an empty blob.
+- A call that fails leaves nothing of an earlier call bound, only the values before the failure. An out-of-range BigInt in safe-integer mode clears those too. Bun binds while it reads; the port reads first and then binds what it has.
+- A statement without parameters ignores its arguments. `db.prepare()` takes a single plain value and drops it when the statement needs another number of values. `db.run()` reports a wrong number in both cases.
+- `iterate()` stops with Bun's error when its statement was run again, also by a call that failed. Each execution counts up a number in the statement, and the iterator compares it.
+
+Because the port binds after reading, a getter that runs or finalizes the statement being bound differs: a value read before an inner call is still bound afterwards, and when a getter finalizes the statement and then throws, the finalized-statement error is reported.
 
 A class instance whose own `Symbol.toStringTag` is one of the listed names is refused here, while Bun reads named parameters from it.
 
