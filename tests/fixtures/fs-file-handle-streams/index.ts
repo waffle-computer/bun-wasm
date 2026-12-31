@@ -149,6 +149,13 @@ const describe = (error: any) => `${error.name} ${error.code} ${error.syscall ??
     const next = await fh.read(Buffer.alloc(1), null as any, 1, null);
     console.log(`read(options) with offset ${offset} and length ${length}`, bytesRead, target.toString(), "then", next.buffer.toString());
   }
+  class Options { get offset() { return null; } get length() { return 0; } get position() { return 3; } get other() { throw new Error("read"); } }
+  for (const [name, options] of [["inherited", Object.create({ offset: null, length: 0, position: 3 })], ["getter", new Options()]]) {
+    const target = Buffer.alloc(5, "-");
+    const { bytesRead } = await fh.read(target, options);
+    const next = await fh.read(Buffer.alloc(1), 0, 1, null);
+    console.log(`read(buffer, options) with ${name} options`, bytesRead, target.toString(), "then", next.buffer.toString());
+  }
   await fh.read(5 as any).catch(error => console.log("read(5)", describe(error)));
   await fh.close();
 }

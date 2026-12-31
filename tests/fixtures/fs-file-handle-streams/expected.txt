@@ -52,5 +52,7 @@ read(options) without a buffer 7 16384 3456789
 read(options) with offset null and length 0 0 ----- then 0
 read(options) with offset null and length 2 2 34--- then 1
 read(options) with offset 1 and length null 4 -3456 then 2
+read(buffer, options) with inherited options 0 ----- then 3
+read(buffer, options) with getter options 0 ----- then 4
 read(5) TypeError ERR_INVALID_ARG_TYPE - The "options" argument must be of type object. Received type number (5)
 close after close after the call, callback 0

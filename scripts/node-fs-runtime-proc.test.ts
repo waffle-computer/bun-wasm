@@ -333,34 +333,51 @@ test("public empty-length I/O matches native Node and Bun on closed descriptors"
   }
 });
 
-test("a null offset or length has its default before the file is read", async () => {
+test("read options have Bun's defaults and are read once each, wherever they are defined", async () => {
   // The native read that each call makes: its length, and its position or -1 for the cursor.
   // tests/fixtures/fs-file-handle-streams compares the bytes with Bun.
   type Read = [length: number, position: number];
-  const rows: [args: [offset: number | null, length: number | null, position: number | null], handle: Read[], callback: Read[]][] = [
+  type Value = number | null | undefined;
+  const rows: [args: [offset: Value, length: Value, position: Value], handle: Read[], callback: Read[]][] = [
     [[null, 0, 3], [], []],
+    [[undefined, 0, 3], [], []],
     [[null, 2, null], [[2, -1]], [[2, -1]]],
     [[null, null, null], [[5, -1]], []],
     [[1, null, 3], [[4, 3]], []],
+    [[1, undefined, 3], [[4, 3]], [[4, 3]]],
+    [[undefined, undefined, undefined], [[5, -1]], [[5, -1]]],
   ];
+  const order: string[] = [];
+  const shapes: Record<string, (options: object) => object> = {
+    plain: options => options,
+    inherited: options => Object.create(options),
+    getters: options => Object.create(null, Object.fromEntries(Object.entries({ ...options, other: 1 }).map(([key, value]) => [key, { get() { order.push(key); return value; } }]))),
+  };
   const fromHandle = (read: (handle: Awaited<ReturnType<LooseFs["promises"]["open"]>>, buffer: Buffer) => unknown) =>
     async (fs: LooseFs, buffer: Buffer) => read(await fs.promises.open("/file", "r"), buffer);
+  const check = async (name: string, read: (fs: LooseFs, buffer: Buffer) => unknown, expected: Read[], keys: string[]) => {
+    const runtime = fixture([]);
+    order.length = 0;
+    await read(runtime.fs, Buffer.alloc(5));
+    runtime.flush();
+    expect(runtime.syncReads.map(call => call.slice(1)), name).toEqual(expected);
+    expect(order, name).toEqual(keys);
+  };
+  const keys = ["offset", "length", "position"];
   for (const [args, handle, callback] of rows) {
     const [offset, length, position] = args;
-    const ways: [string, Read[], (fs: LooseFs, buffer: Buffer) => unknown][] = [
-      ["FileHandle.read(options)", handle, fromHandle((file, buffer) => file.read({ buffer, offset, length, position }))],
-      ["FileHandle.read(buffer, options)", handle, fromHandle((file, buffer) => file.read(buffer, { offset, length, position }))],
-      ["FileHandle.read(buffer, ...)", handle, fromHandle((file, buffer) => file.read(buffer, ...args))],
-      ["fs.read(options)", callback, (fs, buffer) => fs.read(37, { buffer, offset, length, position }, () => {})],
-      ["fs.read(buffer, options)", callback, (fs, buffer) => fs.read(37, buffer, { offset, length, position }, () => {})],
-      ["fs.read(buffer, ...)", callback, (fs, buffer) => fs.read(37, buffer, ...args, () => {})],
-    ];
-    for (const [name, expected, read] of ways) {
-      const runtime = fixture([]);
-      await read(runtime.fs, Buffer.alloc(5));
-      runtime.flush();
-      expect(runtime.syncReads.map(call => call.slice(1)), `${name} ${JSON.stringify(args)}`).toEqual(expected);
+    for (const [shape, make] of Object.entries(shapes)) {
+      const name = `with ${shape} options ${args}`;
+      const own = shape === "getters" ? keys : [];
+      const all = shape === "getters" ? ["buffer"].concat(keys) : [];
+      await check(`FileHandle.read(options) ${name}`, fromHandle((file, buffer) => file.read(make({ buffer, offset, length, position }))), handle, all);
+      await check(`FileHandle.read(buffer, options) ${name}`, fromHandle((file, buffer) => file.read(buffer, make({ offset, length, position }))), handle, own);
+      await check(`fs.read(options) ${name}`, (fs, buffer) => fs.read(37, make({ buffer, offset, length, position }), () => {}), callback, all);
+      await check(`fs.read(buffer, options) ${name}`, (fs, buffer) => fs.read(37, buffer, make({ offset, length, position }), () => {}), callback, own);
     }
+    await check(`FileHandle.read(buffer, ${args})`, fromHandle((file, buffer) => file.read(buffer, ...args)), handle, []);
+    // A list with an undefined offset still ignores its length here, unlike in Bun.
+    if (offset !== undefined) await check(`fs.read(buffer, ${args})`, (fs, buffer) => fs.read(37, buffer, ...args, () => {}), callback, []);
   }
 });
 
