@@ -15,60 +15,72 @@
     DONT_CONTEXTIFY: Symbol("vm_dont_contextify"),
   });
 
-  const PARSED = Symbol("parsed");
   const HASHBANG = /^#!.*/;
-  const STRICT = /^\s*(["'])use strict\1/;
+  const STRICT = "use strict";
+  /** Thrown in front of a script, so that nothing of it runs. */
+  const PARSED = 0;
 
   /**
-   * Throws the SyntaxError of a script that does not parse, and runs nothing of it. The engine parses
-   * the whole text before its first statement, which throws. Direct eval keeps the declarations away
-   * from the globals, and an arrow function has no `return` or `new.target` to lend.
+   * Throws the SyntaxError of a script that does not parse, and runs nothing of it. The engine parses the whole
+   * text before its first statement, which throws a number: no name of ours is in reach of the script. Direct eval
+   * keeps the declarations away from the globals, and an arrow function has no `return` or `new.target` to lend.
+   * That statement ends the directives of the script, so one that may be strict is also parsed as the body of a
+   * function that nobody calls. What parses as strict code always parses without the directive.
    */
-  function checkSyntax(text: string, filename: string) {
-    const evaluate = native.evalScript("(__parsed, __code) => { eval(__code); }", filename) as unknown as (parsed: symbol, code: string) => void;
+  function checkSyntax(code: string, filename: string) {
+    const text = code.replace(HASHBANG, "");
+    const evaluate = native.evalScript("code => { eval(code); }", filename) as unknown as (code: string) => void;
     try {
-      evaluate(PARSED, `${STRICT.test(text) ? "'use strict';" : ""}throw __parsed;${text.replace(HASHBANG, "")}`);
+      evaluate(`throw ${PARSED};${text}`);
     } catch (error) {
       if (error !== PARSED) throw error;
     }
+    if (text.includes(STRICT)) new (internal.require("function").NativeFunction)(text);
   }
 
   class Script {
+    #code: string;
     /** The code as the engine takes it. */
     #text: string;
-    code: string;
-    filename: string;
-    // The browser keeps its compiled code to itself: it makes none for a program, and takes none.
-    declare cachedDataProduced?: boolean;
-    declare cachedDataRejected?: boolean;
-    declare sourceMapURL?: string;
+    #filename: string;
+    #sourceMapURL: string | undefined;
+    #produced: boolean | undefined;
+    #rejected: boolean | undefined;
     constructor(code: unknown, options: Options = {}) {
-      this.code = String(code);
+      this.#code = String(code);
       if (typeof options === "object") {
         const { cachedData, produceCachedData } = options;
         if (cachedData !== undefined && !ArrayBuffer.isView(cachedData)) {
           throw checks().error("ERR_INVALID_ARG_TYPE", "TypeError", "options.cachedData", ["Buffer", "TypedArray", "DataView"], cachedData);
         }
-        if (cachedData !== undefined) this.cachedDataRejected = true;
-        if (produceCachedData) this.cachedDataProduced = false;
+        if (cachedData !== undefined) this.#rejected = true;
+        if (produceCachedData) this.#produced = false;
       }
-      this.sourceMapURL = SOURCE_MAP.exec(this.code)?.[1];
-      this.filename = typeof options === "string" ? options : options.filename || DEFAULT_FILENAME;
-      this.#text = internal.prepareText(this.code, "script", "vm-script", this.filename);
-      checkSyntax(this.#text, this.filename);
+      this.#sourceMapURL = SOURCE_MAP.exec(this.#code)?.[1];
+      this.#filename = typeof options === "string" ? options : options.filename || DEFAULT_FILENAME;
+      checkSyntax(this.#code, this.#filename);
+      this.#text = internal.prepareText(this.#code, "script", "vm-script", this.#filename);
     }
+    // The browser keeps its compiled code to itself: it makes none for a program, and takes none.
+    get cachedData() { return undefined; }
+    get cachedDataProduced() { return this.#produced; }
+    get cachedDataRejected() { return this.#rejected; }
+    get sourceMapURL() { return this.#sourceMapURL; }
     createCachedData(): never {
       throw internal.require("unsupported").error("vm.Script#createCachedData", "a browser keeps its compiled code to itself");
     }
     runInThisContext() {
-      return native.evalScript(this.#text, this.filename);
+      return native.evalScript(this.#text, this.#filename);
     }
     runInContext(context: Context) {
-      return runWith(this.code, context, this.filename);
+      return runWith(this.#code, context, this.#filename);
     }
     runInNewContext(context?: Context) {
-      return runWith(this.code, createContext(context), this.filename);
+      return runWith(this.#code, createContext(context), this.#filename);
     }
+  }
+  for (const name of ["cachedData", "cachedDataProduced", "cachedDataRejected", "sourceMapURL"]) {
+    Object.defineProperty(Script.prototype, name, { enumerable: true });
   }
 
   // Look up globals on the context object first, then in this realm.

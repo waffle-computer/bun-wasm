@@ -15,6 +15,7 @@ function vmModule(): VmModule {
     require(name: string) {
       if (name === "node_vm") return runtimeModule(name, internal);
       if (name === "unsupported") return runtimeModule(name);
+      if (name === "function") return { NativeFunction: Function };
       throw new Error(`Unexpected eager builtin: ${name}`);
     },
   };
