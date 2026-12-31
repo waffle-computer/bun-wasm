@@ -1,3 +1,5 @@
 ordered text, Blob and bytes; open and clean close states
 client closed: 4002 bye true
 server saw: one, two, 4002 bye
+server saw: one, abcd, bc, abcd, abcd, bc, abcd, 4003 reused
+terminated: 1006 false 1

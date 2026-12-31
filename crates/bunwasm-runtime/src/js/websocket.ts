@@ -7,6 +7,7 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const MAX_PAYLOAD = 16 * 1024 * 1024;
+  const CLOSE_TIMEOUT_MS = 10000;
   const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
   function present<T>(value: T | null | undefined): T {
@@ -206,8 +207,13 @@
       const bytes = code === null ? new Uint8Array(0) : closePayload(code, reason);
       if (this.state !== 1) return;
       this.state = 2;
-      this.closeTimer = setTimeout(() => this.conn.destroy(), 10000);
+      this.limitClose();
       this.sendFrame(8, bytes);
+    }
+    // Ends the connection when closing takes too long.
+    limitClose() {
+      clearTimeout(this.closeTimer ?? undefined);
+      this.closeTimer = setTimeout(() => this.conn.destroy(), CLOSE_TIMEOUT_MS);
     }
     terminate() {
       this.conn.destroy();
@@ -407,6 +413,10 @@
           ping: (data) => event(this, "ping", { data: this._binary(data) }),
           pong: (data) => event(this, "pong", { data: this._binary(data) }),
           close: ({ code, reason, clean }) => {
+            this._sendQueue = [];
+            this._pendingBytes = 0;
+            // _fail() has already reported the end.
+            if (this._state === 3) return;
             this._state = 2;
             setTimeout(() => { this._state = 3; event(this, "close", { code, reason, wasClean: clean }); }, 0);
           },
@@ -436,10 +446,11 @@
         if (this.readyState >= 2) { this._discardedBytes += size; return; }
         if (!this._sending && !(bytes instanceof Blob)) { present(this._peer).sendFrame(opcode, bytes); return; }
         this._pendingBytes += size;
-        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : bytes.slice(), size, opcode });
+        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : new Uint8Array(bytes), size, opcode });
         if (!this._sending) void this._flushSends();
       }
       _sendQueued(item: BunWasm.WebSocketSendItem, bytes: Uint8Array) {
+        this._sendQueue.shift();
         this._pendingBytes -= item.size;
         // close() leaves the peer open until everything accepted before it is sent.
         const peer = present(this._peer);
@@ -449,16 +460,18 @@
         this._sending = true;
         try {
           while (this._sendQueue.length) {
-            const item = present(this._sendQueue.shift());
+            const item = present(this._sendQueue[0]);
             const bytes = item.bytes instanceof Blob ? new Uint8Array(await item.bytes.arrayBuffer()) : item.bytes;
+            // The connection ended during the read, and the queue with it.
+            if (this._sendQueue[0] !== item) return;
             this._sendQueued(item, bytes);
           }
           if (this._pendingClose) present(this._peer).close(this._pendingClose.code, this._pendingClose.reason);
-        } catch (err) { this._fail(err); }
+        } catch (err) { if (this._peer?.state === 1) this._fail(err); }
         finally { this._sending = false; }
       }
       _abort() {
-        if (this._state >= 2) return;
+        if (this._state === 3) return;
         this._state = 2;
         if (this._peer) { setTimeout(() => present(this._peer).terminate(), 0); return; }
         if (this._conn) { this._conn.onClose = null; this._conn.destroy(); }
@@ -474,7 +487,11 @@
         this._state = 2;
         // close() with no code sends no status, as browsers and Bun do; a reason alone needs 1000.
         const request = { code: code ?? (size ? 1000 : null), reason: text };
-        if (this._sending) { this._pendingClose = request; return; }
+        if (this._sending) {
+          this._pendingClose = request;
+          this._peer.limitClose();
+          return;
+        }
         this._peer.close(request.code, request.reason);
       }
       terminate() { this._abort(); }

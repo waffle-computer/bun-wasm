@@ -44,8 +44,9 @@ test("WebSocket rejects unsupported TLS options before native connection or head
 
 // Updated when close() without a code began sending no status, and when a malformed handshake header began failing the
 // handshake (docs/bun-patches/typed-websocket-byte-stream-adapter.md). Updated for the lint-only `void` on the error
-// handler's result. Updated when close() began waiting for queued sends and cork() began passing its socket.
-const originalHash = "7d34a391e44150fcd5219e448b06727b5f3e04d2e2541bdb5dfc627259697868";
+// handler's result. Updated when close() began waiting for queued sends, terminate() began
+// ending that wait and cork() began passing its socket.
+const originalHash = "67ea2b5e94cefb33f5e7569505f68769911f66387a53c1dcd133c5255c29c8a7";
 const sourcePath = join(root, "crates/bunwasm-runtime/src/js/websocket.ts");
 
 function emittedSource() {
@@ -87,6 +88,7 @@ const presentState = `function present(value) {
   return value;
 }`;
 const sendQueued = `_sendQueued(item, bytes) {
+  this._sendQueue.shift();
   this._pendingBytes -= item.size;
   const peer = present(this._peer);
   if (peer.state === 1) peer.sendFrame(item.opcode, bytes);
@@ -129,11 +131,11 @@ function originalStateSyntax(text: string) {
       expect(runtimeSyntax(argument(node))).toBe(runtimeSyntax("this.closeTimer ?? undefined"));
       replace(node, "clearTimeout(this.closeTimer)");
     }
-    if (name === "this._sendQueued") replace(node, "this._pendingBytes -= item.size; if (this._peer.state === 1) this._peer.sendFrame(item.opcode, bytes)");
+    if (name === "this._sendQueued") replace(node, "this._sendQueue.shift(); this._pendingBytes -= item.size; if (this._peer.state === 1) this._peer.sendFrame(item.opcode, bytes)");
   }
   visit(parsed);
-  expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue.shift()", "this._peer", "this._peer"]);
-  expect(edits).toHaveLength(12);
+  expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue[0]", "this._peer", "this._peer"]);
+  expect(edits).toHaveLength(13);
   edits.sort((left, right) => right.start - left.start);
   for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
   return text;
@@ -271,6 +273,13 @@ class SyntheticEvent extends Event {
   }
 }
 
+// The runtime's own conversion (web.js): a view of the caller's bytes, not a copy.
+function toUint8(data: ArrayBuffer | ArrayBufferView) {
+  if (data instanceof Uint8Array) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return new Uint8Array(data);
+}
+
 function client(source: string, timers?: (() => void)[], observeRealm?: (realm: unknown) => void, errorEvent: unknown = SyntheticEvent) {
   const realm: unknown = runInNewContext(`({ factory: ${source}, numberPrototype: Number.prototype, globals: globalThis })`, {
     TextEncoder, TextDecoder, EventTarget, Event, URL, Headers, Blob, crypto, TypeError, clearTimeout,
@@ -286,7 +295,7 @@ function client(source: string, timers?: (() => void)[], observeRealm?: (realm: 
     builtin: () => ({ createHash }),
     native: { hostConnect: () => 1 },
     concatBytes: (chunks: readonly Uint8Array[]) => Buffer.concat(chunks),
-    toUint8: (data: Uint8Array) => data,
+    toUint8,
   }]);
   const Socket = call(api, "clientClass", [Connection]);
   if (typeof Socket !== "function") throw new TypeError("Expected the client class");
@@ -328,36 +337,162 @@ function maskedFrame(frame: Uint8Array) {
   return { opcode: bytes.readUInt8(0) & 15, payload: bytes.subarray(6, 6 + size).map((byte, i) => byte ^ bytes.readUInt8(2 + i % 4)) };
 }
 
-test("WebSocket close waits for the messages queued behind a Blob, and nothing later joins them", async () => {
-  const socket = client(emittedSource());
-  const frames: ReturnType<typeof maskedFrame>[] = [];
-  const received: unknown[] = [];
+class HeldBlob extends Blob {
+  readonly read = Promise.withResolvers<ArrayBuffer>();
+  arrayBuffer() { return this.read.promise; }
+  release() { this.read.resolve(new TextEncoder().encode("one").buffer); }
+}
+
+let openSource: string | undefined;
+
+// A client past its handshake. `events` holds what the program sees, `frames` what the server would get.
+function openClient(timers?: (() => void)[]) {
+  openSource ??= emittedSource();
+  const socket = client(openSource, timers);
   const connection = field(socket, "_conn");
+  const frames: ReturnType<typeof maskedFrame>[] = [];
+  const events: unknown[] = [];
   setField(connection, "write", (bytes: Uint8Array) => { frames.push(maskedFrame(bytes)); });
-  call(socket, "addEventListener", ["message", (event: Event) => received.push(field(event, "data"))]);
+  function destroy() {
+    if (field(connection, "closed")) return;
+    setField(connection, "closed", true);
+    call(connection, "onClose");
+  }
+  setField(connection, "destroy", destroy);
+  setField(connection, "end", destroy);
+  call(socket, "addEventListener", ["message", (event: Event) => events.push(["message", field(event, "data")])]);
+  call(socket, "addEventListener", ["error", (event: Event) => events.push(["error", field(event, "message")])]);
+  call(socket, "addEventListener", ["close", (event: Event) => events.push(["close", field(event, "code"), field(event, "wasClean")])]);
   const accept = createHash("sha1").update(`${field(socket, "_key")}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
   call(socket, "_handshake", [new TextEncoder().encode(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)]);
-  const deferred = Promise.withResolvers<ArrayBuffer>();
-  class PendingBlob extends Blob {
-    arrayBuffer() { return deferred.promise; }
-  }
-  call(socket, "send", [new PendingBlob(["one"])]);
+  return { socket, connection, frames, events, destroy };
+}
+const closeFrame = { opcode: 8, payload: Buffer.concat([Buffer.from([4002 >> 8, 4002 & 255]), Buffer.from("bye")]) };
+
+test("WebSocket close waits for the messages queued behind a Blob, and nothing later joins them", async () => {
+  const { socket, connection, frames, events } = openClient();
+  const blob = new HeldBlob(["one"]);
+  call(socket, "send", [blob]);
   call(socket, "send", ["two"]);
   call(socket, "close", [4002, "bye"]);
   call(socket, "send", ["late"]);
   expect(field(socket, "readyState")).toBe(2);
   expect(frames).toEqual([]);
   call(connection, "onData", [new Uint8Array([0x81, 1, 120])]);
-  expect(received).toEqual([]);
-  deferred.resolve(new TextEncoder().encode("one").buffer);
+  expect(events).toEqual([]);
+  blob.release();
   await Bun.sleep(0);
-  expect(frames).toEqual([
-    { opcode: 2, payload: Buffer.from("one") },
-    { opcode: 1, payload: Buffer.from("two") },
-    { opcode: 8, payload: Buffer.concat([Buffer.from([4002 >> 8, 4002 & 255]), Buffer.from("bye")]) },
-  ]);
+  expect(frames).toEqual([{ opcode: 2, payload: Buffer.from("one") }, { opcode: 1, payload: Buffer.from("two") }, closeFrame]);
   expect(field(socket, "_pendingBytes")).toBe(0);
   call(connection, "onClose");
+});
+
+test("WebSocket queues the bytes of every type as they are at send()", async () => {
+  const bytes = () => new TextEncoder().encode("abcd");
+  const views: [string, string, (bytes: Uint8Array<ArrayBuffer>) => unknown][] = [
+    ["Uint8Array", "abcd", given => given],
+    ["part of a Uint8Array", "bc", given => given.subarray(1, 3)],
+    ["Buffer", "abcd", given => Buffer.from(given.buffer)],
+    ["part of a Buffer", "bc", given => Buffer.from(given.buffer, 1, 2)],
+    ["Uint16Array", "abcd", given => new Uint16Array(given.buffer)],
+    ["DataView", "bc", given => new DataView(given.buffer, 1, 2)],
+    ["ArrayBuffer", "abcd", given => given.buffer],
+    ["Blob", "abcd", given => new Blob([given])],
+  ];
+  const changes: ((given: Uint8Array<ArrayBuffer>) => void)[] = [
+    given => { given.fill(88); },
+    given => { structuredClone(given.buffer, { transfer: [given.buffer] }); },
+  ];
+  for (const [name, expected, view] of views) for (const change of changes) for (const [verb, opcode] of [["send", 2], ["ping", 9], ["pong", 10]] as const) {
+    const { socket, frames, destroy } = openClient();
+    const blob = new HeldBlob(["one"]);
+    const given = bytes();
+    call(socket, "send", [blob]);
+    call(socket, verb, [view(given)]);
+    call(socket, "close", [4002, "bye"]);
+    change(given);
+    blob.release();
+    await Bun.sleep(1);
+    expect([name, frames]).toEqual([name, [{ opcode: 2, payload: Buffer.from("one") }, { opcode, payload: Buffer.from(expected) }, closeFrame]]);
+    destroy();
+  }
+});
+
+test("WebSocket terminate ends a close that waits for a Blob, and the Blob is never sent", async () => {
+  for (const calls of [["close", "terminate"], ["terminate"], ["terminate", "close", "terminate"]]) {
+    const { socket, frames, events } = openClient();
+    const blob = new HeldBlob(["one"]);
+    call(socket, "send", [blob]);
+    call(socket, "send", ["two"]);
+    for (const name of calls) call(socket, name);
+    await Bun.sleep(5);
+    expect(events).toEqual([["close", 1006, false]]);
+    blob.release();
+    await Bun.sleep(5);
+    expect(frames).toEqual([]);
+    expect(events).toHaveLength(1);
+    expect(field(socket, "readyState")).toBe(3);
+    expect(field(socket, "bufferedAmount")).toBe(0);
+  }
+});
+
+test("WebSocket terminate does not wait for the answer to a close frame", async () => {
+  const { socket, frames, events } = openClient();
+  call(socket, "close", [4002, "bye"]);
+  call(socket, "terminate");
+  await Bun.sleep(5);
+  expect(frames).toEqual([closeFrame]);
+  expect(events).toEqual([["close", 1006, false]]);
+});
+
+test("WebSocket close gives up on a Blob that never finishes", async () => {
+  const timers: (() => void)[] = [];
+  const { socket, frames, events } = openClient(timers);
+  call(socket, "send", [new HeldBlob(["one"])]);
+  call(socket, "close", [4002, "bye"]);
+  expect(timers).toHaveLength(1);
+  timers[0]?.();
+  timers[1]?.();
+  expect(frames).toEqual([]);
+  expect(events).toEqual([["close", 1006, false]]);
+  expect(field(socket, "bufferedAmount")).toBe(0);
+});
+
+test("WebSocket reports one end when the peer goes away while a Blob is read, whatever the Blob does next", async () => {
+  const ends: [unknown[], (connection: unknown, destroy: () => void) => void][] = [
+    [["close", 1006, false], (_connection, destroy) => destroy()],
+    [["close", 4002, true], connection => call(connection, "onData", [new Uint8Array([0x88, 5, 4002 >> 8, 4002 & 255, 98, 121, 101])])],
+  ];
+  const outcomes: ((blob: HeldBlob) => void)[] = [blob => blob.release(), blob => blob.read.reject(new Error("read failed"))];
+  const cases = ends.flatMap(([expected, end]) => outcomes.flatMap(settle => [true, false].map(closing => ({ expected, end, settle, closing }))));
+  for (const { expected, end, settle, closing } of cases) {
+    const { socket, connection, frames, events, destroy } = openClient();
+    const blob = new HeldBlob(["one"]);
+    call(socket, "send", [blob]);
+    call(socket, "send", ["two"]);
+    if (closing) call(socket, "close", [4002, "bye"]);
+    end(connection, destroy);
+    settle(blob);
+    await Bun.sleep(5);
+    expect(events).toEqual([expected]);
+    expect(frames.filter(({ opcode }) => opcode !== 8)).toEqual([]);
+    expect(field(socket, "bufferedAmount")).toBe(0);
+  }
+});
+
+test("WebSocket fails once when a Blob cannot be read", async () => {
+  for (const closing of [true, false]) {
+    const { socket, frames, events } = openClient();
+    const blob = new HeldBlob(["one"]);
+    call(socket, "send", [blob]);
+    call(socket, "send", ["two"]);
+    if (closing) call(socket, "close", [4002, "bye"]);
+    blob.read.reject(new Error("read failed"));
+    await Bun.sleep(5);
+    expect(frames).toEqual([]);
+    expect(events).toEqual([["error", "read failed"], ["close", 1006, false]]);
+    expect(field(socket, "bufferedAmount")).toBe(0);
+  }
 });
 
 test("ServerWebSocket cork passes the socket as argument and receiver and returns the callback's result", () => {
