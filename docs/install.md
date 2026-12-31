@@ -173,7 +173,8 @@ as Bun on Linux does:
 
 - The lockfile names `esbuild`, not `esbuild-wasm`, and all the packages for other processors. An install in a page
   leaves a lockfile alone that it can use, and otherwise writes what Bun on Linux would write.
-- `--frozen-lockfile` and `bun ci` refuse exactly what they refuse on Linux.
+- `--frozen-lockfile` and `bun ci` refuse what they refuse on Linux: a `package.json` that the lockfile doesn't fit. An
+  install can still fail later, as every install can, if a WebAssembly build can't be had.
 - Versions are the locked ones.
 
 The WebAssembly builds are an addition for this computer. After resolving, and after the check of a frozen lockfile, the
@@ -189,11 +190,13 @@ A lockfile from Linux has no digest for a package that it doesn't name:
   takes that for WebAssembly if the name of the package has `wasm32` in it, and writes the same when it saves.
 - **Not named**, like `esbuild-wasm`: its version is the locked version of `esbuild`. The first install takes the SHA-512
   digest that the registry has for that version and checks the archive against it. What it needs in turn, like
-  `napi-wasm` for `lightningcss-wasm`, resolves within its range.
+  `napi-wasm` for `lightningcss-wasm`, resolves within its range. `minimumReleaseAge` applies to those, and not to the
+  WebAssembly build itself, whose version the lockfile has decided. If no version of `napi-wasm` is old enough, the
+  install fails, also a frozen one.
 
 An install keeps the copy with all of these versions and digests in `node_modules/.bun-wasm.lock`, as npm keeps
-`node_modules/.package-lock.json`. The next install of the same `bun.lock` takes them from there and asks no registry,
-not even with an empty cache. If `bun.lock` has changed, the versions below a WebAssembly build stay as long as they
+`node_modules/.package-lock.json`. The next install of the same `bun.lock` takes them from there and asks no registry
+for versions, not even with an empty cache. If `bun.lock` has changed, the versions below a WebAssembly build stay as long as they
 fit, and an install fails if the registry has another digest for a version that is recorded. A new clone of a project
 has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too, name the build in
 `package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers use the
