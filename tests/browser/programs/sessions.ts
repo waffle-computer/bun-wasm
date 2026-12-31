@@ -5,6 +5,10 @@ import type { Session } from "./session.ts";
 
 const ENTER = "\r";
 const DOWN = "\x1b[B";
+const RIGHT = "\x1b[C";
+const WORD_LEFT = "\x1b[1;5D";
+const RUBOUT = "\x7f";
+const INTERRUPT = "\x03";
 
 async function typescript(session: Session): Promise<void> {
   await session.run("version", "bunx tsc --version");
@@ -148,6 +152,43 @@ async function gemini(session: Session): Promise<void> {
   await session.run("back", `cd ${folder}`);
   await session.stop("stop the provider", "TERM", false);
 }
+/**
+ * The same questions with four packages: a text that is corrected, a choice, several choices, a secret, yes, and Ctrl+C at the last one.
+ * Enquirer pauses its closed interface at Ctrl+C, which Bun 1.4.5 and Node answer with an error. So it gets Enter there.
+ */
+async function questions(session: Session): Promise<void> {
+  const { desk } = session;
+  const packages = [["clack", ENTER, INTERRUPT], ["inquirer", ENTER, INTERRUPT], ["prompts", `${RIGHT}${ENTER}`, INTERRUPT], ["enquirer", "y", ENTER]] as const;
+  for (const [name, yes, last] of packages) {
+    await session.use(name, `clear; bun src/${name}.ts`, async () => {
+      await desk.shows("Name?");
+      await desk.type(`first oen${RUBOUT}${RUBOUT}`);
+      await desk.type(`ne${WORD_LEFT}${RUBOUT}-${ENTER}`);
+      await desk.shows("Kind?");
+      await desk.type(DOWN);
+      await desk.type(ENTER);
+      await desk.shows("Tools?");
+      await desk.type(" ");
+      await desk.type(`${DOWN}${DOWN}`);
+      await desk.type(" ");
+      await desk.type(ENTER);
+      await desk.shows("Secret?");
+      await desk.type(`日本${ENTER}`);
+      await desk.shows("Go?");
+      await desk.type(yes);
+      await desk.shows("Again?");
+      await desk.type("half");
+      await desk.type(last);
+    });
+    session.expect(`${name} on the screen`, true, (await desk.shows("$")).trim());
+    // It gave the terminal back: the shell's own `read` shows what is typed.
+    await session.use(`the shell after ${name}`, `clear; read -p "shell? " answer; echo "has $answer"`, async () => {
+      await desk.shows("shell?");
+      await desk.type(`typed${ENTER}`);
+    });
+    session.expect(`its screen after ${name}`, true, (await desk.shows("has typed")).trim());
+  }
+}
 
 export interface Program {
   readonly use: (session: Session) => Promise<void>;
@@ -165,5 +206,6 @@ export const sessions: Readonly<Record<string, Program>> = {
   nest: { use: nest },
   drizzle: { use: drizzle },
   gemini: { use: gemini },
+  questions: { use: questions },
   "create-vite": { use: createVite, hasProject: false },
 };
