@@ -14,7 +14,7 @@ declare module "bun-wasm:websocket" {
   }
   interface WebsocketFactoryInputs {
     primordials: { readonly Boolean: BooleanConstructor };
-    web: Pick<typeof globalThis, "CloseEvent" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent">;
+    web: Pick<typeof globalThis, "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent">;
     require(name: "buffer"): {
       Buffer: { from(input: string | ArrayBuffer | ArrayLike<number>): Uint8Array & { toString(encoding: string): string } };
     };

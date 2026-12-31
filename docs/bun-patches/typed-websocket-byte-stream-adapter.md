@@ -89,4 +89,4 @@ For the repository's lint rules, the server error handler's result is discarded 
 
 ## The events' classes
 
-The events of a socket are of the runtime's own classes (`internal.web`), whatever the program puts over the global `ErrorEvent`, as in native Bun. Before, the adapter looked the global up for each event.
+The events of a socket, and the `DOMException` that an early `send` or a wrong close code throws, are of the runtime's own classes (`internal.web`), whatever the program puts over the globals, as in native Bun. Before, the adapter looked the global up for each event.

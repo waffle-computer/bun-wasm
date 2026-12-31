@@ -43,6 +43,7 @@ async function socket(): Promise<void> {
     websocket: { message(peer, text) { peer.send(`echo ${String(text)}`); } },
   });
   const client = new WebSocket(server.url.href.replace("http", "ws"));
+  for (const act of [() => client.send("too early"), () => client.close(1005)]) console.log("refused:", refusal(act));
   const got = new Promise(resolve => { client.onmessage = event => resolve(event.data); });
   client.onopen = () => client.send("hello");
   console.log("a socket:", await got);
@@ -51,6 +52,11 @@ async function socket(): Promise<void> {
   await closed;
 }
 
+/** The text is the engine's own. */
+function refusal(act: () => void): unknown[] {
+  try { act(); return []; }
+  catch (error) { return [error instanceof OwnException, (error as DOMException).name, (error as DOMException).code]; }
+}
 /** The copy of a value, or what refuses it, by the runtime's own classes. */
 function copied(value: unknown): string {
   try {

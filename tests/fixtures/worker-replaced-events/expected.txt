@@ -9,5 +9,7 @@ a port: {
 }
 closed
 a web worker: [ "to a web worker", "back" ]
+refused: [ true, "InvalidStateError", 11 ]
+refused: [ true, "InvalidAccessError", 15 ]
 a socket: echo hello
 the program keeps its own: true

@@ -223,7 +223,7 @@ function previewHash(input: string) {
 // Only the byte transport and the runtime's Buffer/crypto adapters differ in a preview page.
 const runtime = websocketFactory({
   primordials: { Boolean },
-  web: { CloseEvent, ErrorEvent, Event, EventTarget, MessageEvent },
+  web: { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent },
   require: () => ({ Buffer: { from: bufferFrom } }),
   builtin: () => ({ createHash: () => ({ update: previewHash }) }),
   concatBytes,
