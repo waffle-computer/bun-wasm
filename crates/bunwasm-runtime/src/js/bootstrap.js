@@ -758,7 +758,10 @@
     if (timerPhaseEnd !== null && runDueTimer()) return 0;
     // Immediates first: like Bun, setImmediate callbacks queued by the
     // main script run before even a due setTimeout(0).
-    if (immediateBatchRemaining === null) immediateBatchRemaining = immediates?.length || 0;
+    if (immediateBatchRemaining === null) {
+      immediateBatchRemaining = immediates?.length || 0;
+      if (immediateBatchRemaining > 0) internal.immediateBatches++;
+    }
     let batchThrew = false;
     while (immediateBatchRemaining > 0 && immediates && immediates.length > 0) {
       immediateBatchRemaining--;
@@ -801,6 +804,12 @@
     // Unref'd timers at the front don't keep us alive but still fire if a
     // ref'd one is pending later.
     return timerQueue.length ? Math.max(0.01, timerQueue[0]._when - now) : 1000;
+  };
+  internal.immediateBatches = 0;
+  internal.callbacksLeft = () => {
+    if (immediateBatchRemaining > 0) return true;
+    if (timerPhaseEnd === null) return false;
+    return immediates?.length > 0 || (timerQueue.length > 0 && timerQueue[0]._when <= timerPhaseEnd);
   };
   // The delay in ms until the next timer, with a reference or without, or -1 when there is none. A loop
   // that something else keeps alive waits for this one after runTimers has answered -1.
