@@ -1061,7 +1061,7 @@
         this.trailersDistinct = Object.create(null);
       }
       destroy(error) {
-        if (this._onDestroy) this._onDestroy();
+        this._onDestroy?.(error);
         if (this.socket && !this.readableEnded) this.socket.destroy();
         return super.destroy(error);
       }
@@ -1077,6 +1077,12 @@
         if (cb) this.once("timeout", cb);
         return this;
       }
+    }
+
+    // Bun's _dump(): nobody wants the rest, but it still has to go by for the message to end.
+    function dump(msg) {
+      msg.removeAllListeners("data");
+      msg.resume();
     }
 
     function setHeaderPairs(msg, pairs) {
@@ -1483,7 +1489,7 @@
 
     class ClientRequest extends Writable {
       constructor({ signal, ...options }, callback) {
-        super({ autoDestroy: false });
+        super({ autoDestroy: false, emitClose: false });
         this._options = options;
         this._abortController = new AbortController();
         this._requestTimeout = options.timeout ?? 0;
@@ -1580,27 +1586,52 @@
       }
       _respond(msg) {
         this.res = msg;
-        msg.once("end", () => this._releaseSignal?.());
-        msg.once("close", () => { if (!msg.complete) this.destroy(); });
-        this.emit("response", msg);
+        msg._onDestroy = error => { if (!msg.readableEnded) this._close(error); };
+        msg.once("end", () => this._responseEnded());
+        if (!this.emit("response", msg)) dump(msg);
       }
+      // A connection that goes back to its agent waits for the end of the request's own body.
+      _responseEnded() {
+        if (!this._reusable) internal.nextTick(() => this._close());
+        else if (this.destroyed) internal.nextTick(this._closed);
+        else if (this.writableFinished) this._close();
+        else this.once("finish", () => this._close());
+      }
+      destroy(error) {
+        if (!this.destroyed && this.res) dump(this.res);
+        return this._close(error);
+      }
+      _close(error) { return super.destroy(error); }
       _destroy(error, callback) {
+        const { res, socket } = this;
         this._aborted = true;
         this._releaseSignal?.();
         this._clearTimeout();
+        callback(error || (res || this._failed ? null : connectionReset("socket hang up")));
+        let closed = false;
+        this._closed = () => {
+          if (closed) return;
+          closed = true;
+          if (res && !res.complete) res.destroy(connectionReset("aborted"));
+          this.emit("close");
+        };
+        if (this._reusable && res.readableEnded && this.writableFinished) {
+          internal.nextTick(() => this._releaseSocket());
+          return;
+        }
         this._abortController.abort(error);
         this._cancelFetchResponse(error);
         if (this._httpState) this._cancelHttp();
-        if (this.socket) this.socket.destroy();
-        const { res } = this;
-        if (res && !res.complete) this._abortResponse(res);
-        callback(error || (res ? null : connectionReset("socket hang up")));
+        // As in Bun, the rest follows once the connection has closed: a reader still gets what came before.
+        const later = () => internal.realTimers.setImmediate(this._closed);
+        if (socket?.closed === false) socket.once("close", later);
+        else later();
+        socket?.destroy();
       }
-      // Once the connection has closed, as in Bun, so that a reader still gets what came before.
-      _abortResponse(res) {
-        const abort = () => res.destroy(connectionReset("aborted"));
-        if (this.socket?.closed === false) this.socket.once("close", abort);
-        else internal.realTimers.setImmediate(abort);
+      _releaseSocket() {
+        this.socket.removeListener("close", this._socketClosed);
+        this.agent._pool.release(this.socket, true);
+        this._closed();
       }
       setTimeout(ms, callback) {
         if (!Number.isFinite(ms) || ms < 0) throw Object.assign(new RangeError("Invalid timeout"), { code: "ERR_OUT_OF_RANGE" });
@@ -1644,7 +1675,11 @@
         if (!exchange || (exchange.state !== "pending" && exchange.state !== "response")) return;
         exchange.state = "failed";
         exchange.cleanup();
-        this.destroy(err);
+        this._failed = true;
+        this._close();
+        // At once, as in Bun. If that throws, the socket that called this must not catch it.
+        try { this.emit("error", err); }
+        catch (error) { internal.nextTick(() => { throw error; }); }
       }
       _receiveHttp(chunk) {
         const exchange = this._httpState;
@@ -1670,11 +1705,6 @@
         msg.statusCode = Number(status[2]);
         msg.statusMessage = status[3] || "";
         msg.socket = this.socket;
-        msg._onDestroy = () => {
-          if (exchange.state !== "response") return;
-          exchange.state = "aborted";
-          exchange.cleanup();
-        };
         msg._onRead = () => this._resumeHttpResponse();
         setHeaderPairs(msg, lines.map(line => {
           const colon = line.indexOf(":");
@@ -1714,7 +1744,8 @@
         try {
           const decoded = exchange.decoder.push(chunk);
           if (decoded.remainder.length) this._retireResponse(decoded.remainder);
-          this._deliverResponse(decoded.output);
+          this._deliverResponse(decoded.output, decoded.error);
+          if (decoded.error) this._failHttp(decoded.error);
         }
         catch (err) { this._failHttp(err); }
       }
@@ -1726,7 +1757,7 @@
         this.socket.destroy();
         if (error) this.emit("error", error);
       }
-      _deliverResponse(output) {
+      _deliverResponse(output, failure) {
         const exchange = this._httpState;
         const pending = exchange.pendingOutput ? exchange.pendingOutput.concat(output) : output;
         exchange.pendingOutput = pending;
@@ -1739,7 +1770,7 @@
             continue;
           }
           if (item.kind === "end") { this._finishResponse(); continue; }
-          if (msg.push(Buffer.from(item.bytes))) continue;
+          if (msg.push(Buffer.from(item.bytes)) || failure) continue;
           exchange.paused = true;
           this.socket.pause();
           return;
@@ -1759,7 +1790,7 @@
         let output;
         // The connection was lost inside the body. Whoever reads the response hears of that.
         try { output = exchange.decoder.end(); }
-        catch { this.destroy(); return; }
+        catch { this._close(); return; }
         try { this._deliverResponse(output); }
         catch (error) { this._failHttp(error); }
       }
@@ -1770,13 +1801,9 @@
         exchange.message.complete = true;
         this.agent?._pool.complete(this.socket);
         exchange.cleanup();
-        const socket = this.socket;
-        const agent = this.agent;
-        const reusable = this._requestEnded && this._outKeepAlive && exchange.framing.kind !== "eof" && internal.require("http_agent").responseKeepsAlive(exchange.message.httpVersion, exchange.message.headers.connection);
-        exchange.message.once("end", () => internal.nextTick(() => {
-          if (agent) agent._pool.release(socket, reusable);
-          else socket.destroy();
-        }));
+        this._reusable = Boolean(this.agent) && this._outKeepAlive && exchange.framing.kind !== "eof" && internal.require("http_agent").responseKeepsAlive(exchange.message.httpVersion, exchange.message.headers.connection);
+        this._socketClosed = () => this._close();
+        this.socket.once("close", this._socketClosed);
         exchange.message.push(null);
       }
       _sendHttp() {
@@ -1919,10 +1946,6 @@
           if (state.done) return;
           state.waiting = false;
           internal.nextTick(() => this._pumpFetchResponse(state));
-        };
-        msg._onDestroy = () => {
-          this._clearTimeout();
-          this._cancelFetchResponse();
         };
         this._respond(msg);
         if (this._aborted || state.done) return;

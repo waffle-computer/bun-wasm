@@ -102,20 +102,27 @@ modules themselves need Bun's HTTP parser binding.
 
 - A response whose body is cut off, or whose request is destroyed, emits `aborted`,
   `error` with `ECONNRESET` and `close`, and keeps `complete` false. The error goes only
-  to a response that has a listener for it. The request then closes, with an error of its
-  own only for a parser or socket failure. The response goes once the connection has
-  closed, so a waiting reader still gets the bytes that came before.
+  to a response that has a listener for it. The request closes right after `aborted`, with
+  an error of its own only for a parser or socket failure. All of this waits until the
+  connection has closed, so a reader still gets the bytes that came before.
+- `BodyDecoder.push()` returns what it decoded before a framing error together with that
+  error, so valid data in the same packet is delivered first.
+- A request closes after a complete response too: when its connection has closed, or when
+  the connection goes back to its agent. That waits for the end of the request's own body.
+- A response without a `response` listener is read and dropped, as Bun's `_dump()` does,
+  so that its request closes and lets go of its signal and connection.
 - A request destroyed before its headers arrive reports the given error, or `ECONNRESET`
   "socket hang up", then closes.
 - `signal` destroys the request with an `AbortError` that carries the reason, from
-  construction until the response has ended. The shared stream helper is not used because
+  construction until the request has closed. The shared stream helper is not used because
   it lets go of the signal once the request body has been written.
 - `auth`, and otherwise the decoded credentials of a URL, become a Basic `Authorization`
   header unless the caller set that header. `urlToHttpOptions` decodes them.
 
-`scripts/net-http-client-ends.test.ts` checks this over the modeled host ABI and
-`tests/fixtures/net-http-client-ends` over real sockets, with output from Bun 1.4.4.
-A request still emits no `close` after a complete response until it is destroyed.
+`tests/fixtures/fetch-client-errors/http-ends.ts` lists the ways a request can end and
+records every request and response event of each. The fixture runs them over real sockets,
+and `scripts/net-http-client-ends.test.ts` over the modeled host ABI. Both must match the
+order that Bun 1.4.4 printed. HTTPS requests use fetch and are checked only in the model.
 
 HTTPS requests continue to use the host's TLS fetch transport. The raw socket
 ABI has no TLS capability, so HTTPS upgrades without a caller-supplied connection

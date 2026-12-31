@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import type { ClientRequest, IncomingMessage, RequestOptions } from "node:http";
+import { getEventListeners } from "node:events";
+import { readFileSync } from "node:fs";
 import { fixture } from "./net-http-fixture";
+import { scenarios, trace } from "../tests/fixtures/fetch-client-errors/http-ends";
 
-// Every expected list below is what Bun 1.4.4 prints for tests/fixtures/net-http-client-ends.
+// Bun 1.4.4 printed these for the same scenarios over real sockets.
+const printed = readFileSync(new URL("../tests/fixtures/fetch-client-errors/expected.txt", import.meta.url), "utf8").split("\n");
+
 type Failure = Error & { code?: string; cause?: unknown };
 const EOF = 0;
 const HEAD = "HTTP/1.1 200 OK\r\n";
@@ -36,78 +41,38 @@ async function finish({ state, request }: ReturnType<typeof start>) {
   expect(state.timers.size).toBe(0);
 }
 
-for (const [name, body] of [
-  ["fixed", "Content-Length: 10\r\n\r\nabc"],
-  ["chunked", "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"],
-]) {
-  test(`a ${name} body cut off by the server aborts its response and closes its request`, async () => {
-    const run = start();
-    run.request.end();
-    run.state.packets.push(Buffer.from(HEAD + body), EOF);
-    await run.state.pump();
-    expect(run.events).toEqual(ABORTED);
-    expect(run.response()).toMatchObject({ complete: false, aborted: true });
-    expect(run.onRequest).toEqual(["close"]);
-    await finish(run);
-  });
-}
-
-test("iterating a response that is cut off rejects, and a listener for its error is optional", async () => {
+test.each(scenarios.map(scenario => [scenario.name, scenario] as const))("%s: all events come in Bun's order", async (name, scenario) => {
   const state = fixture();
-  const pieces: string[] = [];
-  const read = async (response: IncomingMessage) => {
-    try { for await (const chunk of response) pieces.push(String(chunk)); }
-    catch (error) { pieces.push(describe(error as Failure)); }
-  };
-  const packet = Buffer.from(`${HEAD}Content-Length: 10\r\n\r\nabc`);
-  state.http.request({ hostname: "localhost", port: 80, agent: false }, response => { void read(response); }).end();
-  state.packets.push(packet);
-  await state.pump();
-  state.packets.push(EOF);
-  await state.pump();
-  expect(pieces).toEqual(["abc", "ECONNRESET aborted"]);
-  let closed = false;
-  state.http.request({ hostname: "localhost", port: 80, agent: false }, response => {
-    response.resume();
-    response.on("close", () => { closed = true; });
-  }).end();
-  state.packets.push(packet, EOF);
-  await state.pump();
-  expect(closed).toBe(true);
+  const events = await trace(scenario, {
+    http: state.http, target: { hostname: "localhost", port: 80 },
+    asked: () => true,
+    send: text => { state.packets.push(Buffer.from(text)); },
+    cut: () => { state.packets.push(EOF); },
+    until: () => state.pump(),
+  });
+  expect(`${name}: ${events.join(" | ")}`).toBe(printed.find(line => line.startsWith(`${name}: `))!);
+  expect(state.closed).toEqual(scenario.at === "before" ? [] : [9]);
+  expect(state.pending()).toBe(0);
+  expect(state.timers.size).toBe(0);
 });
 
-test("a body that breaks its framing reports the error on the request and aborts the response", async () => {
-  const run = start();
-  run.request.end();
-  run.state.packets.push(Buffer.from(`${HEAD}Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n`), Buffer.from("zz\r\n"));
-  await run.state.pump();
-  expect(run.errors).toHaveLength(1);
-  expect(run.errors[0]).toHaveProperty("code", "HPE_INVALID_CHUNK_SIZE");
-  expect(run.onRequest.at(-1)).toBe("close");
-  expect(run.events).toEqual(ABORTED);
-  await finish(run);
-});
-
-test("a connection lost before the headers fails the request once", async () => {
-  const run = start();
-  run.request.end();
-  run.state.packets.push(Buffer.from("HTTP/1.1 200"), EOF);
-  await run.state.pump();
-  expect(run.onRequest).toEqual(["ECONNRESET socket hang up", "close"]);
-  await finish(run);
-});
-
-test("a whole response stays whole when the connection closes or the request is destroyed", async () => {
-  const run = start();
-  run.request.end();
-  run.state.packets.push(Buffer.from(`${HEAD}Content-Length: 3\r\n\r\nabc`), EOF);
-  await run.state.pump();
-  expect(run.events).toEqual(["data abc", "end", "close"]);
-  run.request.destroy();
-  await run.state.pump();
-  expect(run.onRequest).toEqual(["close"]);
-  expect(run.response()).toMatchObject({ complete: true, aborted: false });
-  await finish(run);
+test("nobody has to listen for the error of a response, but the error of a request is thrown", async () => {
+  for (const [reply, code] of [
+    ["Content-Length: 10\r\n\r\nabc", undefined],
+    ["Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nzz\r\n", "HPE_INVALID_CHUNK_SIZE"],
+  ]) {
+    const state = fixture();
+    let closed = false;
+    state.http.request({ hostname: "localhost", port: 80, agent: false }, response => {
+      response.resume();
+      response.on("close", () => { closed = true; });
+    }).end();
+    state.packets.push(Buffer.from(HEAD + reply), EOF);
+    const thrown = await state.pump().catch(error => error.code);
+    expect(thrown).toBe(code);
+    await state.pump();
+    expect(closed).toBe(true);
+  }
 });
 
 test("an upgraded request has its answer: later cancellation is no error", async () => {
@@ -124,64 +89,6 @@ test("an upgraded request has its answer: later cancellation is no error", async
   expect(run.state.closed).toEqual([]);
   await finish(run);
   expect(run.errors).toEqual([]);
-});
-
-for (const [name, error, expected] of [
-  ["without an error", undefined, "ECONNRESET socket hang up"],
-  ["with its own error", new Error("mine"), "Error mine"],
-] as const) {
-  test(`destroying a request that waits for headers ${name} reports it, then closes`, async () => {
-    for (const sent of [true, false]) {
-      const run = start();
-      if (sent) { run.request.end(); await run.state.pump(); }
-      run.request.destroy(error);
-      await run.state.pump();
-      expect(run.onRequest).toEqual([expected, "close"]);
-      expect(run.state.pending()).toBe(0);
-      expect(run.state.closed).toEqual(sent ? [9] : []);
-    }
-  });
-}
-
-test("destroying a request in the middle of its response aborts the response", async () => {
-  const run = start({}, (response, request) => response.on("data", () => request.destroy()));
-  run.request.end();
-  run.state.packets.push(Buffer.from(`${HEAD}Content-Length: 10\r\n\r\nabc`));
-  await run.state.pump();
-  expect(run.events).toEqual(ABORTED);
-  expect(run.onRequest).toEqual(["close"]);
-  await finish(run);
-});
-
-test("a signal cancels a request before it is sent, while it waits and in its body", async () => {
-  for (const stage of ["before", "waiting", "body"]) {
-    const controller = new AbortController();
-    if (stage === "before") controller.abort("stop");
-    const run = start({ signal: controller.signal });
-    run.request.end();
-    if (stage === "body") run.state.packets.push(Buffer.from(`${HEAD}Content-Length: 10\r\n\r\nabc`));
-    await run.state.pump();
-    controller.abort("stop");
-    await run.state.pump();
-    expect(run.onRequest).toEqual(["ABORT_ERR The operation was aborted", "close"]);
-    expect(run.errors[0]).toMatchObject({ name: "AbortError", cause: "stop" });
-    expect(run.events).toEqual(stage === "body" ? ABORTED : []);
-    expect(run.state.closed).toEqual(stage === "before" ? [] : [9]);
-    expect(run.state.pending()).toBe(0);
-  }
-});
-
-test("a signal is let go once the response has ended", async () => {
-  const controller = new AbortController();
-  const run = start({ signal: controller.signal });
-  run.request.end();
-  run.state.packets.push(Buffer.from(`${HEAD}Content-Length: 3\r\n\r\nabc`));
-  await run.state.pump();
-  controller.abort("late");
-  await run.state.pump();
-  expect(run.events).toEqual(["data abc", "end", "close"]);
-  expect(run.errors).toEqual([]);
-  await finish(run);
 });
 
 test("a signal of another type is refused", () => {
@@ -215,6 +122,7 @@ test("a fetch-backed request follows its signal, and its response is aborted wit
   waiting.abort("stop");
   await early.state.pump();
   expect(early.onRequest).toEqual(["ABORT_ERR The operation was aborted", "close"]);
+  expect(early.errors[0]).toMatchObject({ name: "AbortError", cause: "stop" });
   const controller = new AbortController();
   const run = start({ protocol: "https:", signal: controller.signal });
   run.request.end();
@@ -226,4 +134,17 @@ test("a fetch-backed request follows its signal, and its response is aborted wit
   expect(run.events).toEqual(ABORTED);
   expect(run.state.closed).toEqual([7]);
   expect(run.state.pending()).toBe(0);
+});
+
+test("a fetch-backed request without a response listener closes and lets its signal go", async () => {
+  const { signal } = new AbortController();
+  const state = fixture();
+  const request = state.http.request({ hostname: "localhost", protocol: "https:", signal });
+  let closed = false;
+  request.on("close", () => { closed = true; });
+  request.end();
+  state.packets.push(Buffer.from("abc"), EOF);
+  await state.pump();
+  expect(closed).toBe(true);
+  expect(getEventListeners(signal, "abort")).toEqual([]);
 });

@@ -1,5 +1,9 @@
 import net from "node:net";
 import { once } from "node:events";
+import { overSockets } from "./http-ends";
+
+// Every event of a node:http request and its response, for each way they can end.
+await overSockets((name, events) => console.log(`${name}: ${events.join(" | ")}`));
 
 // fetch() rejects a response head that does not parse, and a redirect it must not
 // follow, with Bun's error codes. Only the redirect statuses 301, 302, 303, 307 and
