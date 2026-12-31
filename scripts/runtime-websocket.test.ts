@@ -44,8 +44,8 @@ test("WebSocket rejects unsupported TLS options before native connection or head
 
 // Updated when close() without a code began sending no status, and when a malformed handshake header began failing the
 // handshake (docs/bun-patches/typed-websocket-byte-stream-adapter.md). Updated for the lint-only `void` on the error
-// handler's result.
-const originalHash = "c15c5762dca75de17f6ffb01c9d0dc467b1f4cef96ebf731c4bffc95e9db662e";
+// handler's result. Updated when close() began waiting for queued sends and cork() began passing its socket.
+const originalHash = "7d34a391e44150fcd5219e448b06727b5f3e04d2e2541bdb5dfc627259697868";
 const sourcePath = join(root, "crates/bunwasm-runtime/src/js/websocket.ts");
 
 function emittedSource() {
@@ -88,7 +88,8 @@ const presentState = `function present(value) {
 }`;
 const sendQueued = `_sendQueued(item, bytes) {
   this._pendingBytes -= item.size;
-  if (this.readyState === 1) present(this._peer).sendFrame(item.opcode, bytes);
+  const peer = present(this._peer);
+  if (peer.state === 1) peer.sendFrame(item.opcode, bytes);
 }`;
 
 function originalStateSyntax(text: string) {
@@ -128,11 +129,11 @@ function originalStateSyntax(text: string) {
       expect(runtimeSyntax(argument(node))).toBe(runtimeSyntax("this.closeTimer ?? undefined"));
       replace(node, "clearTimeout(this.closeTimer)");
     }
-    if (name === "this._sendQueued") replace(node, "this._pendingBytes -= item.size; if (this.readyState === 1) (this._peer).sendFrame(item.opcode, bytes)");
+    if (name === "this._sendQueued") replace(node, "this._pendingBytes -= item.size; if (this._peer.state === 1) this._peer.sendFrame(item.opcode, bytes)");
   }
   visit(parsed);
-  expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue.shift()", "this._peer"]);
-  expect(edits).toHaveLength(11);
+  expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue.shift()", "this._peer", "this._peer"]);
+  expect(edits).toHaveLength(12);
   edits.sort((left, right) => right.start - left.start);
   for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
   return text;
@@ -301,14 +302,14 @@ async function queuedTrace(source: string) {
     arrayBuffer() { return deferred.promise; }
   }
   setField(socket, "_state", 1);
-  setField(socket, "_peer", { sendFrame() { trace.push("old peer"); } });
+  setField(socket, "_peer", { state: 1, sendFrame() { trace.push("old peer"); } });
   setField(socket, "_pendingBytes", 2);
   setField(socket, "_sendQueue", [
     { bytes: new PendingBlob(["a"]), size: 1, opcode: 2 },
     { bytes: new Uint8Array([98]), size: 1, opcode: 2 },
   ]);
   const flushing = call(socket, "_flushSends");
-  setField(socket, "_peer", { sendFrame(opcode: number, bytes: Uint8Array) { trace.push([opcode, Array.from(bytes)]); } });
+  setField(socket, "_peer", { state: 1, sendFrame(opcode: number, bytes: Uint8Array) { trace.push([opcode, Array.from(bytes)]); } });
   deferred.resolve(new Uint8Array([97]).buffer);
   await flushing;
   trace.push(field(socket, "_pendingBytes"), field(socket, "_sending"));
@@ -319,6 +320,54 @@ test("WebSocket queue keeps byte order and reads the current peer after Blob awa
   const source = emittedSource();
   expect(await queuedTrace(source)).toEqual(await queuedTrace(originalStateSyntax(source)));
   expect(await queuedTrace(source)).toEqual([[2, [97]], [2, [98]], 0, false]);
+});
+
+function maskedFrame(frame: Uint8Array) {
+  const bytes = Buffer.from(frame);
+  const size = bytes.readUInt8(1) & 127;
+  return { opcode: bytes.readUInt8(0) & 15, payload: bytes.subarray(6, 6 + size).map((byte, i) => byte ^ bytes.readUInt8(2 + i % 4)) };
+}
+
+test("WebSocket close waits for the messages queued behind a Blob, and nothing later joins them", async () => {
+  const socket = client(emittedSource());
+  const frames: ReturnType<typeof maskedFrame>[] = [];
+  const received: unknown[] = [];
+  const connection = field(socket, "_conn");
+  setField(connection, "write", (bytes: Uint8Array) => { frames.push(maskedFrame(bytes)); });
+  call(socket, "addEventListener", ["message", (event: Event) => received.push(field(event, "data"))]);
+  const accept = createHash("sha1").update(`${field(socket, "_key")}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+  call(socket, "_handshake", [new TextEncoder().encode(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)]);
+  const deferred = Promise.withResolvers<ArrayBuffer>();
+  class PendingBlob extends Blob {
+    arrayBuffer() { return deferred.promise; }
+  }
+  call(socket, "send", [new PendingBlob(["one"])]);
+  call(socket, "send", ["two"]);
+  call(socket, "close", [4002, "bye"]);
+  call(socket, "send", ["late"]);
+  expect(field(socket, "readyState")).toBe(2);
+  expect(frames).toEqual([]);
+  call(connection, "onData", [new Uint8Array([0x81, 1, 120])]);
+  expect(received).toEqual([]);
+  deferred.resolve(new TextEncoder().encode("one").buffer);
+  await Bun.sleep(0);
+  expect(frames).toEqual([
+    { opcode: 2, payload: Buffer.from("one") },
+    { opcode: 1, payload: Buffer.from("two") },
+    { opcode: 8, payload: Buffer.concat([Buffer.from([4002 >> 8, 4002 & 255]), Buffer.from("bye")]) },
+  ]);
+  expect(field(socket, "_pendingBytes")).toBe(0);
+  call(connection, "onClose");
+});
+
+test("ServerWebSocket cork passes the socket as argument and receiver and returns the callback's result", () => {
+  let socket: unknown;
+  const active = server(emittedSource(), new Connection(), () => ({ open(opened: unknown) { socket = opened; } }));
+  call(active, "activate", [new Uint8Array()]);
+  const seen: unknown[] = [];
+  expect(call(socket, "cork", [function(this: unknown, corked: unknown) { seen.push(this, corked); return 42; }])).toBe(42);
+  expect(seen).toHaveLength(2);
+  for (const value of seen) expect(value).toBe(socket);
 });
 
 test("WebSocket deferred callbacks read current connection and peer rather than cached state", () => {

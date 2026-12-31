@@ -86,3 +86,11 @@ only adapts the JavaScript WebSocket API to the existing byte connection.
 A handshake response whose header block is complete but holds a field name or value that `Headers` rejects fails with `Invalid WebSocket handshake` and close code 1002, the same as any other invalid response. Before, the `Headers.append` throw escaped the data callback and left the socket in `CONNECTING`. `scripts/runtime-websocket.test.ts` pins the new syntax hash.
 
 For the repository's lint rules, the server error handler's result is discarded with an explicit `void`; a rejection from an async handler stays unhandled, as a synchronous throw does. It does not change behavior.
+
+## Closing behind a queued Blob
+
+Reading a `Blob` is asynchronous here, so a `Blob` and everything sent after it wait in a queue. `close()` moves the socket to `CLOSING` at once and refuses later sends, but the close frame now waits until the queue is written. Before, the close frame went out first and the queued messages were dropped. If the other side closes first, or the connection ends, what is still queued is dropped. Messages that arrive while the queue drains are not dispatched, as the socket is already closing. Bun writes an in-memory `Blob` synchronously in `WebSocket.cpp`, so it needs no such queue; the order that the server sees is the same.
+
+`ServerWebSocket.cork()` calls its callback with the socket as argument and receiver and returns the callback's result, like `cork` in Bun's `ServerWebSocket.rs`. The adapter still writes each frame at once.
+
+`scripts/runtime-websocket.test.ts` holds a `Blob` back to check the order, and pins the new syntax hash. `tests/fixtures/runtime-ts-websocket` compares both with native Bun.
