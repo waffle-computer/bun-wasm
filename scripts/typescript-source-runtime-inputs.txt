@@ -221,6 +221,7 @@ tests/fixtures/import-text-html/reexports.mjs
 tests/fixtures/import-text-html/side-effect.mjs
 tests/fixtures/import-text-html/throwing.mjs
 tests/fixtures/memory-grow/index.js
+tests/fixtures/module-compile-cache/index.mjs
 tests/fixtures/module-meta-commonjs/arity.cjs
 tests/fixtures/module-meta-commonjs/index.mjs
 tests/fixtures/module-meta-commonjs/meta-await.js
@@ -403,8 +404,10 @@ tests/fixtures/npm-packages/node_modules/semver/ranges/valid.js
 tests/fixtures/parser-lookahead-exception/index.mjs
 tests/fixtures/parser-lookahead-exception/lib/divided.cjs
 tests/fixtures/parser-lookahead-exception/lib/later.mjs
+tests/fixtures/performance-mark-resource-timing/index.mjs
 tests/fixtures/pipe-closed-output/index.js
 tests/fixtures/pipe-closed-output/large.js
+tests/fixtures/process-get-builtin-module/index.mjs
 tests/fixtures/require-string-heavy-chunk/index.js
 tests/fixtures/self-spawn-lifecycle/index.js
 tests/fixtures/self-spawn-network/index.js
@@ -430,6 +433,7 @@ tests/fixtures/stack-lazy/index.js
 tests/fixtures/stack-overflow-console/index.js
 tests/fixtures/stack-overflow/index.js
 tests/fixtures/stack-reentrant/index.js
+tests/fixtures/stack-spaced-names/two words/a file.cjs
 tests/fixtures/stdin-readline/index.js
 tests/fixtures/stream-legacy-constructor/index.js
 tests/fixtures/structured-call-sites/helper.cjs
@@ -476,6 +480,7 @@ tests/fixtures/webassembly-memory-views/index.js
 tests/fixtures/webassembly/index.js
 tests/fixtures/webcrypto-keys/index.js
 tests/fixtures/worker-execution/preload.cjs
+tests/fixtures/worker-mark-uncloneable/index.mjs
 tests/fixtures/worker-node-executable/child.mjs
 tests/fixtures/worker-node-executable/index.mjs
 tests/fixtures/worker-node-executable/worker.cjs
