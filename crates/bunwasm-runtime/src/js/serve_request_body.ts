@@ -1,6 +1,6 @@
 type ServeBodyFraming = { kind: "fixed"; length: number } | { kind: "chunked" };
 type ServeBodyOutput = { kind: "data"; bytes: Uint8Array<ArrayBuffer> } | { kind: "trailers"; pairs: [string, string][] } | { kind: "end" };
-type ServeBodyDecoder = { push(bytes: Uint8Array): { output: ServeBodyOutput[]; remainder: Uint8Array } };
+type ServeBodyDecoder = { push(bytes: Uint8Array): { output: ServeBodyOutput[]; remainder: Uint8Array; error?: unknown } };
 
 (function (internal: { require(name: "http_body"): { BodyDecoder: new (framing: ServeBodyFraming) => ServeBodyDecoder } }) {
   type Decoder = ServeBodyDecoder;
@@ -38,7 +38,8 @@ type ServeBodyDecoder = { push(bytes: Uint8Array): { output: ServeBodyOutput[]; 
     // Body bytes from the connection. Returns what follows the body once it is complete,
     // or null while more is due. Throws on a malformed chunked body.
     push(bytes: Uint8Array): Uint8Array | null {
-      const { output, remainder } = this.decoder.push(bytes);
+      const { output, remainder, error } = this.decoder.push(bytes);
+      if (error) throw error;
       let complete = false;
       for (const item of output) {
         if (item.kind === "end") complete = true;

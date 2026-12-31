@@ -3,7 +3,8 @@
   type Framing = { kind: "none" } | { kind: "fixed"; length: number } | { kind: "chunked" } | { kind: "eof" };
   type Phase = { kind: "fixed"; remaining: number } | { kind: "size" } | { kind: "data"; remaining: number } | { kind: "crlf" } | { kind: "trailers" } | { kind: "eof" } | { kind: "done" };
   type Output = { kind: "data"; bytes: Uint8Array } | { kind: "trailers"; pairs: Pair[] } | { kind: "end" };
-  type Decoded = { output: Output[]; remainder: Uint8Array };
+  /** What came before an error is valid, and the caller still delivers it. */
+  type Decoded = { output: Output[]; remainder: Uint8Array; error?: unknown };
   const fail = () => Object.assign(new Error("Parse Error: Invalid chunked response"), { code: "HPE_INVALID_CHUNK_SIZE" });
   function parseError(code: string, reason: string): Error {
     return Object.assign(new Error(`Parse Error: ${reason}`), { code, reason });
@@ -58,7 +59,8 @@
       buffer.set(bytes, this.buffer.length);
       this.buffer = buffer;
       const output: Output[] = [];
-      while (this.step(output)) {}
+      try { while (this.step(output)) {} }
+      catch (error) { return { output, remainder: new Uint8Array(0), error }; }
       const remainder = this.phase.kind === "done" ? this.buffer : new Uint8Array(0);
       if (remainder.length) this.buffer = new Uint8Array(0);
       return { output, remainder };
