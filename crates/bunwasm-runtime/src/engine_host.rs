@@ -397,11 +397,6 @@ fn install_host_natives(t: &mut Table, state: &Rc<State>) -> usize {
     t.add("polyfillSource", |a| {
         Ok(modules::polyfill_source(a.str(0)?).map(Val::from).into())
     });
-    let st = state.clone();
-    t.add("flushOutput", move |_| {
-        st.flush();
-        Ok(Val::Undefined)
-    });
     polyfill_source
 }
 

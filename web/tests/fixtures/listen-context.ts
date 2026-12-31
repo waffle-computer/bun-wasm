@@ -180,7 +180,7 @@ function hostContext(native: boolean, kind: Kind): Context {
     host.uncaught = error => { throw error; };
     const accepted = [8], input = [new TextEncoder().encode(REQUEST)];
     const native = Object.assign(host.valueNatives(), {
-      flushOutput() {}, latin1Decode: bytes => Buffer.from(bytes).toString("latin1"),
+      latin1Decode: bytes => Buffer.from(bytes).toString("latin1"),
       hostWants: () => new Uint8Array(8), hostListen: () => kind === "error" ? -1 : 7, hostConnect: () => 9, hostConnectPath: () => 9, hostLocalPort: () => 1234,
       hostLocalAddr: () => '{"address":"127.0.0.1","port":1234,"family":"IPv4"}',
       hostPeerAddr: () => '{"address":"127.0.0.1","port":1235,"family":"IPv4"}',

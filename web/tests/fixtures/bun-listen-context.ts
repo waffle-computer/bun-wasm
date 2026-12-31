@@ -52,7 +52,7 @@ function hostContext(native: boolean): Context {
     const bytes = text => new TextEncoder().encode(text);
     const sockets = { accepted: [8], inputs: new Map([[8, [bytes("x"), 0]], [9, [bytes("hi"), 0]]]) };
     const native = Object.assign(host.valueNatives(), {
-      now: () => Date.now(), flushOutput() {},
+      now: () => Date.now(),
       latin1Decode: chunk => Buffer.from(chunk).toString("latin1"),
       hostWants: () => new Uint8Array(0), hostListen: () => 7, hostConnect: () => 9, hostLocalPort: () => 1234,
       hostLocalAddr: () => '{"address":"127.0.0.1","port":1234,"family":"IPv4"}',

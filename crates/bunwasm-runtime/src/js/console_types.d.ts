@@ -46,7 +46,7 @@ declare namespace BunWasm {
     new(options: { stdout: WorkerWritable; stderr?: WorkerWritable; ignoreErrors?: boolean; colorMode?: boolean | "auto"; inspectOptions?: ConsoleInspectOptions | Map<WorkerWritable, ConsoleInspectOptions>; groupIndentation?: number }): object;
   }
   interface Native {
-    writeStdout(data: string | Uint8Array, flush?: boolean): void;
+    writeStdout(data: string | Uint8Array, throws?: boolean): void;
     writeStderr(data: string | Uint8Array): void;
     now(): number;
   }

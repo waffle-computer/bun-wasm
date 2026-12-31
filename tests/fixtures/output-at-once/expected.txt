@@ -1,0 +1,12 @@
+lines and a message: SIGKILL: 0 1 2 3 4 5 6 7 8
+  one output for two: 0 1 2 3 4 5 6 7 8 parent
+a line and a message: SIGKILL: one
+  one output for two: one parent
+long and a message: SIGKILL: A… AAA
+  one output for two: A… AAAparent
+other streams: SIGKILL: out 0 1 2 3 4 5 6 7 8: err err
+  one output for two: out err 0 1 2 3 4 5 6 7 8 err parent
+lines and a program: 0 1 2 3 4 5 6 7 8 B
+long and stderr: A… AAAB
+long and a program: A… AAAB
+lines and a program that still runs: 0 1 2 3 4 5 6 7 8 B after it

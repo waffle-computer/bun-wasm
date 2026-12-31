@@ -241,8 +241,6 @@
           return false;
         }
         try {
-          // This API is synchronous: surface a buffered stdout failure to this write's
-          // callback/listener path, not to an unrelated later event-loop flush.
           write(typeof chunk === "string" ? chunk : internal.toUint8(chunk), true);
         } catch (error) {
           const pending: Failure = { error, callbacks: typeof callback === "function" ? [callback] : [] };

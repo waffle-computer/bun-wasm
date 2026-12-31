@@ -43,14 +43,13 @@ An error result is `{kind, message, name, props}`, which `nativeError()` turns b
 
 ### Host-only natives
 
-`install_host_natives` adds six natives:
+`install_host_natives` adds five natives:
 
 - **`hostUseModuleRecords()`:** makes this process parse every module, including its first preparation pass, in record mode. A host without a module store calls it once, before the entry.
 - **`hostModuleRecord(path)`:** the module's registration record (`{format: "esm", record}`), or the format of a CommonJS, JSON, text or builtin key. See below.
 - **`hostModuleSource(path)`:** the transpiled ESM source, plus the byte spans of every static and dynamic import specifier, each resolved to a module key or an error. Used with a module store.
 - **`hostCjsSource(path)`:** the CommonJS-wrapped source. Its name is `__bunwasm_cjs__`.
 - **`polyfillSource(name)`:** the embedded runtime JS (`bootstrap`, `builtins`, …).
-- **`flushOutput()`:** writes buffered stdout/stderr through WASI.
 
 ### Startup
 
@@ -66,7 +65,7 @@ Before bootstrap replaces them, `engine-host.js` captures the host's own `setTim
 
 The host engine owns the microtask queue and the worker's task loop, so the runtime cannot run a loop of its own. `engine-host.js` drives the polyfill timers:
 
-- **`pump()`** is one macrotask. It runs due timers and immediates through `internal.runTimers()`, flushes output, and schedules the next turn: a `MessageChannel` post when something is due now, a native `setTimeout` for the next deadline. That includes a timer without a reference, which doesn't keep the loop alive but comes due while something else does. Microtasks run natively between turns. A page reports a turn's unhandled rejections in a task of its own right after that turn, so the message is sent a second time before the next turn begins.
+- **`pump()`** is one macrotask. It runs due timers and immediates through `internal.runTimers()` and schedules the next turn: a `MessageChannel` post when something is due now, a native `setTimeout` for the next deadline. That includes a timer without a reference, which doesn't keep the loop alive but comes due while something else does. Microtasks run natively between turns. A page reports a turn's unhandled rejections in a task of its own right after that turn, so the message is sent a second time before the next turn begins.
 - **Waking the loop:** the polyfill's timer insertion and `setImmediate` call `native.wake(ms)`, so a timer created while the loop is waiting re-arms it. This covers timers from a `then` callback or under top-level await (fixture `tla-timers`).
 - **`track(promise)`** counts host async work: native fetch and dynamic imports. The program isn't idle while that count is non-zero.
 - **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onExit(code)`.

@@ -10,7 +10,6 @@ service of its own. This record covers what is left on Bun's side of it.
   status 1.
 - **How a child ended** comes from `waitpid`, never from a status such as 143 or from an earlier
   `kill`.
-- **`readStdin`** flushes stdout before it waits, so a parent that waits for a prompt can't block it.
 - **The browser's engine:** `web/src/program-adapter.ts` is what the kernel loads beside the program, and
   `web/src/engine-host.js` runs scripts on the Worker's engine.
 

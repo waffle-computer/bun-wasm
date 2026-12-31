@@ -7,6 +7,7 @@
 //! first), paths are absolute strings, and failures throw Node-style errors
 //! (`code`, `errno`, `syscall`, `path`). The Worker owns JavaScript values.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -406,8 +407,8 @@ fn copy_file(from: &str, to: &str, flags: i32) -> io::Result<()> {
     Ok(())
 }
 
-/// `fsync` or `fdatasync`, by `save`, of a descriptor of the program. What was printed to a
-/// standard stream comes first when that stream is a file; any other stream can't be saved.
+/// `fsync` or `fdatasync`, by `save`, of a descriptor of the program. A standard stream that is no
+/// file can't be saved.
 fn sync_descriptor(
     state: &State,
     fd: i32,
@@ -422,7 +423,6 @@ fn sync_descriptor(
         if !is_file {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
         }
-        flush_descriptor_output(state)?;
     }
     // SAFETY: takes a number.
     if unsafe { save(fd) } < 0 {
@@ -678,20 +678,26 @@ fn ok() -> NativeResult {
     Ok(Val::Undefined)
 }
 
+/// So many bytes of `console.log` may find nobody who reads them. A program that prints a few lines more
+/// ends as it would have, as in Bun, and one that never stops printing doesn't run forever.
+const LONGEST_UNREAD: usize = 16 * 1024;
+
 fn install_process(t: &mut Table, state: &Rc<State>) {
-    let st = state.clone();
+    let unread = Cell::new(0);
     t.add("writeStdout", move |a| {
-        st.write_stdout(a.bytes(0)?)
-            .map_err(|e| io_error(e, "write", None))?;
-        if a.bool(1) {
-            st.flush_stdout().map_err(|e| io_error(e, "write", None))?;
+        let bytes = a.bytes(0)?;
+        let Err(error) = crate::write_stdout(bytes) else {
+            return ok();
+        };
+        // `process.stdout` asks for the error.
+        if a.bool(1) || unread.get() >= LONGEST_UNREAD {
+            return Err(io_error(error, "write", None));
         }
+        unread.set(unread.get() + bytes.len());
         ok()
     });
-    let st = state.clone();
-    t.add("writeStderr", move |a| {
-        st.write_stderr(a.bytes(0)?)
-            .map_err(|e| io_error(e, "write", None))?;
+    t.add("writeStderr", |a| {
+        crate::write_stderr(a.bytes(0)?).map_err(|e| io_error(e, "write", None))?;
         ok()
     });
     let st = state.clone();
@@ -765,9 +771,7 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     t.add("timeOrigin", |_| {
         Ok(Val::Num(millis(Ok(SystemTime::now()))))
     });
-    let st = state.clone();
-    t.add("sleep", move |a| {
-        st.flush();
+    t.add("sleep", |a| {
         let ms = a.opt_num(0).unwrap_or(0.0);
         if ms > 0.0 {
             // Signals wait for the event loop, and one without a handler still ends the process.
@@ -785,10 +789,7 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
         };
         Ok(tty.into())
     });
-    let st = state.clone();
-    t.add("readStdin", move |_| {
-        // Make buffered readiness output visible before waiting for parent input.
-        st.flush();
+    t.add("readStdin", |_| {
         let mut buf = Vec::new();
         io::stdin()
             .read_to_end(&mut buf)
@@ -1126,7 +1127,7 @@ fn os_bytes(value: std::ffi::OsString) -> Vec<u8> {
     value.to_string_lossy().into_owned().into_bytes()
 }
 
-fn writev(state: &State, args: Args<'_>) -> NativeResult {
+fn writev(args: Args<'_>) -> NativeResult {
     let fd = match args.get(0) {
         Val::Num(n)
             if n.fract() == 0.0 && *n >= f64::from(i32::MIN) && *n <= f64::from(i32::MAX) =>
@@ -1155,9 +1156,6 @@ fn writev(state: &State, args: Args<'_>) -> NativeResult {
             _ => Err(NativeError::type_error("expected a byte buffer")),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // Inherited descriptors can alias either output stream. Flush before every
-    // direct write, not only writes whose descriptor number is 1 or 2.
-    flush_descriptor_output(state).map_err(|e| io_error(e, "writev", None))?;
     if buffers.iter().all(|bytes| bytes.is_empty()) {
         return write_chunk(fd, &[], None)
             .map(|n| Val::Num(n as f64))
@@ -1191,20 +1189,6 @@ fn writev(state: &State, args: Args<'_>) -> NativeResult {
         }
     }
     Ok(Val::Num(written as f64))
-}
-
-fn flush_descriptor_output(state: &State) -> io::Result<()> {
-    let fds = state.fds.borrow();
-    let flush_out = fds.is_stdio_attached(1);
-    let flush_err = fds.is_stdio_attached(2);
-    drop(fds);
-    if flush_out {
-        state.flush_stdout()?;
-    }
-    if flush_err {
-        io::stderr().flush()?;
-    }
-    Ok(())
 }
 
 fn retry_interrupted(mut operation: impl FnMut() -> io::Result<usize>) -> io::Result<usize> {
@@ -1272,18 +1256,13 @@ fn write_descriptor(state: &State, args: Args<'_>) -> NativeResult {
             .map_err(|e| io_error(e, "write", None));
     }
     if fd == 1 && state.fds.borrow().is_stdio_attached(1) {
-        state
-            .write_stdout(bytes)
-            .map_err(|e| io_error(e, "write", None))?;
+        crate::write_stdout(bytes).map_err(|e| io_error(e, "write", None))?;
         return Ok(Val::Num(bytes.len() as f64));
     }
     if fd == 2 && state.fds.borrow().is_stdio_attached(2) {
-        state
-            .write_stderr(bytes)
-            .map_err(|e| io_error(e, "write", None))?;
+        crate::write_stderr(bytes).map_err(|e| io_error(e, "write", None))?;
         return Ok(Val::Num(bytes.len() as f64));
     }
-    flush_descriptor_output(state).map_err(|e| io_error(e, "write", None))?;
     let position = args
         .opt_num(2)
         .filter(|p| *p >= 0.0)
@@ -1297,11 +1276,6 @@ fn write_descriptor(state: &State, args: Args<'_>) -> NativeResult {
 
 fn close_descriptor(state: &State, args: Args<'_>) -> NativeResult {
     let fd = args.i32(0)?;
-    if fd == 1 && state.fds.borrow().is_stdio_attached(1) {
-        let _ = state.flush_stdout();
-    } else if fd == 2 && state.fds.borrow().is_stdio_attached(2) {
-        let _ = io::stderr().flush();
-    }
     let mut fds = state.fds.borrow_mut();
     fds.detach_stdio(fd);
     if fds.files.remove(&fd).is_some() {
@@ -1352,8 +1326,7 @@ fn install_fds(t: &mut Table, state: &Rc<State>) {
     });
     let st = state.clone();
     t.add("write", move |a| write_descriptor(&st, a));
-    let st = state.clone();
-    t.add("writev", move |a| writev(&st, a));
+    t.add("writev", writev);
     t.add("fstat", |a| {
         descriptor_stat(a.i32(0)?, a.bool(1)).map_err(|e| io_error(e, "fstat", None))
     });

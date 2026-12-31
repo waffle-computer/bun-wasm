@@ -134,15 +134,13 @@ fn pipe(args: Args<'_>) -> NativeResult {
 }
 
 /// `signalDisposition(signal, disposition)`, with the numbers of `process.ts`.
-fn set_disposition(state: &State, args: Args<'_>) -> NativeResult {
+fn set_disposition(args: Args<'_>) -> NativeResult {
     let disposition = match args.i32(1)? {
         0 => Disposition::Default,
         1 => Disposition::Ignore,
         2 => Disposition::Handle,
         _ => return Err(NativeError::range_error("unknown signal disposition")),
     };
-    // A signal that came for a handler ends the process here when its handler goes.
-    state.flush();
     done(process::set_disposition(args.i32(0)?, disposition))
 }
 
@@ -163,12 +161,7 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
         Ok(process::umask(mask).into())
     });
     t.add("procCanRun", |a| Ok(process::can_run(a.str(0)?).into()));
-    let st = state.clone();
-    t.add("procSpawn", move |a| {
-        // What this process has printed comes before what its child prints.
-        st.flush();
-        spawn(a)
-    });
+    t.add("procSpawn", spawn);
     t.add("procPipe", pipe);
     t.add("procAdopt", |a| done(process::adopt(a.i32(0)?)));
     t.add("procClose", |a| done(process::close(a.i32(0)?)));
@@ -176,15 +169,9 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
     t.add("procWrite", |a| Ok(write(a.i32(0)?, a.bytes(1)?).into()));
     write_once_natives(t, write);
     t.add("procWait", wait);
-    let st = state.clone();
-    t.add("procKill", move |a| {
-        // The signal may be for this process, and end or stop it before the call is over.
-        st.flush();
-        done(process::kill(a.i32(0)?, a.i32(1)?))
-    });
+    t.add("procKill", |a| done(process::kill(a.i32(0)?, a.i32(1)?)));
     let st = state.clone();
     t.add("abort", move |_| {
-        st.flush();
         let _ = process::abort();
         st.exit(ABORT_STATUS)
     });
@@ -192,8 +179,7 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
         let watched = watches(a.bytes(0)?)?;
         number(process::poll(&watched, a.i32(1)?).map(i32::from))
     });
-    let st = state.clone();
-    t.add("signalDisposition", move |a| set_disposition(&st, a));
+    t.add("signalDisposition", set_disposition);
     t.add("nextSignal", |_| {
         Ok(process::next_signal().unwrap_or(0).into())
     });
