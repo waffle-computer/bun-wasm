@@ -49,6 +49,35 @@ await runCases({
       await lab.hears(`${rounds.join(" ")} pack 2\n`);
     }
   },
+  async "HTML"(lab) {
+    lab.put("page.html", "<p>one</p>");
+    lab.put("a.ts", `import page from "./page.html" with { type: "text" }; console.log(page.trim())`);
+    lab.start(["--watch", "a.ts"]);
+    await lab.hears("<p>one</p>\n");
+    lab.replace("page.html", "<p>two</p>");
+    await lab.hears("<p>two</p>\n");
+    // Without the attribute it is a page for the development server, which brings it to the browser by itself.
+    lab.put("a.ts", `import page from "./page.html"; console.log(typeof page)`);
+    await lab.hears("object\n");
+    lab.replace("page.html", "<p>three</p>");
+    await lab.stays("a page");
+  },
+  async "a change during an await that never ends"(lab) {
+    lab.put("a.ts", `require("node:fs").writeFileSync("waits", ""); await new Promise(() => {}); console.log("no")`);
+    lab.start(["--watch", "a.ts"]);
+    await lab.appears("waits");
+    lab.put("a.ts", `console.log("next")`);
+    await lab.hears("next\n");
+  },
+  async "standard input that wasn't read"(lab) {
+    const source = (file: string) => `const fs = require("node:fs"), byte = Buffer.alloc(1); fs.readSync(0, byte, 0, 1); fs.writeFileSync("${file}", byte); setInterval(() => {}, 1000)`;
+    lab.put("a.ts", source("first"));
+    lab.start(["--watch", "a.ts"]);
+    lab.type("ab");
+    console.log(" ", await lab.appears("first"));
+    lab.put("a.ts", source("second"));
+    console.log(" ", await lab.appears("second"));
+  },
   async "standard input goes on"(lab) {
     const source = (round: string) => `console.log("${round}"); process.stdin.on("data", line => console.log("${round}", String(line).trim()))`;
     lab.put("a.ts", source("one"));

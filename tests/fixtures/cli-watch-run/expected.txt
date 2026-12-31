@@ -4,6 +4,12 @@ a program that has ended
   ends: 3
 files of the program
   other files: quiet, running
+HTML
+  a page: quiet, running
+a change during an await that never ends
+standard input that wasn't read
+  a
+  b
 standard input goes on
 code of the command line
 a package script

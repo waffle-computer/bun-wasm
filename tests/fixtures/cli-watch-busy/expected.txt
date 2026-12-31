@@ -1,3 +1,4 @@
 a change while it computes
+an entry from the folder where the program began
 Ctrl+C while it computes
   ends: SIGINT

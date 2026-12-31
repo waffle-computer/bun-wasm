@@ -1,1 +1,0 @@
-Bun starts the program again only when a file changes that it knows, and it looks for the entry in the folder where the program has gone.

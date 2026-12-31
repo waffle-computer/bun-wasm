@@ -11,6 +11,13 @@ pub struct ToolGlobals {
     pub check_chain: Option<usize>,
 }
 
+pub const WATCH: &str = "--watch";
+#[allow(dead_code)]
+const CWD: &str = "--cwd";
+#[allow(dead_code)]
+pub const NO_CLEAR_SCREEN: &str = "--no-clear-screen";
+pub const WATCH_KILL_SIGNAL: &str = "--watch-kill-signal";
+
 /// Bun's long flags whose value is the next argument (`AUTO_PARAMS` in upstream
 /// `src/runtime/cli/Arguments.rs`, the `<VALUE>` ones without `?`). A tool word there is a value:
 /// `bun --conditions check run x.ts` runs `x.ts`.
@@ -58,7 +65,7 @@ const LONG_WITH_VALUE: &[&str] = &[
     "--tsconfig-override",
     "--unhandled-rejections",
     "--user-agent",
-    "--watch-kill-signal",
+    WATCH_KILL_SIGNAL,
 ];
 /// Bun's short flags with a value: the rest of the chain (`-Fpattern`), or else the next argument.
 const SHORT_WITH_VALUE: &[u8] = b"deFlpru";
@@ -278,6 +285,61 @@ pub fn takes_next_argument(flag: &str) -> bool {
     LONG_WITH_VALUE.contains(&flag) || short_with_value(flag).is_some_and(|(_, next)| next)
 }
 
+/// The options of `bun test` alone whose value is the next argument (`TEST_ONLY_PARAMS` in Arguments.rs).
+#[allow(dead_code)]
+const TEST_WITH_VALUE: &[&str] = &[
+    "--coverage-dir",
+    "--coverage-reporter",
+    "--grep",
+    "--max-concurrency",
+    "--parallel-delay",
+    "--path-ignore-patterns",
+    "--reporter",
+    "--reporter-outfile",
+    "--rerun-each",
+    "--retry",
+    "--seed",
+    "--shard",
+    "--test-name-pattern",
+    "--timeout",
+    "--timings",
+    "-t",
+];
+
+/// The options at the start of `args`, each with its value if it has one.
+#[allow(dead_code)]
+pub fn options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let end = |arg: &str| !arg.starts_with('-') || arg == "-";
+    walk_options(args, takes_next_argument).take_while(move |(name, _)| !end(name))
+}
+
+/// The options among the arguments of `bun test`, which may also follow the names of files.
+#[allow(dead_code)]
+pub fn test_options(args: &[String]) -> impl Iterator<Item = (&str, Option<&str>)> {
+    walk_options(args, |flag| {
+        TEST_WITH_VALUE.contains(&flag) || takes_next_argument(flag)
+    })
+    .filter(|(name, _)| name.starts_with('-'))
+}
+
+/// All before a `--`: an option with its value, or an operand.
+#[allow(dead_code)]
+fn walk_options(
+    args: &[String],
+    takes_next: fn(&str) -> bool,
+) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let mut rest = args.iter().map(String::as_str);
+    std::iter::from_fn(move || {
+        let arg = rest.next().filter(|&arg| arg != "--")?;
+        if arg == CWD || takes_next(arg) {
+            return Some((arg, rest.next()));
+        }
+        let inline = arg.split_once('=').filter(|_| arg.starts_with("--"));
+        Some(inline.map_or((arg, None), |(name, value)| (name, Some(value))))
+    })
+    .fuse()
+}
+
 fn is_tool(word: &str) -> bool {
     matches!(word, "lint" | "fmt" | "check")
 }
@@ -319,7 +381,7 @@ pub fn pm_command_index(args: &[String]) -> Option<usize> {
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             word if is_pm_word(word) => return Some(at),
-            "--" | "-" | "-v" | "--version" | "--revision" | "--hot" | "--watch" => return None,
+            "--" | "-" | "-v" | "--version" | "--revision" | "--hot" | WATCH => return None,
             "--cwd" => at += 1,
             flag if evaluates(flag) => return None,
             flag if takes_next_argument(flag) => at += 1,
@@ -514,7 +576,7 @@ pub fn is_workspace_run_command(args: &[String]) -> bool {
         let is_of_tool = next.is_some_and(|word| is_flag_of_tool(word, s));
         if matches!(
             s,
-            "-h" | "--help" | "-v" | "--version" | "--revision" | "--hot" | "--watch"
+            "-h" | "--help" | "-v" | "--version" | "--revision" | "--hot" | WATCH
         ) || (!is_of_tool && (evaluates(s) || short_version_or_help(s).is_some()))
         {
             return false;

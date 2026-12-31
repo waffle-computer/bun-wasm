@@ -1,0 +1,50 @@
+programs
+  --title --watch a.ts
+  ends: 0
+  run --title --watch a.ts
+  ends: 0
+  --watch-kill-signal --watch a.ts
+  ends: 0
+  a.ts --watch
+  ends: 0
+  run a.ts --watch
+  ends: 0
+  -- a.ts --watch
+  ends: 0
+  --watch -- a.ts
+  nothing: quiet, running
+  ends: SIGKILL
+  --title name --watch a.ts
+  nothing: quiet, running
+  ends: SIGKILL
+code
+  -e console.log("says", process.argv.slice(1).join()) --title --watch
+  ends: 0
+  -e console.log("says", process.argv.slice(1).join()) x --watch
+  ends: 0
+  -e console.log("says", process.argv.slice(1).join()) -- --watch
+  ends: 0
+  -e console.log("says", process.argv.slice(1).join()) --watch
+  nothing: quiet, running
+  ends: SIGKILL
+  -e console.log("says", process.argv.slice(1).join()) --watch x --y
+  nothing: quiet, running
+  ends: SIGKILL
+tests
+  test -t --watch
+  ends: 0
+  test --test-name-pattern --watch a.test.ts
+  ends: 0
+  test -- --watch
+  ends: 1
+  test -- a.test.ts --watch
+  ends: 0
+  test a.test.ts --watch
+  nothing: quiet, running
+  ends: SIGKILL
+  test --bail --watch
+  nothing: quiet, running
+  ends: SIGKILL
+--no-clear-screen
+  ends: SIGKILL
+--watch-kill-signal

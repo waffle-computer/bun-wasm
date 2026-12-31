@@ -1,1 +1,1 @@
-Bun's watcher is a second thread. It restarts a program that computes, and Ctrl+C ends that with status 0.
+Bun's watcher is a second thread. It restarts a program that computes, and Ctrl+C ends that with status 0. After process.chdir() it looks for the entry in the new folder.

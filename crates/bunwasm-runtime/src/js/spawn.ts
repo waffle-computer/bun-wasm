@@ -279,11 +279,22 @@
     return child.outcome = { kind: result[0], code: result[1] };
   }
 
+  /** Children that this process has ended, and whose end nobody has seen yet. */
+  const uncollected = new Set<Started>();
+  function awaitEnd(child: Started) {
+    while (!child.outcome && native.procWait(child.pid) === AGAIN) native.procPoll(poll.childExit(child.pid), poll.FOREVER);
+  }
+  internal.collectWorkerChildren = () => {
+    for (const child of uncollected) awaitEnd(child);
+    uncollected.clear();
+  };
+
   /** Collects a child that nobody waits for any more, without keeping the event loop alive. */
   function collectLater(child: Started) {
+    uncollected.add(child);
     internal.addIoWaiter({
       ref: false,
-      step: () => waitChild(child) !== null,
+      step: () => waitChild(child) !== null && uncollected.delete(child),
       fail() {},
       subscriptions: () => poll.childExit(child.pid),
     });
@@ -431,25 +442,26 @@
     }
   }
 
-  const workerChildren = new Set<Child>();
+  const workerChildren = new Map<Child, Started>();
   let workersFinalized = false;
   internal.finalizeWorkerChildren = function finalizeWorkerChildren() {
     if (workersFinalized) return;
     workersFinalized = true;
     const errors: unknown[] = [];
-    for (const child of workerChildren) {
+    for (const [child, started] of workerChildren) {
       workerChildren.delete(child);
+      uncollected.add(started);
       try { child.kill(SIGKILL); } catch (error) { errors.push(error); }
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, "Worker exit cleanup failed");
   };
-  function trackWorkerChild(child: Child) {
+  function trackWorkerChild(child: Child, started: Started) {
     if (workersFinalized) {
       child.kill(SIGKILL);
       return;
     }
-    workerChildren.add(child);
+    workerChildren.set(child, started);
   }
 
   function spawn(cmd: unknown, options?: SpawnOptions): Child {
@@ -704,7 +716,7 @@
     }
     registered = true;
     internal.addIoWaiter(waiter);
-    if (isWorker) trackWorkerChild(child);
+    if (isWorker) trackWorkerChild(child, spec);
     const onSpawn = spec.options._onSpawn;
     // The tick keeps the frame of now, also when a short child is over before it.
     if (typeof onSpawn === "function") internal.nextTick(() => Reflect.apply(onSpawn, spec.options, []));

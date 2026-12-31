@@ -3147,6 +3147,7 @@
     const filters = [];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i];
+      if (arg === "--") return filters.concat(args.slice(i + 1));
       const [flag, inline] = splitFlag(arg);
       const value = () => (inline !== undefined ? inline : args[++i]);
       if (flag === "--timeout") options.timeout = Number(value());
@@ -3247,7 +3248,6 @@
       return true;
     } catch (error) {
       reportUnhandledError(error);
-      internal.watchRun?.failed(error);
       summary.fail++;
       return false;
     } finally {

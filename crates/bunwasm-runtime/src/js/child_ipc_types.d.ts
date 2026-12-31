@@ -2,6 +2,8 @@ declare namespace BunWasm {
   interface IpcDescriptors { input: number; output: number }
   interface ChildIpc {
     readonly connected: boolean;
+    /** Both of its descriptors are open and in use, so that another program of this process can go on with them. */
+    readonly isWhole: boolean;
     send(message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean;
     disconnect(): void;
     /** Reads what the child left, then ends the channel as `end` does. */

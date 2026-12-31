@@ -714,13 +714,13 @@
   function entry(filename: unknown, options: Record<string, unknown>) {
     if (options.eval) {
       if (typeof filename !== "string") throw Object.assign(new TypeError("options.eval must be false when filename is not a string"), { code: "ERR_INVALID_ARG_VALUE" });
-      return { argv: ["-e", filename], name: "[worker eval]" };
+      return { argv: ["-e", filename, "--"], name: "[worker eval]" };
     }
     if (filename instanceof URL) {
       if (filename.protocol === "data:") {
         const comma = filename.pathname.indexOf(",");
         const source = filename.pathname.slice(0, comma).endsWith(";base64") ? new TextDecoder().decode(native.base64Decode(filename.pathname.slice(comma + 1))) : decodeURIComponent(filename.pathname.slice(comma + 1));
-        return { argv: ["-e", source], name: filename.href };
+        return { argv: ["-e", source, "--"], name: filename.href };
       }
       filename = internal.require("node_url").fileURLToPath(filename);
     }
@@ -738,7 +738,7 @@
   function webEntry(target: { argv: string[]; name: string }, web: BunWasm.WebWorkerOptions) {
     if (target.argv[0] === "--") return target;
     const preloads = web.preload.map(path => `await import(${JSON.stringify(path)});`).join("\n");
-    return { argv: ["-e", preloads + "\n;import.meta.__bunwasm_workerEntry?.();\n" + target.argv[1]], name: target.name };
+    return { argv: ["-e", preloads + "\n;import.meta.__bunwasm_workerEntry?.();\n" + target.argv[1], "--"], name: target.name };
   }
   type ExecOption = { kind: "require"; value: string } | { kind: "flag"; value: string };
   const workerFlags = ["--no-warnings", "--no-deprecation", "--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--pending-deprecation", "--expose-gc", "--experimental-strip-types"];

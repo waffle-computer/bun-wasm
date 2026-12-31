@@ -1,5 +1,5 @@
 /** Runs `bun --watch` in a folder of its own and says what it prints, with each edit made while it runs. */
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -28,6 +28,19 @@ export class Lab {
 
   remove(file: string) {
     rmSync(join(this.folder, file));
+  }
+
+  /** Waits for a file of the program, for one whose output may still be on its way. */
+  async appears(file: string) {
+    const path = join(this.folder, file);
+    const end = Date.now() + LIMIT_MS;
+    while (!existsSync(path)) {
+      if (Date.now() > end) throw new Error(`never wrote ${file}`);
+      await Bun.sleep(5);
+    }
+    // It is there before it has its text.
+    await Bun.sleep(20);
+    return readFileSync(path, "utf8");
   }
 
   start(args: readonly string[], env: Record<string, string> = {}) {

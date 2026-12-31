@@ -612,7 +612,7 @@ class EngineHost {
     native.DOMException = NativeDOMException;
     native.PlatformRequest = NativeRequest;
     const { mapPosition, watchRestart } = native;
-    if (watchRestart) native.watchRestart = () => this.replaceProgram(watchRestart);
+    if (watchRestart) native.watchRestart = keepsChannel => this.replaceProgram(() => watchRestart(keepsChannel));
     Object.assign(native, this.valueNatives((name, line, col) => name.startsWith("bunwasm:hot:") && native.hotMapLookup ? native.hotMapLookup(name, line, col) : mapPosition(name, line, col)));
     return native;
   }
@@ -1186,7 +1186,7 @@ class EngineHost {
     const { entry, internal } = this;
     const isTest = entry.kind === "test";
     if (this.native.runMode() === WATCH) {
-      this.guard(() => { internal.watchRun = internal.require("watch_run").start(this.native.execArgv().concat(isTest ? entry.args : []), isTest); });
+      this.guard(() => { internal.watchRun = internal.require("watch_run").start(isTest); });
       if (this.exited) return;
     }
     const run = () => {
@@ -1364,6 +1364,16 @@ class EngineHost {
     internal.ioEndPump = progressed => gate.endPump(progressed);
   }
 
+  // The program of `--watch` has nothing left to do, and the process waits for a change of its files.
+  // Whatever comes for the program meanwhile is served, and only after that 'beforeExit' comes again.
+  standBy(seenNews, stopped) {
+    this.beforeExitRan = true;
+    this.awaitNews(seenNews);
+    const untilTimer = stopped ? -1 : this.internal.untilNextTimer();
+    if (untilTimer > 0) this.schedule(untilTimer);
+    return undefined;
+  }
+
   finish(seenNews, stopped = false) {
     // Chromium reports unhandled rejections in a later task: look once more
     // after one before deciding the program is done.
@@ -1385,16 +1395,6 @@ class EngineHost {
     this.beforeExitRan = false;
     const code = this.guard(() => this.internal.beforeExit(), 1);
     this.exit(typeof code === "number" ? code : 0);
-    return undefined;
-  }
-
-  // The program of `--watch` has nothing left to do, and the process waits for a change of its files.
-  // Whatever comes for the program meanwhile is served, and only after that 'beforeExit' comes again.
-  standBy(seenNews, stopped) {
-    this.beforeExitRan = true;
-    this.awaitNews(seenNews);
-    const untilTimer = stopped ? -1 : this.internal.untilNextTimer();
-    if (untilTimer > 0) this.schedule(untilTimer);
     return undefined;
   }
 

@@ -1,7 +1,7 @@
 //! `bun` for wasm32-wasip1: argument parsing and wiring of the transpiler
 //! into the runtime.
 
-use bunwasm_runtime::{Entry, Options, RunMode, Transpiler};
+use bunwasm_runtime::{Entry, Options, RunMode, Transpiler, WatchOptions};
 
 const HELP: &str = "\
 Bun is a fast JavaScript runtime. This is bun.wasm: Bun's runtime on WebAssembly (WASI).
@@ -937,25 +937,6 @@ fn resolve_info_flag(initial: InfoFlag, flag: &str, rest: &[String]) -> InfoFlag
     trailing_info_flag(after_value).map_or(initial, |later| initial.max(later))
 }
 
-fn finish_eval_outcome(
-    outcome: Result<(bool, String), String>,
-    rest: std::vec::IntoIter<String>,
-    conditions: Vec<String>,
-    exec_argv: Vec<String>,
-    flags: RunFlags,
-) -> Command {
-    match outcome {
-        Ok((is_print, code)) => {
-            if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                return run_info_flag(info);
-            }
-            let tail = if is_print { Vec::new() } else { rest.collect() };
-            eval_command(is_print, code, tail, conditions, exec_argv, flags)
-        }
-        Err(message) => usage_error(&message),
-    }
-}
-
 fn parse_command(args: Vec<String>, run_file: bool) -> Command {
     parse_command_with_flags(
         args,
@@ -979,7 +960,15 @@ fn parse_command_with_flags(
     let mut conditions = conditions;
     let mut exec_argv = exec_argv;
     let mut flags = flags;
+    // `-e CODE` is an option among others: what the program gets begins after the last of them.
+    let mut code: Option<(bool, String)> = None;
     while let Some(arg) = rest.next() {
+        let is_last_option = arg == "--" || arg == "-" || !arg.starts_with('-');
+        if let Some((is_print, code)) = code.take_if(|_| is_last_option) {
+            let operand = Some(arg).filter(|arg| arg != "--");
+            let args = operand.into_iter().chain(rest).collect();
+            return eval_command(is_print, code, args, conditions, exec_argv, flags);
+        }
         // `bun -` runs standard input, like `bun run -`; `bun - check` passes it `check`.
         if arg == "-" || run_file && !arg.starts_with('-') {
             return run_command(
@@ -1045,7 +1034,7 @@ fn parse_command_with_flags(
                 continue;
             }
             // As in Bun, `--hot` wins over `--watch`.
-            "--watch" => {
+            tool_args::WATCH => {
                 if flags.mode == RunMode::Once {
                     flags.mode = RunMode::Watch;
                 }
@@ -1067,37 +1056,6 @@ fn parse_command_with_flags(
                 ));
             }
             "-h" | "--help" | "help" => return run_info_flag(InfoFlag::Help),
-            // After `run`, these flags and their values are kept in process.execArgv, as Bun does,
-            // when an entry file follows (`bun run -e CODE -b entry.ts`). With nothing after them
-            // they still evaluate CODE.
-            "-e" | "--eval" | "-p" | "--print"
-                if after_run && has_entry_operand(rest.as_slice().get(1..).unwrap_or_default()) =>
-            {
-                let Some(value) = rest.next() else {
-                    return usage_error(&format!("{arg} requires a value"));
-                };
-                exec_argv.push(arg);
-                exec_argv.push(value);
-                continue;
-            }
-            "-e" | "--eval" => {
-                let Some(code) = rest.next() else {
-                    return usage_error("--eval requires code");
-                };
-                if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                    return run_info_flag(info);
-                }
-                return eval_command(false, code, rest.collect(), conditions, exec_argv, flags);
-            }
-            "-p" | "--print" => {
-                let Some(code) = rest.next() else {
-                    return usage_error("--print requires code");
-                };
-                if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                    return run_info_flag(info);
-                }
-                return eval_command(true, code, Vec::new(), conditions, exec_argv, flags);
-            }
             _ if let Some(ch) = tool_args::short_version_or_help(arg.as_str()) => {
                 let initial = if ch == b'v' {
                     InfoFlag::Version
@@ -1108,20 +1066,27 @@ fn parse_command_with_flags(
             }
             _ if let Some((is_print, inline)) = tool_args::eval_or_print(arg.as_str()) => {
                 let inline_owned = inline.map(str::to_owned);
-                let Some(outcome) = resolve_eval_or_print_arg(
+                let found = resolve_eval_or_print_arg(
                     arg,
                     (is_print, inline_owned.as_deref()),
                     after_run,
                     &mut rest,
                     &mut exec_argv,
-                ) else {
-                    continue;
-                };
-                return finish_eval_outcome(outcome, rest, conditions, exec_argv, flags);
+                );
+                match found {
+                    Some(Ok(found)) => code = Some(found),
+                    Some(Err(message)) => return usage_error(&message),
+                    None => continue,
+                }
+                if let Some(info) = trailing_info_flag(rest.as_slice()) {
+                    return run_info_flag(info);
+                }
             }
             "lint" | "fmt" | "check" => return Command::HandOver(Companion::Tools),
             "test" => {
-                if flags.mode == RunMode::Once && rest.as_slice().iter().any(|arg| arg == "--watch")
+                let is_watch = |(name, _): (&str, Option<&str>)| name == tool_args::WATCH;
+                if flags.mode == RunMode::Once
+                    && tool_args::test_options(rest.as_slice()).any(is_watch)
                 {
                     flags.mode = RunMode::Watch;
                 }
@@ -1135,7 +1100,7 @@ fn parse_command_with_flags(
             }
             // `bun --watch build` is `bun build --watch`.
             "build" | "bun" => {
-                let watch = (flags.mode == RunMode::Watch).then(|| "--watch".to_owned());
+                let watch = (flags.mode == RunMode::Watch).then(|| tool_args::WATCH.to_owned());
                 return Command::Build(watch.into_iter().chain(rest).collect());
             }
             "install" | "i" | "ci" | "add" | "a" | "remove" | "rm" | "r" | "uninstall" | "pm"
@@ -1219,6 +1184,9 @@ fn parse_command_with_flags(
             }
         }
     }
+    if let Some((is_print, code)) = code {
+        return eval_command(is_print, code, Vec::new(), conditions, exec_argv, flags);
+    }
     if run_file {
         return usage_error("bun run needs a file to run");
     }
@@ -1255,6 +1223,23 @@ fn leave_telemetry_off() {
     }
     // SAFETY: `main` calls this before the program has a second thread.
     unsafe { std::env::set_var(NEXT_TELEMETRY, "1") };
+}
+
+/// How `--watch` starts the program again. The options for it may also be among those of `bun test`.
+fn watch_options(exec_argv: &[String], entry: &Entry) -> WatchOptions {
+    let of_test = match entry {
+        Entry::Test(args) => args.as_slice(),
+        Entry::File(_) | Entry::Eval(_) => &[],
+    };
+    let mut options = WatchOptions::default();
+    for (name, value) in tool_args::options(exec_argv).chain(tool_args::test_options(of_test)) {
+        match name {
+            tool_args::NO_CLEAR_SCREEN => options.keeps_screen = true,
+            tool_args::WATCH_KILL_SIGNAL => options.kill_signal = value.map(str::to_owned),
+            _ => {}
+        }
+    }
+    options
 }
 
 fn main() {
@@ -1316,6 +1301,7 @@ fn main() {
     } else {
         flags
     };
+    let watch = watch_options(&exec_argv, &entry);
     let code = bunwasm_runtime::run(Options {
         entry,
         args,
@@ -1324,6 +1310,7 @@ fn main() {
         experimental_stream_iter: flags.experimental_stream_iter,
         transpiler: transpiler(),
         mode: flags.mode,
+        watch,
     });
     // The host engine runs the program after `_start` returns.
     if code == 0 && bunwasm_runtime::host_engine_ready() {

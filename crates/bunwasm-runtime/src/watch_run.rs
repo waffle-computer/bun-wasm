@@ -14,18 +14,13 @@ use std::rc::Rc;
 
 use bunwasm_process::{self as process, Errno};
 
-use crate::data::{Args, NativeError, NativeResult, Val};
+use crate::data::{Args, NativeResult, Record};
 use crate::natives::Table;
 use crate::watch_natives::inotify;
-use crate::{RunMode, State, import_requests, resolve};
+use crate::{RunMode, State, WatchOptions};
 
 const OVERFLOW: u32 = 0x4000;
 const IGNORED: u32 = 0x8000;
-/// Waffle's own: the watch is for the whole tree.
-#[cfg(target_os = "wasi")]
-const RECURSIVE: u32 = 0x0800_0000;
-#[cfg(not(target_os = "wasi"))]
-const RECURSIVE: u32 = 0;
 /// A file is written, comes, goes or gets another name.
 const CHANGES: u32 = 0x2 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800;
 /// `struct inotify_event` before the name: the watch, the mask, a cookie and the size of the name.
@@ -99,19 +94,8 @@ impl Drop for Watches {
     }
 }
 
-/// An import that ended the program because nothing was there.
-struct Missing {
-    specifier: String,
-    referrer: String,
-}
-
-/// The imports that weren't there, and the trees where they may appear.
-struct Search {
-    watches: Watches,
-    imports: Vec<Missing>,
-}
-
 pub(crate) struct WatchRun {
+    options: WatchOptions,
     /// Where the program began, for a file that is given relative to that.
     folder: PathBuf,
     watches: Watches,
@@ -120,19 +104,18 @@ pub(crate) struct WatchRun {
     folders: HashMap<PathBuf, i32>,
     loaded: HashSet<PathBuf>,
     has_changed: bool,
-    search: Option<Search>,
 }
 
 impl WatchRun {
-    pub fn new() -> Result<WatchRun, Errno> {
+    pub fn new(options: WatchOptions) -> Result<WatchRun, Errno> {
         Ok(WatchRun {
+            options,
             folder: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             watches: Watches::open()?,
             names: HashMap::new(),
             folders: HashMap::new(),
             loaded: HashSet::new(),
             has_changed: false,
-            search: None,
         })
     }
 
@@ -178,53 +161,10 @@ impl WatchRun {
         // Without a name it is about the folder: it has gone or moved.
         event.mask & IGNORED != 0 || event.name.is_empty() || names.contains(&event.name)
     }
-
-    fn descriptors(&self) -> Vec<i32> {
-        let search = self.search.as_ref().map(|search| search.watches.0);
-        std::iter::once(self.watches.0).chain(search).collect()
-    }
-
-    /// The trees in which `missing` may appear are watched from now on.
-    fn seek(&mut self, missing: Missing) -> Result<(), Errno> {
-        if self.search.is_none() {
-            let watches = Watches::open()?;
-            let imports = Vec::new();
-            self.search = Some(Search { watches, imports });
-        }
-        let search = self.search.as_mut().expect("made above");
-        for tree in trees_for(&missing, has_manifest) {
-            search.watches.add(&tree, CHANGES | RECURSIVE)?;
-        }
-        search.imports.push(missing);
-        Ok(())
-    }
 }
 
 fn is_in_package(file: &Path) -> bool {
     file.components().any(|part| part.as_os_str() == PACKAGES)
-}
-
-fn has_manifest(folder: &Path) -> bool {
-    folder.join("package.json").is_file()
-}
-
-/// The project of the importing file, and for a relative import the nearest folder to it.
-fn trees_for(missing: &Missing, is_project: fn(&Path) -> bool) -> Vec<PathBuf> {
-    let own = Path::new(resolve::dirname(&missing.referrer));
-    let projects = own.ancestors().filter(|folder| is_project(folder));
-    let project = projects.last().unwrap_or(own);
-    let mut trees = vec![project.to_owned()];
-    if !missing.specifier.starts_with(['.', '/']) {
-        return trees;
-    }
-    let target = PathBuf::from(resolve::join(&own.to_string_lossy(), &missing.specifier));
-    let nearest = target.ancestors().skip(1).find(|folder| folder.is_dir());
-    trees.extend(
-        nearest
-            .filter(|folder| !folder.starts_with(project))
-            .map(Path::to_owned),
-    );
-    trees
 }
 
 /// The descriptors of the channel to the parent, which goes on with the next program.
@@ -241,9 +181,16 @@ fn channel() -> Vec<i32> {
         .collect()
 }
 
+/// The next program has no parent to talk to, because this one has closed the channel.
+fn no_channel() -> Vec<i32> {
+    // SAFETY: the guest has one thread, and the next program begins with this environment.
+    unsafe { std::env::remove_var(CHANNEL) };
+    Vec::new()
+}
+
 impl State {
-    pub(crate) fn start_watching(&mut self) {
-        match WatchRun::new() {
+    pub(crate) fn start_watching(&mut self, options: WatchOptions) {
+        match WatchRun::new(options) {
             Ok(watch) => self.watch = Some(RefCell::new(watch)),
             Err(errno) => {
                 let why = std::io::Error::from_raw_os_error(errno);
@@ -260,8 +207,9 @@ impl State {
         };
         let file = self.module_path(name);
         let is_entry = *self.main.borrow() == file;
-        // The development server brings an edited page to the browser by itself.
-        if !is_entry && file.ends_with(".html") {
+        // Without `type: "text"`, which gives a module a name of its own, it is a page. The development
+        // server brings an edited one to the browser by itself.
+        if !is_entry && file == name && file.ends_with(".html") {
             return;
         }
         // Code of the command line or of standard input has a name, and no file.
@@ -281,26 +229,6 @@ impl State {
         let warning = format!("warning: changes of \"{file}\" will not be seen: {why}\n");
         self.write_stderr(warning.as_bytes()).ok();
     }
-
-    /// Whether the program has to start again for what happened since the last call.
-    fn watch_has_changed(&self, watch: &RefCell<WatchRun>) -> bool {
-        let mut watch = watch.borrow_mut();
-        watch.take_change()
-            || watch.search.as_ref().is_some_and(|search| {
-                !search.watches.take().is_empty() && self.appeared(&search.imports)
-            })
-    }
-
-    fn appeared(&self, imports: &[Missing]) -> bool {
-        self.paths_changed();
-        imports.iter().any(|missing| {
-            let request = import_requests::ImportRequest {
-                specifier: &missing.specifier,
-                mode: import_requests::ImportMode::Inferred,
-            };
-            self.resolve_import(request, &missing.referrer).is_ok()
-        })
-    }
 }
 
 pub fn install(t: &mut Table, state: &Rc<State>) {
@@ -315,39 +243,32 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
                 act(&state, watch, args)
             });
         };
-    add(t, "watchDescriptors", |_, watch, _| {
-        let all = watch.borrow().descriptors();
-        Ok(Val::Array(all.into_iter().map(Val::from).collect()))
+    add(t, "watchOptions", |_, watch, _| {
+        let options = &watch.borrow().options;
+        Ok(Record::new()
+            .set("keepsScreen", options.keeps_screen)
+            .set("killSignal", options.kill_signal.clone())
+            .into())
     });
-    add(t, "watchHasChanged", |state, watch, _| {
-        Ok(state.watch_has_changed(watch).into())
+    add(t, "watchDescriptor", |_, watch, _| {
+        Ok(watch.borrow().watches.0.into())
     });
-    // `watchFor(specifier, referrer)`
-    add(t, "watchFor", |state, watch, args| {
-        let missing = Missing {
-            specifier: args.string(0)?,
-            referrer: state.module_path(args.str(1)?),
+    add(t, "watchHasChanged", |_, watch, _| {
+        Ok(watch.borrow_mut().take_change().into())
+    });
+    // `watchRestart(keepsChannel)` comes back only when it fails, with the reason.
+    add(t, "watchRestart", |state, watch, args| {
+        let channel = if args.bool(0) {
+            channel()
+        } else {
+            no_channel()
         };
-        let has_appeared = {
-            let mut watch = watch.borrow_mut();
-            watch.seek(missing).map_err(|errno| {
-                let why = std::io::Error::from_raw_os_error(errno);
-                NativeError::error(format!("a missing import can't be watched for: {why}"))
-            })?;
-            // It may have come before there was a watch.
-            state.appeared(&watch.search.as_ref().expect("made above").imports)
-        };
-        watch.borrow_mut().has_changed |= has_appeared;
-        Ok(Val::Undefined)
-    });
-    // Comes back only when that fails, with the reason.
-    add(t, "watchRestart", |state, watch, _| {
         state.flush();
         std::env::set_current_dir(&watch.borrow().folder).ok();
         let argv: Vec<String> = std::env::args().collect();
         let why = match process::executable() {
             Ok(file) => {
-                let errno = process::exec_afresh(&file, &argv, &channel());
+                let errno = process::exec_afresh(&file, &argv, &channel);
                 std::io::Error::from_raw_os_error(errno)
             }
             Err(error) => error,
@@ -380,12 +301,6 @@ mod tests {
             std::fs::write(&path, text).expect("a file");
             path
         }
-        fn missing(&self, specifier: &str, from: &str) -> Missing {
-            Missing {
-                specifier: specifier.to_owned(),
-                referrer: self.0.join(from).to_string_lossy().into_owned(),
-            }
-        }
     }
     impl Drop for Folder {
         fn drop(&mut self) {
@@ -400,7 +315,7 @@ mod tests {
             folder.write("loaded.ts", "1"),
             folder.write("other.ts", "1"),
         );
-        let mut watch = WatchRun::new().expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
         watch.load(&loaded).expect("a watch");
         assert!(!watch.take_change());
         std::fs::write(&other, "2").expect("a file");
@@ -421,7 +336,7 @@ mod tests {
     #[test]
     fn what_happened_to_a_file_before_it_was_loaded_is_not_heard() {
         let folder = Folder::new("before");
-        let mut watch = WatchRun::new().expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
         watch.load(&folder.write("first.ts", "1")).expect("a watch");
         let made = folder.write("made.ts", "by the program itself");
         watch.load(&made).expect("a watch");
@@ -435,30 +350,11 @@ mod tests {
     fn installed_packages_are_not_watched() {
         let folder = Folder::new("packages");
         let file = folder.write("node_modules/left/index.js", "1");
-        let mut watch = WatchRun::new().expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
         watch.load(&file).expect("nothing to do");
         std::fs::write(&file, "2").expect("a file");
         assert!(!watch.take_change());
         assert!(!is_in_package(Path::new("/home/my_node_modules/a.ts")));
-    }
-
-    #[test]
-    fn a_missing_import_is_looked_for_in_the_project_and_beside_its_target() {
-        let folder = Folder::new("missing");
-        folder.write("app/package.json", "{}");
-        folder.write("app/lib/package.json", "{}");
-        folder.write("app/lib/a.ts", "1");
-        folder.write("shared/b.ts", "1");
-        let app = folder.0.join("app");
-        // The computer that runs this may have a manifest above its folder for temporary files.
-        let is_ours = |folder: &Path| {
-            let above = folder.parent().unwrap_or(folder);
-            above.starts_with(std::env::temp_dir()) && has_manifest(folder)
-        };
-        let trees = |specifier| trees_for(&folder.missing(specifier, "app/lib/a.ts"), is_ours);
-        assert_eq!(trees("left"), std::slice::from_ref(&app));
-        assert_eq!(trees("./b"), std::slice::from_ref(&app));
-        assert_eq!(trees("../../shared/c/d"), [app, folder.0.join("shared")]);
     }
 
     #[test]

@@ -96,8 +96,18 @@ pub enum RunMode {
     Watch,
 }
 
+/// How [`RunMode::Watch`] starts the program again.
+#[derive(Default)]
+pub struct WatchOptions {
+    /// The text of the terminal stays.
+    pub keeps_screen: bool,
+    /// The name of the signal whose listeners run before. Without one it is `SIGTERM`.
+    pub kill_signal: Option<String>,
+}
+
 pub struct Options {
     pub mode: RunMode,
+    pub watch: WatchOptions,
     pub entry: Entry,
     /// Arguments after the entry point, exposed through `process.argv`.
     pub args: Vec<String>,
@@ -241,24 +251,7 @@ impl State {
 }
 
 pub fn run(options: Options) -> i32 {
-    let Options {
-        entry,
-        args,
-        conditions,
-        exec_argv,
-        experimental_stream_iter,
-        transpiler,
-        mode,
-    } = options;
-    let (state, main_path) = new_state(
-        &entry,
-        &args,
-        &conditions,
-        &exec_argv,
-        experimental_stream_iter,
-        mode,
-        transpiler,
-    );
+    let (entry, state, main_path) = new_state(options);
     engine_host::init(entry, state, main_path)
 }
 
@@ -267,27 +260,29 @@ pub fn host_engine_ready() -> bool {
     engine_host::bunwasm_ready() == 1
 }
 
-/// The process state for a program, and the entry's absolute path.
-fn new_state(
-    entry: &Entry,
-    args: &[String],
-    conditions: &[String],
-    exec_argv: &[String],
-    experimental_stream_iter: bool,
-    mode: RunMode,
-    transpiler: Box<dyn Transpiler>,
-) -> (Rc<State>, String) {
+/// What to run with the process state for it, and the entry's absolute path.
+fn new_state(options: Options) -> (Entry, Rc<State>, String) {
+    let Options {
+        mode,
+        watch,
+        entry,
+        args,
+        conditions,
+        exec_argv,
+        experimental_stream_iter,
+        transpiler,
+    } = options;
     let cwd = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "/".to_owned());
-    let main_path = match entry {
+    let main_path = match &entry {
         Entry::File(path) if path == "-" => format!("{}/[stdin]", cwd.trim_end_matches('/')),
         Entry::File(path) => resolve::join(&cwd, path),
         Entry::Eval(_) => format!("{}/[eval]", cwd.trim_end_matches('/')),
         Entry::Test(_) => format!("{}/", cwd.trim_end_matches('/')),
     };
     // Like Bun, `-e` code gets no script path in argv.
-    let script = match entry {
+    let script = match &entry {
         Entry::File(path) if path == "-" => Some("-".to_owned()),
         Entry::File(_) => Some(main_path.clone()),
         Entry::Eval(_) => None,
@@ -295,28 +290,28 @@ fn new_state(
     };
     let argv = std::iter::once(std::env::args().next().unwrap_or_else(|| "bun".into()))
         .chain(script)
-        .chain(args.iter().cloned())
+        .chain(args)
         .collect::<Vec<_>>();
     if mode == RunMode::Hot {
         transpiler.use_module_records();
     }
     let mut state = State::with_conditions(
         argv,
-        conditions.to_vec(),
-        exec_argv.to_vec(),
+        conditions,
+        exec_argv,
         experimental_stream_iter,
         transpiler,
     );
     state.mode = mode;
     if mode == RunMode::Watch {
-        state.start_watching();
+        state.start_watching(watch);
     }
     let state = Rc::new(state);
     *state.main.borrow_mut() = main_path.clone();
-    if let Entry::File(arg) = entry {
+    if let Entry::File(arg) = &entry {
         *state.main_arg.borrow_mut() = arg.clone();
     }
-    (state, main_path)
+    (entry, state, main_path)
 }
 
 #[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]

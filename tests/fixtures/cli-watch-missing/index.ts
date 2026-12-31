@@ -1,63 +1,40 @@
-// `bun --watch` starts the program again when a module is there that was missing. Bun waits for a
-// change of a file that it knows, so here `expected.txt` says what this runtime prints.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+// A missing module that appears doesn't start the program again. A change of a file that it has loaded does.
+import { type Lab, runCases } from "./lab.ts";
 
-/** Only the end of a hang. */
-const LIMIT_MS = 20_000;
-const folder = mkdtempSync(join(tmpdir(), "watch-missing-"));
-const project = join(folder, "app");
-
-function put(file: string, text: string) {
-  const path = join(folder, file);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
+/** `module` is missing until `files` are there. */
+async function appears(lab: Lab, module: string, files: Readonly<Record<string, string>>) {
+  const source = (round: string) => `console.log("${round}"); const { at } = await import(${JSON.stringify(module)}); console.log("found", at)`;
+  lab.put("a.ts", source("one"));
+  lab.start(["--watch", "a.ts"]);
+  await lab.hears("one\n");
+  await lab.hears("Cannot find ");
+  for (const [file, text] of Object.entries(files)) lab.put(file, text);
+  await lab.stays("it appears");
+  lab.put("a.ts", source("two"));
+  await lab.hears("two\nfound 1\n");
 }
 
-put("app/package.json", "{}");
-put("app/tsconfig.json", `{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }`);
-const imports = ["./near", "./lib/deep/far", "../outside/file.ts", "@/alias", "pack", "@scope/pack/part"];
-put("app/a.ts", `${imports.map(name => `import ${JSON.stringify(name)};`).join("\n")}\nrequire("./needed");\nconsole.log("whole");\nprocess.chdir("/");`);
-
-const child = Bun.spawn([process.execPath, "--watch", "a.ts"], { cwd: project, env: { ...process.env, NO_COLOR: "1" }, stdout: "pipe", stderr: "pipe" });
-let said = "";
-async function hear(stream: ReadableStream<Uint8Array>) {
-  const decoder = new TextDecoder();
-  for await (const bytes of stream) said += decoder.decode(bytes, { stream: true });
-}
-void hear(child.stdout);
-void hear(child.stderr);
-
-async function hears(text: string) {
-  const end = Date.now() + LIMIT_MS;
-  while (!said.includes(text)) {
-    if (Date.now() > end) throw new Error(`never said ${JSON.stringify(text)}, but ${JSON.stringify(said)}`);
-    await Bun.sleep(5);
-  }
-  said = "";
-  console.log(text.trim());
-}
-
-try {
-  const files = ["app/near.ts", "app/lib/deep/far.ts", "outside/file.ts", "app/src/alias.ts"];
-  for (const [index, file] of files.entries()) {
-    await hears(`Cannot find module '${imports[index]}'`);
-    put(file, "export {}");
-  }
-  await hears("Cannot find package 'pack'");
-  put("app/node_modules/pack/package.json", `{ "main": "main.js" }`);
-  put("app/node_modules/pack/main.js", "export {}");
-  await hears("Cannot find module '@scope/pack/part'");
-  put("app/node_modules/@scope/pack/part.js", "export {}");
-  await hears("Cannot find module './needed'");
-  put("app/needed.ts", "export {}");
-  await hears("whole\n");
-  // The program has gone to another folder, and its entry is named from the first one.
-  put("app/a.ts", `console.log("last")`);
-  await hears("last\n");
-} finally {
-  child.kill("SIGKILL");
-  await child.exited;
-  rmSync(folder, { recursive: true, force: true });
-}
+await runCases({
+  async "a file"(lab) {
+    await appears(lab, "./lib/late", { "lib/late.ts": "export const at = 1" });
+  },
+  async "a package"(lab) {
+    // With this folder there Bun installs nothing by itself.
+    lab.put("node_modules/other/index.js", "");
+    await appears(lab, "pack", { "node_modules/pack/index.js": "export const at = 1" });
+  },
+  async "a package with a file for import only"(lab) {
+    const source = (round: string) => `console.log("${round}"); console.log(require("dual"))`;
+    lab.put("node_modules/dual/package.json", `{ "exports": { "import": "./module.js", "require": "./needed.cjs" } }`);
+    lab.put("node_modules/dual/module.js", "export default 1");
+    lab.put("a.cjs", source("one"));
+    lab.start(["--watch", "a.cjs"]);
+    await lab.hears("one\n");
+    await lab.hears("Cannot find ");
+    await lab.stays();
+    lab.put("node_modules/dual/needed.cjs", `module.exports = "needed"`);
+    await lab.stays("it appears");
+    lab.put("a.cjs", source("two"));
+    await lab.hears("two\nneeded\n");
+  },
+});

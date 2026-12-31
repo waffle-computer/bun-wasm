@@ -1335,7 +1335,6 @@
     if (!internal.watchRun || err?.__bunwasmPlain) return false;
     printFatal(err, false);
     unclaimedErrors++;
-    internal.watchRun.failed(err);
     if (native.wake) native.wake(0);
     return true;
   }

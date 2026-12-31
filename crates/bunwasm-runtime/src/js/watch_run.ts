@@ -13,21 +13,12 @@
   const SETTLED_MS = 20;
   const MOST_LOOKS = 25;
   const CLEAR = "\u001b[2J\u001b[3J\u001b[H";
-  const KEEP_SCREEN = "--no-clear-screen";
   const KEEPS_SCREEN = "BUN_CONFIG_NO_CLEAR_TERMINAL_ON_RELOAD";
-  const KILL_SIGNAL = "--watch-kill-signal";
   const DEFAULT_SIGNAL = { name: "SIGTERM", number: 15 } as const;
   const FAILED = 1;
 
-  function valueOf(flags: readonly string[], name: string): string | undefined {
-    const at = flags.lastIndexOf(name);
-    if (at >= 0) return flags[at + 1];
-    return flags.filter(flag => flag.startsWith(`${name}=`)).at(-1)?.slice(name.length + 1);
-  }
-
   /** The signal whose listeners run before a restart. */
-  function killSignal(flags: readonly string[]) {
-    const given = valueOf(flags, KILL_SIGNAL);
+  function killSignal(given: string | undefined) {
     if (given === undefined) return DEFAULT_SIGNAL;
     const name = given.toUpperCase();
     const number = internal.builtin("node:os").constants.signals[name];
@@ -36,11 +27,27 @@
     return native.exit(FAILED);
   }
 
-  /** `flags` are those of the command line before the program's own. */
-  function start(flags: readonly string[], isTest: boolean): BunWasm.WatchRun {
+  function settle() {
+    for (let looks = 0; looks < MOST_LOOKS; looks++) {
+      native.sleep(SETTLED_MS);
+      if (!native.watchHasChanged()) return;
+    }
+  }
+
+  function tellListeners(process: BunWasm.WatchedProcess, { name, number }: { name: string; number: number }) {
+    try {
+      if (process.listenerCount(name) > 0) process.emit(name, name, number);
+    } catch (error) {
+      if (internal.exitStarted) throw error;
+      internal.printError(error, false);
+    }
+  }
+
+  function start(isTest: boolean): BunWasm.WatchRun {
     const process = globalThis.process as unknown as BunWasm.WatchedProcess;
-    const signal = killSignal(flags);
-    const keepsScreen = flags.includes(KEEP_SCREEN) || pretty.isTruthy(process.env[KEEPS_SCREEN] ?? "");
+    const options = native.watchOptions();
+    const signal = killSignal(options.killSignal);
+    const keepsScreen = options.keepsScreen || pretty.isTruthy(process.env[KEEPS_SCREEN] ?? "");
     let isHeld = false;
 
     function clearScreen() {
@@ -54,24 +61,18 @@
       internal.replaceProgram = undefined;
       clearScreen();
       internal.finalizeWorkerChildren?.();
-      const why = native.watchRestart();
+      // The process goes on, so nobody else would collect them.
+      internal.collectWorkerChildren?.();
+      const why = native.watchRestart(internal.parentChannel?.isWhole === true);
       native.writeStderr(`error: --watch can't start the program again: ${why}\n`);
       return native.exit(FAILED);
     }
 
     function restart() {
-      for (let looks = 0; looks < MOST_LOOKS; looks++) {
-        native.sleep(SETTLED_MS);
-        if (!native.watchHasChanged()) break;
-      }
+      settle();
       // A listener that ends the process only ends this program.
       internal.replaceProgram = replace;
-      try {
-        if (process.listenerCount(signal.name) > 0) process.emit(signal.name, signal.name, signal.number);
-      } catch (error) {
-        if (internal.exitStarted) throw error;
-        internal.printError(error, false);
-      }
+      tellListeners(process, signal);
       replace();
     }
 
@@ -84,7 +85,7 @@
         return false;
       },
       fail(error) { throw error; },
-      subscriptions: () => internal.concatBytes(native.watchDescriptors().map(poll.readable)),
+      subscriptions: () => poll.readable(native.watchDescriptor()),
     };
     // It brings the waiters of the event loop.
     internal.require("net");
@@ -94,13 +95,6 @@
       stop() {
         internal.removeIoWaiter(waiter);
         internal.watchRun = undefined;
-      },
-      failed(error) {
-        if (error === null || typeof error !== "object" || !("specifier" in error) || !("referrer" in error)) return;
-        const { specifier, referrer } = error;
-        if (typeof specifier !== "string" || typeof referrer !== "string") return;
-        native.watchFor(specifier, referrer);
-        internal.markIoDirty?.();
       },
       // Bun ends with status 0 on Ctrl+C. While the program computes, nobody would ask for the signal, so
       // that it then ends the process by itself.
