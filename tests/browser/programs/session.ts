@@ -23,6 +23,8 @@ const VARIES: readonly (readonly [RegExp, string])[] = [
   [/\(node:\d+\)/g, "(node:<pid>)"],
   [/\[Nest\] \d+/g, "[Nest] <pid>"],
   [/\r/g, ""],
+  // Vitest's shares of the whole time.
+  [/\((?:[a-z]+ \d+%(?:, )?)+\)/g, "(<shares>)"],
   // Of what a bundler built from a folder with another name.
   [/\bmain\.[\da-f]{8}\./g, "main.<hash>."],
   [/^(Files|Errors): +/gm, "$1: "],
