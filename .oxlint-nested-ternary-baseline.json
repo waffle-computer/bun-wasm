@@ -18,9 +18,6 @@
     "crates/bunwasm-runtime/src/js/bun_file.ts": [
       "292bb8cc03233653"
     ],
-    "crates/bunwasm-runtime/src/js/bun_provided_internals.ts": [
-      "60899a5faae58a37"
-    ],
     "crates/bunwasm-runtime/src/js/bun_tcp.ts": [
       "52da3e59f5e73d29",
       "95c1b35b881d5921"
@@ -112,9 +109,6 @@
     "crates/bunwasm-runtime/src/js/node_pbkdf2.ts": [
       "a0340469f027c579"
     ],
-    "crates/bunwasm-runtime/src/js/node_test.ts": [
-      "bafdfb88b3c3f224"
-    ],
     "crates/bunwasm-runtime/src/js/node_tls.ts": [
       "39aeb908431c6346",
       "3c0e90da21911ff3"
@@ -176,9 +170,6 @@
     "scripts/ci-release-coverage.test.ts": [
       "0dedbf83c63abc22",
       "8bb81b36a18de1c5"
-    ],
-    "scripts/dns-lookup.test.ts": [
-      "00e2c9f4488795fc"
     ],
     "scripts/fetch-lifetime.test.ts": [
       "73b72aa5190b7734"

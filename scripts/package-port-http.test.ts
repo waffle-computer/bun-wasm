@@ -1,10 +1,11 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
+import { Stream, Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
 import { runInNewContext } from "node:vm";
 import type { Server } from "node:http";
 import { netAddressSource } from "./net-address-source";
+import { runtimeInternal } from "./runtime-module";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -30,7 +31,7 @@ function fixture(refuse = false, protocol: "http" | "tcp" = "http") {
   const ports = load("net_port")();
   const modules: Record<string, unknown> = {
     events: EventEmitter, buffer: { Buffer }, net_port: ports, net_address: load("net_address")({ primordials: { Boolean }, require: () => ports }),
-    http_common: load("http_common")(), http_agent: load("http_agent")(), poll: load("poll")(), websocket: { clientClass() {} },
+    http_common: load("http_common")(), http_agent: load("http_agent")({ require: (name: string) => modules[name] }), poll: load("poll")(), websocket: { clientClass() {} },
     net_listener: load("net_listener")({ primordials: { Boolean }, native, runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => fn.apply(receiver, args) }),
   };
   modules.net_hostname = load("net_hostname")({ primordials: { Boolean }, require: (name: string) => modules[name] });
@@ -43,6 +44,8 @@ function fixture(refuse = false, protocol: "http" | "tcp" = "http") {
   modules.net_path = load("net_path")(internal);
   modules.io_pump = load("io_pump")(internal);
   modules.http_server_response = load("http_server_response")(internal);
+  modules.node_checks = runtimeInternal().require("node_checks");
+  modules.http_outgoing = load("http_outgoing")({ ...internal, builtin: () => Stream });
   modules.node_net_server = load("node_net_server")(internal);
   modules.node_net = load("node_net", "js")(internal);
   const net = load("net", "js")(internal);

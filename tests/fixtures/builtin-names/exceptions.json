@@ -1,0 +1,189 @@
+{
+  "names": [
+    {
+      "why": "Bun's HTTP parser and the fields of its node:http are not part of this build, whose http is written on its own.",
+      "missing": {
+        "_http_agent": "shouldUseEnvProxy",
+        "_http_common": "HTTPParser calculateLenientFlags freeParser isLenient prepareError MAX_HEADER_PAIRS parsers kIncomingMessage kSkipPendingData",
+        "_http_incoming": "readStart readStop kReqShouldKeepAlive",
+        "_http_outgoing": "FakeSocket parseUniqueHeadersOption kErrored kHighWaterMark kOutHeaders kRejectNonStandardBodyWrites kSocket kUniqueHeaders",
+        "_http_server": "kConnectionsCheckingInterval",
+        "_tls_common": "translatePeerCertificate"
+      }
+    },
+    {
+      "why": "An import never lists `prototype` here, which only a function has.",
+      "missing": {
+        "events": "prototype"
+      }
+    },
+    {
+      "why": "The module has no cursor transactions yet.",
+      "missing": {
+        "readline/promises": "Readline"
+      }
+    }
+  ],
+  "members": [
+    {
+      "why": "Bun's bundler calls it for a macro in its own process.",
+      "missing": {
+        "Bun": "registerMacro"
+      }
+    },
+    {
+      "why": "The client or codec is Bun's native code, which is not part of this build; using the name says so.",
+      "missing": {
+        "Bun.FileSystemRouter#": "assetPrefix origin routes style match reload",
+        "Bun.Image": "backend clipboardChangeCount fromClipboard hasClipboardImage",
+        "Bun.Image#": "avif blob buffer bytes dataurl flip flop heic jpeg metadata modulate placeholder png resize rotate toBase64 toBuffer webp write height width",
+        "Bun.ModuleGraph": "current",
+        "Bun.ModuleGraph#": "dispose import run",
+        "Bun.RedisClient#": "append bitcount bitfield bitop bitpos blmove blmpop blpop brpop brpoplpush bzmpop bzpopmax bzpopmin client close command config connect copy dbsize debug decr decrby del dump duplicate echo eval evalsha exists expire expireat expiretime fcall flushall flushdb function geoadd geodist geohash geopos geosearch geosearchstore get getBuffer getbit getdel getex getrange getset hdel hexists hexpire hexpireat hexpiretime hget hgetall hgetdel hgetex hincrby hincrbyfloat hkeys hlen hmget hmset hpersist hpexpire hpexpireat hpexpiretime hpttl hrandfield hscan hset hsetex hsetnx hstrlen httl hvals incr incrby incrbyfloat info keys lastsave lcs lindex linsert llen lmove lmpop lpop lpos lpush lpushx lrange lrem lset ltrim mget mset msetnx object persist pexpire pexpireat pexpiretime pfadd pfcount pfmerge ping psetex psubscribe pttl publish pubsub punsubscribe randomkey rename renamenx rpop rpoplpush rpush rpushx sadd scan scard script sdiff sdiffstore select send set setbit setex setnx setrange sinter sintercard sinterstore sismember smembers smismember smove sort spop spublish srandmember srem sscan strlen subscribe substr sunion sunionstore time touch ttl type unlink unsubscribe wait xack xadd xautoclaim xclaim xdel xgroup xinfo xlen xpending xrange xread xreadgroup xrevrange xsetid xtrim zadd zcard zcount zdiff zdiffstore zincrby zinter zintercard zinterstore zlexcount zmpop zmscore zpopmax zpopmin zrandmember zrange zrangebylex zrangebyscore zrangestore zrank zrem zremrangebylex zremrangebyrank zremrangebyscore zrevrange zrevrangebylex zrevrangebyscore zrevrank zscan zscore zunion zunionstore bufferedAmount connected onclose onconnect",
+        "Bun.S3Client#": "delete exists file list presign size stat unlink write",
+        "Bun.SQL": "MySQLError PostgresError SQLError SQLiteError fromCamel fromKebab fromPascal toCamel toKebab toPascal camel kebab pascal",
+        "Bun.Terminal#": "close ref resize setRawMode unref write closed controlFlags inputFlags localFlags outputFlags",
+        "Bun.postgres": "array begin beginDistributed close commitDistributed connect distributed end file flush json listen notify reserve rollbackDistributed transaction unsafe options"
+      }
+    },
+    {
+      "why": "A page cannot start and drive another browser; using the name says so.",
+      "missing": {
+        "Bun.WebView": "closeAll",
+        "Bun.WebView#": "cdp click close evaluate goBack goForward navigate press reload resize screenshot scroll scrollTo type loading onNavigated onNavigationFailed title url"
+      }
+    },
+    {
+      "why": "The output of a program is no file stream here.",
+      "missing": {
+        "process.stderr": "bytesWritten flush pos start",
+        "process.stdout": "bytesWritten flush pos start"
+      }
+    },
+    {
+      "why": "The build doesn't have this part, or has another version than Bun's, or doesn't know the one it has.",
+      "missing": {
+        "process.versions": "ares icu libarchive libdeflate llhttp lolhtml lshpack mimalloc napi picohttpparser sqlite tinycc typescript unicode usockets uv uwebsockets v8 webkit zig zlib zstd"
+      }
+    },
+    {
+      "why": "No browser has it.",
+      "missing": {
+        "globalThis": "ShadowRealm",
+        "ShadowRealm#": "evaluate importValue"
+      }
+    },
+    {
+      "why": "Each instance has it, as a property of its own and not on the prototype.",
+      "missing": {
+        "BroadcastChannel#": "onmessage onmessageerror",
+        "BuildError#": "column level line notes position toJSON",
+        "CloseEvent#": "code reason wasClean",
+        "Crypto#": "getRandomValues randomUUID timingSafeEqual",
+        "ErrorEvent#": "colno error filename lineno message",
+        "Event#": "currentTarget eventPhase target",
+        "MessageChannel#": "port1 port2",
+        "MessageEvent#": "data lastEventId origin ports source",
+        "MessagePort#": "onmessageerror",
+        "ResolveError#": "code column importKind level line position referrer requireStack specifier toJSON",
+        "WebSocket#": "CLOSED CLOSING CONNECTING OPEN URL binaryType extensions isPaused onclose onerror onmessage onopen protocol url pause resume",
+        "Worker#": "onerror onmessage onmessageerror threadId",
+        "_http_client.ClientRequest#": "path",
+        "_http_incoming.IncomingMessage#": "aborted connection headers headersDistinct rawHeaders signal trailers trailersDistinct httpVersion url httpVersionMajor httpVersionMinor joinDuplicateHeaders method statusCode statusMessage upgrade",
+        "_http_outgoing.OutgoingMessage#": "closed errored headers headersSent socket writableEnded writableFinished writableHighWaterMark writableLength",
+        "_http_server.Server#": "listening",
+        "_http_server.ServerResponse#": "chunkedEncoding closed headers headersSent shouldKeepAlive socket writableFinished writableHighWaterMark statusCode",
+        "_stream_readable.ReadableState#": "decoder defaultEncoding encoding errored flowing",
+        "bun:test.expect#": "fail lastCalledWith lastReturnedWith nthCalledWith nthReturnedWith pass toBe toBeArray toBeArrayOfSize toBeBoolean toBeCalled toBeCalledTimes toBeCalledWith toBeCloseTo toBeDate toBeDefined toBeEmpty toBeEmptyObject toBeEven toBeFalse toBeFalsy toBeFinite toBeFunction toBeGreaterThan toBeGreaterThanOrEqual toBeInstanceOf toBeInteger toBeLessThan toBeLessThanOrEqual toBeNaN toBeNegative toBeNil toBeNull toBeNumber toBeObject toBeOdd toBeOneOf toBePositive toBeString toBeSymbol toBeTrue toBeTruthy toBeTypeOf toBeUndefined toBeValidDate toBeWithin toContain toContainAllKeys toContainAllValues toContainAnyKeys toContainAnyValues toContainEqual toContainKey toContainKeys toContainValue toContainValues toEndWith toEqual toEqualIgnoringWhitespace toHaveBeenCalled toHaveBeenCalledOnce toHaveBeenCalledTimes toHaveBeenCalledWith toHaveBeenLastCalledWith toHaveBeenNthCalledWith toHaveLastReturnedWith toHaveLength toHaveNthReturnedWith toHaveProperty toHaveReturned toHaveReturnedTimes toHaveReturnedWith toInclude toIncludeRepeated toMatch toMatchInlineSnapshot toMatchObject toMatchSnapshot toReturn toSatisfy toStartWith toStrictEqual toThrow toThrowError toThrowErrorMatchingInlineSnapshot toThrowErrorMatchingSnapshot not rejects resolves",
+        "bun:test.expectTypeOf#": "asserts branded constructorParameters guards instance items not parameters resolves returns thisParameter exclude extract map omit parameter pick toBeAny toBeArray toBeBigInt toBeBoolean toBeCallableWith toBeConstructibleWith toBeFunction toBeNever toBeNull toBeNumber toBeObject toBeString toBeSymbol toBeUndefined toBeUnknown toBeVoid toEqualTypeOf toExtend toHaveProperty toMatchObjectType toMatchTypeOf",
+        "child_process.ChildProcess#": "connected stderr stdin stdio stdout spawn",
+        "fs.FileReadStream#": "autoClose pending",
+        "fs.FileWriteStream#": "autoClose pending",
+        "net.Server#": "listening",
+        "net.Socket#": "bytesWritten remoteAddress remoteFamily remotePort",
+        "string_decoder.StringDecoder#": "encoding lastChar",
+        "vm.Script#": "cachedData cachedDataProduced cachedDataRejected sourceMapURL",
+        "worker_threads.Worker#": "stderr stdin stdout"
+      }
+    },
+    {
+      "why": "Bun calls it for its node:worker_threads; a browser shows no thread's use of time and memory.",
+      "missing": {
+        "Worker#": "cpuUsageInternal getHeapSnapshot getHeapStatistics startCpuProfileInternal stopCpuProfileInternal"
+      }
+    },
+    {
+      "why": "Bun's HTTP parser and the fields of its node:http are not part of this build, whose http is written on its own.",
+      "missing": {
+        "_http_agent": "shouldUseEnvProxy",
+        "_http_common": "HTTPParser calculateLenientFlags freeParser isLenient prepareError MAX_HEADER_PAIRS parsers kIncomingMessage kSkipPendingData",
+        "_http_common.HTTPParser": "REQUEST RESPONSE kLenientAll kLenientChunkedLength kLenientDataAfterClose kLenientHeaderValueRelaxed kLenientHeaders kLenientKeepAlive kLenientNone kLenientOptionalCRBeforeLF kLenientOptionalCRLFAfterChunk kLenientOptionalLFAfterCR kLenientSpacesAfterChunkSize kLenientTransferEncoding kLenientVersion kOnBody kOnExecute kOnHeaders kOnHeadersComplete kOnMessageBegin kOnMessageComplete kOnTimeout",
+        "_http_common.HTTPParser#": "close consume duration execute finish free getCurrentBuffer headersCompleted initialize pause remove resume unconsume",
+        "_http_common.parsers": "ctor list max",
+        "_http_incoming": "readStart readStop kReqShouldKeepAlive",
+        "_http_outgoing": "FakeSocket parseUniqueHeadersOption kErrored kHighWaterMark kOutHeaders kRejectNonStandardBodyWrites kSocket kUniqueHeaders",
+        "_http_outgoing.FakeSocket#": "address connect destroy ref resetAndDestroy setKeepAlive setNoDelay setTimeout unref bufferSize localAddress localFamily localPort pending readyState remoteAddress remoteFamily remotePort",
+        "_http_server": "kConnectionsCheckingInterval",
+        "_tls_common": "translatePeerCertificate"
+      }
+    },
+    {
+      "why": "A request takes its connection from the agent's own pool, which no program can fill or empty.",
+      "missing": {
+        "_http_agent.Agent#": "addRequest createConnection createSocket keepSocketAlive removeSocket reuseSocket",
+        "_http_client.ClientRequest#": "onSocket",
+        "_http_server.ServerResponse#": "assignSocket detachSocket",
+        "https.Agent#": "createConnection"
+      }
+    },
+    {
+      "why": "Making a TLS server says that this build has none.",
+      "missing": {
+        "_tls_wrap.Server#": "getTicketKeys setTicketKeys"
+      }
+    },
+    {
+      "why": "The connection of BoringSSL is not shown to a program.",
+      "missing": {
+        "_tls_wrap.TLSSocket#": "ssl"
+      }
+    },
+    {
+      "why": "Making one says that a browser cannot do it, so there is no instance to have it.",
+      "missing": {
+        "bun:ffi.JSCallback#": "close",
+        "dgram.Socket#": "addMembership addSourceSpecificMembership address bind close connect disconnect dropMembership dropSourceSpecificMembership getRecvBufferSize getSendBufferSize getSendQueueCount getSendQueueSize ref remoteAddress send sendto setBroadcast setMulticastInterface setMulticastLoopback setMulticastTTL setRecvBufferSize setSendBufferSize setTTL unref",
+        "inspector.Session#": "connect connectToMainThread disconnect post",
+        "vm.Module#": "context error identifier namespace status evaluate link",
+        "vm.SourceTextModule#": "createCachedData hasAsyncGraph hasTopLevelAwait instantiate linkRequests dependencySpecifiers error moduleRequests status",
+        "vm.SyntheticModule#": "link setExport"
+      }
+    },
+    {
+      "why": "A cluster needs a second process that shares a listening socket; cluster.fork() says that there is none.",
+      "missing": {
+        "cluster.Worker#": "destroy disconnect"
+      }
+    },
+    {
+      "why": "HTTP/2 needs Bun's native frame parser, which is not part of this build; connecting says so.",
+      "missing": {
+        "http2.ClientHttp2Session": "connect",
+        "http2.ClientHttp2Session#": "alpnProtocol closed connected connecting destroyed encrypted localSettings originSet pendingSettingsAck remoteSettings socket state type close destroy goaway ping ref request setLocalWindowSize setNextStreamID setTimeout settings unref"
+      }
+    },
+    {
+      "why": "Without a debugger there is no second console.",
+      "missing": {
+        "inspector.console": "context"
+      }
+    },
+    {
+      "why": "The module has no cursor transactions yet.",
+      "missing": {
+        "readline/promises": "Readline",
+        "readline/promises.Readline#": "clearLine clearScreenDown commit cursorTo moveCursor rollback"
+      }
+    }
+  ]
+}

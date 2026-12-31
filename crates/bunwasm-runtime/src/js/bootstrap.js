@@ -959,9 +959,12 @@
     return Object.prototype.hasOwnProperty.call(internal.builtinFactories, id) || id.startsWith("node:") || id === "bun" || id.startsWith("bun:");
   }
 
+  // The bare names belong to packages; the built-in ones are only `node:test` and `node:sqlite` (resolve.rs PREFIX_ONLY).
+  const prefixOnlyBuiltins = ["sqlite", "test"];
+  internal.prefixOnlyBuiltins = prefixOnlyBuiltins;
+
   function isRegisteredBuiltin(spec) {
-    // The bare name belongs to a package; the built-in one is only `node:test` (resolve.rs PREFIX_ONLY).
-    if (typeof spec !== "string" || spec === "test") return false;
+    if (typeof spec !== "string" || prefixOnlyBuiltins.includes(spec)) return false;
     const factories = internal.builtinFactories;
     if (Object.prototype.hasOwnProperty.call(factories, spec)) return true;
     return !spec.startsWith("node:") && Object.prototype.hasOwnProperty.call(factories, "node:" + spec);
@@ -1221,6 +1224,7 @@
   internal.builtinImport = function builtinImport(id) {
     const shaped = esmShapedBuiltins.has(id);
     const exports = shaped ? internal.mockImport(id) : internal.builtin(id);
+    if (!shaped && id === "node:process") return [internal.require("process_extras").importView(exports), exports];
     const named = shaped || (exports !== null && typeof exports === "object" && exports.__esModule === true);
     return [exports, named ? exports.default : exports];
   };
@@ -1507,7 +1511,12 @@
   // --- globals ----------------------------------------------------------------
 
   defineGlobal("global", globalThis);
-  defineGlobal("self", globalThis);
+  Object.defineProperty(globalThis, "self", {
+    get: () => globalThis,
+    set(value) { Object.defineProperty(globalThis, "self", { value, writable: true, enumerable: true, configurable: true }); },
+    enumerable: true,
+    configurable: true,
+  });
 
   internal.mainPath = native.mainPath();
   internal.require("web")(defineGlobal, defineLazyGlobal);
@@ -1525,6 +1534,12 @@
   defineGlobal("Bun", internal.require("bun"));
   defineLazyGlobal("Buffer", () => internal.require("buffer").Buffer);
   defineLazyGlobal("structuredClone", () => internal.require("structured_clone").structuredClone);
+  for (const name of ["BuildError", "BuildMessage", "ResolveError", "ResolveMessage"]) defineLazyGlobal(name, () => internal.require("bun_messages")[name]);
+  Object.assign(globalThis, {
+    alert(_message) { return internal.require("bun_dialogs").alert(...arguments); },
+    confirm(_message) { return internal.require("bun_dialogs").confirm(...arguments); },
+    prompt(_message) { return internal.require("bun_dialogs").prompt(...arguments); },
+  });
   defineLazyGlobal("HTMLRewriter", () => internal.require("html_rewriter").HTMLRewriter);
   internal.require("builtins");
   internal.bunBuiltinGlobals = internal.require("bun_builtin_globals");

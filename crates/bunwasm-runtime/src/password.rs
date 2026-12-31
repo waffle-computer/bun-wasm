@@ -180,7 +180,7 @@ fn normalise_argon2_version(encoded: &str) -> Result<std::borrow::Cow<'_, str>, 
 /// Native Bun hashes with whatever memory the machine has; a Wasm guest has at most 4 GiB of
 /// address space and usually much less, and rust-argon2 aborts when its allocation fails.
 /// Reserve the cost up front so an unaffordable one is an error instead of a crash.
-fn ensure_memory(kib: u32) -> Result<(), Error> {
+pub(crate) fn ensure_memory(kib: u32) -> Result<(), Error> {
     let bytes = (kib as usize)
         .checked_mul(1024)
         .ok_or(Error::OutOfMemory(kib))?;

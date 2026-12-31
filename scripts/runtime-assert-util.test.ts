@@ -18,11 +18,13 @@ const runtime = join(root, "crates/bunwasm-runtime/src/js");
 // Original migration AST, excluding the separately tested Bun comparison changes.
 // Both re-pinned for describeReceived calling the shared formatter bootstrap.js resolves (received_value.ts); runtime-received-value.test.ts pins its output.
 const originals = {
-  assert: "28846dddf1a0b3c6cfbb0eb1279bba24e9ca7a99b54267c76604076a5e54b57f",
+  // Re-pinned for `Assert`, the `diff` option of AssertionError, partialDeepStrictEqual and the innerOk that node:test calls.
+  assert: "40f43cae82291197acfbe4dd0f72e704373b7dfa080f0dc309fcdc82545626fc",
   // Re-pinned for isFunctionWithTag asking function_brands for the native placeholder (docs/bun-patches/node-utility-fragments.md).
   // Re-pinned for validateDefault checking array items with an index loop that keeps forEach's skipping of holes.
   // Re-pinned for the explicit no-op cases that make the primitive typeof switch exhaustive.
-  util: "b945d9b0e6a75d561e43a491ac5f257bf42d40f3430c32b56b93342428903b78",
+  // Re-pinned for isDeepStrictEqual's skipPrototype and the names of util_extras.ts.
+  util: "3b5889796b116145476aca8fe6f4a5d4ef51b72f7f62bf74dec22825842f8fab",
 };
 
 function restoreCallTrackerDelta(text: string): string {

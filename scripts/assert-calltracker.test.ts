@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 import { runInNewContext } from "node:vm";
 import nativeAssert from "node:assert";
+import { runtimeModule } from "./runtime-module";
 
 type AssertionDetail = {
   message?: unknown;
@@ -62,6 +63,7 @@ function loadCurrent(): AssertModule {
     describeReceived,
     require(name: string) {
       if (name === "inspect") return { nodeInspect: inspect };
+      if (name === "lazy_exports") return runtimeModule(name);
       throw new Error(`Unexpected util dependency: ${name}`);
     },
   });

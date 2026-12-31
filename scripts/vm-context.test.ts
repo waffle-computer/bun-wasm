@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { runInThisContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/builtins.js", import.meta.url), "utf8");
 const installBuiltins = runInThisContext(source, { filename: "bun-wasm:builtins" });
@@ -12,7 +13,8 @@ function vmModule(): VmModule {
     prepareText: (code: string) => code,
     builtinFactories: {} as Record<string, () => unknown>,
     require(name: string) {
-      if (name === "dns") return {};
+      if (name === "node_vm") return runtimeModule(name, internal);
+      if (name === "unsupported") return runtimeModule(name);
       throw new Error(`Unexpected eager builtin: ${name}`);
     },
   };

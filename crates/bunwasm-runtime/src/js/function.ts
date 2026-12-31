@@ -9,7 +9,7 @@
   Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
     value: (meta: object, path: string) => global.__bunwasm_meta(meta, path),
   });
-  const callerSourceOrigin = internal.require("builtins")["bun:jsc"]().callerSourceOrigin;
+  const callerSourceOrigin = internal.require("caller_origin");
 
   function prepareArguments(args: readonly unknown[], kind: BunWasm.FunctionKind): string[] {
     const strings = Array.from(args, value => `${value}`);

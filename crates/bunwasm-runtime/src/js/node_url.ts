@@ -73,6 +73,18 @@
       this.href = null;
     }
 
+    parse(url: unknown, parseQueryString?: boolean, slashesDenoteHost?: boolean): Url {
+      copyFields(this, parse(url, parseQueryString, slashesDenoteHost));
+      return this;
+    }
+
+    /** Splits the host's port from it into the fields. */
+    parseHost() {
+      const [, host, port] = /^(.*?)(?::(\d*))?$/.exec(this.host ?? "") ?? [];
+      if (port) this.port = port;
+      if (host) this.hostname = host;
+    }
+
     format() {
       return format(this);
     }
@@ -557,7 +569,7 @@
     return options;
   }
 
-  return {
+  const module = {
     URL,
     URLSearchParams,
     Url,
@@ -570,5 +582,8 @@
     domainToASCII: (domain: unknown) => native.domainToASCII(String(domain)),
     domainToUnicode: (domain: unknown) => native.domainToUnicode(`${domain}`),
     urlToHttpOptions,
+    fileURLToPathBuffer: (path: unknown, options?: { windows?: boolean }) => internal.require("url_path_buffer")(path, options),
   };
+  // The browser's own class: every engine that runs a page has it.
+  return internal.require("lazy_exports")(module, ["URLPattern"], () => globalThis);
 })

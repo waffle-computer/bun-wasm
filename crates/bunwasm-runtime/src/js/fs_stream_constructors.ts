@@ -334,6 +334,10 @@
       closeStreamHandle(this, error, callback);
     }
 
+    // For programs that replace it, as in Bun; a stream opens its file itself.
+    const open = function open() {};
+    Object.assign(ReadStream.prototype, { open });
+    Object.assign(WriteStream.prototype, { open, destroySoon: WriteStream.prototype.end });
     ReadStream.prototype._construct = constructFileStream;
     WriteStream.prototype._construct = constructFileStream;
     ReadStream.prototype._destroy = destroyFileStream;

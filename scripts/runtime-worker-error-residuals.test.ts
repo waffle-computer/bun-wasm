@@ -38,7 +38,8 @@ function digest(node: ts.Node, file: ts.SourceFile): string {
 // Only the authorized stdin guard is reversed before comparing the frozen PR128 syntax.
 const contracts = [
   ["bootstrap.js", originalGuard, missingEntryDigest],
-  ["builtins.js", '"node:trace_events":', "5caeb9e11d9cf86c20bd64a1ae96a45935f1af075b45f555608148b0dff89f26"],
+  // Its module (node_trace_events.ts) has Bun's names, and says so when a program starts to trace.
+  ["builtins.js", '"node:trace_events":', "a9004c20884266f74c8499812a6f0a215b5ac74ca470628f8911e453440d84e6"],
   ["process.ts", "execve()", "3fd2f8decd0e15737125d817e3f7c80644b13b09da43e740ec1ebc19d61cb5c6"],
   ["process.ts", "execveWarned =", "76cb34635f1a5847bf8d957f8dd96445175fa217de83b93c18cbe04147a84e12"],
 ] as const;

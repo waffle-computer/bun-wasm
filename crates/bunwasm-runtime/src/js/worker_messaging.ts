@@ -1,0 +1,65 @@
+// worker_threads.postMessageToThread(), after Bun's src/js/internal/worker/messaging.ts
+// (docs/bun-patches/node-worker-messaging.md). Bun gives each thread a port to the main thread; here a
+// message takes the route that the main thread already keeps to every worker, and its result comes back the same way.
+(function (internal: BunWasm.Internal) {
+  "use strict";
+  /** A result without an outcome says that the thread isn't there. */
+  const Outcome = { Delivered: "delivered", NoListeners: "no-listeners", ListenerError: "listener-error" } as const;
+  type Outcome = typeof Outcome[keyof typeof Outcome];
+  const EVENT = "workerMessage";
+  const { error, validateNumber } = internal.require("node_checks");
+
+  return function messaging({ Kind, threadId, threadIdOf, route, encode, decode, root }: BunWasm.ThreadLinks): BunWasm.ThreadMessaging {
+    const waiting = new Map<number, (outcome: unknown) => void>();
+    let nextMessage = 0;
+
+    function receive(body: BunWasm.ThreadMessage) {
+      root({ kind: Kind.Result, path: body.source, id: body.id, outcome: deliver(decode(body.graph), threadIdOf(body.source as readonly number[])) });
+    }
+
+    function deliver(value: unknown, source: number): Outcome {
+      const { process } = globalThis;
+      const listeners = (process as unknown as BunWasm.ListenerOwner).rawListeners(EVENT);
+      if (listeners.length === 0) return Outcome.NoListeners;
+      try {
+        for (const listener of listeners) Reflect.apply(listener, process, [value, source]);
+        return Outcome.Delivered;
+      } catch {
+        return Outcome.ListenerError;
+      }
+    }
+
+    function answered(id: number, timeout: number | undefined): Promise<unknown> {
+      return new Promise((resolve, reject) => {
+        const timer = timeout === undefined || timeout === Infinity ? undefined : internal.realTimers.setTimeout(() => {
+          waiting.delete(id);
+          reject(error("ERR_WORKER_MESSAGING_TIMEOUT", "Error", "The operation timed out."));
+        }, timeout);
+        waiting.set(id, outcome => {
+          waiting.delete(id);
+          if (timer !== undefined) internal.realTimers.clearTimeout(timer);
+          resolve(outcome);
+        });
+      });
+    }
+
+    async function postMessageToThread(target: unknown, value: unknown, transferList?: unknown, timeout?: unknown): Promise<void> {
+      const [list, limit] = typeof transferList === "number" && timeout === undefined ? [undefined, transferList] : [transferList, timeout];
+      if (limit !== undefined) validateNumber(limit, "timeout", 0);
+      if (target === threadId) throw error("ERR_WORKER_MESSAGING_SAME_THREAD", "Error", "Cannot send a message to the same thread.");
+      const id = nextMessage++;
+      const answer = answered(id, limit as number | undefined);
+      root({ kind: Kind.Message, target, source: route, id, graph: encode(value, list) });
+      const outcome = await answer;
+      if (outcome === Outcome.NoListeners || outcome === undefined) {
+        throw error("ERR_WORKER_MESSAGING_FAILED", "Error", "The destination thread no longer exists or is not listening for `workerMessage` events.");
+      }
+      if (outcome === Outcome.ListenerError) throw error("ERR_WORKER_MESSAGING_ERRORED", "Error", "The destination thread threw an error while processing the message.");
+    }
+
+    return {
+      postMessageToThread, receive,
+      settle(body) { waiting.get(body.id as number)?.(body.outcome); },
+    };
+  };
+})

@@ -1408,11 +1408,10 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
             .unwrap_or("unknown")
             .into())
     });
-    t.add("bunBuiltinErrorCode", |a| {
-        Ok(modules::BUN_BUILTIN_ERROR_CODES
-            .get(builtin_index(a)?)
-            .copied()
-            .unwrap_or("unknown")
+    t.add("bunBuiltinError", |a| {
+        let error = modules::BUN_BUILTIN_ERRORS.get(builtin_index(a)?);
+        Ok(error
+            .map(|fields| Val::Array(fields.iter().map(|field| Val::from(*field)).collect()))
             .into())
     });
     let st = state.clone();
@@ -2726,13 +2725,14 @@ mod builtin_tests {
             call(&table, "bunBuiltinHookName", &[Val::Num(0.0)]).unwrap(),
             Val::Str(_)
         ));
-        let error_id = modules::BUN_BUILTIN_ERROR_CODES
+        let fields = ["ERR_INVALID_URI", "URIError", "URIError", "URI malformed"];
+        let error_id = modules::BUN_BUILTIN_ERRORS
             .iter()
-            .position(|code| *code == "ERR_INVALID_URI")
+            .position(|error| *error == fields)
             .unwrap();
         assert_eq!(
-            call(&table, "bunBuiltinErrorCode", &[Val::Num(error_id as f64)]).unwrap(),
-            Val::from("ERR_INVALID_URI")
+            call(&table, "bunBuiltinError", &[Val::Num(error_id as f64)]).unwrap(),
+            Val::Array(fields.iter().map(|field| Val::from(*field)).collect())
         );
         for invalid in [
             Val::Num(-1.0),

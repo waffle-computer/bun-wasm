@@ -18,7 +18,8 @@ const originals: Record<string, string> = {
   // Re-pinned for group indentation, the warn level and console.dir's depth rule (docs/bun-patches/bun-console-formatter.md).
   // Re-pinned for per-stream colours, console.error's red line, table headers and console.assert
   // printing only its arguments (docs/bun-patches/terminal-colors.md).
-  console: "984100c83a4bfd155e04169a6ad40877ab37c81e80c4ad8e82b10f67a9237093",
+  // Re-pinned for record, recordEnd, screenshot and takeHeapSnapshot.
+  console: "809905262fc62c26c4d37a06d7de9e6383a3d7f927f82ef8691d662b5cad327f",
   console_constructor: "d70e5d7de10633d8dc36e2a623d3f6253c9bcc7f785db581152bcf345beebbbf",
 };
 

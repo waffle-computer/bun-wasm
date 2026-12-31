@@ -1,7 +1,7 @@
 ## V8 serialization adapter
 
 `crates/bunwasm-runtime/src/js/v8.ts` is an original adapter for the
-`node:v8` `serialize` and `deserialize` pair. No upstream code was copied.
+`serialize` and `deserialize` of `bun:jsc`, which Bun's own `node:v8` calls. No upstream code was copied.
 The behavior comparison is Bun's `src/js/node/v8.ts` at revision
 `9510e74152073d850a18758ca41114d8f214ffa6` and native Bun 1.4.4.
 

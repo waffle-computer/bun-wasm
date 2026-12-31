@@ -1,4 +1,5 @@
-//! SQLite for `bun:sqlite` (src/js/bun_sqlite.js), as `native.sqlite`.
+//! SQLite for `bun:sqlite` (src/js/bun_sqlite.ts) and `node:sqlite` (src/js/node_sqlite.ts), as
+//! `native.sqlite`.
 //!
 //! SQLite itself is the amalgamation bundled by `libsqlite3-sys`, compiled for
 //! wasm32-wasip1 with wasi-sdk (extra flags: .cargo/config.toml). Connections
@@ -26,6 +27,8 @@ use libsqlite3_sys as ffi;
 use crate::data::{Args, NativeError, NativeResult, Val};
 use crate::natives::Table;
 
+mod node;
+
 type Result<T> = std::result::Result<T, NativeError>;
 
 fn throw_error(message: &str) -> NativeError {
@@ -49,6 +52,8 @@ struct Stmt {
     owned: bool,
     finalized_by_close: bool,
     executed: bool,
+    /// Numbers bind as REAL even when they are whole.
+    real_numbers: bool,
 }
 
 #[derive(Default)]
@@ -70,6 +75,21 @@ impl Registry {
         self.next_id += 1;
         self.dbs.insert(self.next_id, Db { ptr, closed: false });
         self.next_id
+    }
+
+    fn add_stmt(&mut self, stmt: Stmt) -> u32 {
+        self.next_id += 1;
+        self.stmts.insert(self.next_id, stmt);
+        self.next_id
+    }
+
+    /// The live statements of a database.
+    fn stmts_of(&self, db: u32) -> Vec<u32> {
+        let live = self
+            .stmts
+            .iter()
+            .filter(|(_, s)| s.db == db && !s.ptr.is_null());
+        live.map(|(id, _)| *id).collect()
     }
 
     /// The connection behind an open (not closed) database handle.
@@ -295,7 +315,12 @@ fn sqlite_error(db: *mut ffi::sqlite3) -> NativeError {
 
 /// Bind one JS value (already normalized by the JS side: null, boolean,
 /// number, bigint, string or Uint8Array) to parameter `index` (1-based).
-fn bind_value(stmt: *mut ffi::sqlite3_stmt, index: c_int, value: &Val) -> Result<()> {
+fn bind_value(
+    stmt: *mut ffi::sqlite3_stmt,
+    index: c_int,
+    value: &Val,
+    real_numbers: bool,
+) -> Result<()> {
     // SAFETY (all binds): `stmt` is live; text and blobs are copied
     // (SQLITE_TRANSIENT).
     let rc = match value {
@@ -303,7 +328,8 @@ fn bind_value(stmt: *mut ffi::sqlite3_stmt, index: c_int, value: &Val) -> Result
         Val::Bool(b) => unsafe { ffi::sqlite3_bind_int(stmt, index, *b as c_int) },
         Val::Num(f) => {
             let f = *f;
-            let integral = f.fract() == 0.0
+            let integral = !real_numbers
+                && f.fract() == 0.0
                 && f.abs() < 9007199254740992.0
                 && !(f == 0.0 && f.is_sign_negative());
             match integral {
@@ -352,10 +378,10 @@ fn bind_value(stmt: *mut ffi::sqlite3_stmt, index: c_int, value: &Val) -> Result
     Ok(())
 }
 
-fn bind_all(stmt: *mut ffi::sqlite3_stmt, values: &[Val]) -> Result<()> {
+fn bind_all(stmt: *mut ffi::sqlite3_stmt, values: &[Val], real_numbers: bool) -> Result<()> {
     unsafe { ffi::sqlite3_clear_bindings(stmt) };
     for (i, value) in values.iter().enumerate() {
-        bind_value(stmt, i as c_int + 1, value)?;
+        bind_value(stmt, i as c_int + 1, value, real_numbers)?;
     }
     Ok(())
 }
@@ -595,7 +621,7 @@ fn exec(reg: &Shared, id: u32, sql: &str, values: Option<&[Val]>, safe: bool) ->
             continue;
         }
         if let Some(values) = values.take() {
-            bind_all(guard.0, values)?;
+            bind_all(guard.0, values, false)?;
         }
         while step(guard.0)? {}
         executed = true;
@@ -640,6 +666,7 @@ pub fn install(t: &mut Table) {
     let reg: Shared = Rc::default();
     install_databases(t, &reg);
     install_statements(t, &reg);
+    node::install(t, &reg);
 }
 
 fn handle(a: &Args<'_>, i: usize) -> Result<u32> {
@@ -784,20 +811,16 @@ fn install_databases(t: &mut Table, reg: &Shared) {
         if stmt.is_null() {
             return Err(NativeError::range_error("Invalid SQL statement"));
         }
-        let mut reg = r.borrow_mut();
-        reg.next_id += 1;
-        let h = reg.next_id;
-        reg.stmts.insert(
-            h,
-            Stmt {
+        Ok(r.borrow_mut()
+            .add_stmt(Stmt {
                 ptr: stmt,
                 db: id,
                 owned: a.bool(3),
                 finalized_by_close: false,
                 executed: false,
-            },
-        );
-        Ok(h.into())
+                real_numbers: false,
+            })
+            .into())
     });
 }
 
@@ -806,12 +829,14 @@ fn start(reg: &Shared, id: u32, values: Option<&[Val]>) -> Result<*mut ffi::sqli
     let stmt = reg.borrow().live_stmt(id)?;
     // SAFETY: `stmt` is live.
     unsafe { ffi::sqlite3_reset(stmt) };
+    let mut reg = reg.borrow_mut();
+    let Some(entry) = reg.stmts.get_mut(&id) else {
+        return Ok(stmt);
+    };
     if let Some(values) = values {
-        bind_all(stmt, values)?;
+        bind_all(stmt, values, entry.real_numbers)?;
     }
-    if let Some(s) = reg.borrow_mut().stmts.get_mut(&id) {
-        s.executed = true;
-    }
+    entry.executed = true;
     Ok(stmt)
 }
 
@@ -869,6 +894,11 @@ fn install_statements(t: &mut Table, reg: &Shared) {
     let r = reg.clone();
     t.add("sqlite.reset", move |a| {
         r.borrow().reset(handle(&a, 0)?);
+        Ok(Val::Undefined)
+    });
+    let r = reg.clone();
+    t.add("sqlite.bind", move |a| {
+        start(&r, handle(&a, 0)?, a.array(1))?;
         Ok(Val::Undefined)
     });
     let r = reg.clone();

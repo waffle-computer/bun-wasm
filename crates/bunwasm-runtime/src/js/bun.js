@@ -248,76 +248,17 @@
     return String(value).replace(/[&<>"']/g, (c) => ESCAPES[c]);
   }
 
-  // oxlint-disable-next-line no-control-regex -- Protocol parsing intentionally matches control bytes.
-  const ANSI_RE = /[\u001b\u009b][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-ntqry=><~]))/g;
+  // Plain ASCII takes a column a character; the rest of the rules load with the first other text.
+  const PLAIN_TEXT = /^[\x20-\x7e]*$/;
 
-  function stripANSI(str) {
-    return String(str).replace(ANSI_RE, "");
+  function stringWidth(input, options) {
+    if (typeof input === "string" && PLAIN_TEXT.test(input)) return input.length;
+    return internal.require("text_width").stringWidth(input, options);
   }
 
-  // East Asian Wide/Fullwidth and emoji ranges (abridged from Unicode's
-  // EastAsianWidth.txt); combining marks and controls are zero width.
-  const WIDE = [
-    [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3],
-    [0x25fd, 0x25fe], [0x2614, 0x2615], [0x2648, 0x2653], [0x267f, 0x267f], [0x2693, 0x2693], [0x26a1, 0x26a1],
-    [0x26aa, 0x26ab], [0x26bd, 0x26be], [0x26c4, 0x26c5], [0x26ce, 0x26ce], [0x26d4, 0x26d4], [0x26ea, 0x26ea],
-    [0x26f2, 0x26f3], [0x26f5, 0x26f5], [0x26fa, 0x26fa], [0x26fd, 0x26fd], [0x2705, 0x2705], [0x270a, 0x270b],
-    [0x2728, 0x2728], [0x274c, 0x274c], [0x274e, 0x274e], [0x2753, 0x2755], [0x2757, 0x2757], [0x2795, 0x2797],
-    [0x27b0, 0x27b0], [0x27bf, 0x27bf], [0x2b1b, 0x2b1c], [0x2b50, 0x2b50], [0x2b55, 0x2b55], [0x2e80, 0x303e],
-    [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf], [0xa960, 0xa97f], [0xac00, 0xd7a3],
-    [0xf900, 0xfaff], [0xfe10, 0xfe19], [0xfe30, 0xfe6f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x16fe0, 0x16fe4],
-    [0x17000, 0x18cff], [0x1b000, 0x1b2ff], [0x1f004, 0x1f004], [0x1f0cf, 0x1f0cf], [0x1f18e, 0x1f18e],
-    [0x1f191, 0x1f19a], [0x1f200, 0x1f202], [0x1f210, 0x1f23b], [0x1f240, 0x1f248], [0x1f250, 0x1f251],
-    [0x1f260, 0x1f265], [0x1f300, 0x1f320], [0x1f32d, 0x1f335], [0x1f337, 0x1f37c], [0x1f37e, 0x1f393],
-    [0x1f3a0, 0x1f3ca], [0x1f3cf, 0x1f3d3], [0x1f3e0, 0x1f3f0], [0x1f3f4, 0x1f3f4], [0x1f3f8, 0x1f43e],
-    [0x1f440, 0x1f440], [0x1f442, 0x1f4fc], [0x1f4ff, 0x1f53d], [0x1f54b, 0x1f54e], [0x1f550, 0x1f567],
-    [0x1f57a, 0x1f57a], [0x1f595, 0x1f596], [0x1f5a4, 0x1f5a4], [0x1f5fb, 0x1f64f], [0x1f680, 0x1f6c5],
-    [0x1f6cc, 0x1f6cc], [0x1f6d0, 0x1f6d2], [0x1f6d5, 0x1f6d7], [0x1f6dc, 0x1f6df], [0x1f6eb, 0x1f6ec],
-    [0x1f6f4, 0x1f6fc], [0x1f7e0, 0x1f7eb], [0x1f7f0, 0x1f7f0], [0x1f90c, 0x1f93a], [0x1f93c, 0x1f945],
-    [0x1f947, 0x1f9ff], [0x1fa70, 0x1faff], [0x20000, 0x2fffd], [0x30000, 0x3fffd],
-  ];
-
-  function isWide(cp) {
-    let lo = 0;
-    let hi = WIDE.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (cp < WIDE[mid][0]) hi = mid - 1;
-      else if (cp > WIDE[mid][1]) lo = mid + 1;
-      else return true;
-    }
-    return false;
-  }
-
-  function isZeroWidth(cp) {
-    return (
-      cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || (cp >= 0x300 && cp <= 0x36f) || (cp >= 0x200b && cp <= 0x200f) ||
-      (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0x20d0 && cp <= 0x20ff) || cp === 0x2060 || cp === 0xfeff ||
-      (cp >= 0x1f3fb && cp <= 0x1f3ff) || (cp >= 0xe0000 && cp <= 0xe007f)
-    );
-  }
-
-  function stringWidth(str, options = {}) {
-    const text = options.countAnsiEscapeCodes ? String(str) : stripANSI(str);
-    const ambiguousIsNarrow = options.ambiguousIsNarrow !== false;
-    void ambiguousIsNarrow;
-    let width = 0;
-    let previousZwj = false;
-    for (const ch of text) {
-      const cp = ch.codePointAt(0);
-      if (cp === 0x200d) {
-        previousZwj = true;
-        continue;
-      }
-      if (previousZwj) {
-        // Joined emoji sequences render as one glyph.
-        previousZwj = false;
-        continue;
-      }
-      if (isZeroWidth(cp)) continue;
-      width += isWide(cp) ? 2 : 1;
-    }
-    return width;
+  function stripANSI(input) {
+    if (typeof input === "string" && PLAIN_TEXT.test(input)) return input;
+    return internal.require("text_width").strip(String(input));
   }
 
   function hash(data) {
@@ -599,7 +540,6 @@
     ArrayBufferSink,
     Archive: internal.require("archive").Archive,
 
-    jest: () => internal.require("bun_test").exports,
     semver,
     TOML, YAML, JSON5, JSONC, Glob, Cookie, CookieMap, JSONL: internal.require("jsonl"),
     version: info.version,
@@ -647,6 +587,17 @@
     get SHA512() { return internal.require("bun_hash_classes").SHA512; },
     get SHA512_256() { return internal.require("bun_hash_classes").SHA512_256; },
     randomUUIDv7,
+    randomUUIDv5: (name, namespace, _encoding) => internal.require("bun_extras").randomUUIDv5(name, namespace, _encoding),
+    allocUnsafe: size => internal.require("bun_extras").allocUnsafe(size),
+    indexOfLine: function indexOfLine(buffer) { return internal.require("bun_extras").indexOfLine(buffer, arguments[1]); },
+    wrapAnsi: (input, columns, options) => internal.require("wrap_ansi")(input, columns, options),
+    sliceAnsi: (input, start, end, ellipsis, ambiguousIsNarrow) => internal.require("slice_ansi")(input, start, end, ellipsis, ambiguousIsNarrow),
+    get XML() { return internal.require("xml"); },
+    /** Nothing is compiled into an executable here. */
+    embeddedFiles: [],
+    isStandaloneExecutable: false,
+    // A hint to give memory back, which a page's memory cannot: it only grows.
+    shrink: () => {},
     peek,
     // Bun returns the heap size the collection measured, which heapUsed then reports.
     gc: () => {
@@ -672,6 +623,7 @@
     readableStreamToText: async (s) => new TextDecoder().decode(await readableStreamToBytes(s)),
     readableStreamToJSON: async (s) => JSON.parse(new TextDecoder().decode(await readableStreamToBytes(s))),
     readableStreamToBlob: async (s) => new Blob([await readableStreamToBytes(s)]),
+    readableStreamToFormData: function readableStreamToFormData(stream) { return internal.require("bun_extras").readableStreamToFormData(stream, arguments[1]); },
     readableStreamToArray: (stream) => internal.require("readable_stream_methods").readableStreamToArray(stream),
     isMainThread: true,
     enableANSIColors,
@@ -687,7 +639,11 @@
     spawn: (cmd, options) => internal.require("spawn").spawn(cmd, options),
     spawnSync: (cmd, options) => internal.require("spawn").spawnSync(cmd, options),
     unsafe: {
-      arrayBufferToString: unsupported("Bun.unsafe.arrayBufferToString", "zero-copy strings are not exposed"),
+      arrayBufferToString(buffer) { return internal.require("bun_extras").arrayBufferToString(buffer); },
+      gcAggressionLevel() { return internal.require("bun_extras").gcAggressionLevel(...arguments); },
+      memoryFootprint: () => native.linearMemoryBytes(),
+      mimallocDump() { throw internal.require("unsupported").error("Bun.unsafe.mimallocDump", "the guest's allocator keeps no statistics"); },
+      setJITPolicy(_policy) { throw internal.require("unsupported").error("Bun.unsafe.setJITPolicy", "the browser decides when to compile"); },
     },
     get $() {
       return internal.require("bun_shell").$;
@@ -709,5 +665,12 @@
   Object.defineProperty(Bun, Symbol.toStringTag, { value: "Bun", configurable: true });
   // Writable but not configurable, as in Bun.
   Object.defineProperty(Bun, "color", { configurable: false });
+  Object.defineProperty(Bun, "isStandaloneExecutable", { writable: false });
+  Object.defineProperty(Bun.fetch, "preconnect", { value: internal.web.fetch.preconnect, enumerable: true });
+  Object.defineProperties(Bun, { cwd: { get: () => native.cwd() }, origin: { value: "" } });
+  // `bun:test` for the file that asks, which Bun's node:test uses.
+  Object.defineProperty(Bun, "jest", { value: function jest(_path) { return internal.require("bun_test").exports; }, writable: true });
+  Object.defineProperty(Bun, "version_with_sha", { enumerable: false, writable: false });
+  Object.defineProperties(Bun, internal.require("bun_unsupported")());
   return Bun;
 })

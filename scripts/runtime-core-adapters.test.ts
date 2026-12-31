@@ -60,7 +60,7 @@ function withoutBuiltinLoaderDeltas(source: string) {
   expect(property.getText(file).replace(/\s/g, "")).toBe('processBindingConstants:{getfs(){returninternal.require("node_fs").fs.constants;},}');
   expect(source[property.end]).toBe(",");
   // Internal modules the runtime serves itself (scripts/bun-builtins.json runtimeProvided).
-  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:errors":fetchInternal("internal:errors"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:validators":fetchInternal("internal:validators"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
+  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:assert/utils":()=>{internal.require("assert");return{innerOk:internal.innerOk};},"internal:errors":fetchInternal("internal:errors"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
   expect(providedMap.end).toBeLessThan(property.pos);
   const providedLookup = "      const provided = runtimeProvided[name];\n      if (provided) return provided();\n";
   expect(source.split(providedLookup)).toHaveLength(2);
@@ -124,9 +124,10 @@ const originalTokens = {
   stack_trace: "aa68b7f2f1c4ebd5c1d74ea597d80294d3266f1b2d86ce4b936133f70208ef55",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
-  bun_builtins: "341a3728030e1f67d86136785317e332213bab8e0ba90b35f0cb65c74c7bc6fa",
+  // Re-pinned for errors from Bun's own table, native hooks by name, and the intrinsics of node:test, node:dns and node:cluster.
+  bun_builtins: "38e6b6ffa0b297767a9f63236c24216111cff6663fb19387256960ae3548afbc",
 };
-const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 5250 };
+const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 6883 };
 
 for (const [label, before, after] of [
   ["true names", "return this.#frame.name || null;", 'return this.#frame.name || "";'],
@@ -244,12 +245,13 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   const builtin = { fallback: true };
   const loader = factory({
     primordials: { Boolean },
-    bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, TypeError, URIError },
+    bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, SyntaxError, TypeError, URIError },
+    require: (name: string) => name === "bun_native_hooks" ? () => () => undefined : undefined,
     native: {
       bunBuiltinNames: () => ["selected", "node:fallback", "cycle"],
       bunBuiltinSource: (id: number) => id === 1 ? undefined : String(id),
       bunBuiltinHookName: () => "js2native_wrap_missing",
-      bunBuiltinErrorCode: () => "ERR_INVALID_URI",
+      bunBuiltinError: () => ["ERR_INVALID_URI", "URIError", "URIError", "URI malformed"],
       evalBuiltin(source: string) {
         evaluations++;
         if (source === "2") return (hooks: { createInternalModuleById(id: number): unknown }) => hooks.createInternalModuleById(2);

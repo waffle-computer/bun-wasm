@@ -43,6 +43,8 @@
     return target;
   }
 
+  /** What Bun's process._kill returns for a pid that names no process. */
+  const NO_SUCH_PROCESS_ERRNO = 3;
   let execveWarned = false;
   let bindingWarned = false;
   let bindingConstants: object | undefined;
@@ -258,6 +260,8 @@
         if (typeof callback === "function") internal.nextTick(callback);
         return stream;
       },
+      destroySoon: () => stream.end(),
+      readable: false,
       cork() {},
       uncork() {},
       setDefaultEncoding() {
@@ -416,6 +420,9 @@
     versions: {
       node: NODE_VERSION,
       bun: info.version,
+      // The BoringSSL that scripts/sync-crypto.sh pins, and the OpenSSL that it says it is.
+      boringssl: "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f",
+      openssl: "1.1.0",
       ...(native.engineVersion ? { [native.engineVersion[0]]: native.engineVersion[1] } : {}),
       modules: "147",
       wasi: "preview1",
@@ -435,7 +442,7 @@
     isBun: true,
     browser: false,
     config: processConfig(),
-    features: { inspector: false, debug: false, uv: false, ipv6: false, tls_alpn: false, tls_sni: false, tls_ocsp: false, tls: false, cached_builtins: true, typescript: "transform" },
+    features: { inspector: false, debug: false, uv: false, ipv6: false, tls_alpn: false, tls_sni: false, tls_ocsp: false, tls: false, cached_builtins: true, openssl_is_boringssl: true, quic: false, require_module: true, typescript: "transform" },
     // Node's legacy and private members, as Bun stubs them (BunProcess.cpp processObjectTable).
     _getActiveRequests: () => [],
     _getActiveHandles: () => [],
@@ -456,6 +463,21 @@
     _stopProfilerIdleNotifier() {},
     moduleLoadList: [],
     _preload_modules: [],
+    _eval: undefined,
+    _kill: (pid: number, signal: number) => native.procKill(pid, signal) < 0 ? NO_SUCH_PROCESS_ERRNO : 0,
+    // Those of a child with an IPC channel, which child_ipc.ts sets.
+    channel: undefined,
+    connected: false,
+    disconnect: undefined,
+    send: undefined,
+    assert(value: unknown, message?: unknown) { internal.require("process_extras").assert(value, message); },
+    openStdin() {
+      const input = process.stdin as { resume(): void };
+      input.resume();
+      return input;
+    },
+    ref(value: unknown) { internal.require("process_extras").callRef(value, "ref"); },
+    unref(value: unknown) { internal.require("process_extras").callRef(value, "unref"); },
     cwd: () => native.cwd(),
     chdir: (dir: unknown) => native.chdir(internal.require("path").resolve(String(dir))),
     // Bun's Process_functionExit: set the code, emit 'exit' (which sets _exiting), then call
@@ -502,6 +524,8 @@
     // maxRSS is kilobytes. Linear memory never shrinks, so its current size is the peak.
     resourceUsage: () => ({ userCPUTime: 0, systemCPUTime: 0, maxRSS: memoryUsage.rss() / 1024 }),
     cpuUsage: (previous?: unknown) => internal.require("process_args").cpuUsage({ user: Math.floor(native.now() * 1000), system: 0 }, previous),
+    // The page tells no time of a thread's own.
+    threadCpuUsage: (previous?: unknown) => internal.require("process_args").cpuUsage({ user: Math.floor(native.now() * 1000), system: 0 }, previous),
     uptime: () => native.now() / 1000,
     umask: (mask?: unknown) => internal.require("process_args").umask(mask),
     // The credentials live in process_ids, which loads on first use.
@@ -587,10 +611,11 @@
     ppid: { get: () => internal.programIdentity()[1], configurable: true, enumerable: true },
     mainModule: lazyData("mainModule", () => internal.getMainModule()),
     exitCode: { get: () => exitByte, set: setExitCode, configurable: true, enumerable: true },
-    finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: false },
+    finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: true },
+    debugPort: { get: () => internal.require("process_extras").debugPort(), set(value: unknown) { internal.require("process_extras").setDebugPort(value); }, configurable: true, enumerable: true },
     allowedNodeEnvironmentFlags: lazyData("allowedNodeEnvironmentFlags", () => internal.require("process_allowed_flags")),
     report: lazyData("report", () => internal.require("process_report")(process)),
-    _exiting: { value: false, writable: true, configurable: true, enumerable: false },
+    _exiting: { value: false, writable: true, configurable: true, enumerable: true },
     [Symbol.toStringTag]: { value: "process", configurable: true },
   });
 

@@ -1,0 +1,20 @@
+"" false
+"//" false
+"{" SyntaxError
+"a b" SyntaxError
+"return 1" SyntaxError
+"throw 1" false
+"var a = 1; let b = 2; function made() {}" false
+"let x; let x" SyntaxError
+"'use strict'; with (a) {}" SyntaxError
+"with (a) {}" false
+"import 'x'" SyntaxError
+"import('x')" false
+"export let a" SyntaxError
+"#!/bin/x\n1" false
+"await 1" SyntaxError
+"new.target" SyntaxError
+"super()" SyntaxError
+"html <!-- x\n1" false
+undefined undefined
+1 2

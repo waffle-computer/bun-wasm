@@ -97,6 +97,8 @@
   };
   // Opaque token for the file being loaded or run; expectations keep it for snapshot guards.
   let activeFile = null;
+  // Counts the files that ran, so node:test starts each with hooks and mocks of its own.
+  let fileGeneration = 0;
   let preloadScope = null;
   let preloading = false;
   /** @type {"unattempted" | "loading" | "ready" | "stopped"} */
@@ -959,6 +961,7 @@
   const jest = {
     ...internal.fakeTimers.api,
     fn: mock,
+    mock: mock.module,
     spyOn,
     restoreAllMocks: () => forEachMock("mockRestore"),
     clearAllMocks: () => forEachMock("mockClear"),
@@ -1234,6 +1237,9 @@
   };
   expect.unreachable = (message) => {
     throw new Error(message === undefined ? "reached unreachable code" : String(message));
+  };
+  expect.addSnapshotSerializer = function addSnapshotSerializer(_serializer) {
+    throw new Error("Not implemented");
   };
   expect.extend = (matchers) => {
     extensions.register(matchers, defineCustomMatcher);
@@ -2820,6 +2826,7 @@
   };
 
   function classify(test, result, record) {
+    if (result.status) return { status: result.status };
     if (test.mode === "todo") return result.ok ? { status: "fail", note: "todoPassed" } : { status: "todo" };
     if (test.failing && !result.timeout) return result.ok ? { status: "fail", note: "failingPassed" } : { status: "pass" };
     if (!result.ok) return failureFromResult(result, test);
@@ -3204,6 +3211,7 @@
 
   const runFile = async function __bunwasm_runtime__runFile(abs, cwd, last) {
     const previousFile = activeFile;
+    fileGeneration++;
     activeFile = {};
     try {
       await runActiveFile(abs, cwd, last);
@@ -3327,11 +3335,19 @@
     if (filteredAll || summary.fail > 0 || summary.errors > 0) globalThis.process.exitCode = 1;
   };
 
+  const expectTypeOf = function expectTypeOf() {
+    if (new.target) throw new Error("expectTypeOf() cannot be called with new");
+    return internal.require("bun_expect_type").create();
+  };
   const exports = {
     test,
     it: test,
+    xtest: test.skip,
+    xit: test.skip,
     describe,
+    xdescribe: describe.skip,
     expect,
+    expectTypeOf,
     beforeAll: hookRegistrar("beforeAll"),
     afterAll: hookRegistrar("afterAll"),
     beforeEach: hookRegistrar("beforeEach"),
@@ -3345,5 +3361,10 @@
     setDefaultTimeout,
   };
 
-  return { exports, run };
+  // What Bun's node:test takes from the runner (src/runtime/test_runner/jest.rs).
+  const nodeTest = {
+    fileGeneration: () => fileGeneration,
+    markResult: (todo, done) => internal.require("test_lifecycle").mark(done, todo ? "todo" : "skip"),
+  };
+  return { exports, run, nodeTest };
 })

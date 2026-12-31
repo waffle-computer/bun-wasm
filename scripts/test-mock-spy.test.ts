@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { types } from "node:util";
 import { runInThisContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const directory = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 const fixture = new URL("../tests/fixtures/test-mock-spy-contract/", import.meta.url);
@@ -22,7 +23,7 @@ test("mock and spy contracts through the runtime factory", async () => {
     inspect: { bunInspect: Bun.inspect },
     // Plain reports, whatever FORCE_COLOR the harness runs under.
     pretty_output: { prettyFmt: output.prettyFmt, markup: output.markup, stdout: false, stderr: false },
-    util: factory("util.ts")({ primordials: { Boolean }, isPromise: types.isPromise, promiseThen: (value: Promise<unknown>, fulfilled: (value: unknown) => unknown, rejected?: (error: unknown) => unknown) => Promise.prototype.then.call(value, fulfilled, rejected) }),
+    util: factory("util.ts")({ primordials: { Boolean }, require: (name: string) => runtimeModule(name), isPromise: types.isPromise, promiseThen: (value: Promise<unknown>, fulfilled: (value: unknown) => unknown, rejected?: (error: unknown) => unknown) => Promise.prototype.then.call(value, fulfilled, rejected) }),
     test_matchers: factory("test_matchers.ts")({
       primordials: { Boolean },
       realTimers: { setTimeout },

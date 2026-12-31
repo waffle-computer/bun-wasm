@@ -9,7 +9,8 @@ is embedded in the generated source and retained in `third_party/ws/LICENSE`.
 
 `scripts/generate-ws.sh` uses native Bun to bundle those CommonJS files without
 changing their implementation. Its original wrapper preserves strict mode,
-maps Node imports to the runtime builtin registry, and returns module.exports.
+maps Node imports to the runtime builtin registry, adds the package's `extension` and `subprotocol`, which Bun's
+module names too, and returns module.exports.
 Optional native addons remain external and unavailable. The library's existing
 JavaScript implementations handle their absence. The Rust resolver recognizes
 `ws` as a Bun builtin; no project dependency is injected. The CommonJS dispatcher

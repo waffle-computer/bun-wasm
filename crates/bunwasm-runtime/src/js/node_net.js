@@ -6,6 +6,7 @@
     const { Duplex } = internal.builtin("node:stream");
     const EventEmitter = internal.require("events");
     const { Buffer } = internal.require("buffer");
+    const LARGEST_TOS = 255;
     const { _normalizeArgs, isTcpListenOptions, port, error } = internal.require("net_address");
     // A socket or server resource runs its I/O steps in the frame current where it registered
     // them, as Node's resources do; the host enters each I/O turn at the root frame.
@@ -286,6 +287,15 @@
         if (!this._referenced) this._timeoutTimer.unref();
       }
       setNoDelay() { return this; }
+      // The network of a page has no such field to set; Bun too keeps the number until there is a connection.
+      setTypeOfService(tos) {
+        const { error, validateInteger } = internal.require("node_checks");
+        if (Number.isNaN(tos)) throw error("ERR_INVALID_ARG_TYPE", "TypeError", "tos", "number", tos);
+        validateInteger(tos, "tos", 0, LARGEST_TOS);
+        this._typeOfService = tos;
+        return this;
+      }
+      getTypeOfService() { return this._typeOfService ?? 0; }
       setKeepAlive() { return this; }
       _setRef() {
         if (this._connecting) this._connecting.ref = this._referenced;
@@ -307,6 +317,12 @@
       constructor(options = {}, listener) {
         super();
         serverContract.initialize(this, options, listener);
+      }
+      /** Fills in the address, and answers 0 for success. */
+      getsockname(out) {
+        const { address, family, port: number } = this.address() ?? {};
+        Object.assign(out, { address, family, port: number });
+        return 0;
       }
       listen(...args) {
         if (this.listening) throw error(Error, "ERR_SERVER_ALREADY_LISTEN", "Listen method has been called more than once without closing");

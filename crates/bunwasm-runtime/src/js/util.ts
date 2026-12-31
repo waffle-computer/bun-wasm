@@ -5,6 +5,10 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const EXTRA_NAMES = [
+    "MIMEParams", "MIMEType", "_errnoException", "aborted", "convertProcessSignalToExitCode", "getCallSites", "getSystemErrorMap",
+    "getSystemErrorMessage", "getSystemErrorName", "setTraceSigInt",
+  ];
 
   const kCustomInspect = Symbol.for("nodejs.util.inspect.custom");
   const kCustomPromisify = Symbol.for("nodejs.util.promisify.custom");
@@ -598,12 +602,15 @@
     return Object.getPrototypeOf(val1) === Object.getPrototypeOf(val2);
   }
 
+  /** Set for the time of a comparison that ignores prototypes. A getter in it may start another one. */
+  let skipsPrototype = false;
+
   function nodeDeepEqual(val1: unknown, val2: unknown, strict: boolean, memos?: BunWasm.EqualityMemo): boolean {
     if (val1 === val2) return val1 !== 0 || Object.is(val1, val2) || !strict;
     if (strict) {
       if (typeof val1 !== "object") return nodePrimitiveEqual(val1, val2, true);
       if (typeof val2 !== "object" || val1 === null || val2 === null) return false;
-      if (!sameConstructorOrPrototype(val1, val2)) return false;
+      if (!skipsPrototype && !sameConstructorOrPrototype(val1, val2)) return false;
     } else {
       if (val1 === null || typeof val1 !== "object") return nodePrimitiveEqual(val1, val2, false);
       if (val2 === null || typeof val2 !== "object") return false;
@@ -866,8 +873,14 @@
     return set.size === 0;
   }
 
-  function isDeepStrictEqual(a: unknown, b: unknown) {
-    return nodeDeepEqual(a, b, true);
+  function isDeepStrictEqual(a: unknown, b: unknown, skipPrototype?: unknown) {
+    const before = skipsPrototype;
+    skipsPrototype = Boolean(skipPrototype);
+    try {
+      return nodeDeepEqual(a, b, true);
+    } finally {
+      skipsPrototype = before;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1761,7 +1774,7 @@
     return true;
   }
 
-  return {
+  const exports = {
     _extend: extend,
     callbackify,
     debug: debuglog,
@@ -1802,4 +1815,5 @@
     bunDeepEquals,
     expectEquals,
   };
+  return internal.require("lazy_exports")(exports, EXTRA_NAMES, () => internal.require("util_extras"));
 });

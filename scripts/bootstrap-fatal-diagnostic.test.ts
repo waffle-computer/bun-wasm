@@ -82,8 +82,8 @@ test("an actual Bun.build rejection retains the native build cause through fatal
     primordials: { Boolean },
     native: { platformInfo: { version: "test", revision: "test" }, isatty: () => false,
       build() { throw new Error("/home/user/entry.ts:7:3: original-build-cause"); } },
-    web: { Blob, Response, TextDecoder },
-    require: (name: string) => name === "path" ? posix : { bun: () => ({}) },
+    web: { Blob, Response, TextDecoder, fetch },
+    require: (name: string) => name === "path" ? posix : Object.assign(() => ({}), { bun: () => ({}) }),
   });
   const error: unknown = await bun.build({ entrypoints: ["/home/user/entry.ts"] }).then(() => undefined, error => error);
   expect(f.runtime.handleRejection(error, undefined)).toBe(false);

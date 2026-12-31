@@ -16,7 +16,12 @@
     S_IXUSR: 64, S_IRWXG: 56, S_IRGRP: 32, S_IWGRP: 16, S_IXGRP: 8, S_IRWXO: 7, S_IROTH: 4,
     S_IWOTH: 2, S_IXOTH: 1, COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
     UV_FS_COPYFILE_EXCL: 1, UV_FS_COPYFILE_FICLONE: 2, UV_FS_COPYFILE_FICLONE_FORCE: 4,
+    O_DIRECT: 16384, O_NOATIME: 262144, UV_FS_O_FILEMAP: 0, UV_FS_SYMLINK_DIR: 1, UV_FS_SYMLINK_JUNCTION: 2,
+    UV_DIRENT_UNKNOWN: 0, UV_DIRENT_FILE: 1, UV_DIRENT_DIR: 2, UV_DIRENT_LINK: 3, UV_DIRENT_FIFO: 4,
+    UV_DIRENT_SOCKET: 5, UV_DIRENT_CHAR: 6, UV_DIRENT_BLOCK: 7,
+    EXTENSIONLESS_FORMAT_JAVASCRIPT: 0, EXTENSIONLESS_FORMAT_WASM: 1,
   };
+  Object.setPrototypeOf(constants, null);
 
   function invalidArg(name, expected, value) {
     const err = new TypeError(`The "${name}" argument must be ${expected}. Received ${internal.describe(value)}`);
@@ -913,7 +918,8 @@
       const parsed = parseFileMode(mode, "mode");
       withPath(path, (abs) => native.chmod(abs, parsed));
     },
-    lchmodSync: (path, mode) => void parseFileMode(mode, "mode"),
+    // Linux has no such call, and Bun there has the name in node:fs/promises alone.
+    lchmodSync: () => { throw internal.require("node_checks").error("ERR_METHOD_NOT_IMPLEMENTED", "Error", "The lchmod() method is not implemented"); },
     fchmodSync: (fd, mode) => {
       validateFd(fd);
       native.fchmod(fd, parseFileMode(mode, "mode"));
@@ -1209,10 +1215,24 @@
   };
   promises.cp = async (from, to, options) => copyAsync(toPath(from, "src"), toPath(to, "dest"), options);
   promises.constants = constants;
-  delete promises.close;
-  delete promises.readv;
-  delete promises.fstat;
-  delete promises.ftruncate;
+  promises.readv = async (fd, buffers, position) => ({ bytesRead: sync.readvSync(fd, buffers, position), buffers });
+
+  // Bun's src/js/node/fs.ts and fs.promises.ts: a folder that goes when its owner disposes of it.
+  function disposableFolder(path) {
+    // The full path, as the program may change its folder.
+    const fullPath = absolute(path);
+    return { path, fullPath, options: { recursive: true, force: true } };
+  }
+  function mkdtempDisposableSync(prefix, options) {
+    const { path, fullPath, options: how } = disposableFolder(sync.mkdtempSync(prefix, options));
+    function remove() { sync.rmSync(fullPath, how); }
+    return { path, remove, [Symbol.dispose]: remove };
+  }
+  promises.mkdtempDisposable = async function mkdtempDisposable(prefix, options) {
+    const { path, fullPath, options: how } = disposableFolder(await promises.mkdtemp(prefix, options));
+    async function remove() { await promises.rm(fullPath, how); }
+    return { path, remove, [Symbol.asyncDispose]: remove };
+  };
 
   // --- file streams over the existing descriptor and Node stream adapters -----
 
@@ -1267,12 +1287,21 @@
     createWriteStream,
     watch,
     FSWatcher,
+    mkdtempDisposableSync,
     watchFile,
     unwatchFile,
     // Bun's src/js/node/fs.ts: a lazily read Bun.file Blob.
     openAsBlob: function openAsBlob(path, options) {
       return Promise.resolve(internal.builtin("bun").file(path, options));
     },
+    _toUnixTimestamp(time, name = "time") {
+      if (typeof time === "string" && Number(time) == time) return Number(time);
+      if (Number.isFinite(time)) return time < 0 ? Date.now() / 1000 : time;
+      if (internal.builtin("node:util").types.isDate(time)) return time.getTime() / 1000;
+      throw internal.require("node_checks").error("ERR_INVALID_ARG_TYPE", "TypeError", name, "number or Date", time);
+    },
+    lchmod: undefined,
+    lchmodSync: undefined,
     F_OK: 0,
     R_OK: 4,
     W_OK: 2,

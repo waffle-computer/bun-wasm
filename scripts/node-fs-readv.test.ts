@@ -193,7 +193,8 @@ test("FileHandle.readv preserves result identity and rejects closed handles even
   await handle.close();
   await expect(handle.readv([])).rejects.toMatchObject({ code: "EBADF", syscall: "readv" });
   expect(runtime.reads).toEqual([[7, 2, 2], [7, 2, 4]]);
-  expect(runtime.fs.promises.readv).toBeUndefined();
+  // Bun has it beside Node's names.
+  expect(typeof runtime.fs.promises.readv).toBe("function");
 });
 
 

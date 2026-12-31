@@ -42,6 +42,20 @@ pub enum Resolved {
 /// Node built-ins we know by name. Some are only stubs that throw on use, but
 /// every one of them can be imported.
 pub const NODE_BUILTINS: &[&str] = &[
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
     "assert",
     "assert/strict",
     "async_hooks",
@@ -63,6 +77,7 @@ pub const NODE_BUILTINS: &[&str] = &[
     "http2",
     "https",
     "inspector",
+    "inspector/promises",
     "module",
     "net",
     "os",
@@ -76,6 +91,7 @@ pub const NODE_BUILTINS: &[&str] = &[
     "readline",
     "readline/promises",
     "repl",
+    "sqlite",
     "stream",
     "stream/consumers",
     "stream/promises",
@@ -98,8 +114,8 @@ pub const NODE_BUILTINS: &[&str] = &[
     "zlib",
 ];
 
-/// Found only as `node:test`. The bare name belongs to a package, as in Bun and Node.
-const PREFIX_ONLY: &str = "test";
+/// Found only as `node:test` and `node:sqlite`. The bare names belong to packages, as in Bun and Node.
+const PREFIX_ONLY: &[&str] = &["sqlite", "test"];
 
 const BUN_BUILTINS: &[&str] = &[
     "bun",
@@ -122,7 +138,7 @@ pub fn builtin_name(spec: &str) -> Option<String> {
     if spec.starts_with("bun:plugin:") || BUN_BUILTINS.contains(&spec) {
         return Some(spec.to_owned());
     }
-    if spec == PREFIX_ONLY {
+    if PREFIX_ONLY.contains(&spec) {
         return None;
     }
     let bare = spec.strip_prefix("node:").unwrap_or(spec);
@@ -783,6 +799,8 @@ mod tests {
         assert_eq!(builtin_name("lodash"), None);
         assert_eq!(builtin_name("node:test"), Some("node:test".into()));
         assert_eq!(builtin_name("test"), None);
+        assert_eq!(builtin_name("node:sqlite"), Some("node:sqlite".into()));
+        assert_eq!(builtin_name("sqlite"), None);
     }
 }
 

@@ -210,23 +210,24 @@
     return `${base}\n\n${lines.join("\n")}\n`;
   }
 
-  function otherMessage(actual: unknown, expected: unknown, operator: string | undefined) {
+  function otherMessage(actual: unknown, expected: unknown, operator: string | undefined, full: boolean) {
+    const shorten = full ? (text: string) => text : truncate;
     let res = inspectValue(actual);
     let other = inspectValue(expected);
     const known = kReadableOperator[String(operator)];
-    if (operator === "notDeepEqual" && res === other) return truncate(`${known}\n\n${res}`, 1024);
-    res = truncate(res, 512);
-    other = truncate(other, 512);
+    if (operator === "notDeepEqual" && res === other) return shorten(`${known}\n\n${res}`, 1024);
+    res = shorten(res, 512);
+    other = shorten(other, 512);
     if (operator === "deepEqual") return `${known}\n\n${res}\n\nshould loosely deep-equal\n\n${other}`;
     const unequal = kReadableOperator[`${operator}Unequal`];
     if (unequal) return `${unequal}\n\n${res}\n\nshould not loosely deep-equal\n\n${other}`;
     return `${res} ${operator} ${other}`;
   }
 
-  function generateMessage(actual: unknown, expected: unknown, operator: string | undefined) {
+  function generateMessage(actual: unknown, expected: unknown, operator: string | undefined, full: boolean) {
     if (operator === "deepStrictEqual" || operator === "strictEqual" || operator === "partialDeepStrictEqual") return createErrDiff(actual, expected, operator);
     if (operator === "notDeepStrictEqual" || operator === "notStrictEqual") return notEqualMessage(actual, operator);
-    return otherMessage(actual, expected, operator);
+    return otherMessage(actual, expected, operator, full);
   }
 
   // ---------------------------------------------------------------------------
@@ -243,7 +244,7 @@
     declare diff: string;
     constructor(options: BunWasm.AssertionOptions) {
       if (options === null || typeof options !== "object") throw invalidArgType("options", "of type object", options);
-      const { message, operator, stackStartFn } = options;
+      const { message, operator, stackStartFn, diff = "simple" } = options;
       const { actual, expected } = options;
       let text;
       if (message != null) {
@@ -252,7 +253,7 @@
             ? createErrDiff(actual, expected, operator, message)
             : String(message);
       } else {
-        text = generateMessage(actual, expected, operator);
+        text = generateMessage(actual, expected, operator, diff === "full");
       }
       super(text);
       this.generatedMessage = !message;
@@ -264,7 +265,7 @@
       }
       Object.defineProperty(this, "name", { value: "AssertionError", enumerable: false, writable: true, configurable: true });
       this.code = "ERR_ASSERTION";
-      this.diff = "simple";
+      this.diff = diff;
       if (typeof Error.captureStackTrace === "function") Error.captureStackTrace(this, stackStartFn || undefined);
     }
 
@@ -432,6 +433,8 @@
     throw err;
   }
 
+  internal.innerOk = innerOk;
+
   function ok() {
     innerOk(ok, arguments.length, arguments[0], arguments[1]);
   }
@@ -442,31 +445,36 @@
     }
   }
 
+  /** What `new Assert(options)` was made with. The other ways to call an assertion have none. */
+  const instances = new WeakMap<object, AssertOptions>();
+  type AssertOptions = { diff?: BunWasm.AssertionDetailLevel; strict: boolean; skipPrototype: boolean };
+  const optionsOf = (owner: unknown) => instances.get(owner as object);
+
   function looseEqual(a: unknown, b: unknown) {
     return a == b || (a !== a && b !== b);
   }
 
-  function equal(actual?: unknown, expected?: unknown, message?: unknown) {
+  function equal(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
-    if (!looseEqual(actual, expected)) innerFail({ actual, expected, message, operator: "==", stackStartFn: equal });
+    if (!looseEqual(actual, expected)) innerFail({ actual, expected, message, operator: "==", stackStartFn: equal, diff: optionsOf(this)?.diff });
   }
 
-  function notEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function notEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
-    if (looseEqual(actual, expected)) innerFail({ actual, expected, message, operator: "!=", stackStartFn: notEqual });
+    if (looseEqual(actual, expected)) innerFail({ actual, expected, message, operator: "!=", stackStartFn: notEqual, diff: optionsOf(this)?.diff });
   }
 
-  function strictEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function strictEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
     if (!Object.is(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "strictEqual", stackStartFn: strictEqual });
+      innerFail({ actual, expected, message, operator: "strictEqual", stackStartFn: strictEqual, diff: optionsOf(this)?.diff });
     }
   }
 
-  function notStrictEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function notStrictEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
     if (Object.is(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "notStrictEqual", stackStartFn: notStrictEqual });
+      innerFail({ actual, expected, message, operator: "notStrictEqual", stackStartFn: notStrictEqual, diff: optionsOf(this)?.diff });
     }
   }
 
@@ -475,35 +483,35 @@
     return util().bunDeepEquals(a, b, false);
   }
 
-  function strictDeepEqual(a: unknown, b: unknown) {
-    return util().isDeepStrictEqual(a, b);
+  function strictDeepEqual(a: unknown, b: unknown, skipPrototype?: boolean) {
+    return util().isDeepStrictEqual(a, b, skipPrototype);
   }
 
-  function deepEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function deepEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
     if (!looseDeepEqual(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "deepEqual", stackStartFn: deepEqual });
+      innerFail({ actual, expected, message, operator: "deepEqual", stackStartFn: deepEqual, diff: optionsOf(this)?.diff });
     }
   }
 
-  function notDeepEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function notDeepEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
     if (looseDeepEqual(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "notDeepEqual", stackStartFn: notDeepEqual });
+      innerFail({ actual, expected, message, operator: "notDeepEqual", stackStartFn: notDeepEqual, diff: optionsOf(this)?.diff });
     }
   }
 
-  function deepStrictEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function deepStrictEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
-    if (!strictDeepEqual(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "deepStrictEqual", stackStartFn: deepStrictEqual });
+    if (!strictDeepEqual(actual, expected, optionsOf(this)?.skipPrototype)) {
+      innerFail({ actual, expected, message, operator: "deepStrictEqual", stackStartFn: deepStrictEqual, diff: optionsOf(this)?.diff });
     }
   }
 
-  function notDeepStrictEqual(actual?: unknown, expected?: unknown, message?: unknown) {
+  function notDeepStrictEqual(this: unknown, actual?: unknown, expected?: unknown, message?: unknown) {
     requireArgs(arguments.length, 2);
-    if (strictDeepEqual(actual, expected)) {
-      innerFail({ actual, expected, message, operator: "notDeepStrictEqual", stackStartFn: notDeepStrictEqual });
+    if (strictDeepEqual(actual, expected, optionsOf(this)?.skipPrototype)) {
+      innerFail({ actual, expected, message, operator: "notDeepStrictEqual", stackStartFn: notDeepStrictEqual, diff: optionsOf(this)?.diff });
     }
   }
 
@@ -794,40 +802,47 @@
   }
 
   const methods = {
+    fail,
     ok,
     equal,
     notEqual,
-    strictEqual,
-    notStrictEqual,
     deepEqual,
     notDeepEqual,
     deepStrictEqual,
-    partialDeepStrictEqual: internal.require("partial_assert").create(innerFail, requireArgs),
     notDeepStrictEqual,
+    strictEqual,
+    notStrictEqual,
+    partialDeepStrictEqual: internal.require("partial_assert").create(innerFail, requireArgs),
     throws,
-    doesNotThrow,
     rejects,
+    doesNotThrow,
     doesNotReject,
-    fail,
+    ifError,
     match: assertMatch,
     doesNotMatch,
-    ifError,
-    AssertionError,
   };
-  Object.assign(assert, methods);
+  const strictMethods = { equal: strictEqual, deepEqual: deepStrictEqual, notEqual: notStrictEqual, notDeepEqual: notDeepStrictEqual };
+
+  /** assertions with their own options, after Bun's src/js/node/assert.ts. */
+  function Assert(this: object, options?: Partial<AssertOptions>) {
+    if (!new.target) throw makeError(TypeError, "ERR_CONSTRUCT_CALL_REQUIRED", "Class constructor Assert cannot be invoked without `new`");
+    const chosen = Object.assign({ strict: true, skipPrototype: false }, options);
+    if (chosen.diff !== undefined) internal.require("node_checks").validateOneOf(chosen.diff, "options.diff", ["simple", "full"]);
+    instances.set(this, chosen);
+    Object.assign(this, { AssertionError }, chosen.strict ? strictMethods : undefined);
+  }
+  Object.defineProperty(Assert, "length", { value: 1, configurable: true });
+  Object.assign(Assert.prototype, methods);
+
+  Object.assign(assert, { AssertionError }, methods);
 
   function strict() {
     innerOk(strict, arguments.length, arguments[0], arguments[1]);
   }
-  Object.assign(strict, methods, {
-    equal: strictEqual,
-    notEqual: notStrictEqual,
-    deepEqual: deepStrictEqual,
-    notDeepEqual: notDeepStrictEqual,
-  });
+  Object.assign(strict, { AssertionError }, methods, strictMethods);
 
-  assert.strict = strict;
-  strict.strict = strict;
+  Object.assign(assert, { strict, Assert });
+  Object.assign(strict, { Assert, strict });
   const callTrackerDescriptor = defineCallTracker();
   Object.defineProperty(assert, "CallTracker", callTrackerDescriptor);
   Object.defineProperty(strict, "CallTracker", callTrackerDescriptor);

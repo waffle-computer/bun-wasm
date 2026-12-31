@@ -137,6 +137,11 @@
       emit(native.writeStdout, renderTable(data, columns, colors().stdout));
     },
     clear() {},
+    // Bun's do nothing either while no debugger is attached.
+    record() {},
+    recordEnd() {},
+    screenshot() {},
+    takeHeapSnapshot: () => internal.require("unsupported").thrower("console.takeHeapSnapshot", "a browser does not show its heap")(),
     profile() {},
     profileEnd() {},
     timeStamp() {},

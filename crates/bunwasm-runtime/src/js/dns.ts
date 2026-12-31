@@ -1,220 +1,176 @@
-// node:dns and Bun.dns over the C library's resolver (hostLookup), which knows /etc/hosts. This
-// module has Node's and Bun's overloads and errors.
+// Bun.dns, and the native resolver of Bun's own node:dns (`Resolver` of src/runtime/dns_jsc/dns.rs).
+// Names are looked up by the C library, which knows /etc/hosts and asks the servers of
+// /etc/resolv.conf. Records of other types need a DNS server that a page cannot reach: those queries
+// fail as they do on a machine whose DNS servers do not answer.
 (function (internal: BunWasm.Internal) {
   "use strict";
 
   type Family = 0 | 4 | 6;
   type AddressFamily = 4 | 6;
   type LookupResult = { address: string; family: AddressFamily };
-  type LookupValue = LookupResult | { address: null; family: 4 };
-  type LookupOptions = { family: Family; hints: number; all: boolean; order: ResultOrder };
-  type ResultOrder = "ipv4first" | "ipv6first" | "verbatim";
-  type LookupCallback = (error: unknown, address?: string | null | LookupResult[], family?: AddressFamily | undefined) => void;
+  type Triple = [family: AddressFamily, address: string, port: number];
+  type LookupOptions = { family?: Family | "IPv4" | "IPv6"; flags?: number };
+  type Resolver = ReturnType<typeof resolver>;
 
-  const DNS_ALL = 16;
-  const DNS_ADDRCONFIG = 32;
-  const DNS_V4MAPPED = 8;
-  let defaultResultOrder: ResultOrder = "verbatim";
-  let moduleInstance: Record<string, unknown> | undefined;
-  let promisesInstance: Record<string, unknown> | undefined;
-  let bunInstance: Record<string, unknown> | undefined;
+  const Hint = { V4MAPPED: 8, ALL: 16, ADDRCONFIG: 32 } as const;
+  const DNS_PORT = 53;
+  const LOCAL_SERVER = "127.0.0.1";
+  /** c-ares' codes and numbers for a server that cannot be reached, a name that is not known and an address that is none. */
+  const Failure = {
+    Refused: { code: "ECONNREFUSED", errno: 11 },
+    NotFound: { code: "ENOTFOUND", errno: 4 },
+    NotImplemented: { code: "ENOTIMP", errno: 5 },
+  } as const;
+  const RECORD_TYPES = ["A", "AAAA", "ANY", "CAA", "CNAME", "MX", "NAPTR", "NS", "PTR", "SOA", "SRV", "TXT"];
+  const Families: Record<string, AddressFamily> = { A: 4, AAAA: 6 };
 
-  function nodeError<T extends Error>(error: T, code: string): T {
-    return Object.assign(error, { code });
-  }
+  let shared: Resolver | undefined;
+  let bunInstance: object | undefined;
 
-  function unsupportedError(what: string): Error {
-    return nodeError(new Error(`${what} is not supported in bun-wasm`), "ERR_NOT_SUPPORTED_IN_WASM");
-  }
-
-  function unsupportedModule(name: string, keys: readonly string[]): Record<string, unknown> {
-    const module: Record<string, unknown> = {};
-    for (const key of keys) module[key] = () => { throw unsupportedError(`${name}.${key}`); };
-    return module;
-  }
-
-  function invalidArgType(name: string, expected: string, value: unknown): TypeError {
-    return nodeError(new TypeError(`The "${name}" argument must be of type ${expected}. Received ${internal.describe(value)}`), "ERR_INVALID_ARG_TYPE");
-  }
-
-  function invalidArgValue(name: string, value: unknown, message: string): TypeError {
-    return nodeError(new TypeError(`The property '${name}' ${message}. Received ${internal.describe(value)}`), "ERR_INVALID_ARG_VALUE");
-  }
-
-  function isLookupCallback(value: unknown): value is LookupCallback {
-    return typeof value === "function";
-  }
-
-  function validateHostname(hostname: unknown): asserts hostname is string {
-    if (typeof hostname === "string" || !hostname) return;
-    throw invalidArgType("hostname", "string", hostname);
-  }
-
-  function validateFamily(family: unknown): asserts family is Family {
-    if (family === 0 || family === 4 || family === 6) return;
-    throw invalidArgValue("family", family, "must be one of 0, 4 or 6");
-  }
-
-  function validateOrder(order: unknown): asserts order is ResultOrder {
-    if (order === "ipv4first" || order === "ipv6first" || order === "verbatim") return;
-    throw invalidArgValue("order", order, "is invalid");
-  }
-
-  function validateOptions(options: unknown): LookupOptions {
-    const normalized = options == null ? {} : options;
-    if (typeof normalized !== "object") throw invalidArgType("options", "object or integer", normalized);
-    let family = Reflect.get(normalized, "family") ?? 0;
-    if (family === "IPv4") family = 4;
-    if (family === "IPv6") family = 6;
-    validateFamily(family);
-    const hints = Reflect.get(normalized, "hints") ?? 0;
-    if (typeof hints !== "number" || !Number.isFinite(hints)) throw invalidArgType("options.hints", "number", hints);
-    if ((hints & (DNS_ALL | DNS_ADDRCONFIG | DNS_V4MAPPED)) !== hints) throw invalidArgValue("hints", hints, "is invalid");
-    const all = Reflect.get(normalized, "all") ?? false;
-    if (typeof all !== "boolean") throw invalidArgType("options.all", "boolean", all);
-    const verbatim = Reflect.get(normalized, "verbatim");
-    if (verbatim !== undefined && verbatim !== null && typeof verbatim !== "boolean") {
-      throw invalidArgType("options.verbatim", "boolean", verbatim);
-    }
-    let order = Reflect.get(normalized, "order");
-    if (order === undefined && verbatim !== undefined && verbatim !== null) order = verbatim ? "verbatim" : "ipv4first";
-    order ??= defaultResultOrder;
-    validateOrder(order);
-    return { family, hints, all, order };
-  }
-
-  function normalizePromiseOptions(options: unknown): unknown {
-    if (typeof options === "number") {
-      validateFamily(options);
-      return { family: options };
-    }
-    if (options !== undefined && options !== null && typeof options !== "object") {
-      throw invalidArgType("options", "object or integer", options);
-    }
-    return options;
-  }
-
-  function lookupError(error: unknown, hostname: string): unknown {
-    if (!error || typeof error !== "object") return error;
-    const syscall = Reflect.get(error, "syscall");
-    const errorHostname = Reflect.get(error, "hostname");
-    if (syscall === "getaddrinfo" && hostname && !errorHostname) {
-      Object.assign(error, { hostname, message: `${syscall} ${Reflect.get(error, "code") ?? ""} ${hostname}`.trim() });
-    }
-    return error;
-  }
-
-  function sortResults(results: LookupResult[], order: ResultOrder): LookupResult[] {
-    if (order === "ipv4first") results.sort((a, b) => a.family - b.family);
-    if (order === "ipv6first") results.sort((a, b) => b.family - a.family);
-    return results;
-  }
-
-  function bunLookup(hostname: string, options: { family?: Family; flags?: number } = {}): Promise<LookupResult[]> {
-    const family = options.family ?? 0;
-    const hints = options.flags ?? 0;
-    const look = (): LookupResult[] => {
-      const found = internal.native.hostLookup(hostname, family, hints);
-      if (typeof found === "number") throw internal.require("net").hostError(0, "getaddrinfo failed");
-      return JSON.parse(found) as LookupResult[];
-    };
-    // Bun looks names up beside the loop: the program stays alive for it, and hears of it in a later turn.
+  /** Bun does its lookups beside the loop: the program stays alive for them, and hears of them in a later turn. */
+  function later<Value>(work: () => Value): Promise<Value> {
     return new Promise((resolve, reject) => {
       internal.realTimers.setImmediate(() => {
-        try { resolve(look()); } catch (error) { reject(error); }
+        try { resolve(work()); } catch (error) { reject(error); }
       });
     });
   }
 
-  function rawLookup(hostname: string, options: LookupOptions): Promise<LookupResult[]> {
-    return bunLookup(hostname, { family: options.family, flags: options.hints });
+  function lookupNow(hostname: string, family: Family, hints: number): LookupResult[] {
+    const found = internal.native.hostLookup(hostname, family, hints);
+    if (typeof found === "number") throw internal.require("net").hostError(0, "getaddrinfo failed");
+    return JSON.parse(found) as LookupResult[];
   }
 
-  function lookupResult(hostname: string, options: LookupOptions): Promise<LookupValue | null | LookupResult[]> {
-    if (!hostname) return Promise.resolve(options.all ? [] : { address: null, family: 4 });
-    const family = internal.require("net_address").isIP(hostname);
-    if (family) {
-      const result = { address: hostname, family };
-      return Promise.resolve(options.all ? [result] : result);
+  const familyOf = (family: LookupOptions["family"]): Family => {
+    if (family === "IPv4") return 4;
+    return family === "IPv6" ? 6 : family ?? 0;
+  };
+
+  function lookup(hostname: string, options: LookupOptions = {}): Promise<LookupResult[]> {
+    const family = familyOf(options.family);
+    return later(() => lookupNow(hostname, family, options.flags ?? 0));
+  }
+
+  function failure(syscall: string, hostname: string, { code, errno }: { code: string; errno: number }) {
+    // Bun's own codes have this prefix, which its node:dns takes off.
+    const error = Object.assign(new Error(`${syscall} ${code} ${hostname}`), { code: `DNS_${code}`, syscall, hostname, errno });
+    error.name = "DNSException";
+    return error;
+  }
+
+  function addresses(hostname: string, type: string): (LookupResult & { ttl: number })[] {
+    try {
+      // The C library tells no time to live: 0 says not to keep the answer.
+      return lookupNow(hostname, Families[type], 0).map(found => ({ ...found, ttl: 0 }));
+    } catch (error) {
+      const isUnknown = (error as { code?: string }).code === Failure.NotFound.code;
+      throw failure(syscallOf(type), hostname, isUnknown ? Failure.NotFound : Failure.Refused);
     }
-    return rawLookup(hostname, options).then(results => {
-      const sorted = sortResults(results, options.order);
-      if (sorted.length === 0) {
-        const error = Object.assign(new Error("No records found"), { name: "DNSException", code: "ENODATA", syscall: "getaddrinfo" });
-        throw error;
-      }
-      return options.all ? sorted : sorted[0];
-    }).catch(error => { throw lookupError(error, hostname); });
   }
 
-  function callbackLookup(hostname: string, options: LookupOptions, callback: LookupCallback): void {
-    lookupResult(hostname, options).then(result => {
-      internal.nextTick(() => {
-        if (options.all) return callback(null, Array.isArray(result) ? result : []);
-        if (Array.isArray(result)) return callback(null, result[0]?.address, result[0]?.family);
-        if (result === null || result.address === null) return callback(null, null, 4);
-        callback(null, result.address, result.family);
-      });
-    }, error => internal.nextTick(callback, error, undefined, undefined));
+  const syscallOf = (type: string) => `query${type[0]}${type.slice(1).toLowerCase()}`;
+
+  function query(hostname: string, type: string): Promise<unknown> {
+    if (typeof hostname !== "string") throw internal.require("node_checks").error("ERR_INVALID_ARG_TYPE", "TypeError", "hostname", "string", hostname);
+    return later(() => {
+      if (type in Families) return addresses(hostname, type);
+      throw failure(syscallOf(type), hostname, Failure.Refused);
+    });
   }
 
-  function lookup(hostname: unknown, options?: unknown, callback?: unknown): void {
-    validateHostname(hostname);
-    if (typeof options === "function") {
-      callback = options;
-      options = undefined;
-    } else if (typeof options === "number") {
-      if (!isLookupCallback(callback)) throw invalidArgType("callback", "function", callback);
-      validateFamily(options);
-      options = { family: options };
-    } else if (options !== undefined && options !== null && typeof options !== "object") {
-      if (!isLookupCallback(callback)) throw invalidArgType("callback", "function", callback ?? options);
-      throw invalidArgType("options", "object or integer", options);
+  function linesOf(path: string): string[][] {
+    try {
+      const text = (internal.builtin("node:fs") as unknown as { readFileSync(path: string, encoding: "utf8"): string }).readFileSync(path, "utf8");
+      return text.split("\n").map(line => line.replace(/#.*/, "").trim().split(/\s+/)).filter(words => words.length > 1);
+    } catch {
+      return [];
     }
-    if (!isLookupCallback(callback)) throw invalidArgType("callback", "function", callback);
-    callbackLookup(hostname, validateOptions(options), callback);
   }
 
-  function promises(): Record<string, unknown> {
-    if (promisesInstance) return promisesInstance;
-    promisesInstance = Object.assign({
-      lookup(hostname: unknown, options?: unknown) {
-        validateHostname(hostname);
-        return lookupResult(hostname, validateOptions(normalizePromiseOptions(options)));
-      },
-      getDefaultResultOrder: () => defaultResultOrder,
-      setDefaultResultOrder(order: unknown) {
-        validateOrder(order);
-        defaultResultOrder = order;
-      },
-    }, unsupportedModule("dns.promises", ["resolve", "resolve4", "resolve6", "reverse", "Resolver", "lookupService"]));
-    return promisesInstance;
+  const hostsOf = (address: string) => linesOf("/etc/hosts").filter(words => words[0] === address).flatMap(words => words.slice(1));
+
+  function reverse(address: string): Promise<string[]> {
+    const { isIP } = internal.require("net_address");
+    if (isIP(address) === 0) return Promise.reject(failure("getHostByAddr", address, Failure.NotImplemented));
+    return later(() => {
+      const names = hostsOf(address);
+      if (names.length === 0) throw failure("getHostByAddr", address, Failure.Refused);
+      return names;
+    });
   }
 
-  function module(): Record<string, unknown> {
-    if (moduleInstance) return moduleInstance;
-    moduleInstance = Object.assign({
-      lookup,
-      promises: promises(),
-      getDefaultResultOrder: () => defaultResultOrder,
-      setDefaultResultOrder(order: unknown) {
-        validateOrder(order);
-        defaultResultOrder = order;
-      },
-      getServers: () => [],
-      setServers() {},
-      ALL: DNS_ALL,
-      ADDRCONFIG: DNS_ADDRCONFIG,
-      V4MAPPED: DNS_V4MAPPED,
-    }, unsupportedModule("dns", ["resolve", "resolve4", "resolve6", "resolveMx", "resolveTxt", "resolveSrv", "resolveNs", "resolveCname", "reverse", "lookupService", "Resolver"]));
-    return moduleInstance;
+  /** getnameinfo(3): what has no name keeps its number. */
+  function lookupService(address: string, port: number): Promise<[hostname: string, service: string]> {
+    return later(() => {
+      const service = linesOf("/etc/services").find(words => words[1] === `${port}/tcp`);
+      return [hostsOf(address)[0] ?? address, service?.[0] ?? String(port)];
+    });
   }
 
-  function bun(): Record<string, unknown> {
+  function configuredServers(): Triple[] {
+    const { isIP } = internal.require("net_address");
+    const found = linesOf("/etc/resolv.conf").filter(words => words[0] === "nameserver" && isIP(words[1]) !== 0);
+    const servers = found.length > 0 ? found.map(words => words[1]) : [LOCAL_SERVER];
+    return servers.map(address => [isIP(address) as AddressFamily, address, DNS_PORT]);
+  }
+
+  function serverText([family, address, port]: Triple): string {
+    if (port === DNS_PORT) return address;
+    return family === 6 ? `[${address}]:${port}` : `${address}:${port}`;
+  }
+
+  function checkLocalAddress(address: string, families: Set<number>) {
+    const family = internal.require("net_address").isIP(address);
+    if (family === 0) throw Object.assign(new TypeError(`Invalid IP address: "${address}"`), { code: "ERR_INVALID_IP_ADDRESS" });
+    if (families.has(family)) throw Object.assign(new TypeError(`Cannot specify two IPv${family} addresses.`), { code: "ERR_INVALID_ARG_TYPE" });
+    families.add(family);
+  }
+
+  /** One of Bun's native resolvers. No query of one stays open, so there is none to cancel. */
+  function resolver() {
+    let servers: Triple[] | undefined;
+    const records = RECORD_TYPES.filter(type => !(type in Families)).map(type => [
+      `resolve${type[0]}${type.slice(1).toLowerCase()}`,
+      (hostname: string) => query(hostname, type),
+    ]);
+    return {
+      ...Object.fromEntries(records) as Record<string, (hostname: string) => Promise<unknown>>,
+      resolve(hostname: string, type = "A") {
+        const name = type.toUpperCase();
+        if (!RECORD_TYPES.includes(name)) {
+          const message = `The property "record" is invalid. Expected one of: ${RECORD_TYPES.join(", ")}, received type string ('${type}')`;
+          throw Object.assign(new TypeError(message), { code: "ERR_INVALID_ARG_VALUE" });
+        }
+        return query(hostname, name);
+      },
+      reverse,
+      lookupService,
+      getServers: () => (servers ??= configuredServers()).map(serverText),
+      setServers(next: Triple[]) { servers = next; },
+      setLocalAddress(first: string, second?: string) {
+        const families = new Set<number>();
+        checkLocalAddress(first, families);
+        if (second !== undefined) checkLocalAddress(second, families);
+      },
+      cancel() {},
+    };
+  }
+
+  function bun(): object {
     if (bunInstance) return bunInstance;
-    bunInstance = { lookup: bunLookup, ALL: DNS_ALL, ADDRCONFIG: DNS_ADDRCONFIG, V4MAPPED: DNS_V4MAPPED, getServers: () => [], setServers() {} };
+    shared = resolver();
+    const { setLocalAddress: _setLocalAddress, cancel: _cancel, ...queries } = shared;
+    bunInstance = {
+      lookup,
+      ...queries,
+      // The page keeps the browser's own cache of names, which it tells nothing of.
+      prefetch() {},
+      getCacheStats: () => ({ cacheHitsCompleted: 0, cacheHitsInflight: 0, cacheMisses: 0, size: 0, errors: 0, totalCount: 0 }),
+      ...Hint,
+    };
     return bunInstance;
   }
 
-  return { module, promises, bun };
+  return { bun, resolver };
 })

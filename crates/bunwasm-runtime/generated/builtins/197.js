@@ -133,7 +133,7 @@ class FetchError extends FetchBaseError {
     }
 }
 function blobFrom(path, options) {
-    return intrinsics.Promise[intrinsics.privateName("resolve")](Bun.file(path, options));
+    return intrinsics.Promise.resolve(Bun.file(path, options));
 }
 function blobFromSync(path, options) {
     return Bun.file(path, options);

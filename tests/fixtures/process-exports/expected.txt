@@ -1,0 +1,41 @@
+addListener function false
+assert function true
+debugPort number true
+disconnect undefined true
+openStdin function true
+ref function true
+unref function true
+threadCpuUsage function true
+_kill function true
+finalization object true
+features object true
+on function true
+reallyExit function true
+custom 1
+1 true
+assert undefined
+assert throws Error ERR_ASSERTION assertion error
+assert throws Error ERR_ASSERTION msg
+cpu [ "user", "system" ]
+cpu number
+cpu bad throws TypeError ERR_INVALID_ARG_TYPE The "prevValue" argument must be of type object. Received type number (1)
+cpu bad throws RangeError ERR_INVALID_ARG_VALUE The property 'prevValue.user' is invalid. Received -1
+cpu bad throws TypeError ERR_INVALID_ARG_TYPE The "prevValue.system" property must be of type number. Received undefined
+ref'd
+ref undefined
+sym
+unref undefined
+ref undefined
+ref undefined
+openStdin true
+debugPort 9229
+debugPort 9230
+debugPort throws RangeError ERR_OUT_OF_RANGE process.debugPort must be 0 or in range 1024 to 65535
+dp undefined
+dp throws RangeError ERR_OUT_OF_RANGE process.debugPort must be 0 or in range 1024 to 65535
+dp 0
+send undefined
+eval undefined
+_kill 0
+fin [ "register", "registerBeforeExit", "unregister" ]
+kill 3

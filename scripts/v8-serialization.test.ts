@@ -26,14 +26,12 @@ function runtimeModules(useRuntimeBuffer = false) {
       base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),
       transferArrayBuffers: (buffers: ArrayBuffer[]) => structuredClone(undefined, { transfer: buffers }),
     },
-    builtinFactories: {},
     isMessagePort: (value: unknown) => value instanceof MessagePort,
     require(name: string): unknown {
       if (name === "buffer" && !useRuntimeBuffer) return { Buffer };
-      if (name === "dns") return {};
       if (name === "process") return process;
       if (cache.has(name)) return cache.get(name);
-      const extension = ["builtins", "buffer"].includes(name) ? "js" : "ts";
+      const extension = name === "buffer" ? "js" : "ts";
       const source = readFileSync(new URL(`../crates/bunwasm-runtime/src/js/${name}.${extension}`, import.meta.url), "utf8");
       const emitted = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${source}`);
       const factory = runInNewContext(emitted, context);
@@ -46,9 +44,8 @@ function runtimeModules(useRuntimeBuffer = false) {
 }
 
 function builtinSerializer(modules: ReturnType<typeof runtimeModules>): Serializer {
-  const registry = modules.require("builtins");
-  if (!registry || typeof registry !== "object" || !("node:v8" in registry) || typeof registry["node:v8"] !== "function") throw new Error("Missing v8 builtin factory");
-  return registry["node:v8"]();
+  // What bun:jsc hands to Bun's node:v8.
+  return modules.require("v8") as Serializer;
 }
 
 const modules = runtimeModules();
