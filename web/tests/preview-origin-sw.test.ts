@@ -478,32 +478,95 @@ test("the shim goes after the doctype even when the first chunk is one byte", as
   expect(await new Response(insertAfterDoctype(bare, "<script></script>")).text()).toBe("<script></script><p>no doctype</p>");
 });
 
-test("a byte order mark and comments stay ahead of the doctype, and no byte of the document changes", async () => {
+const latin1 = (text: string) => new Uint8Array(Buffer.from(text, "latin1"));
+
+test("a byte order mark and comments stay ahead of the doctype, and no byte of the document changes, wherever it is cut", async () => {
   const mark = "\u00ef\u00bb\u00bf";
   const doctype = "<!doctype html>";
+  const script = "<script></script>";
   const license = `<!-- ${"license > text ".repeat(100)}-->`;
-  // Each case is what must come before the script, and what must come after it. Every character is one byte.
+  // What must come before the script, and what must come after it. Every character is one byte.
   const cases = [
     [`${mark}${doctype}`, "<p>mark</p>"],
     [mark, "<p>mark, no doctype</p>"],
     [`<!-- a > b, \u00e9\u00ff -->\n<!-- c --!>\n${doctype}`, "<p>comments</p>"],
     [`${mark}\n<!--><!--->${license}${doctype}`, "<p>empty and long comments</p>"],
     [`<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x">`, "<p>declaration</p>"],
-    ["", "<!-- a comment, no doctype --><p>text</p>"],
-    ["", "<!-- never closed <!doctype html>"],
+    ["<!-- a comment, no doctype -->", "<p>text</p>"],
+    ["<!--!> --><!---!> -->", "<!p>not comment ends</p>"],
+    // Three bytes that a lowercased byte order mark equals are content.
+    ["", `\u00cf\u00bb\u00bf${doctype}`],
     ["", "<!do"],
   ] as const;
-  const insert = async (document: string, size: number) => {
+  const insert = async (chunks: readonly string[]) => {
     const source = new ReadableStream<Uint8Array>({
       start(controller) {
-        for (let at = 0; at < document.length; at += size) controller.enqueue(Buffer.from(document.slice(at, at + size), "latin1"));
+        for (const chunk of chunks) controller.enqueue(latin1(chunk));
         controller.close();
       },
     });
-    return Buffer.from(await new Response(insertAfterDoctype(source, "<script></script>")).arrayBuffer()).toString("latin1");
+    return Buffer.from(await new Response(insertAfterDoctype(source, script)).arrayBuffer()).toString("latin1");
   };
   for (const [before, after] of cases) {
-    // In one piece, cut inside the mark and the comments, and byte by byte.
-    for (const size of [Infinity, 7, 1]) expect(await insert(before + after, size)).toBe(`${before}<script></script>${after}`);
+    const document = before + after;
+    const expected = `${before}${script}${after}`;
+    expect(await insert([document])).toBe(expected);
+    expect(await insert(Array.from(document))).toBe(expected);
+    for (let cut = 0; cut <= document.length; cut++) expect(await insert([document.slice(0, cut), document.slice(cut)])).toBe(expected);
+  }
+  // A page that ends inside a comment or its doctype has no place where a script would run.
+  for (const document of ["<!-- never closed <!doctype html>", "<!doctype html"]) expect(await insert([document])).toBe(document);
+});
+
+/** Counts the bytes and characters that `run` hands to the functions that search or decode a whole range. */
+async function searched(run: () => Promise<unknown>): Promise<number> {
+  const originals = { exec: RegExp.prototype.exec, decode: TextDecoder.prototype.decode, indexOf: Uint8Array.prototype.indexOf };
+  let count = 0;
+  RegExp.prototype.exec = function (text) { count += text.length; return originals.exec.call(this, text); };
+  TextDecoder.prototype.decode = function (input, options) { count += input?.byteLength ?? 0; return originals.decode.call(this, input, options); };
+  Uint8Array.prototype.indexOf = function (wanted, from = 0) {
+    const found = originals.indexOf.call(this, wanted, from);
+    count += (found < 0 ? this.length : found + 1) - from;
+    return found;
+  };
+  try { await run(); } finally {
+    RegExp.prototype.exec = originals.exec;
+    TextDecoder.prototype.decode = originals.decode;
+    Uint8Array.prototype.indexOf = originals.indexOf;
+  }
+  return count;
+}
+
+test("a page that goes on with comments arrives as it is sent, costs work in line with its length, and can be cancelled", async () => {
+  const comment = "<!-- a > waiting -->\n";
+  for (const [opening, repeated] of [["<!--", " a > never closed -"], ["", comment]] as const) {
+    const chunk = latin1(repeated);
+    const length = 2_000;
+    let sent = 0;
+    let cancelled: unknown;
+    // The source stays open until the reader cancels it. The limit only keeps a reader that waits for its end from hanging.
+    const source = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > 2 * length) { controller.close(); return; }
+        controller.enqueue(sent++ === 0 ? latin1(opening + repeated) : chunk);
+      },
+      cancel(reason) { cancelled = reason; },
+    });
+    const reader = insertAfterDoctype(source, "<script></script>").getReader();
+    let received = 0;
+    let behind = 0;
+    const work = await searched(async () => {
+      while (received < length * chunk.length) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        received += value.length;
+        behind = Math.max(behind, sent * chunk.length + opening.length - received);
+      }
+    });
+    // A few chunks wait in the streams' own queues, and no more are asked for than the reader takes.
+    expect(behind).toBeLessThan(8 * chunk.length);
+    expect(work).toBeLessThan(3 * received);
+    await reader.cancel("closed");
+    expect(cancelled).toBe("closed");
   }
 });
