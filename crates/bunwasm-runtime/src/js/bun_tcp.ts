@@ -119,6 +119,8 @@ declare namespace Tcp {
     function wrap<Data>(socket: Tcp.NodeSocket, options: Tcp.Options<Data>, listener?: Tcp.Listener<Data>): Tcp.OpenableSocket<Data> {
       let handlers = options.socket;
       let ended = false;
+      // As in Bun, a connection that never opened has only connectError and the rejection.
+      let opened = false;
       const result: Tcp.Socket<Data> & { _open?: () => void } = {
         data: options.data as Data,
         listener,
@@ -163,13 +165,16 @@ declare namespace Tcp {
       socket.on("end", () => { if (handlers.end) handlers.end(result); });
       socket.on("drain", () => { if (handlers.drain) handlers.drain(result); });
       socket.on("timeout", () => { if (handlers.timeout) handlers.timeout(result); });
-      socket.on("error", err => { if (handlers.error) handlers.error(result, err); });
+      socket.on("error", err => { if (opened && handlers.error) handlers.error(result, err); });
       socket.once("close", hadError => {
         sockets.delete(result);
         if (listener) listener._sockets.delete(result);
-        if (handlers.close) handlers.close(result, hadError ? 1 : 0);
+        if (opened && handlers.close) handlers.close(result, hadError ? 1 : 0);
       });
-      result._open = () => { if (handlers.open) handlers.open(result); };
+      result._open = () => {
+        opened = true;
+        if (handlers.open) handlers.open(result);
+      };
       return result as Tcp.OpenableSocket<Data>;
     }
     function validate<Data>(options: Tcp.Options<Data>): void {

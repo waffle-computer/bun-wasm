@@ -82,7 +82,7 @@ function productionFilesystem(root: string, options?: { failFsync?: Error; failW
       if (name === "fs_buffer_pins") return { pin: () => () => {} };
       if (name === "fs_file_handle") return loadFileHandleModule();
       if (name === "fs_options") return optionsFactory({ primordials: { Boolean } });
-      if (name === "fs_stream_constructors") return helperFactory({ primordials: { Boolean } });
+      if (name === "fs_stream_constructors") return helperFactory({ primordials: { Boolean }, nextTick: process.nextTick });
       if (name === "fs_buffers_readdir") return buffersReaddirFactory();
       return require(name);
     },
@@ -461,6 +461,47 @@ test("rejected stream options leave a FileHandle usable and closable", async () 
       end: 2,
     }])).toThrow(expect.objectContaining({ code: "ERR_OUT_OF_RANGE" }));
     await handle2.close();
+  } finally { runtime.cleanup(); }
+});
+
+test("closing a write stream that has closed still calls back, once and later", async () => {
+  const root = hostFs.mkdtempSync(join(tmpdir(), "bun-wasm-fsstream-lateclose-"));
+  const runtime = productionFilesystem(root);
+  try {
+    const stream = runtime.fs.createWriteStream(join(root, "late.txt"));
+    let closes = 0;
+    stream.on("close", () => { closes++; });
+    stream.end("x");
+    await once(stream, "close");
+    const order: string[] = [];
+    stream.close(() => { order.push("callback"); });
+    order.push("after the call");
+    await new Promise(resolve => setImmediate(resolve));
+    expect(order).toEqual(["after the call", "callback"]);
+    expect(closes).toBe(1);
+    expect(stream.listenerCount("close")).toBe(1);
+  } finally { runtime.cleanup(); }
+});
+
+test("FileHandle.read takes its buffer, offset, length and position from one object", async () => {
+  const root = hostFs.mkdtempSync(join(tmpdir(), "bun-wasm-filehandle-read-"));
+  const runtime = productionFilesystem(root);
+  try {
+    const path = join(root, "digits.txt");
+    hostFs.writeFileSync(path, "0123456789");
+    const handle = await runtime.fs.promises.open(path, "r");
+    const buffer = Buffer.alloc(4);
+    const whole = await handle.read({ buffer, position: 2 });
+    expect(whole.buffer).toBe(buffer);
+    expect([whole.bytesRead, buffer.toString()]).toEqual([4, "2345"]);
+    const partly = await handle.read({ buffer: Buffer.alloc(4), offset: 1, length: 2, position: 5 });
+    expect([partly.bytesRead, partly.buffer.toString("latin1")]).toEqual([2, "\0" + "56\0"]);
+    const own = await handle.read({ position: 3 });
+    expect([own.bytesRead, own.buffer.byteLength, String(own.buffer.subarray(0, 7))]).toEqual([7, 16384, "3456789"]);
+    for (const options of [5, "x", []]) {
+      await expect(Reflect.apply(handle.read, handle, [options])).rejects.toHaveProperty("code", "ERR_INVALID_ARG_TYPE");
+    }
+    await handle.close();
   } finally { runtime.cleanup(); }
 });
 

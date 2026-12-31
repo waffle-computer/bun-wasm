@@ -98,6 +98,8 @@ class FakeSocket extends EventEmitter {
   }
 }
 
+const connectAtOnce = FakeSocket.prototype.connect;
+
 function fixture() {
   FakeSocket.instances = [];
   const accepting = { ref: true };
@@ -219,6 +221,49 @@ test("connect resolves the wrapped socket and preserves nullish handlers and buf
   socket.shutdown(false);
   expect(node.destroyed).toBe(true);
   expect(socket.readyState).toBe(-1);
+});
+
+for (const withConnectError of [true, false]) {
+  test(`a refused connection rejects and calls ${withConnectError ? "only connectError" : "no handler"}`, async () => {
+    const state = fixture();
+    const refusal = Object.assign(new Error("Failed to connect"), { code: "ECONNREFUSED" });
+    const seen: string[] = [];
+    const note = (name: string) => () => { seen.push(name); };
+    // The connection fails before it opens: node:net then emits error and close.
+    FakeSocket.prototype.connect = function (this: FakeSocket) { return this; };
+    try {
+      const connecting = state.tcp.connect({
+        hostname: "127.0.0.1", port: 1,
+        socket: {
+          open: note("open"), end: note("end"), error: note("error"), close: note("close"),
+          connectError: withConnectError ? (_socket: unknown, error: Error) => { seen.push(`connectError ${error.message}`); } : undefined,
+        },
+      });
+      const node = FakeSocket.instances[0]!;
+      node.emit("error", refusal);
+      node.destroy(refusal);
+      expect(await connecting.catch((error: unknown) => error)).toBe(refusal);
+      expect(seen).toEqual(withConnectError ? ["connectError Failed to connect"] : []);
+    } finally { FakeSocket.prototype.connect = connectAtOnce; }
+  });
+}
+
+test("an open connection still reports its error and its close", async () => {
+  const state = fixture();
+  const seen: unknown[] = [];
+  await state.tcp.connect({
+    hostname: "127.0.0.1", port: 80,
+    socket: {
+      error(_socket: unknown, error: Error) { seen.push(error.message); },
+      close(_socket: unknown, code: number) { seen.push(code); },
+      connectError() { seen.push("connectError"); },
+    },
+  });
+  const node = FakeSocket.instances[0]!;
+  const reset = new Error("reset");
+  node.emit("error", reset);
+  node.destroy(reset);
+  expect(seen).toEqual(["reset", 1]);
 });
 
 const validProbe = `

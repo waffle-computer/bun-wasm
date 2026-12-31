@@ -132,3 +132,41 @@ const describe = (error: any) => `${error.name} ${error.code} ${error.syscall ??
   await fsp.writeFile(writing, "written");
   console.log("handles", fs.readFileSync("x.txt", "utf8"), fs.readFileSync("y.txt", "utf8"));
 }
+
+{
+  await fsp.writeFile("digits.txt", "0123456789");
+  const fh = await fsp.open("digits.txt", "r");
+  const buffer = Buffer.alloc(4);
+  const whole = await fh.read({ buffer, position: 2 });
+  console.log("read(options)", whole.bytesRead, whole.buffer === buffer, buffer.toString());
+  const partly = await fh.read({ buffer: Buffer.alloc(4), offset: 1, length: 2, position: 5 });
+  console.log("read(options) at an offset", partly.bytesRead, JSON.stringify(partly.buffer.toString()));
+  const own = await fh.read({ position: 3 });
+  console.log("read(options) without a buffer", own.bytesRead, own.buffer.byteLength, own.buffer.subarray(0, 7).toString());
+  for (const [offset, length] of [[null, 0], [null, 2], [1, null]]) {
+    const target = Buffer.alloc(5, "-");
+    const { bytesRead } = await fh.read({ buffer: target, offset, length, position: 3 } as any);
+    const next = await fh.read(Buffer.alloc(1), null as any, 1, null);
+    console.log(`read(options) with offset ${offset} and length ${length}`, bytesRead, target.toString(), "then", next.buffer.toString());
+  }
+  class Options { get offset() { return null; } get length() { return 0; } get position() { return 3; } get other() { throw new Error("read"); } }
+  for (const [name, options] of [["inherited", Object.create({ offset: null, length: 0, position: 3 })], ["getter", new Options()]]) {
+    const target = Buffer.alloc(5, "-");
+    const { bytesRead } = await fh.read(target, options);
+    const next = await fh.read(Buffer.alloc(1), 0, 1, null);
+    console.log(`read(buffer, options) with ${name} options`, bytesRead, target.toString(), "then", next.buffer.toString());
+  }
+  await fh.read(5 as any).catch(error => console.log("read(5)", describe(error)));
+  await fh.close();
+}
+
+{
+  const stream = fs.createWriteStream("late-close.txt");
+  stream.end("x");
+  await new Promise(resolve => stream.once("close", resolve));
+  const order: string[] = [];
+  const called = new Promise<void>(resolve => { stream.close(() => { order.push("callback"); resolve(); }); });
+  order.push("after the call");
+  await called;
+  console.log("close after close", order.join(", "), stream.listenerCount("close"));
+}

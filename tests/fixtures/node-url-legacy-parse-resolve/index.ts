@@ -56,3 +56,22 @@ for (const [from, to] of resolves) {
   console.log("url.resolveObject", JSON.stringify(from), JSON.stringify(to), fields(url.resolveObject(from, to)));
 }
 console.log("url.resolveObject of an empty source", url.resolveObject("", "a"));
+
+const relative: [string, string][] = [
+  ["docs/", "intro.md"],
+  ["../a", "b"],
+  ["mailto:a@b", "c"],
+  ["", "x"],
+  ["a", ""],
+  ["/one/two/three", "four"],
+  ["http://example.com/one", "/two"],
+  ["http://[::1]:3000/a", "b"],
+];
+for (const [from, to] of relative) console.log("url.resolve", JSON.stringify(from), JSON.stringify(to), url.resolve(from, to));
+for (const args of [[5, "a"], ["a", undefined]]) {
+  try { console.log("url.resolve", args, Reflect.apply(url.resolve, url, args)); }
+  catch (error) { console.log("url.resolve", args, (error as Error & { code?: string }).code); }
+}
+for (const hostname of ["::1", "[::1]", "example.com"]) {
+  console.log("format", hostname, url.format({ protocol: "http:", hostname, port: 3000 }), url.format({ protocol: "http:", hostname, auth: "u:p" }));
+}

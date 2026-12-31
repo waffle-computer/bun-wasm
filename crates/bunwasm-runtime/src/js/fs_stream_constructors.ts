@@ -1,4 +1,4 @@
-(function (internal: Pick<BunWasm.Internal, "primordials">) {
+(function (internal: Pick<BunWasm.Internal, "primordials" | "nextTick">) {
   "use strict";
   const { Boolean } = internal.primordials;
 
@@ -62,6 +62,7 @@
     bytesWritten: number;
     writableFinished: boolean;
     destroyed: boolean;
+    closed: boolean;
     destroy(error?: unknown): unknown;
     end(): unknown;
     _write: ((chunk: Uint8Array, encoding: string, callback: (error?: unknown) => void) => void) | null;
@@ -470,6 +471,7 @@
     };
 
     WriteStream.prototype.close = function (this: WriteFileStream, callback?: () => void) {
+      if (callback && this.closed) { internal.nextTick(callback); return; }
       if (callback) this.once("close", callback);
       if (this.writableFinished) { this.destroy(); return; }
       if (!this.autoClose) this.once("finish", () => this.destroy());

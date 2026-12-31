@@ -22,6 +22,7 @@
     writeFileSync(fd: number, data: unknown, options?: unknown): void;
     appendFileSync(fd: number, data: unknown, options?: unknown): void;
     readSync(fd: number, buffer: unknown, offset?: unknown, length?: unknown, position?: unknown): number;
+    readParameters(options: unknown): [buffer: Bytes, offset: unknown, length: unknown, position: unknown];
     readvSync(fd: number, buffers: unknown, position?: unknown): number;
     writeSync(fd: number, data: unknown, offset?: unknown, length?: unknown, position?: unknown): number;
     writevSync(fd: number, buffers: unknown, position?: unknown): number;
@@ -212,11 +213,14 @@
       async appendFile(data: unknown, options?: unknown) {
         return deps.appendFileSync(this.#open("writeFile"), data, options);
       }
-      async read(buffer?: Bytes, offset?: unknown, length?: unknown, position?: unknown) {
+      async read(bufferOrOptions?: unknown, offset?: unknown, length?: unknown, position?: unknown) {
         const fd = this.#open("read");
-        const target = buffer || deps.Buffer.allocUnsafe(16384);
-        const bytesRead = deps.readSync(fd, target, offset, length, position);
-        return { bytesRead, buffer: target };
+        let buffer = bufferOrOptions;
+        if (!ArrayBuffer.isView(buffer)) [buffer, offset, length, position] = deps.readParameters(bufferOrOptions);
+        else if (offset && typeof offset === "object") ({ offset, length, position } = offset as { offset?: unknown; length?: unknown; position?: unknown });
+        // readSync would take a null offset for missing options, and a null length for zero.
+        const bytesRead = deps.readSync(fd, buffer, offset ?? 0, length ?? undefined, position);
+        return { bytesRead, buffer };
       }
       async readv(buffers: unknown, position?: unknown) {
         return { bytesRead: deps.readvSync(this.#open("readv"), buffers, position), buffers };

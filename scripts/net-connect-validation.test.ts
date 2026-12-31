@@ -118,7 +118,7 @@ async function bunFailure(hostname: unknown, expectedCode: string) {
   const failure = await observed;
   expect(failure).toBe(callbackError);
   expect(failure).toMatchObject({ code: expectedCode });
-  expect(events).toEqual(["connectError", "close", "rejected"]);
+  expect(events).toEqual(["connectError", "rejected"]);
   return { state, failure };
 }
 
