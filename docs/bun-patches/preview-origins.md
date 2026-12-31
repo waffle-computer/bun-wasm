@@ -40,8 +40,8 @@ user-facing behavior.
 - Script cookie writes travel as `fetch` requests so they share the request queue and stay ordered
   with later requests.
 - The worker counts an exchange until the IDE's `finish`, not until the response ends, because that is
-  when the IDE frees the slot. A request that finds no free slot holds up the queue, so cookie writes
-  and new sockets behind it keep their order.
+  when the IDE frees the slot. Requests that find no free slot wait in a list of their own, apart
+  from the message order. Streams that hold every slot may need a socket or a cookie write to end.
 - WebSockets use a direct `MessagePort` from page to IDE so hot-reload sockets survive service
   worker restarts.
 - The relay frame stays mounted across dev server restarts, and the IDE closes a port only after the

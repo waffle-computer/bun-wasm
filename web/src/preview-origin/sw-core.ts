@@ -45,12 +45,22 @@ interface OpenExchange {
   fail(message: string): void;
 }
 
+/** A request that found every exchange of the IDE page taken. */
+interface Waiter {
+  start(): void;
+  disconnected(): void;
+}
+
 interface Attachment {
   readonly clientId: string;
   readonly port: MessagePort;
   readonly exchanges: Map<number, OpenExchange>;
   /** Exchanges the IDE page still counts against its limit: each from its `open` to the IDE's `finish`. */
   readonly slots: Set<number>;
+  /** Oldest first, and empty unless every slot is taken. Nothing but a slot is held back by it. */
+  readonly waiting: Set<Waiter>;
+  /** Something looks after the waiting requests, in case the IDE tab goes away without a word. */
+  watched: boolean;
   readonly pings: Map<number, (alive: boolean) => void>;
   /** The IDE page answered on the port, so a live listener is behind it. */
   confirmed: boolean;
@@ -128,6 +138,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     if (at < 0) return;
     attachments.splice(at, 1);
     for (const exchange of Array.from(attachment.exchanges.values())) exchange.fail(DISCONNECTED);
+    for (const waiter of Array.from(attachment.waiting)) waiter.disconnected();
     for (const answer of Array.from(attachment.pings.values())) answer(false);
     attachment.port.onmessage = null;
     try { attachment.port.close(); } catch {}
@@ -154,7 +165,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
       case "finish":
         attachment.slots.delete(reply.id);
         attachment.exchanges.get(reply.id)?.fail("Preview exchange closed");
-        for (const wake of Array.from(attachWaiters)) wake();
+        startWaiting(attachment);
         return;
       case "cookies":
         cookies = reply.cookies;
@@ -172,7 +183,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
   }
 
   function attach(clientId: string, port: MessagePort): void {
-    const attachment: Attachment = { clientId, port, exchanges: new Map(), slots: new Set(), pings: new Map(), confirmed: false, lastSeen: now(), verified: now() };
+    const attachment: Attachment = { clientId, port, exchanges: new Map(), slots: new Set(), waiting: new Set(), watched: false, pings: new Map(), confirmed: false, lastSeen: now(), verified: now() };
     attachments.push(attachment);
     port.onmessage = (event: MessageEvent<SessionReply>) => receive(attachment, event.data);
     post(attachment, { t: "attached" });
@@ -202,7 +213,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     return attachments.includes(attachment);
   }
 
-  /** Resolves when the set of attachments changed or one has a free slot, or after `ms`. */
+  /** Resolves when the set of attachments changed, or after `ms`. */
   function attachmentsChanged(ms: number): Promise<void> {
     return new Promise<void>(resolve => {
       const wake = () => {
@@ -215,15 +226,42 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     });
   }
 
-  /**
-   * Resolves once the IDE page has room for another exchange, or the attachment is over. The queue
-   * calls it for one request at a time, so slots are given in the order the requests arrived.
-   */
-  async function slotFree(attachment: Attachment): Promise<void> {
-    while (attachment.slots.size >= MAX_EXCHANGES && attachments.includes(attachment)) {
-      await attachmentsChanged(idleCheckMs);
-      if (!(await usable(attachment))) retire(attachment);
+  /** Gives the free slots to the requests that waited longest. */
+  function startWaiting(attachment: Attachment): void {
+    for (const waiter of attachment.waiting) {
+      if (attachment.slots.size >= MAX_EXCHANGES) return;
+      waiter.start();
     }
+  }
+
+  /** A tab that was closed frees no slot and says nothing, so the port is checked for as long as a request waits. */
+  async function watchWaiting(attachment: Attachment): Promise<void> {
+    if (attachment.watched) return;
+    attachment.watched = true;
+    while (attachment.waiting.size > 0) {
+      await attachmentsChanged(idleCheckMs);
+      if (!(await usable(attachment).catch(() => false))) retire(attachment);
+    }
+    attachment.watched = false;
+  }
+
+  /** Runs `open` once the IDE page has room for another exchange. A request that is aborted or loses its port before that leaves at once. */
+  function withSlot(attachment: Attachment, context: RequestContext, open: () => Promise<Response>): Promise<Response> {
+    if (attachment.slots.size < MAX_EXCHANGES) return open();
+    return new Promise<Response>(resolve => {
+      const leave = () => {
+        attachment.waiting.delete(waiter);
+        context.signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => { leave(); resolve(aborted(context)); };
+      const waiter: Waiter = {
+        start() { leave(); resolve(open()); },
+        disconnected() { leave(); resolve(disconnected(context)); },
+      };
+      attachment.waiting.add(waiter);
+      context.signal?.addEventListener("abort", abort);
+      void watchWaiting(attachment);
+    });
   }
 
   /** Asks every relay frame for a port, once, unless one is already on its way to being confirmed. */
@@ -265,7 +303,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
   }
 
   /** Runs `send` once `ready` settled and everything queued before it was sent. */
-  function inOrder<T>(ready: Promise<T>, send: (value: T) => void | Promise<void>): void {
+  function inOrder<T>(ready: Promise<T>, send: (value: T) => void): void {
     order = order.then(() => ready).then(send).catch(() => {});
   }
 
@@ -304,6 +342,9 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     // The attribute tells this origin's relay page that the document is the worker's own, not the server's.
     return new Response(`<!doctype html><html ${OWN_PAGE_ATTRIBUTE}><meta charset="utf-8"><title>Preview unavailable</title><body><p role="status">${escapeHtml(message)}</p><script>${script}</script></body>`, { status, headers });
   }
+
+  const aborted = (context: RequestContext) => gateway(context, 503, "Preview request aborted", false);
+  const disconnected = (context: RequestContext) => gateway(context, 502, `bun.wasm server error: ${DISCONNECTED}`, true);
 
   /**
    * A framed guest document must opt into the IDE page's cross-origin isolation or the browser
@@ -449,16 +490,15 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     // Both start now, so a request waits only for its own body and for what arrived before it.
     const ready = Promise.all([acquire(), bodyless ? null : request.arrayBuffer()]).catch(() => null);
     return new Promise<Response>(resolve => {
-      inOrder(ready, async (prepared) => {
+      inOrder(ready, prepared => {
         const attachment = prepared?.[0];
-        if (attachment) await slotFree(attachment);
         // The page gave up while this request waited for its turn: nothing is opened for it, so
         // the guest sees no connection and no exchange slot is held.
-        if (request.signal.aborted) { resolve(gateway(context, 503, "Preview request aborted", false)); return; }
+        if (request.signal.aborted) { resolve(aborted(context)); return; }
         if (!prepared) { resolve(gateway(context, 400, "The preview request body could not be read.", false)); return; }
         if (!attachment) { resolve(gateway(context, 503, "This preview is not connected to its IDE tab. Open it from the IDE.", true)); return; }
-        if (!attachments.includes(attachment)) { resolve(gateway(context, 502, `bun.wasm server error: ${DISCONNECTED}`, true)); return; }
-        resolve(relay(attachment, context, request, url, prepared[1]));
+        if (!attachments.includes(attachment)) { resolve(disconnected(context)); return; }
+        resolve(withSlot(attachment, context, () => relay(attachment, context, request, url, prepared[1])));
       });
     });
   }

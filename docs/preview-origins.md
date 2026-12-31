@@ -46,7 +46,8 @@ preview frame ── fetch ──> service worker of the preview origin ── M
 3. The worker sends each request's method, unchanged URL, header pairs, and buffered body over the
    port. The IDE passes the request to Waffle with that port's single authorization grant and
    streams the response back. The IDE holds at most 256 requests per port. Further ones wait in the
-   worker, in order, until the IDE frees a slot.
+   worker, oldest first, until the IDE frees a slot. Cookie writes and sockets don't wait for them, so
+   a waiting request carries the cookies of the moment it leaves.
 4. Browsers stop idle service workers and drop their ports. A restarted worker asks visible relay
    frames for a new one, and the IDE sends a fresh channel for that server.
 5. When several tabs share a workspace, only the tab running the dev server attaches the relay.

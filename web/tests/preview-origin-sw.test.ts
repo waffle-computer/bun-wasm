@@ -38,7 +38,7 @@ class Ide {
 
 interface FakeClient extends OriginClient { readonly messages: unknown[] }
 
-function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?: number; userAgent?: string } = {}) {
+function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?: number; idleCheckMs?: number; userAgent?: string } = {}) {
   const clients = new Map<string, FakeClient>();
   const client = (id: string, url: string): FakeClient => {
     const item: FakeClient = { id, url, messages: [], postMessage(message) { item.messages.push(message); } };
@@ -54,6 +54,7 @@ function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?:
     ideOrigins: options.ideOrigins ?? [IDE],
     userAgent: options.userAgent ?? "TestAgent/1",
     attachWaitMs: options.attachWaitMs ?? 2_000,
+    idleCheckMs: options.idleCheckMs,
     pingTimeoutMs: 200,
     cookieAckMs: 200,
   });
@@ -272,49 +273,116 @@ test("a dedicated worker's script gets the embedder policy its isolated page dem
   ide.port.close();
 });
 
-test("requests over the IDE's exchange limit wait in order for the IDE to free a slot, and fail with the port", async () => {
-  const { worker, attach } = setup();
+/** A worker whose IDE has no exchange left: `held` are the answers of the requests that took them all. */
+async function fullIde() {
+  const { worker, page, attach } = setup();
   const ide = attach();
-  const opened = () => ide.requests.filter(item => item.t === "open").map(item => new URL(item.url).pathname);
-  const answer = async (index: number, body: string) => respond(ide, (await ide.next("open", index)).id, [], [body]);
   const held = Array.from({ length: MAX_EXCHANGES }, (_, index) => worker.fetch(request(`/held-${index}`), "page")!);
-  const cancelled = new AbortController();
-  const abandoned = worker.fetch(request("/abandoned", { signal: cancelled.signal }), "page")!;
-  const next = worker.fetch(request("/next", { method: "POST", body: "payload" }), "page")!;
-  const last = worker.fetch(request("/last"), "page")!;
   await ide.next("open", MAX_EXCHANGES - 1);
-  await Bun.sleep(20);
-  expect(opened().length).toBe(MAX_EXCHANGES);
-  cancelled.abort();
+  const opened = () => ide.requests.filter(item => item.t === "open").map(item => new URL(item.url).pathname).slice(MAX_EXCHANGES);
+  const finish = async (index: number) => {
+    const { id } = await ide.next("open", index);
+    ide.reply({ t: "output", id, output: { type: "head", status: 200, statusText: "OK", headers: [] } });
+    ide.reply({ t: "output", id, output: { type: "end" } });
+    ide.reply({ t: "finish", id });
+  };
+  return { worker, page, ide, held, opened, finish };
+}
 
-  // The response is complete, but the IDE still holds its exchange: one more request now would be its 257th.
+test("requests over the IDE's exchange limit are sent once each, in order, as the IDE frees its slots", async () => {
+  const { worker, ide, held, opened, finish } = await fullIde();
+  const paths = ["/one", "/two", "/three", "/four"];
+  const waiting = paths.map(path => worker.fetch(request(path, { method: "POST", body: path }), "page")!);
+  // The first response is complete, but the IDE still holds its exchange: one more request now would be its 257th.
   const first = await ide.next("open", 0);
   ide.reply({ t: "output", id: first.id, output: { type: "head", status: 200, statusText: "OK", headers: [] } });
   ide.reply({ t: "output", id: first.id, output: { type: "end" } });
   expect((await held[0]!).status).toBe(200);
   await Bun.sleep(20);
-  expect(opened().length).toBe(MAX_EXCHANGES);
+  expect(opened()).toEqual([]);
   ide.reply({ t: "finish", id: first.id });
+  await ide.next("open", MAX_EXCHANGES);
+  await Bun.sleep(20);
+  expect(opened()).toEqual(["/one"]);
+  for (const index of [1, 2, 3]) await finish(index);
+  for (const [index, path] of paths.entries()) {
+    const open = await ide.next("open", MAX_EXCHANGES + index);
+    expect(new URL(open.url).pathname).toBe(path);
+    expect(new TextDecoder().decode(open.body!)).toBe(path);
+    respond(ide, open.id, [], [`answer to ${path}`]);
+    expect(await (await waiting[index]!).text()).toBe(`answer to ${path}`);
+  }
+  expect(opened()).toEqual(paths);
+  ide.port.close();
+});
 
-  // The abandoned request takes no slot, so the one behind it gets this one.
-  const open = await ide.next("open", MAX_EXCHANGES);
-  expect(new URL(open.url).pathname).toBe("/next");
-  expect(new TextDecoder().decode(open.body!)).toBe("payload");
-  expect((await abandoned).status).toBe(503);
-  await answer(MAX_EXCHANGES, "waited");
-  const response = await next;
-  expect(response.status).toBe(200);
-  expect(await response.text()).toBe("waited");
-  expect(new URL((await ide.next("open", MAX_EXCHANGES + 1)).url).pathname).toBe("/last");
+test("a request that waits for a slot holds back no cookie write and no socket, so a stream that needs the socket ends", async () => {
+  const { worker, page, ide, held, opened, finish } = await fullIde();
+  const waiting = worker.fetch(request("/waiting"), "page")!;
+  const target = new URL(COOKIE_PATH, ORIGIN);
+  target.searchParams.set("line", "client=1; Path=/");
+  const write = worker.fetch(request(target.href), "page")!;
+  const channel = new MessageChannel();
+  worker.message({ data: { type: SW_SOCKET }, ports: [channel.port2], source: page });
+  const cookie = await ide.next("cookie");
+  ide.reply({ t: "cookies", id: cookie.id, cookies: [] });
+  expect((await write).status).toBe(200);
+  await ide.next("socket");
+  expect(opened()).toEqual([]);
+  // The server ends this stream because the socket opened. Its slot then goes to the request that waited.
+  await finish(7);
+  expect(await (await held[7]!).text()).toBe("");
+  respond(ide, (await ide.next("open", MAX_EXCHANGES)).id, [], ["waited"]);
+  expect(await (await waiting).text()).toBe("waited");
+  channel.port1.close();
+  ide.port.close();
+});
 
-  // The port ends while a request waits: it fails with the ones in flight, and is not sent anywhere.
-  const stranded = worker.fetch(request("/stranded"), "page")!;
+test("a waiting request that is aborted leaves at once, alone or with every request of a closed page", async () => {
+  const { worker, ide, opened, finish } = await fullIde();
+  const single = new AbortController();
+  const closedPage = new AbortController();
+  const aborted = worker.fetch(request("/aborted", { signal: single.signal }), "page")!;
+  const closed = ["/closed-1", "/closed-2"].map(path => worker.fetch(request(path, { signal: closedPage.signal }), "other")!);
+  const live = worker.fetch(request("/live"), "page")!;
+  await Bun.sleep(20);
+  // Every slot stays taken: nothing but the abort itself answers these.
+  single.abort();
+  expect((await aborted).status).toBe(503);
+  expect(worker.attachments[0]!.waiting.size).toBe(3);
+  closedPage.abort();
+  expect((await Promise.all(closed)).map(response => response.status)).toEqual([503, 503]);
+  expect(worker.attachments[0]!.waiting.size).toBe(1);
+  expect(opened()).toEqual([]);
+  await finish(0);
+  respond(ide, (await ide.next("open", MAX_EXCHANGES)).id, [], ["live"]);
+  expect(await (await live).text()).toBe("live");
+  expect(opened()).toEqual(["/live"]);
+  ide.port.close();
+});
+
+test("requests that wait for a slot fail at once with the port, like those in flight, and are not sent anywhere", async () => {
+  const { worker, ide, held, opened } = await fullIde();
+  const waiting = ["/one", "/two"].map(path => worker.fetch(request(path), "page")!);
   await Bun.sleep(20);
   ide.reply({ t: "detach" });
-  const failed = await Promise.all([stranded, last].concat(held.slice(1)));
+  const failed = await Promise.all(waiting.concat(held));
   expect(new Set(failed.map(item => item.status))).toEqual(new Set([502]));
   expect(await failed[0]!.text()).toContain("disconnected");
-  expect(opened()).not.toContain("/stranded");
+  expect(opened()).toEqual([]);
+  ide.port.close();
+});
+
+test("requests that wait for a slot fail when the IDE tab went away without a word", async () => {
+  const { worker, clients, relays, attach } = setup({ idleCheckMs: 50 });
+  const ide = attach();
+  const held = Array.from({ length: MAX_EXCHANGES }, () => worker.fetch(request("/held"), "page")!);
+  await ide.next("open", MAX_EXCHANGES - 1);
+  const waiting = worker.fetch(request("/waiting"), "page")!;
+  await Bun.sleep(20);
+  clients.delete(relays[0]!.id);
+  expect((await waiting).status).toBe(502);
+  expect((await held[0]!).status).toBe(502);
   ide.port.close();
 });
 
