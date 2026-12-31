@@ -25,6 +25,7 @@ type CodecRuntime = { create(hooks: WorkerCodecHooks): WorkerCodec };
 type CodecFactory = (internal: { primordials: { Boolean: BooleanConstructor }; native: typeof native; require: (name: string) => unknown }) => CodecRuntime;
 type WorkerInternal = {
   primordials: { Boolean: BooleanConstructor };
+  web: Pick<typeof globalThis, "Event" | "EventTarget" | "MessageEvent">;
   native: typeof native;
   realTimers: { setImmediate(): void };
   require(name: string): unknown;
@@ -67,6 +68,7 @@ function workerErrorData() {
   };
   const internal: WorkerInternal = {
     primordials: { Boolean },
+    web: { Event, EventTarget, MessageEvent },
     native,
     realTimers: { setImmediate() {} },
     require(name: string) {

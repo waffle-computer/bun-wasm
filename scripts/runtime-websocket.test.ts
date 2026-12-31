@@ -34,7 +34,7 @@ test("WebSocket rejects unsupported TLS options before native connection or head
   const factory: (internal: object) => { clientClass(connection: unknown): new(input: string, options?: object) => object } = runInNewContext(readFileSync(output, "utf8"), {
     TextEncoder, TextDecoder, EventTarget, URL, SyntaxError, Error,
   });
-  const runtime = factory({ primordials: { Boolean }, require: () => ({ Buffer }), native: { hostConnect() { throw new Error("unexpected native connection"); } } });
+  const runtime = factory({ primordials: { Boolean }, web: { CloseEvent, ErrorEvent, Event, EventTarget, MessageEvent }, require: () => ({ Buffer }), native: { hostConnect() { throw new Error("unexpected native connection"); } } });
   const Socket = runtime.clientClass(class {});
   expect(() => new Socket("wss://127.0.0.1/")).toThrow("WebSocket requires a ws:// URL without credentials or a fragment");
   const options = { tls: {}, get headers() { throw new Error("headers read too early"); } };
@@ -154,8 +154,11 @@ const originalFailureMessage = `_fail(err, code = 1006) {
   event(this, "close", { code, reason: "", wasClean: false });
 }`;
 
+const runtimeClasses = /const \{ CloseEvent, ErrorEvent, Event, EventTarget, MessageEvent \} = internal\.web;/;
+
 function originalSyntax(text: string) {
-  text = originalStateSyntax(withoutPrimordials(text));
+  expect(text).toMatch(runtimeClasses);
+  text = originalStateSyntax(withoutPrimordials(text.replace(runtimeClasses, "")));
   const parsed = ts.createSourceFile("factory.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits: { start: number; end: number; replacement: string }[] = [];
   function visit(node: ts.Node) {
@@ -220,7 +223,7 @@ class Connection {
 function server(source: string, connection: Connection, handlers: () => object) {
   const factory: unknown = runInNewContext(source, { TextEncoder, TextDecoder, setTimeout, clearTimeout });
   if (typeof factory !== "function") throw new TypeError("Expected the factory");
-  const api: unknown = Reflect.apply(factory, undefined, [{ primordials: { Boolean }, require: () => ({ Buffer }), concatBytes: (chunks: readonly Uint8Array[]) => Buffer.concat(chunks), printError(error: unknown) { throw error; } }]);
+  const api: unknown = Reflect.apply(factory, undefined, [{ primordials: { Boolean }, web: { CloseEvent, ErrorEvent, Event, EventTarget, MessageEvent }, require: () => ({ Buffer }), concatBytes: (chunks: readonly Uint8Array[]) => Buffer.concat(chunks), printError(error: unknown) { throw error; } }]);
   return call(api, "serverSocket", [connection, handlers, {}, () => {}, () => 0]);
 }
 
@@ -281,6 +284,7 @@ function client(source: string, timers?: (() => void)[], observeRealm?: (realm: 
   if (typeof factory !== "function") throw new TypeError("Expected the factory");
   const api: unknown = Reflect.apply(factory, undefined, [{
     primordials: { Boolean },
+    web: { CloseEvent: SyntheticEvent, ErrorEvent: errorEvent, Event, EventTarget, MessageEvent: SyntheticEvent },
     require: () => ({ Buffer }),
     builtin: () => ({ createHash }),
     native: { hostConnect: () => 1 },
@@ -650,7 +654,7 @@ test("WebSocket message coercion preserves Bun's falsy thrown-value identity", (
   for (const sentinel of [0, false, "", null, undefined, 0n]) checkMessageCoercionThrow(source, sentinel);
 });
 
-test("WebSocket message coercion follows the ErrorEvent constructor lookup", () => {
+test("WebSocket errors are the runtime's events, whatever the program puts over ErrorEvent", () => {
   const order: string[] = [];
   const RuntimeErrorEvent = runtimeErrorEvent();
   const observed = clientFailure(emittedSource(), () => ({
@@ -661,5 +665,5 @@ test("WebSocket message coercion follows the ErrorEvent constructor lookup", () 
     Object.defineProperty(globals, "ErrorEvent", { get() { order.push("constructor"); return RuntimeErrorEvent; } });
   }, RuntimeErrorEvent);
   expect(observed.result.kind).toBe("returned");
-  expect(order).toEqual(["message", "constructor", "string"]);
+  expect(order).toEqual(["message", "string"]);
 });

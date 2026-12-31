@@ -1,0 +1,11 @@
+a worker that replaced them: [ "from the parent", "through a port of its own" ]
+exit: 0
+a port: {
+  map: Map(1) {
+    1: 2n,
+  },
+}
+closed
+a web worker: [ "to a web worker", "back" ]
+a socket: echo hello
+the program keeps its own: true

@@ -1,6 +1,8 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  // A program may replace the globals, as a DOM for tests does. The runtime's events stay its own.
+  const { Event, EventTarget, MessageEvent } = internal.web;
   type Route = BunWasm.WorkerRoute;
   type Graph = BunWasm.WorkerGraph;
   type Snapshot = BunWasm.PortSnapshot;
