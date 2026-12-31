@@ -1181,7 +1181,7 @@ class EngineHost {
     this.enterRoot();
     const { entry, internal } = this;
     const run = () => {
-      if (entry.kind === "eval") return this.importKey(entry.main);
+      if (entry.kind === "eval") return internal.runEval(entry.main);
       if (entry.kind === "test") return internal.runTests(entry.args);
       return internal.runMain(entry.main);
     };

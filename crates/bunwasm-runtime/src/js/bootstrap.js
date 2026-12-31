@@ -1165,6 +1165,7 @@
       return internal.hotRun.run(path);
     }
     if (typeof path !== "string") return scripts.run(path);
+    if (stdin) internal.require("node_globals");
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
@@ -1181,6 +1182,10 @@
     moduleCache[path] = mainModule;
     evaluateModule(mainModule, path, format);
     return undefined;
+  };
+  internal.runEval = path => {
+    internal.require("node_globals");
+    return internal.importModule(path);
   };
   internal.getMainModule = () => mainModule;
 
