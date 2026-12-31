@@ -25,6 +25,7 @@ declare namespace BunWasm {
     bind(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[]): void;
     paramNames(handle: SQLiteStatementHandle): (string | null)[];
     columns(handle: SQLiteStatementHandle): string[];
+    readOnly(handle: SQLiteStatementHandle): boolean;
     columnTypes(handle: SQLiteStatementHandle): SQLiteColumnType[];
     declaredTypes(handle: SQLiteStatementHandle): (string | null)[];
     paramsCount(handle: SQLiteStatementHandle): number;

@@ -21,7 +21,7 @@ Iterator closure resets the live native statement in a `finally` block, includin
 - Values are read once, in parameter order. Bytes are copied before the next getter can run. A detached buffer binds as an empty blob.
 - A call that fails leaves nothing of an earlier call bound, only the values before the failure. An out-of-range BigInt in safe-integer mode clears those too. Bun binds while it reads; the port reads first and then binds what it has.
 - A statement without parameters ignores its arguments. `db.prepare()` takes a single plain value and drops it when the statement needs another number of values. `db.run()` reports a wrong number in both cases.
-- `iterate()` stops with Bun's error when its statement was run again, also by a call that failed. Each execution counts up a number in the statement, and the iterator compares it.
+- `iterate()` stops with Bun's error when its statement was run again, also by a call that failed. The statement counts what takes its cursor, and the iterator compares that number. It is raised only right before a native call that resets the statement, because a replaced iterator no longer resets it itself, and the reset is what commits an `INSERT … RETURNING`. `columnTypes` refuses a writing statement before that, so a running iterator goes on.
 
 Because the port binds after reading, a getter that runs or finalizes the statement being bound differs: a value read before an inner call is still bound afterwards, and when a getter finalizes the statement and then throws, the finalized-statement error is reported.
 

@@ -214,7 +214,8 @@
     #strict: boolean;
     #safeIntegers: boolean;
     #proto: object | null = null;
-    // Counts what used the statement's one cursor, so that an iterator notices.
+    // Counts what took the statement's one cursor, so that an iterator notices. Raise it only right before a native
+    // call that resets the statement: a replaced iterator leaves the reset, and with it the commit, to that call.
     #runs = 0;
 
     // `params` (from `db.prepare(sql, params)`) are bound right away.
@@ -237,6 +238,7 @@
         readBindings(values, args, this.#names, this.#strict, this.#safeIntegers);
       } catch (error) {
         // The next call without arguments must not reuse what an earlier call bound.
+        this.#runs++;
         sql.bind(this.#id, values);
         throw error;
       }
@@ -246,9 +248,9 @@
     // Values to bind for a call's arguments, or undefined to keep the
     // previous bindings. Without parameters Bun ignores the arguments.
     #values(args: readonly unknown[]) {
+      const values = args.length === 0 || this.#names.length === 0 ? undefined : this.#read(args);
       this.#runs++;
-      if (args.length === 0 || this.#names.length === 0) return undefined;
-      return this.#read(args);
+      return values;
     }
 
     #shape<Row extends BunWasm.SQLiteRow | null>(row: Row): Row {
@@ -336,6 +338,9 @@
     }
 
     get columnTypes() {
+      if (!sql.readOnly(this.#id)) {
+        throw new Error("columnTypes is not available for non-read-only statements (INSERT, UPDATE, DELETE, etc.)");
+      }
       this.#runs++;
       return sql.columnTypes(this.#id);
     }

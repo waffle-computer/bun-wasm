@@ -1,5 +1,6 @@
 import { Database, SQLiteError, Statement } from "bun:sqlite";
 import { deepStrictEqual, doesNotThrow, equal, ok, throws } from "node:assert";
+import { rmSync } from "node:fs";
 
 const select = "select id from items order by id";
 const marker = new Error("iterator body marker");
@@ -216,6 +217,54 @@ withItems((db) => {
   equal(iterator.next().value?.id, 1);
   throws(() => iterator.next(), error => error instanceof SQLiteError && error.code === "SQLITE_ERROR" && error.errno === 1 && error.message.includes("integer overflow"));
   deepStrictEqual(iterator.next(), { value: undefined, done: true });
+  drop(db);
+});
+
+// Whatever happens to a writing statement while it is iterated, its row is committed when the loop is over:
+// another connection sees it and can write.
+const invalidated = /This iterator was invalidated/;
+const during: [string, RegExp | null, (statement: Statement, db: Database) => unknown][] = [
+  ["columnTypes that ends the loop", /non-read-only/, (statement) => statement.columnTypes],
+  ["columnTypes, caught", null, (statement) => throws(() => statement.columnTypes, /non-read-only/)],
+  ["declaredTypes", null, (statement) => statement.declaredTypes],
+  ["get", invalidated, (statement) => statement.get("again")],
+  ["run that breaks a constraint", invalidated, (statement) => throws(() => statement.run("book"), /UNIQUE/)],
+  ["refused value", invalidated, (statement) => throws(() => statement.all(new Date(0)), /Binding expected/)],
+  ["another iterator", invalidated, (statement) => Array.from(statement.iterate("again"))],
+  ["finalize", /^Statement has finalized$/, (statement) => statement.finalize()],
+  ["close", /^Database has closed$/, (_statement, db) => db.close()],
+];
+
+function countOrders(db: Database) {
+  return db.query("select count(*) as count from orders where item = 'book'").get()?.count;
+}
+
+for (const [name, end, act] of during) {
+  const path = "iterated.sqlite";
+  rmSync(path, { force: true });
+  const db = new Database(path);
+  db.run("create table orders (id integer primary key, item text unique)");
+  const statement = db.query("insert into orders(item) values (?) returning id");
+  const iterate = () => { for (const _ of statement.iterate("book")) act(statement, db); };
+  if (end) throws(iterate, (error) => error instanceof Error && end.test(error.message), name);
+  else iterate();
+  const other = new Database(path);
+  equal(countOrders(other), 1, name);
+  equal(other.run("insert into orders(item) values ('other')").changes, 1, name);
+  other.close(true);
+  db.close(true);
+  rmSync(path);
+}
+
+// columnTypes runs a reading statement, so it takes the cursor also when that run fails.
+withItems((db) => {
+  const statement = db.query("select case when (select count(*) from items) > 2 then abs(-9223372036854775808) else id end as id from items");
+  const iterator = statement.iterate();
+  equal(iterator.next().value?.id, 1);
+  db.run("insert into items values (3)");
+  throws(() => statement.columnTypes, /integer overflow/);
+  db.run("delete from items where id = 3");
+  throws(() => iterator.next(), invalidated);
   drop(db);
 });
 
