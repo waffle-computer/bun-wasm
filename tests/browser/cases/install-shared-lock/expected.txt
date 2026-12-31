@@ -293,11 +293,4 @@ bun.lock is as before
 esbuild runs
 lightningcss runs
 rolldown runs
-# replaced
-bun install → 0
-bun add helper → 1
-other bytes for esbuild-wasm@0.1.0 than node_modules/.bun-wasm.lock records
-[ "esbuild" ]
-bun install → 0
-esbuild runs
 registry → 143

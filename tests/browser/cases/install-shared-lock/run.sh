@@ -60,10 +60,5 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   project earlier '{"name":"app","dependencies":{"esbuild":"^0.1.0","lightningcss":"^1.0.0","rolldown":"^1.0.0"}}'
   cp "$here/page.lock" bun.lock
   install install --frozen-lockfile; install install; same bun.lock "$here/page.lock"; runs esbuild lightningcss rolldown
-  # A lockfile says nothing about a WebAssembly build, but the last install does.
-  project replaced '{"name":"replaced","dependencies":{"esbuild":"^0.1.0"}}'
-  install install; ask other-bytes; rm -rf node_modules/esbuild "$here/cache"
-  install add helper; grep -o 'other bytes for .*' "$here/log"; bun -e 'console.log(Object.keys(require("./package.json").dependencies))'
-  rm -rf node_modules; install install; runs esbuild
 fi
 kill $server; wait $server 2> /dev/null; echo "registry → $?"

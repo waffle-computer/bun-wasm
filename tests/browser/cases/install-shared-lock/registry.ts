@@ -31,6 +31,12 @@ const packages: Published[] = ["0.1.0", "0.2.0"].flatMap((version): Published[] 
   { name: "@next/swc-linux-x64", version: "16.0.0", ...linux, code: native },
   { name: "@next/swc-wasm-nodejs", version: "16.0.0", code: wasm },
   { name: "tool", version: "1.0.0", dependencies: { esbuild: "^0.1.0" }, code: 'module.exports = require("esbuild");\n' },
+  // Bun on Linux ignores `wasm32` in these lists.
+  { name: "for-wasm32", version: "1.0.0", cpu: ["wasm32"], code: wasm },
+  { name: "for-wasm32-and-x64", version: "1.0.0", cpu: ["wasm32", "x64"], code: wasm },
+  { name: "for-wasm32-not-x64", version: "1.0.0", cpu: ["wasm32", "!x64"], code: wasm },
+  { name: "for-any-and-wasm32", version: "1.0.0", cpu: ["any", "wasm32"], code: wasm },
+  { name: "not-for-wasm32", version: "1.0.0", cpu: ["riscv64"], code: native },
 ]);
 
 /** The same bytes from every build of Bun, so that a lockfile fits all of them. */
@@ -56,7 +62,7 @@ function tarEntry(name: string, text: string): Buffer {
 
 const archives = new Map<string, Uint8Array<ArrayBuffer>>();
 const documents = new Map<string, { name: string; "dist-tags": { latest: string }; versions: Record<string, unknown> }>();
-function publish({ code, ...manifest }: Published): void {
+function publish({ code, ...manifest }: Published, hasDigest = true): void {
   const { name, version } = manifest;
   const archive = gzip(Buffer.concat([tarEntry("package.json", JSON.stringify(manifest)), tarEntry("index.js", code), Buffer.alloc(1024)]));
   const path = `/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
@@ -64,10 +70,10 @@ function publish({ code, ...manifest }: Published): void {
   const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(archive).digest("base64")}`;
   const document = documents.get(name) ?? { name, "dist-tags": { latest: version }, versions: {} };
   document["dist-tags"].latest = version;
-  document.versions[version] = { ...manifest, dist: { tarball: at + path, integrity } };
+  document.versions[version] = { ...manifest, dist: { tarball: at + path, ...(hasDigest && { integrity }) } };
   documents.set(name, document);
 }
-packages.forEach(publish);
+for (const published of packages) publish(published);
 
 let requests = 0;
 /** What the script asks for between two installs. */
@@ -81,8 +87,20 @@ const orders: Record<string, () => string> = {
     publish({ name: "napi-wasm", version: "1.1.0", code: wasm });
     return "";
   },
-  "/other-bytes": () => {
-    publish({ name: "esbuild-wasm", version: "0.1.0", code: `${wasm}// Other bytes.\n` });
+  "/no-digest": () => {
+    publish({ name: "esbuild-wasm", version: "0.1.0", code: `${wasm}// Other bytes without a digest.\n` }, false);
+    return "";
+  },
+  "/still-no-digest": () => {
+    publish({ name: "esbuild-wasm", version: "0.1.0", code: `${wasm}// Yet other bytes without a digest.\n` }, false);
+    return "";
+  },
+  "/without-build": () => {
+    publish({ name: "esbuild", version: "0.3.0", code: native });
+    return "";
+  },
+  "/new-helper": () => {
+    publish({ name: "helper", version: "1.0.0", code: 'module.exports = "is new";\n' });
     return "";
   },
 };

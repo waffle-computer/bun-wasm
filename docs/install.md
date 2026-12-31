@@ -140,8 +140,8 @@ what it refuses.
 Unit tests in `crates/bunwasm-pm` cover the table of WebAssembly builds, archive extraction and the
 command line: `cargo test --locked --offline -p bunwasm-pm`. `tests/browser/cases/install-packages`
 adds, lists, reinstalls and removes packages in a page, against a registry that it starts itself.
-`tests/browser/cases/install-shared-lock` does so with lockfiles from Linux. Its output up to `# earlier` is what Bun on
-Linux prints for the same script. The cases of `tests/browser/sandbox/` install real projects from npm.
+`tests/browser/cases/install-shared-lock` does so with lockfiles from Linux, and `install-page-builds` with what a page
+adds to them. Up to `# earlier` and `# overrides`, their output is what Bun on Linux prints for the same script. The cases of `tests/browser/sandbox/` install real projects from npm.
 
 ## WebAssembly distributions
 
@@ -156,11 +156,21 @@ installer puts the official WebAssembly build into `node_modules`:
 | `next` 15 and 16 | also `@next/swc-wasm-nodejs` |
 | `rolldown`, `oxc-parser`, `oxc-transform` | also `@<name>/binding-wasm32-wasi`, for the versions that don't list it |
 
-A build has exactly the version of the package that it stands for, and its files are unchanged. If that version of it
-isn't published, the install fails. This holds for dependencies of dependencies too. Projects keep their names and
-imports. Rollup before version 4 is JavaScript and stays as it is. A package with `wasm32` in its `cpu` field needs no
-entry in this table: `@rolldown/binding-wasm32-wasi` and its like are installed because they fit. With `--cpu` for
-another processor nothing is exchanged. The table is in `crates/bunwasm-pm/src/platform_manifest.rs`.
+A build comes from the npm registry and has exactly the version of the package that it stands for. Its files are
+unchanged. This holds for dependencies of dependencies too. Projects keep their names and imports. Rollup before version 4
+is JavaScript and stays as it is. With `--cpu` for another processor nothing is exchanged. The table is in
+`crates/bunwasm-pm/src/platform_manifest.rs`.
+
+- **The project's `overrides`, catalogs, aliases and workspaces don't apply to a build**, because the project didn't ask
+  for it. A rule for `esbuild-wasm` is not a rule for `esbuild`. What a build needs in turn is a dependency like others:
+  `overrides` for `napi-wasm`, which `lightningcss-wasm` needs, apply. Workspaces don't stand in for it.
+- **Only what is installed gets one.** `--production`, `--omit` and `--filter` leave out the builds of the packages that
+  they leave out.
+- **If the registry doesn't have it**, the install fails and names both packages. An optional dependency is left out with a
+  warning. Another version is never taken.
+
+A package with `wasm32` in its `cpu` field needs no entry in this table: `@rolldown/binding-wasm32-wasi` and its like are
+installed because they fit.
 
 The browser compiles and runs their WebAssembly itself. `esbuild-wasm` starts its service as a child process: its Node
 API spawns `node`, which is Bun here, and that process runs `esbuild.wasm`. Parent and child talk over pipes and share the
@@ -186,24 +196,44 @@ copy. The lockfile itself is what it compares and saves.
 A lockfile from Linux has no digest for a package that it doesn't name:
 
 - **Named in the lockfile**, like `@rolldown/binding-wasm32-wasi`, which `rolldown` lists: the lockfile has its version and
-  its digest, and those of what it needs. Bun on Linux knows no processor `wasm32` and writes `"cpu": "none"`. A page
-  takes that for WebAssembly if the name of the package has `wasm32` in it, and writes the same when it saves.
+  its digest, and those of what it needs.
 - **Not named**, like `esbuild-wasm`: its version is the locked version of `esbuild`. The first install takes the SHA-512
-  digest that the registry has for that version and checks the archive against it. What it needs in turn, like
-  `napi-wasm` for `lightningcss-wasm`, resolves within its range. `minimumReleaseAge` applies to those, and not to the
-  WebAssembly build itself, whose version the lockfile has decided. If no version of `napi-wasm` is old enough, the
-  install fails, also a frozen one.
+  digest that the registry has for that version and checks the archive against it. If the registry has none, the installer
+  computes it from the archive. What it needs in turn resolves within its range. `minimumReleaseAge` applies to those, and
+  not to the WebAssembly build itself, whose version the lockfile has decided. If no version of `napi-wasm` is old
+  enough, the install fails, also a frozen one.
 
-An install keeps the copy with all of these versions and digests in `node_modules/.bun-wasm.lock`, as npm keeps
-`node_modules/.package-lock.json`. The next install of the same `bun.lock` takes them from there and asks no registry
-for versions, not even with an empty cache. If `bun.lock` has changed, the versions below a WebAssembly build stay as long as they
-fit, and an install fails if the registry has another digest for a version that is recorded. A new clone of a project
-has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too, name the build in
-`package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers use the
-WebAssembly build as well.
+An install keeps the copy in `node_modules/.bun-wasm.lock`, as npm keeps `node_modules/.package-lock.json`. `bun.lock`
+decides, and this record only saves work:
+
+- It is used as it is only for exactly the `bun.lock` that it was made from. That install asks no registry for versions,
+  not even with an empty cache.
+- For any other `bun.lock` the copy is made anew. Only the packages that the installer has added itself are taken from the
+  record, each with its version, digest and list of dependencies. So `napi-wasm` stays at its version as long as
+  that fits, and `bun remove` needs no request. A package that `bun.lock` names is never taken from it.
+- Its digest pins an added package for good. Other bytes for the same version fail the integrity check, also if the
+  registry no longer names a digest.
+- A record that is damaged or missing costs the next install some requests, and so does one that can't be written.
+
+A new clone of a project has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too,
+name the build in `package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers
+use the WebAssembly build as well.
 
 `bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
 WebAssembly builds that are in use.
+
+### Packages for `wasm32`
+
+Bun on Linux doesn't know `wasm32` and ignores it in a `cpu` list. It records `["wasm32"]` as `"none"`, like a list with
+only `riscv64`, and `["wasm32", "x64"]` as `"x64"`. A page writes the same. What it installs is another question, and the
+registry's own list answers it. A package that was just resolved has that list. For one from a lockfile the installer
+asks the registry, once, and keeps the answer in the record. It asks for
+
+- packages recorded as `"none"`, and
+- packages for other processors that a dependency needs which isn't optional.
+
+An optional package recorded as `"x64"` is not asked for: a project has dozens of those, and hardly any lists `wasm32`
+too. Such a package is installed when it is resolved, and left out after a new clone.
 
 An earlier version of the installer wrote `esbuild-wasm` into `bun.lock` itself. Such a lockfile installs as before, and
 is left as it is. Delete it and run `bun install` to get one for all computers.

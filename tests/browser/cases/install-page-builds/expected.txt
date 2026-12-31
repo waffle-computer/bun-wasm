@@ -1,0 +1,174 @@
+# processors
+bun install → 0
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "for-any-and-wasm32": "1.0.0",
+        "for-wasm32": "1.0.0",
+        "for-wasm32-and-x64": "1.0.0",
+        "for-wasm32-not-x64": "1.0.0",
+        "not-for-wasm32": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "for-any-and-wasm32": ["for-any-and-wasm32@1.0.0", "http://127.0.0.1:4874/for-any-and-wasm32/-/for-any-and-wasm32-1.0.0.tgz", {}, "sha512-SdF/FRwg4+7bkfMgeSzDRj9O0PlR8c6TBHfrccWNcxBho9Jeiq/z7RBG0cw9eYXhbFWEis1YzSQd22FEcBANKw=="],
+
+    "for-wasm32": ["for-wasm32@1.0.0", "http://127.0.0.1:4874/for-wasm32/-/for-wasm32-1.0.0.tgz", { "cpu": "none" }, "sha512-OtiVSWRMrA0sL3L3YHhWTa99pzJpHasE7DUmtozqQBJ5dlJDQyfP1Q++J/y2nm+S9rlw4zL/jHarZ8QVvELz1A=="],
+
+    "for-wasm32-and-x64": ["for-wasm32-and-x64@1.0.0", "http://127.0.0.1:4874/for-wasm32-and-x64/-/for-wasm32-and-x64-1.0.0.tgz", { "cpu": "x64" }, "sha512-MlHZPi2QU+e4nXx8rHQsjyrFhDaEziWz9X3C4mEdQI2j3epq2HKT8WYLbJk5NzTAgLILz+F0RRXwYOjjUV8CJA=="],
+
+    "for-wasm32-not-x64": ["for-wasm32-not-x64@1.0.0", "http://127.0.0.1:4874/for-wasm32-not-x64/-/for-wasm32-not-x64-1.0.0.tgz", { "cpu": "!x64" }, "sha512-roWM0vIo+YRP4hraWgg7DR1qUk9LGio48fdxZktyiO/bsE09tZ9IyLQVLdu49iv/X/6cLwLa7TdNeSS61/OuTg=="],
+
+    "not-for-wasm32": ["not-for-wasm32@1.0.0", "http://127.0.0.1:4874/not-for-wasm32/-/not-for-wasm32-1.0.0.tgz", { "cpu": "none" }, "sha512-eaQ3+oMD5hJ+02foJc3tOyYxUMDZDI9ASmsEPM70lQG2IsYv5AsZwlxtuCTrdQIQg1KEGTY3imzdz1/Z+58+3Q=="],
+  }
+}
+bun ci → 0
+bun.lock is as before
+# production
+bun install --lockfile-only → 0
+bun install --production → 0
+helper 1.0.0
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "helper": "1.0.0",
+      },
+      "devDependencies": {
+        "esbuild": "0.3.0",
+      },
+    },
+  },
+  "packages": {
+    "esbuild": ["esbuild@0.3.0", "http://127.0.0.1:4874/esbuild/-/esbuild-0.3.0.tgz", {}, "sha512-KajqcqW/X0NqRJwJy2EgtEOAUy1sbo5WW5zGW6c+wgp/cwrTerh0rlW6kWZ4gXSTpflN4s4rRefsAi080hyYQg=="],
+
+    "helper": ["helper@1.0.0", "http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz", {}, "sha512-r93WPDPPBqYr1NBhmb0Y4OtQNkzCgkuSK2yE4YDdMtGXHcVfuOfdxsVEQe8iqbDKivsisii7sfQRcswRGhPK1g=="],
+  }
+}
+# filtered
+bun install --lockfile-only → 0
+bun install --filter one → 0
+helper 1.0.0
+# optional
+bun install → 0
+helper 1.0.0
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "helper": "1.0.0",
+      },
+      "optionalDependencies": {
+        "esbuild": "0.3.0",
+      },
+    },
+  },
+  "packages": {
+    "esbuild": ["esbuild@0.3.0", "http://127.0.0.1:4874/esbuild/-/esbuild-0.3.0.tgz", {}, "sha512-KajqcqW/X0NqRJwJy2EgtEOAUy1sbo5WW5zGW6c+wgp/cwrTerh0rlW6kWZ4gXSTpflN4s4rRefsAi080hyYQg=="],
+
+    "helper": ["helper@1.0.0", "http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz", {}, "sha512-r93WPDPPBqYr1NBhmb0Y4OtQNkzCgkuSK2yE4YDdMtGXHcVfuOfdxsVEQe8iqbDKivsisii7sfQRcswRGhPK1g=="],
+  }
+}
+bun install → 0
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "helper": "1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "helper": ["helper@1.0.0", "http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz", {}, "sha512-r93WPDPPBqYr1NBhmb0Y4OtQNkzCgkuSK2yE4YDdMtGXHcVfuOfdxsVEQe8iqbDKivsisii7sfQRcswRGhPK1g=="],
+  }
+}
+# override
+bun install → 0
+esbuild 0.1.0 runs
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "esbuild": "0.1.0",
+      },
+    },
+  },
+  "overrides": {
+    "esbuild-wasm": "0.2.0",
+  },
+  "packages": {
+    "@esbuild/linux-x64": ["@esbuild/linux-x64@0.1.0", "http://127.0.0.1:4874/@esbuild/linux-x64/-/linux-x64-0.1.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-UZ8CXvBriIcnceVkyq/igIpqhNHcKGgJWTWjer8QKw4Ik1cXSEZIbi9PBG4vGPnxH/kBArG9p90X9Bbs1/Tkzw=="],
+
+    "esbuild": ["esbuild@0.1.0", "http://127.0.0.1:4874/esbuild/-/esbuild-0.1.0.tgz", { "optionalDependencies": { "@esbuild/linux-x64": "0.1.0" }, "hasInstallScript": true }, "sha512-3y+KZZz1K3Hdko1RW/v/1yMb23ED3E+J/LuQpAilMwnuS6CWEvbf3Nf2aeosp6NyWoQTJk9LgofzQ1RR4ZV/2g=="],
+  }
+}
+# scoped
+bun install → 0
+esbuild 0.1.0 runs
+# aliased
+bun install → 0
+esbuild 0.1.0 runs
+# workspace-hoisted
+bun install --linker hoisted → 0
+esbuild 0.1.0 runs
+# workspace-isolated
+bun install --linker isolated → 0
+esbuild 0.1.0 runs
+# tarball
+bun install → 0
+bun install --force → 0
+is new
+esbuild 0.1.0 runs
+# overrides
+bun install → 0
+napi-wasm 1.0.0
+bun ci → 0
+napi-wasm 1.1.0
+# other-version
+bun install → 0
+# damaged
+bun install → 0
+with the rest of another record
+bun ci → 0
+esbuild 0.1.0 runs
+with more of the rest
+bun ci → 0
+esbuild 0.1.0 runs
+with another record
+bun ci → 0
+esbuild 0.1.0 runs
+with half a record
+bun ci → 0
+esbuild 0.1.0 runs
+with its beginning
+bun ci → 0
+esbuild 0.1.0 runs
+with no record
+bun ci → 0
+esbuild 0.1.0 runs
+node_modules/.bun-wasm.lock is as before
+with no way to write one
+bun ci → 0
+esbuild 0.1.0 runs
+# digest
+bun install → 0
+bun add helper → 1
+Integrity check failed for tarball: esbuild-wasm
+bun install --force → 1
