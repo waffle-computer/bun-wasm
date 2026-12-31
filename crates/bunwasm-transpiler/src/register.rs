@@ -1475,8 +1475,11 @@ mod tests {
     fn fixture_records_are_current() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/esm-loader");
+        // Files beside the cases are notes for the browser runner.
         for case in std::fs::read_dir(&root).unwrap().flatten() {
-            check_fixture_records(&case.path());
+            if case.path().is_dir() {
+                check_fixture_records(&case.path());
+            }
         }
     }
 
