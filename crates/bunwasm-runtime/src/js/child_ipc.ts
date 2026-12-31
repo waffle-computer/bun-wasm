@@ -19,7 +19,7 @@
   }
 
   function callbackOf(handle: unknown, options: unknown, callback: unknown): Callback | undefined {
-    const candidate = typeof handle === "function" ? handle : typeof options === "function" ? options : callback;
+    const candidate = [handle, options].find(argument => typeof argument === "function") ?? callback;
     if (candidate !== undefined && typeof candidate !== "function") throw new TypeError("IPC callback must be a function");
     if (typeof candidate !== "function") return undefined;
     return error => candidate(error);

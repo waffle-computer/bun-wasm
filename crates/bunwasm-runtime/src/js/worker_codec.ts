@@ -409,30 +409,30 @@
       return node.length === 5 && typeof node[1] === "string" && Object.hasOwn(views, node[1])
         && validView(node[2], node[3], node[4], viewWidth(node[1]));
     }
-    function validError(node: unknown[]) {
-      return strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string") && ref(node[4]);
+    /** The name, the message and the stack of an error. */
+    function validText(node: unknown[]) {
+      return strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string");
     }
     function valid(node: unknown): boolean {
       if (!Array.isArray(node)) return false;
       switch (node[0]) {
         case "undefined": case "null": return node.length === 1;
         case "number": return node.length === 2 && validNumber(node[1]);
-        case "string": case "bigint": case "date": return node.length === 2 && typeof node[1] === "string";
+        case "string": case "bigint": case "date": case "crypto-key": return node.length === 2 && typeof node[1] === "string";
         case "boolean": return node.length === 2 && typeof node[1] === "boolean";
         case "object": return pairs(node[1], true);
         case "array": return Number.isSafeInteger(node[1]) && node[1] >= 0 && node[1] <= 0xffffffff && pairs(node[2], true);
         case "map": return pairs(node[1], false);
         case "set": return Array.isArray(node[1]) && node[1].every(ref);
         case "blob": return node.length === 3 && canonicalBase64(node[1]) && typeof node[2] === "string";
-        case "crypto-key": return node.length === 2 && typeof node[1] === "string";
         case "regexp": return strings(node.slice(1)) && node.length === 3;
         case "shared": return validShared(node, objects);
         case "wasm-module": case "wasm-memory": return validWasm(node, objects, nodes);
         case "buffer": return validBuffer(node);
         case "node-buffer": return validNodeBuffer(node);
         case "view": return validViewNode(node);
-        case "error": return validError(node);
-        case "exception": return node.length === 4 && strings(node.slice(1, 3)) && (node[3] === null || typeof node[3] === "string");
+        case "error": return validText(node) && ref(node[4]);
+        case "exception": return node.length === 4 && validText(node);
         case "boxed": return ref(node[1]);
         case "port": return node.length === 3 && ref(node[2]) && validPort(node[1], depth, nodeBuffer, objects);
         default: return false;

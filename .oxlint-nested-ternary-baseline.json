@@ -33,9 +33,6 @@
       "c55d3a6dae702495",
       "e902dd8d1941210f"
     ],
-    "crates/bunwasm-runtime/src/js/child_ipc.ts": [
-      "85b7d76574e7837c"
-    ],
     "crates/bunwasm-runtime/src/js/compression_streams.ts": [
       "2980c3cd60e31669"
     ],

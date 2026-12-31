@@ -20,6 +20,7 @@ lines leave at once again. Without the buffer a line of a burst costs two to thr
 burst when a signal comes from outside, while the program works on without printing, is still lost.
 
 `process.kill`, `process.abort`, the removal of a signal's handler, the start of a child and every exit write the
-buffer first. `process.abort` ends the process with SIGABRT. The fixture `signal-keeps-output` compares all of these with Linux.
+buffer first. `process.abort` ends the process with SIGABRT,
+and throws in a worker as in Bun. The fixture `signal-keeps-output` compares all of these with Linux.
 
 The terminal on the page has no pipe reader to close. A parent process can cancel a child's output reader. The [closed-pipe fixture](../../tests/fixtures/pipe-closed-child/index.ts) checks both stdout and stderr with listeners, callbacks and synchronous writes.

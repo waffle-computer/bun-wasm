@@ -27,6 +27,8 @@
   };
   /** Beyond it a number is no process ID, and would lose bits on its way to the kernel. */
   const MAX_PID = 0x7fffffff;
+  /** What a shell says of a process that SIGABRT has ended. */
+  const ABORT_STATUS = 134;
   function signalFailure(result: number, syscall: string) {
     const [code, errno] = signalErrors[result] ?? ["EIO", -5];
     return Object.assign(new Error(`${syscall} ${code}`), { code, errno, syscall });
@@ -475,7 +477,14 @@
       internal.exitStarted = true;
       native.exit(byte);
     },
-    abort: () => { internal.traceExit("process.abort", 134); internal.exitStarted = true; native.abort(); },
+    abort() {
+      if (!internal.require("worker_threads").isMainThread) {
+        throw Object.assign(new TypeError("process.abort() is not supported in workers"), { code: "ERR_WORKER_UNSUPPORTED_OPERATION" });
+      }
+      internal.traceExit("process.abort", ABORT_STATUS);
+      internal.exitStarted = true;
+      native.abort();
+    },
     // Bun's contract where the process image cannot be replaced (its Windows build):
     // workers are rejected first, then the main thread warns once and throws.
     execve() {
