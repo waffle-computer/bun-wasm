@@ -379,7 +379,7 @@
     if (body.kind === "port-wake") {
       const port = typeof body.id === "string" ? localPorts.get(body.id) : undefined;
       // Read only: the end of the pump accepts, once it knows where the broadcasts belong.
-      if (port) portOps.acceptThrough(port, 0);
+      if (port) portOps.readLane(port);
       return;
     }
     if (body.kind === "port-data" || body.kind === "port-close") {
@@ -999,15 +999,20 @@
       return receivedSettled();
     }
     /**
-     * Accepts, in order, the messages numbered below `limit` that its peer has committed by now.
-     * It never throws, so the frame that asks for it is not lost: what a failed read or accept
-     * leaves is still there for the pump, which tries again and reports the failure.
+     * Reads the lane without accepting what it holds. It never throws, so the frame that asks
+     * for it is not lost: the pump reads again and reports a failure that lasts.
      */
+    static #readLane(port: MessagePort) {
+      try { MessagePort.#drainLane(port, true); }
+      catch { /* still owed */ }
+    }
+    /** Accepts, in order, the messages numbered below `limit` that its peer has committed by now. */
     static #acceptThrough(port: MessagePort, limit: number) {
-      try {
-        MessagePort.#drainLane(port, true);
-        if (port.#state?.phase === "open") port.#accept(limit);
-      } catch { /* still owed */ }
+      const state = port.#state;
+      if (state?.phase !== "open" || state.received >= limit) return;
+      MessagePort.#readLane(port);
+      try { port.#accept(limit); }
+      catch { /* the pump accepts what is left */ }
     }
     /** What the port has accepted keeps its place before work queued after this call. */
     static #select(port: MessagePort) {
@@ -1315,7 +1320,7 @@
     }
     static get internals() {
       return { pair: MessagePort.#pair, restore: MessagePort.#restore, activate: MessagePort.#activate,
-        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, discardRestored: MessagePort.#discardRestored, resume: MessagePort.#resume, receive: MessagePort.#receive, drainLane: MessagePort.#drainLane, acceptThrough: MessagePort.#acceptThrough, select: MessagePort.#select, peer: MessagePort.#peer, receivePacket: MessagePort.#receivePacket,
+        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, discardRestored: MessagePort.#discardRestored, resume: MessagePort.#resume, receive: MessagePort.#receive, drainLane: MessagePort.#drainLane, readLane: MessagePort.#readLane, acceptThrough: MessagePort.#acceptThrough, select: MessagePort.#select, peer: MessagePort.#peer, receivePacket: MessagePort.#receivePacket,
         isClosed: MessagePort.#isClosed, drained: MessagePort.#drained, sent: MessagePort.#sent, received: MessagePort.#received,
         forward: (port: MessagePort, type: "message" | "messageerror", listener: EventListener) => port.#registerForwarder(type, listener) };
     }
