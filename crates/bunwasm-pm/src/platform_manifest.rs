@@ -1,8 +1,9 @@
-//! Declarative WebAssembly platform-distribution manifest for `bun-pm.wasm`.
+//! The WebAssembly builds that `bun-pm.wasm` installs for native packages.
 //!
-//! Keeps every package substitution, native-binding promotion, and temporary
-//! runtime pin in one auditable table instead of scattering heuristics through
-//! upstream `bun_install`.
+//! Every exchange, added binding and temporary pin is an entry of a table here. They apply to
+//! what an install puts into `node_modules`, never to registry metadata or `bun.lock`:
+//! `PackageManager/page_lockfile.rs` of the installer asks for them. The rest of this file prunes
+//! registry metadata and refuses credentials in it.
 
 use serde_json::{Map, Value};
 
@@ -15,11 +16,17 @@ pub struct PackageSubstitution {
     pub major_filter: Option<u64>,
 }
 
-/// Promotes a package's `@<pkg>/binding-wasm32-wasi` binding into required
-/// `dependencies` when upstream only lists native OS/CPU optional bindings.
-pub struct NativeBindingPromotion {
+/// A package that loads its binding from a package per platform, and doesn't list the one for
+/// WebAssembly in some or all versions.
+pub struct WasmBinding {
     pub package: &'static str,
-    pub wasm_binding: &'static str,
+    pub binding: &'static str,
+    /// What the names of its bindings for processors start with.
+    pub native_prefix: &'static str,
+    /// What the names of its bindings for WebAssembly start with.
+    pub wasm_prefix: &'static str,
+    /// The major versions that can load the binding. Empty for all of them.
+    pub majors: &'static [u64],
 }
 
 /// Exact dependency version pin for a known upstream wasm-binding compatibility bug.
@@ -50,18 +57,34 @@ pub const PACKAGE_SUBSTITUTIONS: &[PackageSubstitution] = &[
     },
 ];
 
-pub const NATIVE_BINDING_PROMOTIONS: &[NativeBindingPromotion] = &[
-    NativeBindingPromotion {
+pub const WASM_BINDINGS: &[WasmBinding] = &[
+    WasmBinding {
         package: "rolldown",
-        wasm_binding: "@rolldown/binding-wasm32-wasi",
+        binding: "@rolldown/binding-wasm32-wasi",
+        native_prefix: "@rolldown/binding-",
+        wasm_prefix: "@rolldown/binding-wasm32-",
+        majors: &[],
     },
-    NativeBindingPromotion {
+    WasmBinding {
         package: "oxc-parser",
-        wasm_binding: "@oxc-parser/binding-wasm32-wasi",
+        binding: "@oxc-parser/binding-wasm32-wasi",
+        native_prefix: "@oxc-parser/binding-",
+        wasm_prefix: "@oxc-parser/binding-wasm32-",
+        majors: &[],
     },
-    NativeBindingPromotion {
+    WasmBinding {
         package: "oxc-transform",
-        wasm_binding: "@oxc-transform/binding-wasm32-wasi",
+        binding: "@oxc-transform/binding-wasm32-wasi",
+        native_prefix: "@oxc-transform/binding-",
+        wasm_prefix: "@oxc-transform/binding-wasm32-",
+        majors: &[],
+    },
+    WasmBinding {
+        package: "next",
+        binding: "@next/swc-wasm-nodejs",
+        native_prefix: "@next/swc-",
+        wasm_prefix: "@next/swc-wasm-",
+        majors: &[15, 16],
     },
 ];
 
@@ -112,156 +135,6 @@ pub fn lookup_package_substitution(
         return Some(entry.replacement);
     }
     None
-}
-
-const NEXT_SWC_WASM_BACKEND: &str = "@next/swc-wasm-nodejs";
-
-fn should_adapt_packument(package_name: &str) -> bool {
-    package_name == "next"
-        || NATIVE_BINDING_PROMOTIONS
-            .iter()
-            .any(|entry| entry.package == package_name)
-        || DEPENDENCY_VERSION_PINS
-            .iter()
-            .any(|entry| entry.package == package_name)
-}
-
-/// Adds Next's official `@next/swc-wasm-nodejs` compiler to Next 15 and 16
-/// metadata when all native optional `@next/swc-*` packages match Next's exact
-/// version and no `@next/swc-wasm-nodejs` entry is already declared.
-fn promote_next_swc(package_name: &str, version_key: &str, meta: &mut Map<String, Value>) -> bool {
-    if package_name != "next" {
-        return false;
-    }
-    let version = meta
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or(version_key)
-        .to_owned();
-    if !version.starts_with("15.") && !version.starts_with("16.") {
-        return false;
-    }
-    let already_declared = ["dependencies", "optionalDependencies"]
-        .iter()
-        .any(|field| {
-            meta.get(*field)
-                .and_then(Value::as_object)
-                .is_some_and(|map| map.contains_key(NEXT_SWC_WASM_BACKEND))
-        });
-    if already_declared {
-        return false;
-    }
-    let Some(optional) = meta.get("optionalDependencies").and_then(Value::as_object) else {
-        return false;
-    };
-    let mut saw_native = false;
-    for (dep_name, dep_ver) in optional {
-        if !dep_name.starts_with("@next/swc-") || dep_name.starts_with("@next/swc-wasm-") {
-            continue;
-        }
-        if dep_ver.as_str() != Some(version.as_str()) {
-            return false;
-        }
-        saw_native = true;
-    }
-    if !saw_native {
-        return false;
-    }
-    let deps = meta
-        .entry("dependencies")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let Some(deps_obj) = deps.as_object_mut() else {
-        return false;
-    };
-    deps_obj.insert(NEXT_SWC_WASM_BACKEND.to_owned(), Value::String(version));
-    true
-}
-
-fn promote_wasm_binding(
-    package_name: &str,
-    version_key: &str,
-    meta: &mut Map<String, Value>,
-) -> bool {
-    let Some(promotion) = NATIVE_BINDING_PROMOTIONS
-        .iter()
-        .find(|entry| entry.package == package_name)
-    else {
-        return false;
-    };
-    let version = meta
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or(version_key)
-        .to_owned();
-    let Some(optional) = meta.get("optionalDependencies").and_then(Value::as_object) else {
-        return false;
-    };
-    let prefix = format!("@{package_name}/binding-");
-    let wasm_prefix = format!("{prefix}wasm32-");
-    let mut saw_native = false;
-    for (dep_name, dep_ver) in optional {
-        if !dep_name.starts_with(&prefix) || dep_name.starts_with(&wasm_prefix) {
-            continue;
-        }
-        if dep_ver.as_str() != Some(version.as_str()) {
-            return false;
-        }
-        saw_native = true;
-    }
-    if !saw_native {
-        return false;
-    }
-    if let Some(opt_mut) = meta
-        .get_mut("optionalDependencies")
-        .and_then(Value::as_object_mut)
-    {
-        opt_mut.remove(promotion.wasm_binding);
-    }
-    let deps = meta
-        .entry("dependencies")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let Some(deps_obj) = deps.as_object_mut() else {
-        return false;
-    };
-    deps_obj.insert(promotion.wasm_binding.to_owned(), Value::String(version));
-    true
-}
-
-fn apply_version_pins(
-    package_name: &str,
-    version_key: &str,
-    meta: &mut Map<String, Value>,
-) -> bool {
-    let mut changed = false;
-    let version = meta
-        .get("version")
-        .and_then(Value::as_str)
-        .unwrap_or(version_key)
-        .to_owned();
-    for pin in DEPENDENCY_VERSION_PINS {
-        if pin.package != package_name || pin.version != version {
-            continue;
-        }
-        let Some(deps) = meta.get_mut("dependencies").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        let peers_match = pin
-            .required_peers
-            .iter()
-            .all(|(k, v)| deps.get(*k).and_then(Value::as_str) == Some(*v));
-        if !peers_match {
-            continue;
-        }
-        let current = deps.get(pin.dependency).and_then(Value::as_str);
-        if current.is_some_and(|val| pin.from_ranges.contains(&val)) {
-            deps.insert(
-                pin.dependency.to_owned(),
-                Value::String(pin.pinned.to_owned()),
-            );
-            changed = true;
-        }
-    }
-    changed
 }
 
 const ROOT_PACKUMENT_FIELDS: [&str; 6] =
@@ -468,8 +341,7 @@ pub fn adapt_packument_with_secrets(
     json_buffer: &[u8],
     secrets: &[&str],
 ) -> Result<Option<Vec<u8>>, ()> {
-    let may_need_scan = should_adapt_packument(expected_name)
-        || !secrets.is_empty()
+    let may_need_scan = !secrets.is_empty()
         || json_buffer
             .iter()
             .any(|&b| matches!(b, b'@' | b'?' | b'\\' | b'='));
@@ -499,11 +371,6 @@ pub fn adapt_packument_with_secrets(
             continue;
         };
         changed |= tarball_changed;
-        if should_adapt_packument(expected_name) {
-            changed |= apply_version_pins(expected_name, version_key, meta);
-            changed |= promote_wasm_binding(expected_name, version_key, meta);
-            changed |= promote_next_swc(expected_name, version_key, meta);
-        }
     }
     for key in &dropped_keys {
         versions.remove(key);
@@ -549,61 +416,69 @@ pub fn __bun_wasi_adapt_packument_json(
     adapt_packument_with_secrets(name, json_buffer, &secrets)
 }
 
-/// Returns Wasm companion `(name, version)` dependencies that an existing
-/// lockfile package is missing (or still marks optional when promotion makes it
-/// required), mirroring `promote_next_swc` and `promote_wasm_binding`.
+/// A dependency as a lockfile lists it: the name, the version and whether it is optional.
+type Listed<'a> = (&'a str, &'a str, bool);
+
+/// Returns the WebAssembly bindings that `package_name@version` needs and doesn't list. They have
+/// its version.
 pub fn lockfile_extra_dependencies(
     package_name: &str,
     version: &str,
-    existing_deps: &[(&str, &str, bool)],
+    listed: &[Listed<'_>],
 ) -> Vec<(&'static str, String)> {
-    let mut extras = Vec::new();
-    if package_name == "next" && (version.starts_with("15.") || version.starts_with("16.")) {
-        let already_declared = existing_deps
-            .iter()
-            .any(|(name, _, _)| *name == NEXT_SWC_WASM_BACKEND);
-        if !already_declared
-            && all_matching_native_optional(existing_deps, "@next/swc-", "@next/swc-wasm-", version)
-        {
-            extras.push((NEXT_SWC_WASM_BACKEND, version.to_owned()));
-        }
-    }
-    if let Some(promotion) = NATIVE_BINDING_PROMOTIONS
+    WASM_BINDINGS
         .iter()
-        .find(|entry| entry.package == package_name)
-    {
-        let already_required = existing_deps
-            .iter()
-            .any(|(name, _, is_optional)| *name == promotion.wasm_binding && !*is_optional);
-        let prefix = format!("@{package_name}/binding-");
-        let wasm_prefix = format!("{prefix}wasm32-");
-        if !already_required
-            && all_matching_native_optional(existing_deps, &prefix, &wasm_prefix, version)
-        {
-            extras.push((promotion.wasm_binding, version.to_owned()));
-        }
-    }
-    extras
+        .filter(|entry| entry.package == package_name)
+        .filter(|entry| {
+            entry.majors.is_empty()
+                || (entry.majors.iter()).any(|&major| matches_major_filter(version, major))
+        })
+        .filter(|entry| !listed.iter().any(|(name, ..)| *name == entry.binding))
+        .filter(|entry| lists_native_bindings(entry, version, listed))
+        .map(|entry| (entry.binding, version.to_owned()))
+        .collect()
 }
 
-fn all_matching_native_optional(
-    existing_deps: &[(&str, &str, bool)],
-    native_prefix: &str,
-    wasm_prefix: &str,
+/// Returns true if the package has optional bindings for processors, each of its own version.
+fn lists_native_bindings(entry: &WasmBinding, version: &str, listed: &[Listed<'_>]) -> bool {
+    let mut versions = listed
+        .iter()
+        .filter(|(name, _, is_optional)| {
+            *is_optional
+                && name.starts_with(entry.native_prefix)
+                && !name.starts_with(entry.wasm_prefix)
+        })
+        .map(|(_, version, _)| *version)
+        .peekable();
+    versions.peek().is_some() && versions.all(|it| it == version)
+}
+
+/// Returns the dependency of `package_name@version` that has to have another version than its range
+/// resolves to.
+pub fn pinned_dependency(
+    package_name: &str,
     version: &str,
-) -> bool {
-    let mut saw_native = false;
-    for &(dep_name, dep_ver, is_optional) in existing_deps {
-        if !is_optional || !dep_name.starts_with(native_prefix) || dep_name.starts_with(wasm_prefix)
-        {
-            continue;
-        }
-        if dep_ver != version {
-            return false;
-        }
-        saw_native = true;
-    }
-    saw_native
+    listed: &[Listed<'_>],
+) -> Option<(&'static str, &'static str)> {
+    let range_of =
+        |name: &str| (listed.iter().find(|(listed, ..)| *listed == name)).map(|(_, range, _)| *range);
+    DEPENDENCY_VERSION_PINS
+        .iter()
+        .filter(|pin| pin.package == package_name && pin.version == version)
+        .filter(|pin| (pin.required_peers.iter()).all(|(name, range)| range_of(name) == Some(*range)))
+        .find(|pin| range_of(pin.dependency).is_some_and(|it| pin.from_ranges.contains(&it)))
+        .map(|pin| (pin.dependency, pin.pinned))
+}
+
+fn decode<'a>(listed: &[(&'a [u8], &'a [u8], bool)]) -> Vec<Listed<'a>> {
+    listed
+        .iter()
+        .filter_map(|&(name, version, is_optional)| {
+            let name = core::str::from_utf8(name).ok()?;
+            let version = core::str::from_utf8(version).ok()?;
+            Some((name, version, is_optional))
+        })
+        .collect()
 }
 
 #[unsafe(no_mangle)]
@@ -612,22 +487,24 @@ pub fn __bun_wasi_lockfile_extra_dependencies(
     version: &[u8],
     existing_deps: &[(&[u8], &[u8], bool)],
 ) -> Vec<(&'static str, String)> {
-    let Ok(name) = core::str::from_utf8(package_name) else {
+    let (Ok(name), Ok(version)) = (
+        core::str::from_utf8(package_name),
+        core::str::from_utf8(version),
+    ) else {
         return Vec::new();
     };
-    let Ok(ver) = core::str::from_utf8(version) else {
-        return Vec::new();
-    };
-    let mut decoded = Vec::with_capacity(existing_deps.len());
-    for &(dep_name, dep_ver, is_optional) in existing_deps {
-        if let (Ok(n), Ok(v)) = (
-            core::str::from_utf8(dep_name),
-            core::str::from_utf8(dep_ver),
-        ) {
-            decoded.push((n, v, is_optional));
-        }
-    }
-    lockfile_extra_dependencies(name, ver, &decoded)
+    lockfile_extra_dependencies(name, version, &decode(existing_deps))
+}
+
+#[unsafe(no_mangle)]
+pub fn __bun_wasi_pinned_dependency(
+    package_name: &[u8],
+    version: &[u8],
+    existing_deps: &[(&[u8], &[u8], bool)],
+) -> Option<(&'static str, &'static str)> {
+    let name = core::str::from_utf8(package_name).ok()?;
+    let version = core::str::from_utf8(version).ok()?;
+    pinned_dependency(name, version, &decode(existing_deps))
 }
 
 #[cfg(test)]
@@ -663,168 +540,74 @@ mod tests {
     }
 
     #[test]
-    fn promotes_wasm_binding_for_rolldown_and_oxc() {
-        let packument = json!({
-            "name": "rolldown",
-            "versions": {
-                "1.0.0": {
-                    "name": "rolldown",
-                    "version": "1.0.0",
-                    "optionalDependencies": {
-                        "@rolldown/binding-linux-x64-gnu": "1.0.0",
-                        "@rolldown/binding-wasm32-wasi": "1.0.0"
-                    }
-                }
-            }
-        });
-        let raw = serde_json::to_vec(&packument).unwrap();
-        let adapted = adapt_packument_bytes("rolldown", &raw).expect("packument adapted");
-        let parsed: Value = serde_json::from_slice(&adapted).unwrap();
-        assert_eq!(
-            parsed["versions"]["1.0.0"]["dependencies"]["@rolldown/binding-wasm32-wasi"],
-            "1.0.0"
-        );
-        assert!(
-            parsed["versions"]["1.0.0"]["optionalDependencies"]
-                .get("@rolldown/binding-wasm32-wasi")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn pins_rolldown_napi_wasm_runtime_when_peers_match() {
-        let packument = json!({
-            "name": "@rolldown/binding-wasm32-wasi",
-            "versions": {
-                "1.2.15": {
-                    "name": "@rolldown/binding-wasm32-wasi",
-                    "version": "1.2.15",
-                    "dependencies": {
-                        "@napi-rs/wasm-runtime": "~1.2.5",
-                        "@emnapi/core": "2.0.0-alpha.5",
-                        "@emnapi/runtime": "2.0.0-alpha.5"
-                    }
-                }
-            }
-        });
-        let raw = serde_json::to_vec(&packument).unwrap();
-        let adapted =
-            adapt_packument_bytes("@rolldown/binding-wasm32-wasi", &raw).expect("packument pinned");
-        let parsed: Value = serde_json::from_slice(&adapted).unwrap();
-        assert_eq!(
-            parsed["versions"]["1.2.15"]["dependencies"]["@napi-rs/wasm-runtime"],
-            "1.2.5"
-        );
-    }
-
-    #[test]
-    fn leaves_unlisted_packages_untouched() {
-        let raw = br#"{"name":"is-odd","versions":{"3.0.1":{"name":"is-odd","version":"3.0.1"}}}"#;
-        assert!(adapt_packument_bytes("is-odd", raw).is_none());
-    }
-
-    #[test]
-    fn adds_matching_wasm_swc_for_next_15_and_16() {
-        for version in ["15.5.6", "16.4.3"] {
+    fn keeps_the_dependencies_that_a_registry_lists() {
+        for (name, dependency) in [
+            ("rolldown", "@rolldown/binding-linux-x64-gnu"),
+            ("next", "@next/swc-linux-x64-gnu"),
+        ] {
             let packument = json!({
-                "name": "next",
-                "versions": {
-                    version: {
-                        "name": "next",
-                        "version": version,
-                        "dependencies": { "@next/env": version },
-                        "optionalDependencies": {
-                            "@next/swc-linux-x64-gnu": version,
-                            "@next/swc-darwin-arm64": version
-                        }
-                    }
-                }
+                "name": name,
+                "versions": { "16.0.0": {
+                    "name": name,
+                    "version": "16.0.0",
+                    "optionalDependencies": { dependency: "16.0.0" }
+                } }
             });
             let raw = serde_json::to_vec(&packument).unwrap();
-            let adapted = adapt_packument_bytes("next", &raw).expect("next packument adapted");
-            let parsed: Value = serde_json::from_slice(&adapted).unwrap();
-            assert_eq!(
-                parsed["versions"][version]["dependencies"]["@next/swc-wasm-nodejs"],
-                version
-            );
-            // Idempotent when applied again.
-            assert!(adapt_packument_bytes("next", &adapted).is_none());
+            assert!(adapt_packument_bytes(name, &raw).is_none());
         }
     }
 
     #[test]
-    fn skips_unqualified_or_already_declared_next_swc() {
-        let cases = [
-            json!({
-                "name": "next",
-                "versions": {
-                    "14.2.33": {
-                        "name": "next",
-                        "version": "14.2.33",
-                        "optionalDependencies": { "@next/swc-linux-x64-gnu": "14.2.33" }
-                    }
-                }
-            }),
-            json!({
-                "name": "next",
-                "versions": {
-                    "16.4.3": {
-                        "name": "next",
-                        "version": "16.4.3",
-                        "optionalDependencies": { "@next/swc-linux-x64-gnu": "15.5.6" }
-                    }
-                }
-            }),
-            json!({
-                "name": "next",
-                "versions": {
-                    "16.4.3": {
-                        "name": "next",
-                        "version": "16.4.3",
-                        "optionalDependencies": {
-                            "@next/swc-linux-x64-gnu": "16.4.3",
-                            "@next/swc-wasm-nodejs": "16.4.3"
-                        }
-                    }
-                }
-            }),
+    fn pins_the_runtime_of_one_rolldown_binding() {
+        let listed = [
+            ("@napi-rs/wasm-runtime", "~1.2.5", false),
+            ("@emnapi/core", "2.0.0-alpha.5", false),
+            ("@emnapi/runtime", "2.0.0-alpha.5", false),
         ];
-        for case in cases {
-            let raw = serde_json::to_vec(&case).unwrap();
-            assert!(adapt_packument_bytes("next", &raw).is_none());
-        }
+        let binding = "@rolldown/binding-wasm32-wasi";
+        let pin = Some(("@napi-rs/wasm-runtime", "1.2.5"));
+        assert_eq!(pinned_dependency(binding, "1.2.15", &listed), pin);
+        assert_eq!(pinned_dependency(binding, "1.2.16", &listed), None);
+        assert_eq!(pinned_dependency(binding, "1.2.15", &listed[..2]), None);
+        assert_eq!(pinned_dependency("rolldown", "1.2.15", &listed), None);
     }
 
     #[test]
-    fn lockfile_extra_dependencies_matches_next_and_native_bindings() {
-        let next_deps = [
-            ("@next/env", "16.4.3", false),
-            ("@next/swc-linux-x64-gnu", "16.4.3", true),
-            ("@next/swc-darwin-arm64", "16.4.3", true),
-        ];
+    fn adds_a_binding_that_is_not_listed() {
+        let native = [("@next/swc-linux-x64-gnu", "16.4.3", true)];
         assert_eq!(
-            lockfile_extra_dependencies("next", "16.4.3", &next_deps),
+            lockfile_extra_dependencies("next", "16.4.3", &native),
             vec![("@next/swc-wasm-nodejs", "16.4.3".to_owned())]
         );
-        let next_already = [
-            ("@next/swc-linux-x64-gnu", "16.4.3", true),
-            ("@next/swc-wasm-nodejs", "16.4.3", false),
-        ];
-        assert!(lockfile_extra_dependencies("next", "16.4.3", &next_already).is_empty());
+        let rolldown = [("@rolldown/binding-linux-x64-gnu", "1.0.0", true)];
+        assert_eq!(
+            lockfile_extra_dependencies("rolldown", "1.0.0", &rolldown),
+            vec![("@rolldown/binding-wasm32-wasi", "1.0.0".to_owned())]
+        );
+    }
 
-        let rolldown_deps = [
+    #[test]
+    fn adds_no_binding_where_none_is_missing() {
+        let next = |native: &'static str, wasm: Option<bool>| {
+            let mut listed = vec![("@next/swc-linux-x64-gnu", native, true)];
+            listed.extend(wasm.map(|optional| ("@next/swc-wasm-nodejs", native, optional)));
+            listed
+        };
+        for (version, listed) in [
+            ("16.4.3", next("16.4.3", Some(true))),
+            ("16.4.3", next("16.4.3", Some(false))),
+            ("16.4.3", next("15.5.6", None)),
+            ("14.2.33", next("14.2.33", None)),
+            ("16.4.3", vec![("@next/env", "16.4.3", false)]),
+        ] {
+            assert!(lockfile_extra_dependencies("next", version, &listed).is_empty());
+        }
+        let listed = [
             ("@rolldown/binding-linux-x64-gnu", "1.0.0", true),
             ("@rolldown/binding-wasm32-wasi", "1.0.0", true),
         ];
-        assert_eq!(
-            lockfile_extra_dependencies("rolldown", "1.0.0", &rolldown_deps),
-            vec![("@rolldown/binding-wasm32-wasi", "1.0.0".to_owned())]
-        );
-        let rolldown_done = [
-            ("@rolldown/binding-linux-x64-gnu", "1.0.0", true),
-            ("@rolldown/binding-wasm32-wasi", "1.0.0", false),
-        ];
-        assert!(lockfile_extra_dependencies("rolldown", "1.0.0", &rolldown_done).is_empty());
+        assert!(lockfile_extra_dependencies("rolldown", "1.0.0", &listed).is_empty());
     }
 
     #[test]
