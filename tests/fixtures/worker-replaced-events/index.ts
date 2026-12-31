@@ -61,6 +61,7 @@ function copied(value: unknown): string {
 
 await threads();
 const OwnException = DOMException, own = [new DOMException("late", "AbortError"), new EventTarget(), () => 1];
+console.log("with their stack:", structuredClone(own[0] as Error).stack === (own[0] as Error).stack);
 const Replaced = class { constructor(readonly type: string) {} };
 for (const name of names) Object.defineProperty(globalThis, name, { value: Replaced, configurable: true, writable: true });
 console.log("copies:", own.map(copied));

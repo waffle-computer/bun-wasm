@@ -173,6 +173,12 @@ type StructuredCloneInternal = BunWasm.Internal & {
       return copy;
     }
 
+    cloneException(value: DOMException): DOMException {
+      const copy = new DOMException(value.message, value.name);
+      Object.defineProperty(copy, "stack", { value: value.stack, writable: true, configurable: true, enumerable: false });
+      return copy;
+    }
+
     cloneSpecial(value: object): object | undefined {
       const boxed = this.cloneBoxed(value);
       if (boxed !== undefined) return boxed;
@@ -182,6 +188,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
       if (isArrayBuffer(value)) return this.cloneArrayBuffer(value);
       if (isSharedArrayBuffer(value)) return value;
       if (isTypedArray(value) || isDataView(value)) return this.cloneView(value);
+      if (value instanceof DOMException) return this.cloneException(value);
       if (value instanceof Error || objectToString.call(value) === "[object Error]") return this.cloneError(value as ErrorValue);
       // A CryptoKey clones to a key over the same material, as in Bun. The crypto module may
       // not be installed in every embedding that loads this one.
