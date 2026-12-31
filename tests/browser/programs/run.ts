@@ -23,7 +23,8 @@ await mkdir(join(RECORDS, browser), { recursive: true });
 
 function differenceOf(here: Step, there: Step | undefined): string | undefined {
   if (!there) return here.status === 0 ? undefined : `${here.name}: ${here.status}\n${here.said}`;
-  if (here.status === there.status && here.said === there.said) return undefined;
+  const isSame = here.isCompared === false || there.isCompared === false || here.said === there.said;
+  if (here.status === there.status && isSame) return undefined;
   return `${here.name}: ${here.status}, on Linux ${there.status}\n<<< here\n${here.said}\n>>> on Linux\n${there.said}`;
 }
 

@@ -25,7 +25,7 @@ app.post("/upload", multer({ storage: multer.memoryStorage() }).single("file"), 
 app.get("/fails", async () => { throw new Error("on purpose"); });
 app.get("/large", (_, response) => response.type("text").send("many words ".repeat(20_000)));
 app.use((request, response) => response.status(404).send(`no ${request.path}`));
-app.use((error, _, response, next) => response.headersSent ? next(error) : response.status(500).json({ error: error.message }));
+app.use((error, _, response, next) => response.headersSent ? next(error) : response.status(500).json({ error: error.name }));
 
 const server = createServer(app);
 const io = new Server(server);

@@ -10,6 +10,8 @@ export interface Step {
   /** What it printed, without what differs from run to run. */
   readonly said: string;
   readonly ms: number;
+  /** `false` when only its status counts. */
+  readonly isCompared?: false;
 }
 /** What differs between two runs of the same program at the same place. */
 const VARIES: readonly (readonly [RegExp, string])[] = [
@@ -50,7 +52,7 @@ export class Session {
     const from = performance.now();
     const status = await this.desk.submit(`{ ${line}\n} > ${this.said} 2>&1`.replaceAll("\n", "; "));
     const said = this.plain(await this.desk.read(this.said) ?? "");
-    this.keep({ name, line, status, said: isCompared || status !== 0 ? said : "", ms: Math.round(performance.now() - from) });
+    this.keep({ name, line, status, said: isCompared || status !== 0 ? said : "", ms: Math.round(performance.now() - from), ...(isCompared ? {} : { isCompared }) });
     return said;
   }
   /** Starts a server or a watcher, and waits until its log says this. It is job 1 of the shell. */

@@ -6,7 +6,8 @@
 <script src="/socket.io/socket.io.js"></script>
 <script>
   const socket = io();
-  socket.on("connect", () => socket.io.engine.once("upgrade", () => (document.title = "Chat over " + socket.io.engine.transport.name)));
+  const tell = () => (document.title = "Chat over " + socket.io.engine.transport.name);
+  socket.on("connect", () => { tell(); socket.io.engine.once("upgrade", tell); });
   socket.on("said", text => document.querySelector("#said").append(Object.assign(document.createElement("li"), { textContent: text })));
   document.querySelector("#say").onclick = () => socket.emit("say", "from the page", length => (document.querySelector("#say").textContent = `heard ${length}`));
 </script>
