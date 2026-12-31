@@ -15,7 +15,7 @@ The graph preserves cycles, repeated object identity, undefined, NaN, negative
 zero, BigInt, Maps, Sets, typed arrays, and Error type and message. Serialization
 does not transfer or detach ArrayBuffers. `value_codec.ts` holds the codec with its hooks. Advanced messages of
 [child processes](child-process-ipc.md) use the same one. The memory of a process means nothing to another, so a
-SharedArrayBuffer becomes an ArrayBuffer with the same bytes, as in Bun. A DOMException keeps its class and name.
+SharedArrayBuffer becomes an ArrayBuffer with the same bytes, as in Bun, and a Buffer over one stays a Buffer. A DOMException keeps its class and name.
 Objects that only have state inside, like `URL`, `Headers` and iterators, throw as in Bun. MessagePorts remain unsupported and
 throw rather than becoming empty objects. Deserialization rejects invalid UTF-8, validates the marker and graph, and
 respects a byte view's offset and length.

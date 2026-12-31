@@ -15,7 +15,7 @@ const values: Record<string, unknown> = {
   dates: [new Date(0), new Date(NaN)],
   "numbers and undefined": { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [1, , 3] },
   bytes: [new Uint8Array(9).fill(7).subarray(3, 6), Buffer.from("héy"), new Float64Array([1.5]), new Float16Array([0.5]), new BigInt64Array([-1n]), new ArrayBuffer(3), new DataView(new ArrayBuffer(4), 1, 2)],
-  "shared memory": new Uint8Array(new SharedArrayBuffer(4), 1, 2).fill(9),
+  "shared memory": [new Uint8Array(new SharedArrayBuffer(4), 1, 2).fill(9), Buffer.from(new SharedArrayBuffer(8), 2, 3).fill(7)],
   others: [/a/gi, Object(1), Object("s"), "\u2028\ud800"],
   null: null,
 };
@@ -42,12 +42,25 @@ async function talk(name: string, child: ChildProcess): Promise<void> {
   cycle.self = cycle;
   const [, copy] = await ask(child, cycle) as [string, { self: unknown; both: unknown[] }];
   console.log("a cycle:", copy.self === copy, "one object twice:", copy.both[0] === copy.both[1], "of its own:", copy.both[0] !== shared);
+  console.log("a ring of 10000 objects:", await isRing(child, 10_000));
   for (const [what, value] of Object.entries(refused)) console.log(`${what}:`, outcome(() => child.send(value as object)));
   console.log("the child sends a function:", show(await ask(child, "send a function")));
   console.log("large:", await isWhole(child));
   child.disconnect();
   console.log("closed:", child.connected, outcome(() => child.send("late", error => console.log("told:", (error as { code?: string }).code))));
   console.log("exit:", (await once(child, "exit")).join());
+}
+/** Linked objects, of which the last one leads back to the first. */
+async function isRing(child: ChildProcess, count: number): Promise<boolean> {
+  interface Link { number: number; next?: Link }
+  const first: Link = { number: 0 };
+  let last = first;
+  while (last.number < count - 1) last = last.next = { number: last.number + 1 };
+  last.next = first;
+  const [, copy] = await ask(child, first) as [string, Link];
+  let at = copy;
+  for (let number = 0; number < count; number++, at = at.next!) if (at.number !== number) return false;
+  return at === copy;
 }
 async function isWhole(child: ChildProcess): Promise<boolean> {
   const bytes = Buffer.alloc(5 * 2 ** 20, "0123456789abcdefghijklmnopqrstuvwxyz");

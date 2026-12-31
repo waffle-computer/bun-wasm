@@ -322,6 +322,48 @@ test("runtime rejects detached buffers and spoofed ArrayBuffer deserialization i
   expect(() => runtime.deserialize({ [Symbol.toStringTag]: "ArrayBuffer", byteLength: 4 })).toThrow(TypeError);
 });
 
+/** What the message is in Bun itself. */
+const natively = <T>(value: T): T => nativeV8.deserialize(nativeV8.serialize(value));
+
+test("a Buffer over shared memory arrives as a Buffer over a copy of all of it, as in Bun", () => {
+  const bytes = Buffer.from(new SharedArrayBuffer(8), 2, 3);
+  bytes.set([1, 2, 3]);
+  const shape = (value: Uint8Array) => ({ isBuffer: Buffer.isBuffer(value), bytes: Array.from(value), offset: value.byteOffset, backing: value.buffer.constructor.name, length: value.buffer.byteLength });
+  for (const value of [bytes, new Uint8Array(bytes.buffer, 2, 3)]) {
+    expect(shape(runtime.deserialize(runtime.serialize(value)) as Uint8Array)).toEqual(shape(natively(value)));
+  }
+});
+
+test("a chain is as long as the message allows, and getters run in the order of Bun", () => {
+  const LINKS = 100_000;
+  const links: Record<string, (rest: unknown) => unknown> = {
+    object: rest => ({ rest }), array: rest => [rest], "key of a map": rest => new Map([[rest, 1]]), "value of a map": rest => new Map([[1, rest]]),
+    set: rest => new Set([rest]), error: rest => new Error("link", { cause: rest }),
+  };
+  const next = (value: unknown): unknown => {
+    if (value instanceof Map) return Array.from(value).flat().find(part => part !== 1);
+    if (value instanceof Set) return Array.from(value)[0];
+    if (value instanceof Error) return value.cause;
+    return Object.values(value as object)[0];
+  };
+  for (const [name, link] of Object.entries(links)) {
+    let value: unknown = "end";
+    for (let count = 0; count < LINKS; count++) value = link(value);
+    value = runtime.deserialize(runtime.serialize(value));
+    let length = 0;
+    for (; value !== "end"; length++) value = next(value);
+    expect([name, length]).toEqual([name, LINKS]);
+  }
+  const orderOf = (clone: (value: unknown) => unknown) => {
+    const order: string[] = [];
+    const read = (name: string, value: unknown) => ({ enumerable: true, get() { order.push(name); return value; } });
+    const inner = (name: string) => Object.defineProperties({}, { first: read(`${name}.first`, 1), last: read(`${name}.last`, 2) });
+    clone(Object.defineProperties({}, { a: read("a", inner("a")), b: read("b", [inner("b0"), new Map([[inner("key"), inner("value")]])]), c: read("c", new Set([inner("c")])) }));
+    return order;
+  };
+  expect(orderOf(runtime.serialize)).toEqual(orderOf(nativeV8.serialize));
+});
+
 test("runtime Buffer factory restores overlapping views without copying their storage", () => {
   const implementation = runtimeModules(true);
   const { Buffer: RuntimeBuffer } = implementation.require("buffer") as { Buffer: typeof Buffer };
