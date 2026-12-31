@@ -5,7 +5,9 @@ import { inspect } from "node:util";
 
 type Serialization = "json" | "advanced";
 const file = Bun.fileURLToPath(new URL("./child.ts", import.meta.url));
-const show = (value: unknown) => inspect(value, { depth: 5 }).replace(/\n\s+at .*/g, "").replace(/\s+/g, " ");
+const show = (value: unknown) => inspect(value, { depth: 5 }).replace(/\s+/g, " ");
+/** Without the frames, whose text belongs to the browser. */
+const errorOf = (error: Error) => ({ class: error.constructor.name, name: error.name, message: error.message, code: (error as { code?: unknown }).code, isError: error instanceof Error });
 
 const shared = { times: new Date(5) };
 const values: Record<string, unknown> = {
@@ -14,10 +16,10 @@ const values: Record<string, unknown> = {
   "numbers and undefined": { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [1, , 3] },
   bytes: [new Uint8Array(9).fill(7).subarray(3, 6), Buffer.from("héy"), new Float64Array([1.5]), new Float16Array([0.5]), new BigInt64Array([-1n]), new ArrayBuffer(3), new DataView(new ArrayBuffer(4), 1, 2)],
   "shared memory": new Uint8Array(new SharedArrayBuffer(4), 1, 2).fill(9),
-  errors: [new TypeError("wrong"), new DOMException("late", "AbortError")],
   others: [/a/gi, Object(1), Object("s"), "\u2028\ud800"],
   null: null,
 };
+const errors = [new TypeError("wrong"), new DOMException("late", "AbortError")];
 const refused: Record<string, unknown> = {
   "a function": () => 1, "a method": { run() {} }, "a symbol in it": { is: Symbol("s") }, "a promise": Promise.resolve(1), "a WeakMap": new WeakMap(), "a URL": new URL("http://localhost/"), headers: new Headers(),
   "a bigint alone": 1n, "a symbol alone": Symbol("s"), undefined: undefined,
@@ -34,6 +36,8 @@ async function ask(child: ChildProcess, message: unknown): Promise<unknown> {
 async function talk(name: string, child: ChildProcess): Promise<void> {
   console.log(`== ${name}`);
   for (const [what, value] of Object.entries(values)) console.log(`${what}:`, show(await ask(child, value)));
+  const [, copies] = await ask(child, errors) as [string, Error[]];
+  console.log("errors:", show(copies.map(errorOf)), "their stacks:", copies.every((copy, index) => copy.stack === errors[index]!.stack));
   const cycle: Record<string, unknown> = { both: [shared, shared] };
   cycle.self = cycle;
   const [, copy] = await ask(child, cycle) as [string, { self: unknown; both: unknown[] }];

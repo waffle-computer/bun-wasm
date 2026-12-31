@@ -4,9 +4,9 @@ dates: [ 'object', [ 1970-01-01T00:00:00.000Z, Invalid Date ] ]
 numbers and undefined: [ 'object', { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [ 1, <1 empty item>, 3 ] } ]
 bytes: [ 'object', [ Uint8Array(3) [ 7, 7, 7 ], <Buffer 68 c3 a9 79>, Float64Array(1) [ 1.5 ], Float16Array(1) [ 0.5 ], BigInt64Array(1) [ -1n ], ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 }, DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } } ] ]
 shared memory: [ 'object', Uint8Array(2) [ 9, 9 ] ]
-errors: [ 'object', [ TypeError: wrong [DOMException [AbortError]: late] ] ]
 others: [ 'object', [ /a/gi, [Number: 1], [String: 's'], ' \ud800' ] ]
 null: [ 'object', null ]
+errors: [ { class: 'TypeError', name: 'TypeError', message: 'wrong', code: undefined, isError: true }, { class: 'DOMException', name: 'AbortError', message: 'late', code: 20, isError: true } ] their stacks: true
 a cycle: true one object twice: true of its own: true
 a function: DataCloneError 25: The object can not be cloned.
 a method: DataCloneError 25: The object can not be cloned.
@@ -29,9 +29,9 @@ dates: [ 'object', [ 1970-01-01T00:00:00.000Z, Invalid Date ] ]
 numbers and undefined: [ 'object', { big: 12n, zero: -0, none: NaN, far: -Infinity, nothing: undefined, holes: [ 1, <1 empty item>, 3 ] } ]
 bytes: [ 'object', [ Uint8Array(3) [ 7, 7, 7 ], <Buffer 68 c3 a9 79>, Float64Array(1) [ 1.5 ], Float16Array(1) [ 0.5 ], BigInt64Array(1) [ -1n ], ArrayBuffer { [Uint8Contents]: <00 00 00>, [byteLength]: 3 }, DataView { [byteLength]: 2, [byteOffset]: 1, [buffer]: ArrayBuffer { [Uint8Contents]: <00 00 00 00>, [byteLength]: 4 } } ] ]
 shared memory: [ 'object', Uint8Array(2) [ 9, 9 ] ]
-errors: [ 'object', [ TypeError: wrong [DOMException [AbortError]: late] ] ]
 others: [ 'object', [ /a/gi, [Number: 1], [String: 's'], ' \ud800' ] ]
 null: [ 'object', null ]
+errors: [ { class: 'TypeError', name: 'TypeError', message: 'wrong', code: undefined, isError: true }, { class: 'DOMException', name: 'AbortError', message: 'late', code: 20, isError: true } ] their stacks: true
 a cycle: true one object twice: true of its own: true
 a function: DataCloneError 25: The object can not be cloned.
 a method: DataCloneError 25: The object can not be cloned.
