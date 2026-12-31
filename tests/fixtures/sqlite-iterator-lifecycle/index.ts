@@ -134,6 +134,41 @@ withItems((db) => {
   }
 });
 
+// An iterator resets its statement when it is left, and never again: a newer iterator keeps its place.
+function startNewer(statement: Statement) {
+  const newer = statement.iterate();
+  equal(newer.next().value?.id, 1);
+  return newer;
+}
+
+const lateEnds: ((statement: Statement) => ReturnType<typeof startNewer>)[] = [
+  (statement) => {
+    for (const _ of statement.iterate()) return startNewer(statement);
+    throw new Error("expected the first row");
+  },
+  (statement) => {
+    let newer: ReturnType<typeof startNewer> | undefined;
+    throws(() => throwFromBody(statement, () => { newer = startNewer(statement); }), error => error === marker);
+    ok(newer);
+    return newer;
+  },
+  (statement) => {
+    const older = statement.iterate();
+    older.next();
+    older.return(undefined);
+    const newer = startNewer(statement);
+    older.return(undefined);
+    throws(() => older.throw(marker), error => error === marker);
+    return newer;
+  },
+];
+for (const end of lateEnds) {
+  withItems((db, statement) => {
+    deepStrictEqual(Array.from(end(statement)), [{ id: 2 }]);
+    drop(db);
+  });
+}
+
 withItems((db, statement) => {
   const iterator = statement.iterate();
   equal(iterator.next().value?.id, 1);
