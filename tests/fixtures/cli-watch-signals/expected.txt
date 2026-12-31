@@ -1,0 +1,13 @@
+signals
+  nothing: quiet, running
+  ends: 0
+  left: ""
+a signal after the end
+  ends: SIGTERM
+a signal with a listener
+  nothing: quiet, running
+  ends: 0
+listeners before a restart
+a chosen signal
+an unknown signal
+  ends: 1

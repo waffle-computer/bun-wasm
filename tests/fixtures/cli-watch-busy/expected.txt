@@ -1,0 +1,3 @@
+a change while it computes
+Ctrl+C while it computes
+  ends: SIGINT

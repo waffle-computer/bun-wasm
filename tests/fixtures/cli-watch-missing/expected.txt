@@ -1,0 +1,9 @@
+Cannot find module './near'
+Cannot find module './lib/deep/far'
+Cannot find module '../outside/file.ts'
+Cannot find module '@/alias'
+Cannot find package 'pack'
+Cannot find module '@scope/pack/part'
+Cannot find module './needed'
+whole
+last

@@ -163,6 +163,25 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     assert.equal(answer, "echo: still here");
   },
 
+  async "keeps a page while `bun --watch` starts its server again"(visit) {
+    const tab = await visit.open();
+    const edit = (word: string) => tab.write(`${HOME}/word.ts`, `export const word = ${JSON.stringify(word)};\n`);
+    await tab.write(`${HOME}/word.ts`, await Bun.file(join(import.meta.dir, "servers/word.ts")).text());
+    await writeServer(tab, "watched.ts");
+    await tab.type("bun --watch watched.ts\n");
+    await tab.shows("[preview] localhost:3000");
+    const preview = await openLink(visit, await linkOf(tab, 3000));
+    await preview.shows("h1", "first");
+    for (const word of ["second", "third"]) {
+      await edit(word);
+      // The page is still the one of the first server, and its requests reach the new one.
+      await preview.tells(async () => (await fetch("/word")).text(), undefined, answer => answer === word);
+      await preview.shows("h1", "first");
+    }
+    await preview.reload();
+    await preview.shows("h1", "third");
+  },
+
   async "opens an app's new tabs"(visit) {
     const tab = await visit.open();
     await writeServer(tab, "app.ts");

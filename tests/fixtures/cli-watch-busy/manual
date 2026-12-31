@@ -1,0 +1,1 @@
+Bun's watcher is a second thread. It restarts a program that computes, and Ctrl+C ends that with status 0.

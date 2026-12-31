@@ -1,0 +1,14 @@
+errors
+  a syntax error: quiet, running
+  a thrown error: quiet, running
+  a rejection: quiet, running
+a server
+  answers one
+  answers two
+  answers three
+the screen
+the screen stays
+tests
+  nothing: quiet, running
+  nothing: quiet, running
+  ends: SIGTERM

@@ -1,0 +1,12 @@
+a new program in the same process
+a program that has ended
+  nothing: quiet, running
+  ends: 3
+files of the program
+  other files: quiet, running
+standard input goes on
+code of the command line
+a package script
+  ends: 0
+  nothing: quiet, running
+  ends: 0
