@@ -78,7 +78,7 @@ async function openLimitedBody(response: Response, limit: number): Promise<Limit
     compressedBytes += result.value.byteLength;
     if (compressedBytes > limit) {
       finished = true;
-      await reader.cancel();
+      await reader.cancel().catch(() => {});
       throw new BunWasmAssetError(`Guest response exceeds the compressed size limit of ${limit} bytes`);
     }
     return new Uint8Array(result.value);

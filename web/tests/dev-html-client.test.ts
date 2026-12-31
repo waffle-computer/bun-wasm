@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { parseConfig, parseNotice, parseStamp, readHtml } from "../src/dev-html-client";
 
 const stamp = { server: "instance_1", revision: 1 };
@@ -18,7 +18,13 @@ test("wire parsers accept only bounded committed stamps and same-instance scoped
 test("bounded raw reader decodes UTF-8 split across wire chunks", async () => {
   const bytes = new TextEncoder().encode("שלום é");
   const stream = new ReadableStream<Uint8Array>({ start(controller) { for (const byte of bytes) controller.enqueue(new Uint8Array([byte])); controller.close(); } });
-  expect(await readHtml(new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } }), new AbortController().signal)).toBe("שלום é");
+  const release = spyOn(ReadableStreamDefaultReader.prototype, "releaseLock");
+  try {
+    expect(await readHtml(new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } }), new AbortController().signal)).toBe("שלום é");
+    expect(release).not.toHaveBeenCalled(); // Safari can hang in it: see `src/program-files.ts`.
+  } finally {
+    release.mockRestore();
+  }
 });
 
 test("oversize and invalid UTF-8 reads cancel once", async () => {

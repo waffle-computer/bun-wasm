@@ -85,6 +85,14 @@ test("stops at a first piece that is larger than any compressed copy", async () 
   await cancelled;
 });
 
+test("tells the size limit even if the source can't be cancelled", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new Uint8Array(128 * KIB)); },
+    cancel: () => Promise.reject(new Error("can't be cancelled")),
+  });
+  await expect(loadFile(file, answering(body))).rejects.toThrow("compressed size limit");
+});
+
 test("stops unpacking what grows beyond the size of the file", async () => {
   const compressed = Bun.gzipSync(new Uint8Array(512 * KIB));
   expect(compressed.length).toBeLessThan(64 * KIB);
