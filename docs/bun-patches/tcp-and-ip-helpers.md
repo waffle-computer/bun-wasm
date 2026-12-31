@@ -29,6 +29,10 @@ operation or consuming an accepted socket, preserving the separate process/pipe
 handle range and returning EAGAIN without partial resource creation.
 No additional upstream implementation was copied for these corrections.
 
+`Bun.connect` calls `error` and `close` only for a connection that opened. One that
+fails before that calls `connectError`, if there is one, and rejects, as Bun 1.4.4 does.
+This is original glue; Bun's own rule is in its native `socket_body.rs`.
+
 `Bun.listen` (`bun_tcp.ts`) binds its accept waiter to the async-context frame
 current at `listen`, through `net_listener`'s `inContext`, as native Bun does:
 `enterWith` before it, a scoped `run` around it, and not a frame entered after

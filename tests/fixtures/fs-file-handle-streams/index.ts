@@ -132,3 +132,28 @@ const describe = (error: any) => `${error.name} ${error.code} ${error.syscall ??
   await fsp.writeFile(writing, "written");
   console.log("handles", fs.readFileSync("x.txt", "utf8"), fs.readFileSync("y.txt", "utf8"));
 }
+
+{
+  await fsp.writeFile("digits.txt", "0123456789");
+  const fh = await fsp.open("digits.txt", "r");
+  const buffer = Buffer.alloc(4);
+  const whole = await fh.read({ buffer, position: 2 });
+  console.log("read(options)", whole.bytesRead, whole.buffer === buffer, buffer.toString());
+  const partly = await fh.read({ buffer: Buffer.alloc(4), offset: 1, length: 2, position: 5 });
+  console.log("read(options) at an offset", partly.bytesRead, JSON.stringify(partly.buffer.toString()));
+  const own = await fh.read({ position: 3 });
+  console.log("read(options) without a buffer", own.bytesRead, own.buffer.byteLength, own.buffer.subarray(0, 7).toString());
+  await fh.read(5 as any).catch(error => console.log("read(5)", describe(error)));
+  await fh.close();
+}
+
+{
+  const stream = fs.createWriteStream("late-close.txt");
+  stream.end("x");
+  await new Promise(resolve => stream.once("close", resolve));
+  const order: string[] = [];
+  const called = new Promise<void>(resolve => { stream.close(() => { order.push("callback"); resolve(); }); });
+  order.push("after the call");
+  await called;
+  console.log("close after close", order.join(", "), stream.listenerCount("close"));
+}

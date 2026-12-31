@@ -296,8 +296,9 @@ test("public empty-length I/O matches native Node and Bun on closed descriptors"
       return (await handle.read(Buffer.alloc(0), 0, 0, null)).bytesRead;
     } },
   ];
-  const argumentCases: [string, unknown[], number | string][] = [
-    ["invalid buffer", [{ byteLength: 0 }, 0, 0, null], "ERR_INVALID_ARG_TYPE"],
+  // The last column is for FileHandle.read, which takes an object that is no view as its options.
+  const argumentCases: [string, unknown[], number | string, number?][] = [
+    ["invalid buffer", [{ byteLength: 0 }, 0, 0, null], "ERR_INVALID_ARG_TYPE", 4],
     ["negative offset", [Buffer.alloc(4), -1, 0, null], "ERR_OUT_OF_RANGE"],
     ["fractional offset", [Buffer.alloc(4), 0.5, 0, null], "ERR_OUT_OF_RANGE"],
     ["string offset", [Buffer.alloc(4), "0", 0, null], "ERR_INVALID_ARG_TYPE"],
@@ -306,12 +307,12 @@ test("public empty-length I/O matches native Node and Bun on closed descriptors"
     ["zero length beyond buffer", [Buffer.alloc(4), 5, 0, null], 0],
     ["zero length beyond empty buffer", [Buffer.alloc(0), 1, 0, null], 0],
   ];
-  const rows = baseRows.concat(argumentCases.flatMap<Row>(([name, args, expected]) => [
+  const rows = baseRows.concat(argumentCases.flatMap<Row>(([name, args, expected, fromHandle]) => [
     { name: `readSync ${name}`, expected, run: (fs, fd) => fs.readSync(fd, ...args) },
     { name: `read callback ${name}`, expected, run: (fs, fd) => new Promise((resolve, reject) => {
       fs.read(fd, ...args, (error: unknown, count: number) => error ? reject(error) : resolve(count));
     }) },
-    { name: `FileHandle.read ${name}`, expected, run: async (fs) => {
+    { name: `FileHandle.read ${name}`, expected: fromHandle ?? expected, run: async (fs) => {
       const handle = await fs.promises.open("/file", "r");
       return (await handle.read(...args)).bytesRead;
     } },

@@ -17,6 +17,7 @@ const calls: string[] = [];
 interface UrlAdapter {
   fileURLToPath(input: unknown): string;
   format(input: object): string;
+  resolve(from: string, to: string): string;
   domainToUnicode(input: unknown): string;
 }
 const adapter: UrlAdapter = runInNewContext(readFileSync(output, "utf8"), { URL, URLSearchParams, TypeError })({
@@ -94,6 +95,26 @@ test("emitted format reads and converts the query before reading search", () => 
     query: { a: scalar("a") },
     get search() { events.push("search"); throw sentinel; },
   })).toEqual([true, false, ["a string", "search"]]);
+});
+
+test("emitted resolve keeps relative paths relative and other schemes whole", () => {
+  for (const [from, to, expected] of [
+    ["docs/", "intro.md", "docs/intro.md"],
+    ["../a", "b", "../b"],
+    ["mailto:a@b", "c", "mailto:a@c"],
+    ["", "x", "x"],
+    ["/one/two/three", "four", "/one/two/four"],
+    ["http://example.com/one", "/two", "http://example.com/two"],
+    ["http://[::1]:3000/a", "b", "http://[::1]:3000/b"],
+  ] as const) expect(adapter.resolve(from, to)).toBe(expected);
+});
+
+test("emitted format puts brackets around an IPv6 hostname once", () => {
+  for (const hostname of ["::1", "[::1]"]) {
+    expect(adapter.format({ protocol: "http:", hostname, port: 3000 })).toBe("http://[::1]:3000");
+    expect(adapter.format({ protocol: "http:", hostname, auth: "u:p" })).toBe("http://u:p@[::1]");
+  }
+  expect(adapter.format({ protocol: "http:", host: "::1", hostname: "x" })).toBe("http://::1");
 });
 
 test("emitted domainToUnicode coerces once and calls the authoritative native", () => {

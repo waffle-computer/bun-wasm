@@ -491,6 +491,11 @@
     return result;
   }
 
+  function bracketed(hostname: string) {
+    if (!hostname.includes(":") || (hostname.startsWith("[") && hostname.endsWith("]"))) return hostname;
+    return `[${hostname}]`;
+  }
+
   function format(obj: string | URL | UrlFields, options?: Partial<Record<"auth" | "fragment" | "search", boolean>>) {
     if (typeof obj === "string") obj = parse(obj);
     if (obj instanceof URL) {
@@ -508,7 +513,7 @@
     const protocol = obj.protocol ? (obj.protocol.endsWith(":") ? obj.protocol : obj.protocol + ":") : "";
     let host = "";
     if (obj.host) host = auth + obj.host;
-    else if (obj.hostname) host = auth + obj.hostname + (obj.port ? ":" + obj.port : "");
+    else if (obj.hostname) host = auth + bracketed(obj.hostname) + (obj.port ? ":" + obj.port : "");
     auth = "";
     let pathname = obj.pathname || "";
     // Bun converts the query, including its accessors and value coercion, before it reads an explicit search.
@@ -532,13 +537,7 @@
   }
 
   function resolve(from: string, to: string) {
-    const base = new URL(from, "resolve://");
-    const resolved = new URL(to, base);
-    if (resolved.protocol === "resolve:") {
-      const { pathname, search, hash } = resolved;
-      return pathname + search + hash;
-    }
-    return resolved.href;
+    return parse(from, false, true).resolve(to);
   }
 
   function urlToHttpOptions(url: URL) {

@@ -1064,16 +1064,19 @@
     31: ["EISDIR", -21], 48: ["ENOMEM", -12], 52: ["ENOSYS", -38], 58: ["ENOTSUP", -95],
     61: ["EOVERFLOW", -75], 63: ["EPERM", -1], 64: ["EPIPE", -32], 76: ["ENOTCAPABLE", undefined],
   };
-  // Bun's fs.read(fd, callback) and fs.read(fd, options, callback): without a buffer the
-  // read fills a fresh 16 KiB Buffer, and an options object may name the buffer, offset,
-  // length and position.
+  // The options of fs.read(fd, options, callback) and FileHandle.read(options) may name the buffer,
+  // offset, length and position. Without a buffer the read fills a fresh 16 KiB one.
+  function readParameters(params) {
+    if (params !== undefined && (typeof params !== "object" || Array.isArray(params))) throw invalidArg("options", "of type object", params);
+    const { buffer = Buffer.alloc(16384), offset = 0, length = buffer?.byteLength - offset, position = null } = params ?? {};
+    return [buffer, offset, length, position];
+  }
+
+  // Bun's fs.read(fd, callback) and fs.read(fd, options, callback).
   function readCallArguments(args) {
     if (args.length > 3 || args.length < 2 || (args.length === 3 && ArrayBuffer.isView(args[1]))) return args;
     const callback = args[args.length - 1];
-    const params = args.length === 3 ? args[1] : undefined;
-    if (params !== undefined && (typeof params !== "object" || Array.isArray(params))) throw invalidArg("options", "of type object", params);
-    const { buffer = Buffer.alloc(16384), offset = 0, length = buffer?.byteLength - offset, position = null } = params ?? {};
-    return [args[0], buffer, offset, length, position, callback];
+    return [args[0]].concat(readParameters(args.length === 3 ? args[1] : undefined), callback);
   }
 
   callbackApi.read = function read(...callArgs) {
@@ -1187,7 +1190,7 @@
   let fileHandleModule;
   function fileHandles() {
     fileHandleModule ??= internal.require("fs_file_handle")({
-      Buffer, closeSync, readFileSync, writeFileSync: writeHandleFile, appendFileSync, readSync, readvSync, writeSync, writevSync,
+      Buffer, closeSync, readFileSync, writeFileSync: writeHandleFile, appendFileSync, readSync, readParameters, readvSync, writeSync, writevSync,
       fstatSync: sync.fstatSync, ftruncateSync: sync.ftruncateSync, fsyncSync: sync.fsyncSync, fdatasyncSync: sync.fdatasyncSync,
       later, createReadStream, createWriteStream,
     });

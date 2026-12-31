@@ -35,6 +35,9 @@ reference. The local changes:
   disarm and unregister the handle before closing its descriptor so a reused fd is never
   closed by an old handle's finalizer.
 - Validators are local functions with Node's messages.
+- `read(options)` follows Bun's `FileHandle.read` at `a7733435c`: a first argument that is
+  not a view is the options object, and a missing buffer is a fresh 16 KiB one. It shares
+  `readParameters` in `node_fs.js` with the callback `fs.read(fd, options, callback)`.
 
 ## mkdtemp
 
