@@ -35,11 +35,10 @@ Next.js in development can lose request data in the browser engine. If a layout 
 
 See [JavaScript execution](engine-browser.md#what-is-inherently-different) for differences in promise inspection, module loading, stack traces, time zones and streams. The [browser-specific exceptions](../tests/browser/differences.ts) identify cases that need different expectations. Skips do not count as passes.
 
-Two small differences of standard input and the prompts:
+A small difference of standard input:
 
 - When a loop `for await (const line of console)` ends early, the next one gets the whole last line. Bun loses the part
   that it has already read ([console lines](bun-patches/console-lines.md)).
-- `alert`, `confirm` and `prompt` are not enumerable on `globalThis` ([prompts](bun-patches/web-prompts.md)).
 
 ## Bun upstream test suite
 

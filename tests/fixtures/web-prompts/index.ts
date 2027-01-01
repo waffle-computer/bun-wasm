@@ -7,5 +7,5 @@ show(prompt("Name?"), prompt("Empty?"), prompt("Empty, with a default?", "Ann"),
 show(prompt("Long?")!.length, prompt("Not ended?"), prompt("At the end?", "x"), confirm("At the end?"));
 for (const name of ["alert", "confirm", "prompt"] as const) {
   const ask = globalThis[name];
-  console.log(name, typeof ask, ask.name, ask.length, Object.hasOwn(globalThis, name));
+  console.log(name, typeof ask, ask.name, ask.length, Object.hasOwn(globalThis, name), Object.keys(globalThis).includes(name));
 }

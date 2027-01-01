@@ -4,7 +4,7 @@
   "use strict";
   const { native } = internal;
   // Of the runtime, and no methods of arrays: a program may have changed the public ones before it asks.
-  const { Object, String, Uint8Array } = internal.bunBuiltinGlobals;
+  const { String, Uint8Array } = internal.bunBuiltinGlobals;
   const STDIN = 0;
   /** Where native.read reads on, instead of a place in a file. */
   const NEXT_BYTES = -1;
@@ -79,6 +79,5 @@
     return hasDefault ? given[1] as string : null;
   }
 
-  const asOneParameter = <T extends (...given: unknown[]) => unknown>(ask: T): T => Object.defineProperty(ask, "length", { value: 1, configurable: true });
-  return { alert: asOneParameter(alert), confirm: asOneParameter(confirm), prompt: asOneParameter(prompt) };
+  return { alert, confirm, prompt };
 })

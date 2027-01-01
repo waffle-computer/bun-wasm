@@ -1812,9 +1812,6 @@
       defineLazyGlobal(name, () => internal.require("performance")[name]);
     }
     defineLazyGlobal("Worker", () => internal.require("web_worker").Worker);
-    for (const name of ["alert", "confirm", "prompt"]) {
-      defineLazyGlobal(name, () => internal.require("web_prompts")[name]);
-    }
     const objectURLs = internal.require("object_urls");
     URL.createObjectURL = objectURLs.createObjectURL;
     URL.revokeObjectURL = objectURLs.revokeObjectURL;

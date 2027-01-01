@@ -14,7 +14,7 @@ read ahead for the next `prompt`, so other readers don't see that part. A last l
 They use the engine's own text decoder and arrays. What a program does to `TextDecoder` or `Array.prototype` changes no
 answer.
 
-The globals load the module at their first use. Unlike in Bun they are not enumerable, as the other globals here.
+The globals load the module at their first call. As in Bun they are enumerable.
 
 The fixtures `web-prompts` and `prompt-own-methods` print the same with Bun 1.4.5, and the terminal session `dialogs` compares the screen.
 

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import ts from "typescript-api";
+import { runtimeModule } from "./runtime-module.ts";
 import { withoutPrimordials } from "./runtime-syntax";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -127,9 +128,9 @@ const originalTokens = {
   // Re-pinned for errors from Bun's own table, native hooks by name, and the intrinsics of node:test, node:dns and node:cluster.
   // Re-pinned for node:readline and node:tty: the terminal's functions, and the code in the text of an error. The
   // methods of Promise come with the globals that bun_builtin_globals.ts keeps.
-  bun_builtins: "73793eb7d0ccda8197fbea46d1045f2ea7994b5c0a8ffbb99a7cece957cf10b5",
+  bun_builtins: "c71b66af7c592c9c00efa95b17e2b0d7affee051185b7fcddcd1787a435b53d7",
 };
-const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 7744 };
+const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 7651 };
 
 for (const [label, before, after] of [
   ["true names", "return this.#frame.name || null;", 'return this.#frame.name || "";'],
@@ -248,7 +249,7 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   const loader = factory({
     primordials: { Boolean },
     bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, SyntaxError, TypeError, URIError },
-    require: (name: string) => name === "bun_native_hooks" ? () => () => undefined : undefined,
+    require: (name: string) => ({ bun_native_errors: runtimeModule("bun_native_errors"), bun_native_hooks: () => () => undefined })[name],
     native: {
       bunBuiltinNames: () => ["selected", "node:fallback", "cycle"],
       bunBuiltinSource: (id: number) => id === 1 ? undefined : String(id),
@@ -272,6 +273,7 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   expect(hooks.privateName("key")).toBe(hooks.privateName("key"));
   expect(Object.keys(target)).toEqual([]);
   expect(hooks.makeErrorWithCode(0)).toMatchObject({ name: "URIError", code: "ERR_INVALID_URI" });
+  expect(String(hooks.makeErrorWithCode(0))).toBe("URIError [ERR_INVALID_URI]: URI malformed");
   expect(() => hooks.lazy(0)()).toThrow("not implemented");
   expect(() => loader.require("missing")).toThrow("module -1");
   expect(() => loader.require("cycle")).toThrow("circular initialization of cycle");

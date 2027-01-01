@@ -107,17 +107,15 @@
   function makeRow(row: ErrorRow | undefined, args: readonly unknown[]): Error {
     if (!row) throw unsupported("error constructor");
     const [code, constructor, name, template] = row;
+    const errors = internal.require("bun_native_errors");
     const make = (message: string, fields?: object) => {
       const error = new constructors[constructor](message);
       if (name !== constructor) defineProperty(error, "name", { value: name, writable: true, configurable: true });
-      // As Node and Bun do: programs find the code in the text of the error, and its name stays that of the class.
-      const text = `${name} [${code}]: ${message}`;
-      defineProperty(error, "toString", { value: () => text, writable: true, configurable: true });
-      return Object.assign(error, { code }, fields);
+      return Object.assign(errors.coded(error, code), fields);
     };
     let next = 0;
     if (template !== "") return make(template.replaceAll("{}", () => String(args[next++])));
-    const special = internal.require("bun_native_errors").maker(code);
+    const special = errors.maker(code);
     if (special) return special(args, make);
     return make(args[0] === undefined ? "" : String(args[0]));
   }

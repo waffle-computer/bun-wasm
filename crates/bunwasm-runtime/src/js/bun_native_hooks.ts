@@ -24,7 +24,7 @@
 
     function invalidInstance(name: unknown, expected: string, value: unknown) {
       const kind = String(name).includes(".") ? "property" : "argument";
-      return Object.assign(new TypeError(`The "${String(name)}" ${kind} must be an instance of ${expected}. Received ${errors().received(value)}`), { code: "ERR_INVALID_ARG_TYPE" });
+      return errors().coded(new TypeError(`The "${String(name)}" ${kind} must be an instance of ${expected}. Received ${errors().received(value)}`), "ERR_INVALID_ARG_TYPE");
     }
 
     function whole(value: unknown, name: unknown, min: number, max: number) {
@@ -67,7 +67,7 @@
       const number = usable ? Number(port) : NaN;
       const least = allowZero ? 0 : 1;
       if (Number.isInteger(number) && number >= least && number <= PORT_MAX) return number;
-      throw Object.assign(new RangeError(`${errors().shown(name)} should be ${allowZero ? ">=" : ">"} 0 and < 65536. Received ${errors().shown(port)}`), { code: "ERR_SOCKET_BAD_PORT" });
+      throw errors().coded(new RangeError(`${errors().shown(name)} should be ${allowZero ? ">=" : ">"} 0 and < 65536. Received ${errors().shown(port)}`), "ERR_SOCKET_BAD_PORT");
     }
 
     function validateAbortSignal(signal: unknown, name: unknown) {
