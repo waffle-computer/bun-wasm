@@ -33,7 +33,7 @@ const packages: Published[] = ["0.1.0", "0.2.0"].flatMap((version): Published[] 
   { name: "tool", version: "1.0.0", dependencies: { esbuild: "^0.1.0" }, code: 'module.exports = require("esbuild");\n' },
   // Bun on Linux ignores `wasm32` in these lists.
   { name: "for-wasm32", version: "1.0.0", cpu: ["wasm32"], code: wasm },
-  { name: "for-wasm32-and-x64", version: "1.0.0", cpu: ["wasm32", "x64"], code: wasm },
+  { name: "for-wasm32-and-x64", version: "1.0.0", cpu: ["wasm32", "x64"], code: 'module.exports = "runs";\n' },
   { name: "for-wasm32-not-x64", version: "1.0.0", cpu: ["wasm32", "!x64"], code: wasm },
   { name: "for-any-and-wasm32", version: "1.0.0", cpu: ["any", "wasm32"], code: wasm },
   { name: "not-for-wasm32", version: "1.0.0", cpu: ["riscv64"], code: native },
@@ -61,20 +61,26 @@ function tarEntry(name: string, text: string): Buffer {
 }
 
 const archives = new Map<string, Uint8Array<ArrayBuffer>>();
-const documents = new Map<string, { name: string; "dist-tags": { latest: string }; versions: Record<string, unknown> }>();
+interface Document { readonly name: string; readonly "dist-tags": { latest: string }; readonly versions: Record<string, unknown>; readonly time: Record<string, string> }
+const documents = new Map<string, Document>();
 function publish({ code, ...manifest }: Published, hasDigest = true): void {
   const { name, version } = manifest;
   const archive = gzip(Buffer.concat([tarEntry("package.json", JSON.stringify(manifest)), tarEntry("index.js", code), Buffer.alloc(1024)]));
   const path = `/${name}/-/${name.split("/").at(-1)}-${version}.tgz`;
   archives.set(path, archive);
   const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(archive).digest("base64")}`;
-  const document = documents.get(name) ?? { name, "dist-tags": { latest: version }, versions: {} };
+  const document = documents.get(name) ?? { name, "dist-tags": { latest: version }, versions: {}, time: {} };
   document["dist-tags"].latest = version;
   document.versions[version] = { ...manifest, dist: { tarball: at + path, ...(hasDigest && { integrity }) } };
+  document.time[version] = "2026-01-01T00:00:00.000Z";
   documents.set(name, document);
 }
 for (const published of packages) publish(published);
 
+/** The package that the registry has no answer about. */
+let hidden = "";
+/** Longer than the rest of an install takes. What needs the hidden package comes this late. */
+const LATE_MS = 300;
 let requests = 0;
 /** What the script asks for between two installs. */
 const orders: Record<string, () => string> = {
@@ -91,12 +97,24 @@ const orders: Record<string, () => string> = {
     publish({ name: "esbuild-wasm", version: "0.1.0", code: `${wasm}// Other bytes without a digest.\n` }, false);
     return "";
   },
-  "/still-no-digest": () => {
-    publish({ name: "esbuild-wasm", version: "0.1.0", code: `${wasm}// Yet other bytes without a digest.\n` }, false);
-    return "";
-  },
   "/without-build": () => {
     publish({ name: "esbuild", version: "0.3.0", code: native });
+    return "";
+  },
+  "/hide-for-wasm32": () => {
+    hidden = "for-wasm32";
+    return "";
+  },
+  "/hide-napi-wasm": () => {
+    hidden = "napi-wasm";
+    return "";
+  },
+  "/hide-nothing": () => {
+    hidden = "";
+    return "";
+  },
+  "/young-napi-wasm": () => {
+    documents.get("napi-wasm")!.time["1.0.0"] = new Date().toISOString();
     return "";
   },
   "/new-helper": () => {
@@ -107,15 +125,16 @@ const orders: Record<string, () => string> = {
 Bun.serve({
   port: PORT,
   hostname: "127.0.0.1",
-  fetch({ url }) {
+  async fetch({ url }) {
     const path = decodeURIComponent(new URL(url).pathname);
     const order = orders[path];
     if (order) return new Response(order());
     requests++;
     const archive = archives.get(path);
+    if (archive && hidden === "napi-wasm" && path.startsWith("/lightningcss-wasm/")) await Bun.sleep(LATE_MS);
     if (archive) return new Response(archive);
     const document = documents.get(path.slice(1));
-    return document ? Response.json(document) : new Response("no such package", { status: 404 });
+    return document && document.name !== hidden ? Response.json(document) : new Response("no such package", { status: 404 });
   },
 });
 await Bun.write("up", "1");

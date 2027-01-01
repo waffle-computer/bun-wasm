@@ -40,13 +40,50 @@ for linker in hoisted isolated; do
   install install --linker $linker; runs esbuild
 done
 
+# What an install of a part leaves out is there after one of everything.
+project production-first '{"name":"app","dependencies":{"esbuild":"0.1.0"},"devDependencies":{"for-wasm32-and-x64":"1.0.0"}}'
+install install --lockfile-only; install install --production; runs esbuild; install install; runs esbuild for-wasm32-and-x64
+for linker in hoisted isolated; do
+  project "filter-first-$linker" '{"name":"app","workspaces":["one","two"]}'
+  mkdir one two; echo '{"name":"one","dependencies":{"esbuild":"0.1.0"}}' > one/package.json; echo '{"name":"two","dependencies":{"for-wasm32-and-x64":"1.0.0"}}' > two/package.json
+  install install --lockfile-only; install install --linker $linker --filter one; (cd one; runs esbuild)
+  install install --linker $linker; (cd one; runs esbuild); (cd two; runs for-wasm32-and-x64)
+done
+
+# An optional package whose build needs something that can't be had.
+project optional-below '{"name":"app","dependencies":{"helper":"1.0.0","esbuild":"0.1.0"},"optionalDependencies":{"lightningcss":"1.0.0"}}'
+install install --lockfile-only; ask hide-napi-wasm; fresh; install ci; cp "$here/log" ../hidden.log; version helper; runs esbuild; ask hide-nothing
+ask young-napi-wasm; fresh node_modules; install ci --minimum-release-age 86400; version helper; runs esbuild; cp "$here/log" ../young.log
+
+# `prune` keeps what is in use, also after `node_modules` was copied without hidden files, or the lockfile changed.
+for linker in hoisted isolated; do
+  project "prune-$linker" '{"name":"app","dependencies":{"esbuild":"0.1.0","tool":"1.0.0","helper":"1.0.0"}}'
+  install install --linker $linker; rm -f $record; install prune; runs esbuild tool
+  echo '{"name":"app","dependencies":{"esbuild":"0.1.0","tool":"1.0.0"}}' > package.json; install install --lockfile-only; install prune; runs esbuild tool; ls node_modules/helper 2>&1 | grep -c 'No such file'
+done
+
 # The project's own packages may change, if it says so.
 project tarball '{"name":"app","dependencies":{"esbuild":"0.1.0","pkg":"http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz"}}'
 install install; ask new-helper; fresh node_modules/pkg; install install --force; bun -e 'console.log(require("pkg"))'; runs esbuild
 
 if [ "$(bun -p process.arch)" = wasm32 ]; then
+  cat ../hidden.log ../young.log | grep '^warn:.*left out'
+  # No answer isn't a no.
+  project no-answer '{"name":"app","dependencies":{"esbuild":"0.1.0","for-wasm32":"1.0.0"}}'
+  install install --lockfile-only; ask hide-for-wasm32; fresh; install install; runs esbuild; ls node_modules
+  ask hide-nothing; install install; runs esbuild for-wasm32
+
+  # A build stays at what was installed, also while it is left out.
+  project pinned '{"name":"app","dependencies":{"helper":"1.0.0"},"devDependencies":{"lightningcss":"1.0.0"}}'
+  install install; version napi-wasm; ask newer; fresh; ask requests > /dev/null
+  install install --production; fresh node_modules/lightningcss node_modules/napi-wasm; install install; echo "requests: $(ask requests)"; version napi-wasm
+
+  # A patch is for the files of the package that isn't there.
+  project patched '{"name":"app","dependencies":{"esbuild":"0.1.0"},"patchedDependencies":{"esbuild@0.1.0":"esbuild.patch"}}'
+  printf -- '--- a/index.js\n+++ b/index.js\n@@ -1 +1,2 @@\n module.exports = process.arch === "wasm32" ? "cannot run" : "runs";\n+module.exports += " patched";\n' > esbuild.patch
+  install install; grep '^warn:' "$here/log"; runs esbuild; grep -A 2 patched bun.lock
+
   # Two branches of a project, with the `node_modules` of the first.
-  ask newer
   project overrides '{"name":"app","dependencies":{"lightningcss":"1.0.0"},"overrides":{"napi-wasm":"1.0.0"}}'
   install install; version napi-wasm; mkdir ../other
   echo '{"name":"app","dependencies":{"lightningcss":"1.0.0"},"overrides":{"napi-wasm":"1.1.0"}}' > ../other/package.json
@@ -70,11 +107,8 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   project digest '{"name":"app","dependencies":{"esbuild":"0.1.0"}}'
   install install; ask no-digest; fresh node_modules/esbuild
   install add helper; grep -o 'Integrity check failed.*' "$here/log"; install install --force; ls node_modules
-  project first-without-digest '{"name":"app","dependencies":{"esbuild":"0.1.0"}}'
-  install install; runs esbuild; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/".*"/ has a /'; grep -c sha512 bun.lock
-  fresh node_modules/esbuild; install install; runs esbuild
-  ask still-no-digest; fresh node_modules/esbuild; install install; grep -o 'Integrity check failed.*' "$here/log"
-  install install --linker isolated; fresh node_modules; install install --linker isolated; grep -o 'esbuild-wasm@0.1.0".*sha512' $record | sed 's/".*"/ has a /'
+  project without-digest '{"name":"app","dependencies":{"esbuild":"0.1.0"}}'
+  install install; runs esbuild; fresh; install install; runs esbuild
 
   # No request for what is known.
   project remove '{"name":"app","dependencies":{"lightningcss":"1.0.0","helper":"1.0.0","for-wasm32":"1.0.0"}}'

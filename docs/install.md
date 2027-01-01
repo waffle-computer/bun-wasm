@@ -166,8 +166,10 @@ is JavaScript and stays as it is. With `--cpu` for another processor nothing is 
   `overrides` for `napi-wasm`, which `lightningcss-wasm` needs, apply. Workspaces don't stand in for it.
 - **Only what is installed gets one.** `--production`, `--omit` and `--filter` leave out the builds of the packages that
   they leave out.
-- **If the registry doesn't have it**, the install fails and names both packages. An optional dependency is left out with a
-  warning. Another version is never taken.
+- **If the registry doesn't have it**, or something that it needs, the install fails and names both packages. An optional
+  dependency is left out with a warning. Another version is never taken.
+- **A patch for a package that is exchanged isn't applied**, because the build has other files. The installer warns and
+  names the patch. `patchedDependencies` stays in the lockfile, and Linux applies the patch.
 
 A package with `wasm32` in its `cpu` field needs no entry in this table: `@rolldown/binding-wasm32-wasi` and its like are
 installed because they fit.
@@ -198,29 +200,30 @@ A lockfile from Linux has no digest for a package that it doesn't name:
 - **Named in the lockfile**, like `@rolldown/binding-wasm32-wasi`, which `rolldown` lists: the lockfile has its version and
   its digest, and those of what it needs.
 - **Not named**, like `esbuild-wasm`: its version is the locked version of `esbuild`. The first install takes the SHA-512
-  digest that the registry has for that version and checks the archive against it. If the registry has none, the installer
-  computes it from the archive. What it needs in turn resolves within its range. `minimumReleaseAge` applies to those, and
-  not to the WebAssembly build itself, whose version the lockfile has decided. If no version of `napi-wasm` is old
-  enough, the install fails, also a frozen one.
+  digest that the registry has for that version and checks the archive against it. A package for which the registry names
+  no digest isn't pinned, and every install asks for it again. What it needs in turn resolves within its range.
+  `minimumReleaseAge` applies to those, and not to the WebAssembly build itself, whose version the lockfile has decided. If
+  no version of `napi-wasm` is old enough, the install fails, also a frozen one, or leaves an optional `lightningcss` out.
 
-An install keeps the copy in `node_modules/.bun-wasm.lock`, as npm keeps `node_modules/.package-lock.json`. `bun.lock`
-decides, and this record only saves work:
+The copy is made anew for every install, always in the same way. What `bun.lock` doesn't have for it is kept in
+`node_modules/.bun-wasm.lock`, as npm keeps `node_modules/.package-lock.json`: the packages that the installer has added,
+each with its version, digest and list of dependencies, and the registry's answers about `wasm32` (below).
 
-- It is used as it is only for exactly the `bun.lock` that it was made from. That install asks no registry for versions,
-  not even with an empty cache.
-- For any other `bun.lock` the copy is made anew. Only the packages that the installer has added itself are taken from the
-  record, each with its version, digest and list of dependencies. So `napi-wasm` stays at its version as long as
-  that fits, and `bun remove` needs no request. A package that `bun.lock` names is never taken from it.
-- Its digest pins an added package for good. Other bytes for the same version fail the integrity check, also if the
-  registry no longer names a digest.
-- A record that is damaged or missing costs the next install some requests, and so does one that can't be written.
+- With it the next install asks no registry for versions, not even with an empty cache. Two things are resolved again each
+  time: what the project has `overrides` for, and peer dependencies of an added package.
+- An added package stays at its version and digest as long as `bun.lock` has the package that it is there for, also while
+  `--production`, `--omit` or `--filter` leave that one out. Other bytes for the same version fail the integrity check, also
+  if the registry no longer names a digest.
+- `bun.lock` decides. A package that it names is never taken from the record.
+- A record that is damaged or missing is not used. Then the registry is asked and trusted again, as for a new clone. A
+  record that can't be written has the same effect on the next install.
 
 A new clone of a project has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too,
 name the build in `package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers
 use the WebAssembly build as well.
 
 `bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
-WebAssembly builds that are in use.
+WebAssembly builds that are in use. If the record doesn't have them, `bun prune` asks the registry too.
 
 ### Packages for `wasm32`
 
