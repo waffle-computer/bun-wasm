@@ -92,3 +92,12 @@ import resolver preserves the existing options-aware process request boundary.
 The hot controller omits settle-only host tracking because cancellation may
 intentionally leave an import promise pending. This does not change ordinary
 loader tracking. See [same-realm hot runs](server-hot-run.md).
+
+For `bun -p`, the registration pass keeps the value of the last expression in a fresh
+local. Bun's parser still sees a TSX module, so imports, top-level await and relative
+`require` work as they do with `-e`. The original adapter in `print_eval.ts` prints that
+value when the event loop drains. It observes promises without keeping the loop alive
+and uses Bun's inspector for non-string values. The control is Bun's
+`src/cli/run_command.rs` at `a7733435cf40429e3b35c36072769df2052b80f1`.
+Bun gets the completion from JavaScriptCore. The browser's module API only returns
+the namespace, so `register/completion.rs` records it while the body runs.

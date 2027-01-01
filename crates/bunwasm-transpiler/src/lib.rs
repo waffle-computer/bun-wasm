@@ -996,7 +996,9 @@ enum Pass {
     /// A registration record (see [`register()`]).
     Register,
     /// A registration record as an ES module (see [`register_module()`]).
-    RegisterModule,
+    RegisterModule {
+        print: bool,
+    },
 }
 
 struct Compilation<'a> {
@@ -1022,8 +1024,13 @@ pub fn register(source: &str, path: &str, loader: Loader) -> Result<Transpiled, 
 
 /// [`register`] as an ES module that default-exports the record: for the browser engine,
 /// which evaluates records as modules so their functions keep a script URL in stack traces.
-pub fn register_module(source: &str, path: &str, loader: Loader) -> Result<Transpiled, Failure> {
-    register_with(source, path, loader, Pass::RegisterModule)
+pub fn register_module(
+    source: &str,
+    path: &str,
+    loader: Loader,
+    print: bool,
+) -> Result<Transpiled, Failure> {
+    register_with(source, path, loader, Pass::RegisterModule { print })
 }
 
 fn register_with(
@@ -1269,7 +1276,7 @@ fn run_with_scan(
             preserved: pass != Pass::Scan,
         });
     }
-    let registering = matches!(pass, Pass::Register | Pass::RegisterModule);
+    let registering = matches!(pass, Pass::Register | Pass::RegisterModule { .. });
     if let Some(loc) = registering
         .then(bun_js_parser::bunwasm_module_new_target)
         .flatten()
@@ -1282,7 +1289,9 @@ fn run_with_scan(
             "new.target expression is not allowed here",
         )));
     }
-    let registered = registering.then(|| register::prepare(&mut parsed.ast, arena_ref, source));
+    let print_result = matches!(pass, Pass::RegisterModule { print: true });
+    let registered =
+        registering.then(|| register::prepare(&mut parsed.ast, arena_ref, source, print_result));
     let mut printer = bun_js_printer::BufferPrinter::init(bun_js_printer::BufferWriter::init());
     let format = if state.public_api {
         bun_bundler::transpiler::PrintFormat::EsmAscii
@@ -1310,7 +1319,7 @@ fn run_with_scan(
         .map_err(|e| Failure::Other(e.to_string()))?;
     if let Some(module) = &registered {
         fix_record_body(&mut code, module, source_map.as_deref_mut());
-        let record = register::assemble(module, pass == Pass::RegisterModule);
+        let record = register::assemble(module, pass != Pass::Register);
         if let Some(collector) = source_map {
             collector.1 = record.header.encode_utf16().count();
         }

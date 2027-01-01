@@ -34,6 +34,8 @@
 //! loader. In module form the record is `export default (…)`.
 //! `crates/bunwasm-runtime/src/js/esm_loader.ts` links and evaluates the records.
 
+mod completion;
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -61,6 +63,7 @@ pub struct Module {
     /// with the function itself (see [`export_default`]).
     default_function: Option<String>,
     has_tla: bool,
+    completion: Option<String>,
     /// `import * as ns` bindings and their import records, so `export { ns }`
     /// re-exports the namespace.
     star_imports: Vec<(Ref, u32)>,
@@ -355,7 +358,7 @@ fn alias_to_namespace(
 
 /// Rewrite the module's top-level statements in place (see the module docs). `source` is
 /// the text the module was parsed from.
-pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module {
+pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str, print: bool) -> Module {
     let mut names = Names::new(ast, source);
     let mut module = Module {
         has_tla: ast.top_level_await_keyword.len > 0,
@@ -367,6 +370,12 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
         },
         ..Module::default()
     };
+    if print {
+        let name = names.fresh("__bunwasm_completion");
+        let symbol = new_symbol(ast, arena, &name);
+        completion::capture(ast, arena, symbol);
+        module.completion = Some(name);
+    }
     let statements = ast.parts.iter().flat_map(|part| part.stmts.slice());
     for stmt in statements {
         record_import_bindings(&mut module, *stmt);
@@ -751,7 +760,7 @@ fn json(s: &str) -> String {
 /// A record printed around its body: `header`, the body, then `footer`.
 pub struct Assembled {
     pub header: String,
-    pub footer: &'static str,
+    pub footer: Cow<'static, str>,
 }
 
 /// The registration record for `module` around its printed body. The header stays on
@@ -813,7 +822,7 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         .default_function
         .as_ref()
         .map_or_else(String::new, |local| format!("{local}={local}();"));
-    let header = format!(
+    let mut header = format!(
         "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
         if as_module { "export default " } else { "" },
         requests.join(","),
@@ -824,10 +833,14 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         module.has_tla,
         getters.join(","),
     );
-    Assembled {
-        header,
-        footer: "\n}}.__bunwasm_cjs__})",
-    }
+    const END: &str = "\n}}.__bunwasm_cjs__})";
+    let footer = if let Some(name) = &module.completion {
+        header.push_str(&format!("let {name};"));
+        Cow::Owned(format!("\n;{api}.meta.__bunwasm_print({name});{END}"))
+    } else {
+        Cow::Borrowed(END)
+    };
+    Assembled { header, footer }
 }
 
 #[cfg(test)]
@@ -880,7 +893,7 @@ mod tests {
     fn module_records_default_export_the_record_and_map_through_the_prefix() {
         let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let source = "export const n = 1;\nthrow new Error('mapped');\n";
-        let record = crate::register_module(source, "/mapped.mjs", Loader::Js).unwrap();
+        let record = crate::register_module(source, "/mapped.mjs", Loader::Js, false).unwrap();
         assert!(
             record.code.starts_with("export default ({r:[]"),
             "{}",

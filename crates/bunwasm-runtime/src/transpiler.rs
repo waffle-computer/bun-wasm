@@ -187,6 +187,7 @@ pub trait Transpiler {
         _source: &str,
         path: &str,
         _loader: Loader,
+        _print: bool,
     ) -> Result<Transpiled, RecordError> {
         Err(RecordError::Other(format!(
             "module registration for {path} needs Bun's parser, which this bun.wasm was built without"

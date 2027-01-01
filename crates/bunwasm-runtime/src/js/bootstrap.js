@@ -1111,6 +1111,7 @@
 
   internal.initImportMeta = function initImportMeta(meta, path, isMain) {
     path = native.modulePath(path);
+    if (isMain && native.printEval) defineHidden(meta, { __bunwasm_print: internal.require("print_eval") });
     defineHidden(meta, {
       url: pathToFileHref(path),
       dir: dirname(path),

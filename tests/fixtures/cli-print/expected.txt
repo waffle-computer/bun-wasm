@@ -1,0 +1,29 @@
+builtin
+{
+  answer: 42,
+}
+a
+42
+later
+Promise { <pending> }
+undefined
+undefined
+{
+  x: [Getter],
+}
+first
+4
+8
+9
+timer
+after
+awaited
+/
+undefined
+10
+a:5
+plain string
+last
+undefined
+b:6
+rejected

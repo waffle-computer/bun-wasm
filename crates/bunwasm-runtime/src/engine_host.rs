@@ -173,7 +173,10 @@ pub(crate) fn init(entry: Entry, state: Rc<State>, main_path: String) -> i32 {
     let polyfill_source = install_host_natives(&mut table, &state);
     let entry = match &entry {
         Entry::File(_) => Record::new().set("kind", "file").set("main", main_path),
-        Entry::Eval(code) => {
+        Entry::Eval(code) | Entry::Print(code) => {
+            if state.print_eval {
+                table.constants.push(("printEval", Val::Bool(true)));
+            }
             modules::eval_entry(&state, code, "");
             Record::new().set("kind", "eval").set("main", main_path)
         }

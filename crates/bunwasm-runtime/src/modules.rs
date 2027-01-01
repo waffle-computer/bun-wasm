@@ -387,7 +387,7 @@ impl State {
         };
         let out = self
             .transpiler
-            .register_module(&source, name, loader)
+            .register_module(&source, name, loader, self.print_eval && extra.is_some())
             .map_err(|error| module_compile_error(error, &source))?;
         self.positions
             .borrow_mut()
@@ -884,6 +884,7 @@ mod tests {
             source: &str,
             _: &str,
             _: SourceLoader,
+            _: bool,
         ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
                 code: source.to_owned(),

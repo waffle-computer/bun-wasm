@@ -263,11 +263,13 @@ mod bun_transpiler {
             source: &str,
             path: &str,
             loader: Loader,
+            print: bool,
         ) -> Result<Transpiled, RecordError> {
             record(bunwasm_transpiler::register_module(
                 source,
                 path,
                 compiler_loader(loader),
+                print,
             ))
         }
 
@@ -795,20 +797,12 @@ fn eval_command(
     exec_argv: Vec<String>,
     flags: RunFlags,
 ) -> Command {
-    if is_print {
-        let wrapped = format!(
-            "const __bunwasm_print = await (0, eval)({code:?}); \
-             console.log(typeof __bunwasm_print === 'string' ? __bunwasm_print : Bun.inspect(__bunwasm_print));"
-        );
-        return run_command(
-            Entry::Eval(wrapped),
-            Vec::new(),
-            conditions,
-            exec_argv,
-            flags,
-        );
-    }
-    run_command(Entry::Eval(code), args, conditions, exec_argv, flags)
+    let entry = if is_print {
+        Entry::Print(code)
+    } else {
+        Entry::Eval(code)
+    };
+    run_command(entry, args, conditions, exec_argv, flags)
 }
 
 fn takes_value_arg(flag: &str) -> bool {
@@ -1474,8 +1468,9 @@ mod tests {
         ];
         for argv in eval_cases {
             let args: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
-            let Command::Run(Entry::Eval(_), ..) = parse_command(args, false) else {
-                panic!("expected Entry::Eval for {argv:?}");
+            let Command::Run(Entry::Eval(_) | Entry::Print(_), ..) = parse_command(args, false)
+            else {
+                panic!("expected eval or print for {argv:?}");
             };
         }
     }
