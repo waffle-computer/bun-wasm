@@ -1,4 +1,4 @@
-From 34393c9838712e28bca0398c156c3c007d7ba456 Mon Sep 17 00:00:00 2001
+From 0c85d88af11553e53fc3a17eac369d624ad701f1 Mon Sep 17 00:00:00 2001
 From: Shaul Lavochkin <shaul9191@gmail.com>
 Date: Thu, 31 Dec 2026 17:41:57 +0200
 Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
@@ -8,17 +8,18 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
  .../PackageManager/PackageManagerEnqueue.rs   |  92 +--
  .../PackageManager/PackageManagerOptions.rs   |  13 +-
  .../PackageManager/install_with_manager.rs    |  91 +--
- src/install/PackageManager/page_lockfile.rs   | 570 ++++++++++++++++++
- src/install/PackageManager/page_needs.rs      | 176 ++++++
- src/install/PackageManager/page_record.rs     | 166 +++++
+ src/install/PackageManager/page_lockfile.rs   | 587 ++++++++++++++++++
+ src/install/PackageManager/page_needs.rs      | 178 ++++++
+ src/install/PackageManager/page_record.rs     | 167 +++++
+ src/install/PackageManager/runTasks.rs        |   6 +-
  src/install/lockfile/bun.lock.rs              |   2 +
  src/install/lockfile/bun.lockb.rs             |   6 +
  src/install/lockfile/reachable.rs             |  50 +-
  src/install/npm.rs                            |   6 +-
- src/install/prune.rs                          |  11 +-
+ src/install/prune.rs                          |  21 +-
  src/install/wasi_platform.rs                  | 386 ++++++------
  src/install_types/resolver_hooks.rs           |   4 +-
- 13 files changed, 1210 insertions(+), 363 deletions(-)
+ 14 files changed, 1245 insertions(+), 364 deletions(-)
  create mode 100644 src/install/PackageManager/page_lockfile.rs
  create mode 100644 src/install/PackageManager/page_needs.rs
  create mode 100644 src/install/PackageManager/page_record.rs
@@ -374,10 +375,10 @@ index 54bdb5e7..a30ed43e 100644
          run_root_lifecycle_scripts(manager, ctx, log_level)?;
 diff --git a/src/install/PackageManager/page_lockfile.rs b/src/install/PackageManager/page_lockfile.rs
 new file mode 100644
-index 00000000..e46f45dd
+index 00000000..442bbd67
 --- /dev/null
 +++ b/src/install/PackageManager/page_lockfile.rs
-@@ -0,0 +1,570 @@
+@@ -0,0 +1,587 @@
 +//! The packages that an install in a page puts into `node_modules`.
 +//!
 +//! `bun.lock` is what Bun on Linux would write: it names `esbuild`, whose program no page can run.
@@ -447,6 +448,8 @@ index 00000000..e46f45dd
 +    other: Option<Box<Lockfile>>,
 +    recorded: Option<Recorded>,
 +    answers: Answers,
++    /// The builds that could not be had and that the install can do without.
++    left_out: Vec<String>,
 +}
 +
 +impl PageLockfile {
@@ -460,6 +463,7 @@ index 00000000..e46f45dd
 +            other: None,
 +            recorded: Recorded::read(manager),
 +            answers: Answers::default(),
++            left_out: Vec::new(),
 +        };
 +        if !is_for_page(manager) {
 +            return Ok(page);
@@ -500,12 +504,21 @@ index 00000000..e46f45dd
 +        }
 +        changes.sort_by_key(|change| change.need);
 +        if !changes.is_empty() {
-+            exchange(manager, &changes, self.recorded.as_mut(), log_level)?;
++            self.left_out = exchange(manager, &changes, self.recorded.as_mut(), log_level)?;
 +        }
 +        clean_lockfile(manager, log_level)?;
 +        manager.verify_resolutions(log_level);
 +        self.other = Some(saved);
 +        Ok(())
++    }
++
++    /// Returns true if the copy lacks a package because the registry gave no answer about it. 404 is
++    /// an answer.
++    pub(crate) fn is_uncertain(&self, manager: &PackageManager) -> bool {
++        let lacks_any = self.answers.are_partial || !self.left_out.is_empty();
++        lacks_any
++            && (manager.options.offline == Options::OfflineMode::Offline
++                || (manager.manifest_failures.values()).any(|failure| !failure.is_missing))
 +    }
 +
 +    /// Exchanges the two lockfiles. What isn't saved, or is filled in by the install, moves along.
@@ -553,13 +566,15 @@ index 00000000..e46f45dd
 +    }
 +}
 +
-+/// Puts the changes into `manager.lockfile`, the required ones first.
++/// Puts the changes into `manager.lockfile`, the required ones first. Returns the builds of the
++/// packages that are left out.
 +fn exchange(
 +    manager: &mut PackageManager,
 +    changes: &[Change],
 +    recorded: Option<&mut Recorded>,
 +    log_level: Options::LogLevel,
-+) -> crate::Result<()> {
++) -> crate::Result<Vec<String>> {
++    let mut left_out = Vec::new();
 +    let wanted = Wanted::ask_for(manager, changes)?;
 +    let mut carried = match recorded {
 +        Some(recorded) => Carried::of(manager, recorded)?,
@@ -586,7 +601,10 @@ index 00000000..e46f45dd
 +        };
 +        let is_resolved = wanted.resolve(manager, group, need, &mut carried, log_level)?;
 +        for change in group {
-+            wanted.apply(manager, change, log_level)?;
++            if !wanted.apply(manager, change, log_level)? {
++                let builds = change.package.packages().into_iter();
++                left_out.extend(builds.map(|(name, version)| format!("{name}@{version}")));
++            }
 +        }
 +        if !is_resolved && need == Need::Required {
 +            return Err(crate::Error::InstallFailed);
@@ -594,7 +612,7 @@ index 00000000..e46f45dd
 +    }
 +    manager.options.link_workspace_packages = links_workspaces;
 +    manager.options.minimum_release_age_excludes = excludes;
-+    Ok(())
++    Ok(left_out)
 +}
 +
 +/// The packages that the changes bring in, each with the row that asks for it.
@@ -657,20 +675,20 @@ index 00000000..e46f45dd
 +        }
 +    }
 +
-+    /// Puts a change into the copy, or leaves an optional package out.
++    /// Puts a change into the copy. Returns false if an optional package is left out instead.
 +    fn apply(
 +        &self,
 +        manager: &mut PackageManager,
 +        change: &Change,
 +        log_level: Options::LogLevel,
-+    ) -> crate::Result<()> {
++    ) -> crate::Result<bool> {
 +        let log = manager.log_mut();
 +        let lockfile = &mut manager.lockfile;
 +        let mut targets = Vec::new();
 +        for (name, version) in change.package.packages() {
 +            match self.package(lockfile, format!("{name}@{version}")) {
 +                Ok(target) => targets.push((name, version, target)),
-+                Err(_) if change.need == Need::Unplaced => return Ok(()),
++                Err(_) if change.need == Need::Unplaced => return Ok(true),
 +                Err(missing) => {
 +                    report_missing(change, &missing, log_level);
 +                    if change.need == Need::Required {
@@ -679,7 +697,7 @@ index 00000000..e46f45dd
 +                    point(lockfile, invalid_package_id, |it, bound| {
 +                        bound == change.id && it.behavior.is_optional()
 +                    });
-+                    return Ok(());
++                    return Ok(false);
 +                }
 +            }
 +        }
@@ -704,7 +722,7 @@ index 00000000..e46f45dd
 +                lockfile.add_dependency(change.id, name, target, version, log)?;
 +            }
 +        }
-+        Ok(())
++        Ok(true)
 +    }
 +}
 +
@@ -950,10 +968,10 @@ index 00000000..e46f45dd
 +}
 diff --git a/src/install/PackageManager/page_needs.rs b/src/install/PackageManager/page_needs.rs
 new file mode 100644
-index 00000000..97777650
+index 00000000..dec0f5d3
 --- /dev/null
 +++ b/src/install/PackageManager/page_needs.rs
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,178 @@
 +//! Which packages of a lockfile an install in a page places.
 +
 +use bun_collections::DynamicBitSet;
@@ -1036,6 +1054,8 @@ index 00000000..97777650
 +    pub(super) runs: Vec<String>,
 +    /// A page can't run them.
 +    pub(super) skips: Vec<String>,
++    /// There are others that nobody answered about.
++    pub(super) are_partial: bool,
 +}
 +
 +impl Answers {
@@ -1074,7 +1094,7 @@ index 00000000..97777650
 +            Some(cpu) if cpu.is_match(Architecture::CURRENT) => allow(manager, id),
 +            Some(_) => answers.skips.extend(label(&manager.lockfile, id)),
 +            // The registry can't be reached, so the next install asks again.
-+            None => {}
++            None => answers.are_partial = true,
 +        }
 +    }
 +    let metas = manager.lockfile.packages.items_meta();
@@ -1132,10 +1152,10 @@ index 00000000..97777650
 +}
 diff --git a/src/install/PackageManager/page_record.rs b/src/install/PackageManager/page_record.rs
 new file mode 100644
-index 00000000..d12e4f65
+index 00000000..0aaac816
 --- /dev/null
 +++ b/src/install/PackageManager/page_record.rs
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +//! `node_modules/.bun-wasm.lock`: what an install in a page knows and `bun.lock` doesn't say.
 +//!
 +//! `bun.lock` decides what is installed. The record has the packages that came in addition, with the
@@ -1188,6 +1208,7 @@ index 00000000..d12e4f65
 +        let answers = Answers {
 +            runs: list(RUNS)?,
 +            skips: list(SKIPS)?,
++            are_partial: false,
 +        };
 +        let mut lockfile = parse(manager, &text)?;
 +        for id in 0..lockfile.packages.len() {
@@ -1302,6 +1323,23 @@ index 00000000..d12e4f65
 +pub(super) fn contains(list: &[String], label: &Option<String>) -> bool {
 +    label.as_ref().is_some_and(|label| list.contains(label))
 +}
+diff --git a/src/install/PackageManager/runTasks.rs b/src/install/PackageManager/runTasks.rs
+index 945117eb..bbbe9838 100644
+--- a/src/install/PackageManager/runTasks.rs
++++ b/src/install/PackageManager/runTasks.rs
+@@ -2321,7 +2321,11 @@ fn leave_failure_to_dependencies(
+     failure: ManifestFailure,
+ ) -> crate::Result<bool> {
+     let Some(waiting) = manager.task_queue.get_mut(&task_id).map(core::mem::take) else {
+-        let _ = (manager.manifest_failures).insert(task_id, ManifestFailure::already_reported());
++        let reported = ManifestFailure {
++            is_missing: failure.is_missing,
++            ..ManifestFailure::already_reported()
++        };
++        let _ = manager.manifest_failures.insert(task_id, reported);
+         return Ok(false);
+     };
+     manager.keep_manifest_failure(task_id, log_mark, failure);
 diff --git a/src/install/lockfile/bun.lock.rs b/src/install/lockfile/bun.lock.rs
 index a7fc7c2a..fc8323be 100644
 --- a/src/install/lockfile/bun.lock.rs
@@ -1441,23 +1479,33 @@ index 7b6bad6a..6b069322 100644
  
                  if let Some(os) = version_obj.and_then(|o| o.get(b"os")) {
 diff --git a/src/install/prune.rs b/src/install/prune.rs
-index e225258b..11797f11 100644
+index e225258b..3dbfc4a5 100644
 --- a/src/install/prune.rs
 +++ b/src/install/prune.rs
-@@ -303,6 +303,12 @@ pub fn prune(manager: &mut PackageManager, original_cwd: &[u8]) -> crate::Result
+@@ -303,6 +303,22 @@ pub fn prune(manager: &mut PackageManager, original_cwd: &[u8]) -> crate::Result
  
      manager.options.enable.set(Enable::FROZEN_LOCKFILE, true);
      manager.summary = exit_unless_lockfile_matches_package_json(manager, "prune")?;
 +    #[cfg(target_os = "wasi")]
-+    crate::package_manager_real::install_with_manager::page_lockfile::PageLockfile::enter(
-+        manager,
-+        (&[], true),
-+        manager.options.log_level,
-+    )?;
++    {
++        use crate::package_manager_real::install_with_manager::page_lockfile::PageLockfile;
++        use crate::package_manager_real::populate_manifest_cache::print_fetch_failures;
++        let page = PageLockfile::enter(manager, (&[], true), manager.options.log_level)?;
++        if page.is_uncertain(manager) {
++            if !quiet {
++                print_fetch_failures(manager)?;
++                Output::err_generic(
++                    "nothing is removed, because the registry didn't say which packages a page needs",
++                    (),
++                );
++            }
++            Global::exit(1);
++        }
++    }
  
      let node_modules = match Dir::open(ROOT_DIR) {
          Ok(node_modules) => node_modules,
-@@ -1913,13 +1919,16 @@ fn links_package(
+@@ -1913,13 +1929,16 @@ fn links_package(
              };
              let name = lockfile.packages.items_name()[pkg_id as usize];
              let key = store_entry::fmt_store_key(name, res, buf).to_string();

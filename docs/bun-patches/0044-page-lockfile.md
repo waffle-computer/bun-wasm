@@ -33,7 +33,8 @@ has the behavior.
   and the manifest of its WebAssembly build is requested early.
 - `PackageManagerOptions.rs`: the flag for an explicit `--frozen-lockfile` is gone. Without a lockfile
   such an install succeeds, as on Linux.
-- `prune.rs`: `bun prune` goes by the copy. The link of a dropped dependency is
+- `prune.rs`: `bun prune` goes by the copy, and stops if a request for it failed with anything but 404, which
+  `runTasks.rs` notes in the `ManifestFailure`. The link of a dropped dependency is
   found under the name of its WebAssembly build.
 - `lockfile/bun.lock.rs`, `lockfile/bun.lockb.rs`, `resolver_hooks.rs`: Bun knows no `cpu` value `wasm32`, and neither
   does its table of names here. `Architecture` has a bit for a page beside the others, which is taken out when a lockfile

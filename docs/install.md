@@ -224,6 +224,7 @@ use the WebAssembly build as well.
 
 `bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
 WebAssembly builds that are in use. If the record doesn't have them, `bun prune` asks the registry too.
+If that gives no answer, `bun prune` fails and removes nothing.
 
 ### Packages for `wasm32`
 

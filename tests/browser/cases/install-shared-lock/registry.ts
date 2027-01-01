@@ -81,6 +81,8 @@ for (const published of packages) publish(published);
 let hidden = "";
 /** Longer than the rest of an install takes. What needs the hidden package comes this late. */
 const LATE_MS = 300;
+/** The packages that the registry fails to answer about. */
+let fails = (_name: string): boolean => false;
 let requests = 0;
 /** What the script asks for between two installs. */
 const orders: Record<string, () => string> = {
@@ -111,6 +113,11 @@ const orders: Record<string, () => string> = {
   },
   "/hide-nothing": () => {
     hidden = "";
+    fails = () => false;
+    return "";
+  },
+  "/fail": () => {
+    fails = () => true;
     return "";
   },
   "/young-napi-wasm": () => {
@@ -133,6 +140,7 @@ Bun.serve({
     const archive = archives.get(path);
     if (archive && hidden === "napi-wasm" && path.startsWith("/lightningcss-wasm/")) await Bun.sleep(LATE_MS);
     if (archive) return new Response(archive);
+    if (fails(path.slice(1))) return new Response("no answer", { status: 500 });
     const document = documents.get(path.slice(1));
     return document && document.name !== hidden ? Response.json(document) : new Response("no such package", { status: 404 });
   },

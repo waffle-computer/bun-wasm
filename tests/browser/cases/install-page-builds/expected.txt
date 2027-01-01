@@ -195,6 +195,30 @@ esbuild
 bun install → 0
 esbuild 0.1.0 runs
 for-wasm32 1.0.0 runs
+# prune-build-hoisted
+bun install --linker hoisted → 0
+bun prune → 1
+nothing is removed
+lightningcss 1.0.0 runs
+# prune-wasm32-hoisted
+bun install --linker hoisted → 0
+bun prune → 1
+nothing is removed
+for-wasm32 1.0.0 runs
+bun prune → 0
+- for-wasm32@1.0.0
+# prune-build-isolated
+bun install --linker isolated → 0
+bun prune → 1
+nothing is removed
+lightningcss 1.0.0 runs
+# prune-wasm32-isolated
+bun install --linker isolated → 0
+bun prune → 1
+nothing is removed
+for-wasm32 1.0.0 runs
+bun prune → 0
+- for-wasm32@1.0.0
 # pinned
 bun install → 0
 napi-wasm 1.0.0

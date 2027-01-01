@@ -73,6 +73,15 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   install install --lockfile-only; ask hide-for-wasm32; fresh; install install; runs esbuild; ls node_modules
   ask hide-nothing; install install; runs esbuild for-wasm32
 
+  # `prune` removes nothing if it can't know what is in use. That a package doesn't exist is an answer.
+  for linker in hoisted isolated; do
+    project "prune-build-$linker" '{"name":"app","dependencies":{"helper":"1.0.0"},"optionalDependencies":{"lightningcss":"1.0.0"}}'
+    install install --linker $linker; rm -f $record; fresh; ask fail; BUN_CONFIG_HTTP_RETRY_COUNT=0 install prune; grep -o 'nothing is removed' "$here/log"; ask hide-nothing; runs lightningcss
+    project "prune-wasm32-$linker" '{"name":"app","dependencies":{"for-wasm32":"1.0.0"}}'
+    install install --linker $linker; rm -f $record; fresh; ask fail; BUN_CONFIG_HTTP_RETRY_COUNT=0 install prune; grep -o 'nothing is removed' "$here/log"; ask hide-nothing; runs for-wasm32
+    ask hide-for-wasm32; install prune; grep '^- ' "$here/log"; ask hide-nothing
+  done
+
   # A build stays at what was installed, also while it is left out.
   project pinned '{"name":"app","dependencies":{"helper":"1.0.0"},"devDependencies":{"lightningcss":"1.0.0"}}'
   install install; version napi-wasm; ask newer; fresh; ask requests > /dev/null
