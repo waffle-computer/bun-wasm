@@ -134,6 +134,8 @@ async function createVite(session: Session): Promise<void> {
 const SEND_LOOKS = 30;
 const LOOK_MS = 100;
 const MOST_PRESSES = 30;
+/** Gemini CLI takes Enter for a new line when it comes within 30 ms of a letter, as in pasted text. No hand is that fast. */
+const HAND_MS = 200;
 /** Gemini CLI has the text when its input is empty again or it has gone on. Until it has drawn a frame it drops Enter, and a person presses again. */
 async function sendToGemini(desk: Desk, text: string): Promise<void> {
   const isSent = (screen: string): boolean => screen.includes("Type your message") || screen.includes("Allow execution");
@@ -164,7 +166,9 @@ async function gemini(session: Session): Promise<void> {
     await desk.type(ENTER);
     await desk.shows("All done.");
     await desk.type("/quit");
+    await desk.shows("> /quit"); // The suggestion is there after "/q" already.
     await desk.shows("Exit the cli");
+    await Bun.sleep(HAND_MS);
     await desk.type(ENTER);
   });
   await session.run("what it did", "cat said.txt; bun greeting.ts; cat ../../log.txt");
