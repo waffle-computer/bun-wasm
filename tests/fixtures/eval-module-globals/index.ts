@@ -5,3 +5,8 @@ const run = (args: string[], input?: string) => { const { status, stdout, stderr
 run(["-e", code]);
 run(["-p", "typeof fs"]);
 run(["-"], "console.log(typeof fs)");
+// A preload finds them too.
+const preload = "--preload=./preload.ts";
+run([preload, "-e", "console.log(typeof fs)"]);
+run([preload, "-p", "typeof fs"]);
+run([preload, "-"], "console.log(typeof fs)");

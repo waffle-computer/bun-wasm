@@ -138,6 +138,17 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
     await desk.type("k");
     await pages;
   },
+  /** Ctrl+C is a signal again only when the program after the edit has the terminal as the shell left it. */
+  async "a program that starts again"(desk) {
+    const left = desk.submit("bun --watch --no-clear-screen edited.ts; echo status $?");
+    await desk.shows("first is ready");
+    await desk.type("k");
+    await desk.shows("first has");
+    await desk.write(`${desk.home}/terminal/edited.ts`, `console.log("second is ready");\n`);
+    await desk.shows("second is ready");
+    await desk.type(Key.Interrupt);
+    await left;
+  },
   async writers(desk) {
     await desk.submit("bun writers.ts");
   },

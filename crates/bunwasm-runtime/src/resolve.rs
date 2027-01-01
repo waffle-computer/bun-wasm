@@ -757,8 +757,6 @@ enum MockTarget {
     Name(String),
 }
 
-/// The directory a specifier is relative to: `from` itself when it ends in `/` (the entry
-/// point or eval code), otherwise the file's directory.
 /// Where the imports of `from` start. A `data:` URL has no folder: its imports start at the
 /// program's current one, as in Bun.
 fn importing_directory(from: &str) -> String {
@@ -770,6 +768,8 @@ fn importing_directory(from: &str) -> String {
     normalize(directory_of(from))
 }
 
+/// The directory a specifier is relative to: `from` itself when it ends in `/` (the entry
+/// point or eval code), otherwise the file's directory.
 fn directory_of(from: &str) -> &str {
     let dir = if from.ends_with('/') {
         from.trim_end_matches('/')

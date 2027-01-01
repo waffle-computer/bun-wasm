@@ -1,0 +1,10 @@
+prog.ts Large register
+status 0
+prog.ts Large transpile-only
+status 0
+prog.ts Large bun
+status 0
+prog.ts Large script
+status 0
+prog.ts Large esm
+status 0
