@@ -8,7 +8,7 @@ The program also starts again after it has ended or failed. When nothing is left
 
 ## Which files
 
-Every module that the program has loaded is watched: its entry, static and dynamic imports, `require()`, and imported data and text. `bun test --watch` also watches its preloads. Installed packages in `node_modules`, files that are only read, and the scripts of workers are not. Nor is an HTML page that is imported for a server: the development server brings an edited one to the browser by itself.
+Every module that the program has loaded is watched: its entry, static and dynamic imports, `require()`, and imported data and text. So are the modules that `--preload`, `--require` and `--import` name. Installed packages in `node_modules`, files that are only read, and the scripts of workers are not. Nor is an HTML page that is imported for a server: the development server brings an edited one to the browser by itself.
 
 A folder is watched before a file in it is read, so a change is never missed, also not while the program starts. A few writes that follow each other within 20 ms make one restart.
 
@@ -24,7 +24,7 @@ Ctrl+C ends the process with status 0, unless the program listens for `SIGINT`.
 ## Differences from Bun
 
 - Bun watches in a second thread and also restarts a program in the middle of a long computation. Here the program has one thread, so it restarts when it returns to its event loop. One that never does has to be ended: Ctrl+C does that, with status 130 and not 0.
-- After `process.chdir()`, Bun looks for a relative entry in the new folder and ends. Here it is found.
+- After `process.chdir()`, Bun looks for a relative entry in the new folder and ends. Here it is found. It is the same with `--cwd folder`.
 - If a `SIGTERM` listener throws, Bun prints the error and never restarts. Here it restarts.
 - `bun --watch -p CODE` prints the value. Bun prints nothing.
 - `bun build --watch` is not available.

@@ -164,6 +164,14 @@ pub fn io_error(err: io::Error, syscall: &str, path: Option<&str>) -> NativeErro
         .prop("code", code)
 }
 
+/// Bun's words when `--cwd` names no folder.
+pub(crate) fn no_folder(error: &io::Error, folder: &str) -> String {
+    let (code, _, reason) = errno_info(error);
+    let (first, rest) = reason.split_at(1);
+    let first = first.to_uppercase();
+    format!("{code}: {first}{rest}: Could not change directory to \"{folder}\" (chdir)")
+}
+
 fn millis(time: io::Result<SystemTime>) -> f64 {
     time.ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -728,6 +736,12 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     });
     let st = state.clone();
     t.add("mainArg", move |_| Ok(st.main_arg.borrow().clone().into()));
+    let st = state.clone();
+    t.add("preloads", move |_| {
+        Ok(Val::Array(
+            st.preloads.iter().map(|s| Val::from(s.as_str())).collect(),
+        ))
+    });
     let st = state.clone();
     t.add("runMode", move |_| {
         Ok(match st.mode {

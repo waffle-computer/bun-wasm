@@ -1143,6 +1143,28 @@
     });
   };
 
+  function plainError(message) {
+    return Object.assign(new Error(message), { __bunwasmPlain: true });
+  }
+
+  internal.preloadPath = (name) => {
+    try {
+      return native.resolve(name, native.cwd() + "/", false);
+    } catch {
+      throw plainError(`preload not found ${JSON.stringify(name)}`);
+    }
+  };
+
+  // What `--preload`, `--require` and `--import` name runs before the program, one after the other.
+  internal.afterPreloads = (start) => {
+    const names = native.preloads();
+    if (names.length === 0) return start();
+    return (async () => {
+      for (const name of names) await internal.importModule(internal.preloadPath(name));
+      return start();
+    })();
+  };
+
   internal.runMain = function __bunwasm_runtime__runMain(requested) {
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
@@ -1150,7 +1172,7 @@
     if (native.runMode() === "hot") {
       if (typeof path !== "string" || stdin || process.env.BUNWASM_WORKER_INIT) throw new Error("--hot supports only file-based ESM server entries, not package scripts, stdin or workers");
       internal.hotRun = internal.require("hot_run");
-      return internal.hotRun.run(path);
+      return internal.afterPreloads(() => internal.hotRun.run(path));
     }
     if (typeof path !== "string") {
       // As in Bun, a package script runs once: the programs that it starts have flags of their own.
@@ -1160,11 +1182,12 @@
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
-      const err = new Error(`Module not found "${native.mainArg() || path}"`);
-      err.code = "ERR_MODULE_NOT_FOUND";
-      err.__bunwasmPlain = true;
-      throw err;
+      throw Object.assign(plainError(`Module not found "${native.mainArg() || path}"`), { code: "ERR_MODULE_NOT_FOUND" });
     }
+    return internal.afterPreloads(() => runMainFile(path));
+  };
+
+  function runMainFile(path) {
     const format = native.moduleFormat(path);
     if (format === "html") return internal.require("html_server").start(path);
     if (format === "esm") return internal.importModule(path);
@@ -1173,7 +1196,7 @@
     moduleCache[path] = mainModule;
     evaluateModule(mainModule, path, format);
     return undefined;
-  };
+  }
   internal.getMainModule = () => mainModule;
 
   // `bun test [args]`: the runner lives in bun_test.js. It sets

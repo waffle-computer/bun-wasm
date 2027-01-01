@@ -12,6 +12,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{self, BufWriter, Write};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -108,6 +109,10 @@ pub struct WatchOptions {
 pub struct Options {
     pub mode: RunMode,
     pub watch: WatchOptions,
+    /// Where the program runs, if not where the process is.
+    pub folder: Option<String>,
+    /// The modules to import before the program.
+    pub preloads: Vec<String>,
     pub entry: Entry,
     /// Arguments after the entry point, exposed through `process.argv`.
     pub args: Vec<String>,
@@ -162,6 +167,7 @@ pub(crate) struct State {
     mode: RunMode,
     /// Only with [`RunMode::Watch`].
     watch: Option<RefCell<watch_run::WatchRun>>,
+    preloads: Vec<String>,
 }
 
 impl State {
@@ -204,6 +210,7 @@ impl State {
             experimental_stream_iter,
             mode: RunMode::Once,
             watch: None,
+            preloads: Vec::new(),
         }
     }
 
@@ -251,7 +258,14 @@ impl State {
 }
 
 pub fn run(options: Options) -> i32 {
-    let (entry, state, main_path) = new_state(options);
+    let started_in = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    if let Some(folder) = &options.folder
+        && let Err(error) = std::env::set_current_dir(folder)
+    {
+        eprintln!("{}", natives::no_folder(&error, folder));
+        return 1;
+    }
+    let (entry, state, main_path) = new_state(options, started_in);
     engine_host::init(entry, state, main_path)
 }
 
@@ -260,11 +274,14 @@ pub fn host_engine_ready() -> bool {
     engine_host::bunwasm_ready() == 1
 }
 
-/// What to run with the process state for it, and the entry's absolute path.
-fn new_state(options: Options) -> (Entry, Rc<State>, String) {
+/// What to run with the process state for it, and the entry's absolute path. A restart begins in
+/// `started_in` again.
+fn new_state(options: Options, started_in: PathBuf) -> (Entry, Rc<State>, String) {
     let Options {
         mode,
         watch,
+        folder: _,
+        preloads,
         entry,
         args,
         conditions,
@@ -303,8 +320,9 @@ fn new_state(options: Options) -> (Entry, Rc<State>, String) {
         transpiler,
     );
     state.mode = mode;
+    state.preloads = preloads;
     if mode == RunMode::Watch {
-        state.start_watching(watch);
+        state.start_watching(watch, started_in);
     }
     let state = Rc::new(state);
     *state.main.borrow_mut() = main_path.clone();

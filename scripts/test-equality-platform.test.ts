@@ -28,10 +28,10 @@ function runtime(isProxy = types.isProxy) {
     rejectionsReported: async () => {},
     // No async context in this harness: every frame is empty and runs its callback directly.
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => Reflect.apply(fn, receiver, args),
-    native: { now: () => performance.now(), cwd: () => "/", stat: () => ({ mode: 0o100644 }),
+    native: { now: () => performance.now(), cwd: () => "/", preloads: () => [], stat: () => ({ mode: 0o100644 }),
       getAsyncContext: () => undefined,
       writeStdout() {}, writeStderr: (value: string) => { stderr += value; } },
-    require: (name: string) => modules[name], importModule: async (file: string) => load(file),
+    require: (name: string) => modules[name], preloadPath: (file: string) => file, importModule: async (file: string) => load(file),
   };
   const util = factory("util.ts")(internal);
   modules.util = util;
@@ -87,7 +87,7 @@ test("snapshot file identity permits hooks and asynchronous same-file use", asyn
     const body = control.source(readFileSync(new URL(path.basename(file), fixture), "utf8"));
     control.evaluate(`(function(){${body}\n})()`);
   });
-  await control.runner.run(["/same-file.test.ts"]);
+  await control.runner.run(["--", "/same-file.test.ts"]);
   expect(control.process.exitCode, control.stderr()).toBe(0);
   expect(control.stderr()).toContain("3 pass");
 });
@@ -100,7 +100,7 @@ test("cached expectations retain file identity through modifiers before snapshot
     const body = control.source(readFileSync(new URL(path.basename(file), fixture), "utf8"));
     control.evaluate(`(function(){${body}\n})()`);
   });
-  await control.runner.run(["/first.ts", "/second.ts"]);
+  await control.runner.run(["--", "/first.ts", "/second.ts"]);
   expect(control.process.exitCode, control.stderr()).toBe(0);
   expect(control.stderr()).toContain("8 pass");
   expect(control.stderr()).not.toContain("Snapshot storage reached");

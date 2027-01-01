@@ -107,10 +107,10 @@ pub(crate) struct WatchRun {
 }
 
 impl WatchRun {
-    pub fn new(options: WatchOptions) -> Result<WatchRun, Errno> {
+    pub fn new(options: WatchOptions, folder: PathBuf) -> Result<WatchRun, Errno> {
         Ok(WatchRun {
             options,
-            folder: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            folder,
             watches: Watches::open()?,
             names: HashMap::new(),
             folders: HashMap::new(),
@@ -189,8 +189,8 @@ fn no_channel() -> Vec<i32> {
 }
 
 impl State {
-    pub(crate) fn start_watching(&mut self, options: WatchOptions) {
-        match WatchRun::new(options) {
+    pub(crate) fn start_watching(&mut self, options: WatchOptions, folder: PathBuf) {
+        match WatchRun::new(options, folder) {
             Ok(watch) => self.watch = Some(RefCell::new(watch)),
             Err(errno) => {
                 let why = std::io::Error::from_raw_os_error(errno);
@@ -315,7 +315,7 @@ mod tests {
             folder.write("loaded.ts", "1"),
             folder.write("other.ts", "1"),
         );
-        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default(), PathBuf::new()).expect("inotify");
         watch.load(&loaded).expect("a watch");
         assert!(!watch.take_change());
         std::fs::write(&other, "2").expect("a file");
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn what_happened_to_a_file_before_it_was_loaded_is_not_heard() {
         let folder = Folder::new("before");
-        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default(), PathBuf::new()).expect("inotify");
         watch.load(&folder.write("first.ts", "1")).expect("a watch");
         let made = folder.write("made.ts", "by the program itself");
         watch.load(&made).expect("a watch");
@@ -350,7 +350,7 @@ mod tests {
     fn installed_packages_are_not_watched() {
         let folder = Folder::new("packages");
         let file = folder.write("node_modules/left/index.js", "1");
-        let mut watch = WatchRun::new(WatchOptions::default()).expect("inotify");
+        let mut watch = WatchRun::new(WatchOptions::default(), PathBuf::new()).expect("inotify");
         watch.load(&file).expect("nothing to do");
         std::fs::write(&file, "2").expect("a file");
         assert!(!watch.take_change());

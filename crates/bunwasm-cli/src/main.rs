@@ -757,7 +757,7 @@ fn node_command(args: Vec<String>) -> Command {
     match parse_command(args, true) {
         Command::Run(Entry::File(file), args, conditions, exec_argv, flags) => {
             // Node operands are files even when their names match Bun commands or package scripts.
-            let path = std::env::current_dir().unwrap_or_default().join(file);
+            let path = starting_folder(&exec_argv).join(file);
             Command::Run(
                 Entry::File(path.to_string_lossy().into_owned()),
                 args,
@@ -770,16 +770,18 @@ fn node_command(args: Vec<String>) -> Command {
     }
 }
 
-fn direct_file(file: &str) -> String {
-    let path = std::path::Path::new(file);
+/// Where the program will run: the process goes there only after all options are read.
+fn starting_folder(exec_argv: &[String]) -> std::path::PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    here.join(tool_args::folder(&tool_args::options(exec_argv)).unwrap_or_default())
+}
+
+fn direct_file(file: &str, exec_argv: &[String]) -> String {
+    let path = starting_folder(exec_argv).join(file);
     if !path.is_file() {
         return file.to_owned();
     }
-    std::env::current_dir()
-        .unwrap_or_default()
-        .join(path)
-        .to_string_lossy()
-        .into_owned()
+    path.to_string_lossy().into_owned()
 }
 
 fn take_eval_code(
@@ -821,10 +823,6 @@ fn eval_command(
     run_command(Entry::Eval(code), args, conditions, exec_argv, flags)
 }
 
-fn takes_value_arg(flag: &str) -> bool {
-    matches!(flag, "--cwd" | "--eval" | "--print") || tool_args::takes_next_argument(flag)
-}
-
 fn has_entry_operand(args: &[String]) -> bool {
     let mut at = 0;
     while let Some(arg) = args.get(at) {
@@ -835,7 +833,7 @@ fn has_entry_operand(args: &[String]) -> bool {
         if s == "-" || !s.starts_with('-') {
             return true;
         }
-        at += 1 + usize::from(takes_value_arg(s));
+        at += 1 + usize::from(tool_args::takes_value(s));
     }
     false
 }
@@ -922,7 +920,7 @@ fn trailing_info_flag(args: &[String]) -> Option<InfoFlag> {
             }
             found = Some(InfoFlag::Version);
         }
-        at += 1 + usize::from(takes_value_arg(s));
+        at += 1 + usize::from(tool_args::takes_value(s));
     }
     found
 }
@@ -932,7 +930,7 @@ fn resolve_info_flag(initial: InfoFlag, flag: &str, rest: &[String]) -> InfoFlag
         return InfoFlag::Help;
     }
     let after_value = rest
-        .get(usize::from(takes_value_arg(flag))..)
+        .get(usize::from(tool_args::takes_value(flag))..)
         .unwrap_or_default();
     trailing_info_flag(after_value).map_or(initial, |later| initial.max(later))
 }
@@ -978,6 +976,17 @@ fn parse_command_with_flags(
                 exec_argv,
                 flags,
             );
+        }
+        let reader = if after_run {
+            tool_args::Reader::Run
+        } else {
+            tool_args::Reader::Bun
+        };
+        // `node` has letters of its own.
+        let is_bun = after_run || !run_file;
+        let refusal = tool_args::refusal(reader, &arg, rest.as_slice());
+        if let Some(message) = refusal.filter(|_| is_bun) {
+            return usage_error(&message);
         }
         if arg == "--conditions" {
             let Some(value) = rest.next() else {
@@ -1074,6 +1083,8 @@ fn parse_command_with_flags(
                     &mut exec_argv,
                 );
                 match found {
+                    // As in Bun, `-p` wins over `-e`.
+                    Some(Ok((false, _))) if matches!(code, Some((true, _))) => {}
                     Some(Ok(found)) => code = Some(found),
                     Some(Err(message)) => return usage_error(&message),
                     None => continue,
@@ -1084,19 +1095,16 @@ fn parse_command_with_flags(
             }
             "lint" | "fmt" | "check" => return Command::HandOver(Companion::Tools),
             "test" => {
-                let is_watch = |(name, _): (&str, Option<&str>)| name == tool_args::WATCH;
-                if flags.mode == RunMode::Once
-                    && tool_args::test_options(rest.as_slice()).any(is_watch)
-                {
+                let args = match tool_args::test_arguments(rest.as_slice()) {
+                    Ok(args) => args,
+                    Err(message) => return usage_error(&message),
+                };
+                let options = tool_args::test_options(&args);
+                let is_watched = options.iter().any(|(name, _)| *name == tool_args::WATCH);
+                if flags.mode == RunMode::Once && is_watched {
                     flags.mode = RunMode::Watch;
                 }
-                return run_command(
-                    Entry::Test(rest.collect()),
-                    Vec::new(),
-                    conditions,
-                    exec_argv,
-                    flags,
-                );
+                return run_command(Entry::Test(args), Vec::new(), conditions, exec_argv, flags);
             }
             // `bun --watch build` is `bun build --watch`.
             "build" | "bun" => {
@@ -1168,14 +1176,14 @@ fn parse_command_with_flags(
             // are accepted and kept in process.execArgv, so forked children receive them too.
             // `bun run --silent` reaches package scripts this way and hides their `$ command` lines.
             // A value in the next argument stays with its flag: `bun --title check x.ts` runs x.ts.
-            flag if tool_args::takes_next_argument(flag) => {
+            flag if tool_args::takes_value(flag) => {
                 exec_argv.push(arg);
                 exec_argv.extend(rest.next());
             }
             flag if flag.starts_with('-') => exec_argv.push(flag.to_owned()),
             file => {
                 return run_command(
-                    Entry::File(direct_file(file)),
+                    Entry::File(direct_file(file, &exec_argv)),
                     rest.collect(),
                     conditions,
                     exec_argv,
@@ -1225,21 +1233,26 @@ fn leave_telemetry_off() {
     unsafe { std::env::set_var(NEXT_TELEMETRY, "1") };
 }
 
-/// How `--watch` starts the program again. The options for it may also be among those of `bun test`.
-fn watch_options(exec_argv: &[String], entry: &Entry) -> WatchOptions {
-    let of_test = match entry {
-        Entry::Test(args) => args.as_slice(),
-        Entry::File(_) | Entry::Eval(_) => &[],
-    };
+/// How `--watch` starts the program again.
+fn watch_options(given: &[tool_args::Given]) -> WatchOptions {
     let mut options = WatchOptions::default();
-    for (name, value) in tool_args::options(exec_argv).chain(tool_args::test_options(of_test)) {
-        match name {
+    for (name, value) in given {
+        match *name {
             tool_args::NO_CLEAR_SCREEN => options.keeps_screen = true,
             tool_args::WATCH_KILL_SIGNAL => options.kill_signal = value.map(str::to_owned),
             _ => {}
         }
     }
     options
+}
+
+/// The options that the runtime acts on. They may also be among those of `bun test`.
+fn given_options<'a>(exec_argv: &'a [String], entry: &'a Entry) -> Vec<tool_args::Given<'a>> {
+    let mut given = tool_args::options(exec_argv);
+    if let Entry::Test(args) = entry {
+        given.extend(tool_args::test_options(args));
+    }
+    given
 }
 
 fn main() {
@@ -1301,7 +1314,10 @@ fn main() {
     } else {
         flags
     };
-    let watch = watch_options(&exec_argv, &entry);
+    let given = given_options(&exec_argv, &entry);
+    let watch = watch_options(&given);
+    let folder = tool_args::folder(&given).map(str::to_owned);
+    let preloads = tool_args::preloads(&given);
     let code = bunwasm_runtime::run(Options {
         entry,
         args,
@@ -1311,6 +1327,8 @@ fn main() {
         transpiler: transpiler(),
         mode: flags.mode,
         watch,
+        folder,
+        preloads,
     });
     // The host engine runs the program after `_start` returns.
     if code == 0 && bunwasm_runtime::host_engine_ready() {

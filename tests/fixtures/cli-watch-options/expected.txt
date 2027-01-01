@@ -30,6 +30,69 @@ code
   -e console.log("says", process.argv.slice(1).join()) --watch x --y
   nothing: quiet, running
   ends: SIGKILL
+  -e console.log("says", process.argv.slice(1).join()) -bi --watch
+  nothing: quiet, running
+  ends: SIGKILL
+refused
+  -e 1 -x
+  ends: 1
+  -e 1 -bz
+  ends: 1
+  -e 1 -t --watch
+  ends: 1
+  -x a.ts
+  ends: 1
+  run -v a.ts
+  ends: 1
+  test -F a
+  ends: 1
+  test -b
+  ends: 1
+  -e 1 --title
+  ends: 1
+  test --watch -t
+  ends: 1
+  -e 1 -b=1
+  ends: 1
+--cwd
+  -e console.log("in", process.cwd().split("/").at(-1), process.argv.slice(1).join()) --cwd s q
+  ends: 0
+  --cwd s a.ts
+  ends: 0
+  run --cwd=s a.ts
+  ends: 0
+  --cwd nowhere --cwd ./s a.ts
+  ends: 0
+  run --cwd s go
+  ends: 0
+  test --cwd s -t other
+  ends: 0
+  -e console.log("in", process.cwd().split("/").at(-1), process.argv.slice(1).join()) --cwd nowhere
+  ends: 1
+  --watch --cwd s a.ts
+  nothing: quiet, running
+  ends: SIGKILL
+preloads
+  --import ./m.ts -r ./c.cjs a.ts
+  ends: 0
+  run --preload=./m.ts -r./m.ts a.ts
+  ends: 0
+  -e console.log("then", globalThis.loaded.join(), process.argv.slice(1).join()) --preload ./m.ts --require ./c.cjs q
+  ends: 0
+  -p loaded.length --preload ./m.ts
+  ends: 0
+  test -r ./m.ts -tloaded m a.test.ts
+  ends: 0
+  -e console.log("then", globalThis.loaded.join(), process.argv.slice(1).join()) --preload m.ts
+  ends: 1
+  test -r ./none.ts
+  ends: 1
+  --preload ./none.ts none.ts
+  ends: 1
+  -r ./bad.ts a.ts
+  ends: 1
+a preload that changes
+  nothing: quiet, running
 tests
   test -t --watch
   ends: 0
@@ -39,7 +102,17 @@ tests
   ends: 1
   test -- a.test.ts --watch
   ends: 0
+  test -ut --watch
+  ends: 0
+  test -t=other a.test.ts
+  ends: 0
   test a.test.ts --watch
+  nothing: quiet, running
+  ends: SIGKILL
+  test -u --watch
+  nothing: quiet, running
+  ends: SIGKILL
+  test -iu --watch -t other
   nothing: quiet, running
   ends: SIGKILL
   test --bail --watch
