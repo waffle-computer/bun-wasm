@@ -40,7 +40,7 @@ export function startupRuntime(options: { sharedObjects?: ObjectPort; graph: Gra
   const start = { kind: "start", objects: objects?.length, body: { graph: { root, nodes } } };
   const input = [new TextEncoder().encode(JSON.stringify(start) + "\n")];
   const process = { env: {
-    BUNWASM_WORKER_INIT: JSON.stringify({ route: [0], envGroup: "startup", argv: ["bun", "/entry.ts"], execArgv: options.execArgv ?? [] }),
+    BUNWASM_WORKER_INIT: JSON.stringify({ route: [0], envGroup: "startup", argv: ["bun", "/entry.ts"], execArgv: options.execArgv ?? [], hasOwnPreloads: true }),
     BUNWASM_WORKER_CONTROL: JSON.stringify({ input: INPUT, output: OUTPUT }),
   }, execArgv, execPath: "bun", cwd: () => "/" };
   const context = createContext({

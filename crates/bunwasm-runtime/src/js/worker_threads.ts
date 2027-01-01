@@ -53,7 +53,7 @@
     const value = record(JSON.parse(text));
     const path = parseRoute(value.route);
     if (typeof value.envGroup !== "string" || !Array.isArray(value.argv) || !value.argv.every(arg => typeof arg === "string") || !Array.isArray(value.execArgv) || !value.execArgv.every(arg => typeof arg === "string")) throw new TypeError("Invalid worker initialization");
-    return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv,
+    return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv, hasOwnPreloads: value.hasOwnPreloads === true,
       resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
   }
   function webOptions(value: unknown): BunWasm.WebWorkerOptions | null {
@@ -795,7 +795,7 @@
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
       env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv,
-        resourceLimits: this.resourceLimits, web });
+        hasOwnPreloads: options.execArgv !== undefined, resourceLimits: this.resourceLimits, web });
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
@@ -1021,7 +1021,11 @@
     internal.require("process_warning").configure(process, exec.options.flatMap(option => option.kind === "flag" ? [option.value] : []));
     const requirePreload = internal.builtin("node:module").createRequire(process.cwd() + "/__worker_preload__.cjs");
     for (const option of exec.options) {
-      if (option.kind === "require") { requirePreload(option.value); continue; }
+      if (option.kind === "require") {
+        // Those of the command line are for the program, as in Bun.
+        if (config.hasOwnPreloads) requirePreload(option.value);
+        continue;
+      }
       const arg = option.value;
       if (arg === "--expose-gc") Object.defineProperty(globalThis, "gc", { configurable: true, writable: true, value: () => native.gc() });
     }

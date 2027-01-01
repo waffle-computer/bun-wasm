@@ -1339,16 +1339,19 @@ fn main() {
             (entry, args, conditions, exec_argv, flags)
         }
     };
+    let is_worker = std::env::var_os("BUNWASM_WORKER_INIT").is_some();
     // The program that made this worker starts it anew.
-    let flags = if std::env::var_os("BUNWASM_WORKER_INIT").is_some() {
-        flags.unwatched()
-    } else {
-        flags
-    };
+    let flags = if is_worker { flags.unwatched() } else { flags };
     let given = given_options(&exec_argv, &entry);
     let watch = watch_options(&given);
-    let folder = tool_args::folder(&given).map(str::to_owned);
-    let preloads = tool_args::preloads(&given);
+    // `BUN_OPTIONS` is for the program. It is in the folder already and has its preloads when it makes a
+    // worker, which gets neither.
+    let (folder, preloads) = if is_worker {
+        (None, Vec::new())
+    } else {
+        let folder = tool_args::folder(&given).map(str::to_owned);
+        (folder, tool_args::preloads(&given))
+    };
     let code = bunwasm_runtime::run(Options {
         entry,
         args,
