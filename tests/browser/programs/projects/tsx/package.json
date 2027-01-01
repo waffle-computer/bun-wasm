@@ -1,0 +1,8 @@
+{
+  "name": "tsx-watch",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "tsx": "4.21.0"
+  }
+}

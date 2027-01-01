@@ -35,13 +35,20 @@ nothing. Programs that ask questions, such as `create-vite`, stopped at the firs
 
 `remember_terminal` and `restore_terminal` in `crates/bunwasm-process` are adapted from `bun_initialize_process` and
 `bun_restore_stdio` in `src/jsc/bindings/c-bindings.cpp`. The settings are read at the start of the program and put back at
-its end, so they also come back after a child that had the raw mode on and was killed. Bun has handlers of SIGTERM
-and SIGINT that do it too. Here a program that a signal ends puts nothing back, and its parent or the shell does.
+its end, so they also come back after a child that had the raw mode on and was killed.
+
+Bun also has handlers of SIGTERM and SIGINT, in which a program that had the raw mode on puts the terminal back before it
+ends. Here the parent does that, at once when it learns of the end, also if its own output is a pipe. It puts back what the
+terminal had when the child began, so a parent with a raw mode of its own keeps that. Raw mode is signed: whoever turns it on
+writes its process ID into two control characters that no terminal uses. So the parent knows whether its child did it, and
+leaves the raw mode of a pager alone. What a child that ended by itself has changed stays, as with `stty`. After SIGKILL and
+SIGHUP nobody puts anything back before the parent ends, as in Bun. A child that a worker started isn't seen to.
 
 Bun reads and writes the settings of descriptors 0 to 2 at every start and end. Here:
 
 - The first of the three that is a terminal is read, and only once: one system call at the start. A worker reads nothing,
-  because it is a thread of its program.
+  because it is a thread of its program. They are read again for a child that gets one of them from a program with a
+  terminal. A child with pipes costs nothing.
 - At the end nobody asks unless the program had the raw mode on or started a child. The settings are written only when they
   are different from those of the start.
 - As in Bun, a program whose output doesn't go to a terminal leaves these settings alone, unless its raw mode went through
@@ -85,7 +92,8 @@ same with Bun 1.4.5 on Linux.
 `tests/browser/terminal/` types at a terminal and compares the whole screen with Linux: keys, editing, pasted text,
 history, Ctrl+C, Ctrl+D, another size, a child that reads the same terminal, and the shell afterwards. One session ends
 a program in six ways with the raw mode on, one of them a signal, and starts the next one directly after it. Another one
-does so after a child that was killed with the raw mode on, and after two programs of a pipeline that both had it on. The session
-`questions` of `tests/browser/programs/` does it with four packages from npm.
+does so after a child that was killed with the raw mode on, and after two programs of a pipeline that both had it on. In
+`a killed child` the parent goes on: it asks, it waits for Ctrl+C, and it writes for a pager. The session
+`questions` of `tests/browser/programs/` does it with four packages from npm, and `tsx` watches a program that has the raw mode on.
 
 [Ledger scope and pinned revisions](scope.md).
