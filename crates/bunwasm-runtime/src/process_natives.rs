@@ -188,7 +188,10 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
     t.add("terminalSetRawMode", |a| {
         done(process::set_raw_mode(a.i32(0)?, a.bool(1)))
     });
-    t.add("restoreTerminal", |_| done(process::restore_terminal()));
+    t.add("restoreTerminal", |_| {
+        process::restore_terminal();
+        Ok(Val::Undefined)
+    });
     t.add("terminalSize", |a| {
         let size = process::terminal_size(a.i32(0)?);
         Ok(size.map_or_else(refused, |(columns, rows)| pair(columns.into(), rows.into())))

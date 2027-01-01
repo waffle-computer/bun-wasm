@@ -113,6 +113,16 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
       await left;
     }
   },
+  /** Here the program that ends has not turned the raw mode on itself, or another one had before it. */
+  async "after another program"(desk) {
+    const lines = ["bun starts.ts 'with SIGTERM'", "bun starts.ts 'with SIGKILL'", "bun starts.ts 'after a time'", "bun stays.ts 300 | bun stays.ts 1200", "bun stays.ts 1200 | bun stays.ts 300"];
+    for (const [index, line] of lines.entries()) {
+      const left = desk.submit(`${line}; bun next.ts ${index}`);
+      await desk.shows(`next ${index}:`);
+      await desk.paste(`line ${index}x${Key.Rubout}\n`);
+      await left;
+    }
+  },
   async writers(desk) {
     await desk.submit("bun writers.ts");
   },

@@ -7,6 +7,7 @@
 | `internal:abort_listener`, `internal:repl/node-shims` and `internal:util/inspect` in `src/js/bun_provided_internals.ts` | Host feature | Small internal modules over the runtime's own `events`, `util` and `fs`. |
 | `src/js/terminal_streams.ts`, `src/js/live_input.ts` | Host feature | `internal:fs/streams` for `node:tty`: a read waits for the terminal while timers and servers go on. Bun reads on another thread. |
 | `src/js/bun_builtin_errors.ts`, `getStringWidth` in `src/js/bun_provided_internals.ts` | Port | Bun's error messages, its validators of arguments and the width of a string. |
+| `remember_terminal` and `restore_terminal` in `crates/bunwasm-process/src/lib.rs` | Port | [Who puts the terminal back](#who-puts-the-terminal-back). |
 | `FileHandle.readLines` in `src/js/fs_file_handle.ts` | Port | Bun's method in `src/js/node/fs.promises.ts`. |
 
 Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`. The modules are `src/js/node/readline.js`,
@@ -27,9 +28,32 @@ nothing. Programs that ask questions, such as `create-vite`, stopped at the firs
 - `$toClass` is `jsFunctionToClass` of `ZigGlobalObject.cpp`: it gives a function the prototype chain and the name
   that a class has.
 - `createBunTTYFunctions` has `isatty`, the size and the raw mode. Bun keeps the settings of the terminal in each
-  stream. Here `set_raw_mode` in `crates/bunwasm-process` keeps them, as before. Whatever way the program ends, they are
-  put back while its descriptors still work, through standard input, output or error if the first one is closed.
+  stream. Here `set_raw_mode` in `crates/bunwasm-process` keeps them.
 - `isatty` answers for every descriptor, so a program can open `/dev/tty` and ask there while its data comes from a pipe.
+
+## Who puts the terminal back
+
+`remember_terminal` and `restore_terminal` in `crates/bunwasm-process` are adapted from `bun_initialize_process` and
+`bun_restore_stdio` in `src/jsc/bindings/c-bindings.cpp`. The settings are read at the start of the program and put back at
+its end, so they also come back after a child that had the raw mode on and was killed. Bun has handlers of SIGTERM
+and SIGINT that do it too. Here a program that a signal ends puts nothing back, and its parent or the shell does.
+
+Bun reads and writes the settings of descriptors 0 to 2 at every start and end. Here:
+
+- The first of the three that is a terminal is read, and only once: one system call at the start. A worker reads nothing,
+  because it is a thread of its program.
+- At the end nobody asks unless the program had the raw mode on or started a child. The settings are written only when they
+  are different from those of the start.
+- As in Bun, a program whose output doesn't go to a terminal leaves these settings alone, unless its raw mode went through
+  descriptor 0, 1 or 2. Otherwise `bun x.ts | less` would break `less`. If it has opened `/dev/tty` and turned the raw mode
+  on there, it puts back what was there before that.
+- A program in the background never changes the terminal at its end. Bun does, and takes the raw mode from the program in
+  front.
+- When descriptor 0 is closed by then, 1 or 2 is used.
+
+Two programs of a pipeline that have the raw mode on at the same time share one terminal. The first one to end can take
+the raw mode from the other one, here and in Bun: both put back what was there before. After both of them the settings are
+those of the start.
 
 `process.stdin` of a terminal has the prototype of `tty.ReadStream`, because programs ask with `instanceof` before
 they turn on the raw mode.
@@ -61,7 +85,8 @@ The fixtures `node-readline-keys`, `node-readline-lines`, `node-readline-termina
 same with Bun 1.4.5 on Linux.
 `tests/browser/terminal/` types at a terminal and compares the whole screen with Linux: keys, editing, pasted text,
 history, Ctrl+C, Ctrl+D, another size, a child that reads the same terminal, and the shell afterwards. One session ends
-a program in six ways with the raw mode on, one of them a signal, and starts the next one directly after it. The session
+a program in six ways with the raw mode on, one of them a signal, and starts the next one directly after it. Another one
+does so after a child that was killed with the raw mode on, and after two programs of a pipeline that both had it on. The session
 `questions` of `tests/browser/programs/` does it with four packages from npm.
 
 [Ledger scope and pinned revisions](scope.md).

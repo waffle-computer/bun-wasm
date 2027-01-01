@@ -355,3 +355,126 @@ fn only_an_open_descriptor_can_be_a_terminal() {
         .expect("both ends are open");
     assert!([reader, -1, 99_999].iter().all(|&fd| !is_terminal(fd)));
 }
+
+/// A terminal of its own as the standard descriptors, in a session of its own. Only for a test that is `alone`.
+#[cfg(target_os = "linux")]
+fn at_a_terminal() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: new descriptors that nobody else has, and a name that outlives its use. The other end stays open.
+    unsafe {
+        let screen = OwnedFd::from_raw_fd(libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY));
+        let fd = screen.as_raw_fd();
+        assert_eq!(libc::grantpt(fd) | libc::unlockpt(fd), 0);
+        assert!(libc::setsid() > 0);
+        // The first terminal that a session opens becomes its own.
+        let terminal = libc::open(libc::ptsname(fd), libc::O_RDWR);
+        for standard in STANDARD {
+            assert_eq!(libc::dup2(terminal, standard), standard);
+        }
+        std::mem::forget(screen);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn stty(change: &str) {
+    assert_eq!(
+        end_of(shell(&format!("stty {change}"), &STREAMS).expect("a shell")),
+        Exit::Code(0)
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn shows_typing() -> bool {
+    let settings = terminal_settings(0).expect("a terminal");
+    settings.c_lflag & (libc::ECHO | libc::ICANON) == libc::ECHO | libc::ICANON
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_terminal_gets_back_what_a_child_has_changed() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        stty("raw -echo");
+        assert!(!shows_typing());
+        restore_terminal();
+        assert!(shows_typing());
+    });
+}
+
+/// The other one of the pipeline had its raw mode on first.
+#[cfg(target_os = "linux")]
+#[test]
+fn raw_mode_ends_with_the_settings_of_the_start_and_not_with_those_of_another_program() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        stty("raw -echo");
+        set_raw_mode(0, true).expect("a terminal");
+        close(0).expect("open");
+        restore_terminal();
+        // SAFETY: descriptor 1 is open.
+        assert_eq!(unsafe { libc::dup2(1, 0) }, 0);
+        assert!(shows_typing());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_writes_to_a_pager_leaves_the_settings_of_the_pager() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        let (_output, pager) = pipe(Keep::Read).expect("a pipe");
+        // SAFETY: both are open.
+        assert_eq!(unsafe { libc::dup2(pager, 1) }, 1);
+        let change = shell("stty raw -echo", &[STREAMS[0], Source::Nothing, STREAMS[2]]);
+        assert_eq!(end_of(change.expect("a shell")), Exit::Code(0));
+        restore_terminal();
+        assert!(!shows_typing());
+    });
+}
+
+/// As `picker | picker`, where each opens the terminal itself and the second one goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_opens_the_terminal_leaves_the_raw_mode_of_the_next_in_the_pipeline() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        stty("raw -echo");
+        let (_output, next) = pipe(Keep::Read).expect("a pipe");
+        // SAFETY: all are open.
+        let opened = unsafe {
+            assert_eq!(libc::dup2(next, 1), 1);
+            libc::dup(0)
+        };
+        set_raw_mode(opened, true).expect("a terminal");
+        set_raw_mode(opened, false).expect("a terminal");
+        restore_terminal();
+        assert!(!shows_typing());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_in_the_background_leaves_the_terminal_to_the_one_in_front() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        stty("raw -echo");
+        // SAFETY: the child ends without the handlers of this process.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: a group of its own, which isn't the one in front.
+            let moved = unsafe { libc::setpgid(0, 0) };
+            restore_terminal();
+            // SAFETY: as above.
+            unsafe { libc::_exit(moved) };
+        }
+        assert_eq!(end_of(pid), Exit::Code(0));
+        assert!(!shows_typing());
+        restore_terminal();
+        assert!(shows_typing());
+    });
+}
