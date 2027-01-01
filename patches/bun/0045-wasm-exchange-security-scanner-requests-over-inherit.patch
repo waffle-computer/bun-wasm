@@ -1,0 +1,93 @@
+From 5b7c517fbe8aa5744265e2a2716b02d9984277c7 Mon Sep 17 00:00:00 2001
+From: Shaul Lavochkin <shaul9191@gmail.com>
+Date: Fri, 1 Jan 2027 04:49:39 +0200
+Subject: [PATCH 45/45] wasm: exchange security scanner requests over inherited
+ pipes
+
+Co-Authored-By: GPT-6.3-Astra <noreply@openai.com>
+---
+ .../PackageManager/security_scanner.rs        | 53 ++++++++++++++++++-
+ 1 file changed, 51 insertions(+), 2 deletions(-)
+
+diff --git a/src/install/PackageManager/security_scanner.rs b/src/install/PackageManager/security_scanner.rs
+index 1927df59..0dc057d4 100644
+--- a/src/install/PackageManager/security_scanner.rs
++++ b/src/install/PackageManager/security_scanner.rs
+@@ -869,6 +869,7 @@ impl<'a> SecurityScanSubprocess<'a> {
+         // may need stdin for their own setup (e.g. interactive prompts).
+ 
+         // fd 3 output pipe: bun.sys.pipe() + .pipe (inherit_fd) on both platforms.
++        #[cfg(not(target_os = "wasi"))]
+         let ipc_output_fds = match bun_sys::pipe() {
+             Err(_) => return Err(crate::Error::IPCPipeFailed),
+             Ok(fds) => fds,
+@@ -899,7 +900,11 @@ impl<'a> SecurityScanSubprocess<'a> {
+         {
+             self.spawn_windows(&argv, &envp, ipc_output_fds)?;
+         }
+-        #[cfg(not(windows))]
++        #[cfg(target_os = "wasi")]
++        self.spawn_wasi(&argv, &envp).inspect_err(|err| {
++            Output::err_generic("Security scanner communication failed: {}", (err.name(),));
++        })?;
++        #[cfg(unix)]
+         {
+             self.spawn_posix(&argv, &envp, ipc_output_fds)?;
+         }
+@@ -907,11 +912,55 @@ impl<'a> SecurityScanSubprocess<'a> {
+         Ok(())
+     }
+ 
++    // The scanner reads the entire request before sending a response. Waffle can use
++    // blocking pipes in that order, without a socketpair or an asynchronous JSC writer.
++    #[cfg(target_os = "wasi")]
++    fn spawn_wasi(&mut self, argv: &[&CStr], envp: &[&CStr]) -> Result<(), Error> {
++        use std::fs::File;
++        use std::io::Read as _;
++        use std::os::fd::{AsRawFd, FromRawFd};
++
++        fn pipe() -> Result<[File; 2], Error> {
++            let ends = bun_sys::pipe().map_err(|_| crate::Error::IPCPipeFailed)?;
++            // SAFETY: each end was just opened and transfers to exactly one File.
++            Ok(ends.map(|end| unsafe { File::from_raw_fd(end.native()) }))
++        }
++
++        let [mut response, output] = pipe()?;
++        let [input, mut request] = pipe()?;
++        let options = SpawnOptions {
++            stdout: Stdio::Inherit,
++            stderr: Stdio::Inherit,
++            stdin: Stdio::Inherit,
++            cwd: Box::from(FileSystem::instance().top_level_dir()),
++            extra_fds: Box::new([
++                Stdio::Pipe(Fd::from_native(output.as_raw_fd())),
++                Stdio::Pipe(Fd::from_native(input.as_raw_fd())),
++            ]),
++            ..Default::default()
++        };
++        let spawned = spawn::spawn_process_cstr(&options, argv, SpawnEnv::Strings(envp))?
++            .map_err(|e| e.to_zig_err())?;
++        drop((input, output));
++        let process = spawned.to_process(self.event_loop_handle);
++        let written = request.write_all(&self.json_data);
++        drop(request);
++        let read = response.read_to_end(&mut self.ipc_data);
++        drop(response);
++        // SAFETY: this is the only handle. No watcher or exit callback was installed.
++        let child = unsafe { &mut *process.as_ptr() };
++        child.wait(true);
++        self.exit_status = Some(child.status.clone());
++        written.map_err(|_| crate::Error::JSONPipeWriterFailed)?;
++        read.map_err(|_| crate::Error::IPCPipeFailed)?;
++        Ok(())
++    }
++
+     /// Posix fd 4: .buffer stdio creates a nonblocking socketpair inside the
+     /// spawn machinery. The child's end is dup'd to fd 4 and closed in the
+     /// parent by spawn's to_close_at_end list. The parent's
+     /// end comes back via spawned.extra_pipes.
+-    #[cfg(not(windows))]
++    #[cfg(unix)]
+     fn spawn_posix(
+         &mut self,
+         argv: &[&CStr],

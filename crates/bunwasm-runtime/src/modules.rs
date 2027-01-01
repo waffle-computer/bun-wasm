@@ -377,9 +377,15 @@ impl State {
     /// An ES module that exports the registration record for the prepared source.
     pub fn module_record(&self, name: &str, code: &str) -> Result<String, NativeError> {
         let source = esm_source(self, name, code);
+        // Files have already been transpiled. Bun parses the virtual entry as TSX.
+        let loader = self
+            .eval_loader
+            .get()
+            .filter(|_| name == *self.main.borrow())
+            .unwrap_or(SourceLoader::Js);
         let out = self
             .transpiler
-            .register_module(&source, name)
+            .register_module(&source, name, loader)
             .map_err(|error| module_compile_error(error, &source))?;
         self.positions
             .borrow_mut()
@@ -442,7 +448,9 @@ impl State {
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
         let cacheable =
             !oxc_memory::depends_on_binary(path) && !rolldown_memory::depends_on_binary(path);
-        if stdin && let Some(hit) = self.sources.borrow().get(path) {
+        if (stdin || self.eval_loader.get().is_some() && path == *self.main.borrow())
+            && let Some(hit) = self.sources.borrow().get(path)
+        {
             return Ok(hit.clone());
         }
         let input = if stdin {
@@ -452,7 +460,6 @@ impl State {
         };
         let raw = match input {
             Ok(raw) => raw,
-            // A virtual module (`[eval]`) has no file behind it.
             Err(e) => {
                 let cached = cacheable
                     .then(|| self.sources.borrow().get(path).cloned())
@@ -783,16 +790,14 @@ pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> St
     format!("{prologue}{code}")
 }
 
-/// Register `-e` code as the module `<cwd>/[eval]`; returns (name, source).
-pub fn eval_entry(state: &State, code: &str) -> (String, String) {
-    let name = format!("{}/[eval]", state.cwd().trim_end_matches('/'));
+/// Replace the source of the virtual entry before the host imports it.
+pub fn eval_entry(state: &State, code: &str) {
+    state.eval_loader.set(Some(SourceLoader::Tsx));
     state
         .sources
         .borrow_mut()
-        .insert(name.clone(), (Rc::from(code), Format::Esm));
+        .insert(state.main.borrow().clone(), (Rc::from(code), Format::Esm));
     state.sources_changed();
-    let source = esm_source(state, &name, code);
-    (name, source)
 }
 
 #[cfg(test)]
@@ -883,6 +888,7 @@ mod tests {
             &self,
             source: &str,
             _: &str,
+            _: SourceLoader,
         ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
                 code: source.to_owned(),
@@ -1063,9 +1069,12 @@ mod tests {
         assert_eq!(load(&state), "module.exports = 2;");
         assert!(!state.positions.borrow().contains_key(path));
         assert_ne!(state.source_generation(), cached);
-        std::fs::remove_dir_all(&dir).unwrap();
-        let (name, _) = eval_entry(&state, "console.log(1)");
+        let name = dir.join("[eval]").to_string_lossy().into_owned();
+        std::fs::write(&name, "throw 1").unwrap();
+        state.main.replace(name.clone());
+        eval_entry(&state, "console.log(1)");
         assert_eq!(&*state.load_source(&name).unwrap().0, "console.log(1)");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     struct TestModule(std::path::PathBuf);

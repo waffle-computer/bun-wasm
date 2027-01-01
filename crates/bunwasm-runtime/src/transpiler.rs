@@ -182,7 +182,12 @@ pub trait Transpiler {
 
     /// [`Transpiler::register`] as an ES module that default-exports the
     /// record, for a host that evaluates records as modules.
-    fn register_module(&self, _source: &str, path: &str) -> Result<Transpiled, RecordError> {
+    fn register_module(
+        &self,
+        _source: &str,
+        path: &str,
+        _loader: Loader,
+    ) -> Result<Transpiled, RecordError> {
         Err(RecordError::Other(format!(
             "module registration for {path} needs Bun's parser, which this bun.wasm was built without"
         )))

@@ -258,11 +258,16 @@ mod bun_transpiler {
             record(bunwasm_transpiler::register(source, path, BunLoader::Js))
         }
 
-        fn register_module(&self, source: &str, path: &str) -> Result<Transpiled, RecordError> {
+        fn register_module(
+            &self,
+            source: &str,
+            path: &str,
+            loader: Loader,
+        ) -> Result<Transpiled, RecordError> {
             record(bunwasm_transpiler::register_module(
                 source,
                 path,
-                BunLoader::Js,
+                compiler_loader(loader),
             ))
         }
 

@@ -1,0 +1,9 @@
+./scanner.ts pass 0 target true ok
+./scanner.ts warn 1 target false WARNING: target
+./scanner.ts fatal 1 target false FATAL: target
+provider pass 0 target true ok
+provider warn 1 target false WARNING: target
+provider fatal 1 target false FATAL: target
+./scanner.ts throw 1 target false test scanner failed
+./scanner.ts exit 1 target false without sending data
+./missing.ts pass 1 - false could not be found
