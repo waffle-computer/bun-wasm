@@ -386,10 +386,13 @@ test("requests that wait for a slot fail when the IDE tab went away without a wo
   ide.port.close();
 });
 
+async function compressed(value: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await new Response(new Blob([value]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+}
+
 test("a gzip answer is decoded for the page, and a gzip document gets the page script like any other", async () => {
   const { worker, attach } = setup();
   const ide = attach();
-  const compressed = async (value: string) => new Uint8Array(await new Response(new Blob([value]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
   const halves = (value: Uint8Array<ArrayBuffer>) => [value.slice(0, 7), value.slice(7)];
   const fetched = worker.fetch(request("/data.json"), "page")!;
   respond(ide, (await ide.next("open")).id, [["content-type", "application/json"], ["content-encoding", "GZIP"]], halves(await compressed('{"hello":"world"}')));
@@ -401,16 +404,38 @@ test("a gzip answer is decoded for the page, and a gzip document gets the page s
   expect(page.headers.has("content-encoding")).toBe(false);
   expect(await page.text()).toMatch(new RegExp(`^<!doctype html><script src="${SHIM_PATH}"[^>]*></script><p>page</p>$`));
 
-  // A server that says gzip and sends no body: there is nothing to decode.
-  const empty = worker.fetch(request("/empty"), "page")!;
-  respond(ide, (await ide.next("open", 2)).id, [["content-encoding", "gzip"], ["content-length", "0"]], []);
-  expect(await (await empty).text()).toBe("");
-
   // No browser is sure to decode another encoding, so its bytes and its header stay together.
   const other = worker.fetch(request("/other", { mode: "navigate", destination: "iframe" }), "")!;
-  respond(ide, (await ide.next("open", 3)).id, [["content-type", "text/html"], ["content-encoding", "br"]], ["as sent"]);
+  respond(ide, (await ide.next("open", 2)).id, [["content-type", "text/html"], ["content-encoding", "br"]], ["as sent"]);
   expect((await other).headers.get("content-encoding")).toBe("br");
   expect(await (await other).text()).toBe("as sent");
+  ide.port.close();
+});
+
+test("a gzip answer without a body is empty, however the server framed it", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const framings: [string, string][] = [["content-length", "0"], ["transfer-encoding", "chunked"], ["connection", "close"]];
+  for (const [index, framing] of framings.entries()) {
+    const empty = worker.fetch(request(`/empty-${index}`), "page")!;
+    respond(ide, (await ide.next("open", index)).id, [["content-encoding", "gzip"], framing], []);
+    expect(await (await empty).text()).toBe("");
+  }
+  ide.port.close();
+});
+
+test("a cancelled gzip answer ends its exchange", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const fetched = worker.fetch(request("/endless"), "page")!;
+  const open = await ide.next("open");
+  ide.reply({ t: "output", id: open.id, output: { type: "accepted" } });
+  ide.reply({ t: "output", id: open.id, output: { type: "head", status: 200, statusText: "OK", headers: [["content-encoding", "gzip"]] } });
+  const chunk = (await compressed("first".repeat(100))).slice(0, 12);
+  ide.reply({ t: "output", id: open.id, output: { type: "data", chunk } }, [chunk.buffer]);
+  expect((await ide.next("input")).input).toEqual({ type: "pull" });
+  await (await fetched).body!.cancel();
+  expect((await ide.next("input", 1)).input).toEqual({ type: "end" });
   ide.port.close();
 });
 
