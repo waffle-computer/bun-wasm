@@ -1,0 +1,1 @@
+../install-shared-lock/registry.ts

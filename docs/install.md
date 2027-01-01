@@ -141,7 +141,8 @@ Unit tests in `crates/bunwasm-pm` cover the table of WebAssembly builds, archive
 command line: `cargo test --locked --offline -p bunwasm-pm`. `tests/browser/cases/install-packages`
 adds, lists, reinstalls and removes packages in a page, against a registry that it starts itself.
 `tests/browser/cases/install-shared-lock` does so with lockfiles from Linux, and `install-page-builds` with what a page
-adds to them. Up to `# earlier` and `# overrides`, their output is what Bun on Linux prints for the same script. The cases of `tests/browser/sandbox/` install real projects from npm.
+adds to them. Up to `# earlier` and `# overrides`, their output is what Bun on Linux prints for the same script.
+`install-scanned-builds` has a security scanner that refuses only what a page adds. The cases of `tests/browser/sandbox/` install real projects from npm.
 
 ## WebAssembly distributions
 
@@ -225,6 +226,9 @@ use the WebAssembly build as well.
 `bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
 WebAssembly builds that are in use. If the record doesn't have them, `bun prune` asks the registry too.
 If that gives no answer, `bun prune` fails and removes nothing.
+
+A security scanner (`install.security.scanner` in `bunfig.toml`) sees the packages of `bun.lock`, as on Linux, and then
+runs again for the ones that the installer has added. If it refuses one of those, nothing is installed.
 
 ### Packages for `wasm32`
 
