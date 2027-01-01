@@ -8,7 +8,7 @@ import * as zlib from "node:zlib";
 import { posix, resolve } from "node:path";
 import { WASI } from "node:wasi";
 import { isMainThread, parentPort, workerData, type ResourceLimits, type Worker } from "node:worker_threads";
-import { workerProcessState, type WorkerProcessTransport, claimOutcome, markStarted, ExecutableFormatError, startFailure, type PipePublicationRegistryHandle, type SpawnRequest, type SharedLinkPlan, type LinkedGroup } from "waffle/adapter/host";
+import { workerProcessState, type WorkerProcessTransport, claimOutcome, markStarted, ExecutableFormatError, startFailure, type PipePublicationRegistryHandle, type SpawnRequest, type SharedLinkPlan, type LinkedGroup, ProcessErrno, ProcessError, type ProcessExit } from "waffle/adapter/host";
 import { wakeWorkerProcess } from "waffle/adapter/worker";
 import { installCliFetch } from "./node-install-net.ts";
 import { nodeModule, NodeProcessBroker, validateNodeCwd } from "./node-spawn.ts";
@@ -128,7 +128,7 @@ async function main() {
     broker.attach(guest, broker.root);
     guest.on("exit", code => {
       const selected = signals.finish(code);
-      void broker.dispose().then(() => nodeProcess.exit(selected.kind === "start-failed" ? selected.error === "ENOENT" ? 127 : 126 : selected.status));
+      void broker.dispose().then(() => nodeProcess.exit(hostStatus(selected)));
     });
     for (const [name, number] of [["SIGINT", 2], ["SIGTERM", 15], ["SIGPIPE", 13]] as const) nodeProcess.on(name, () => {
       const result = signals.request(number);
@@ -146,6 +146,25 @@ async function main() {
   }
 }
 
+/** The status a shell gives the same end: a program that is missing, or that cannot start, has its own. */
+function hostStatus(selected: ProcessExit): number {
+  if (selected.kind !== "start-failed") return selected.status;
+  return selected.error === "ENOENT" ? 127 : 126;
+}
+
+/** A parent can collect a process as soon as its outcome is settled, while its worker still runs.
+ * That worker has nobody left to report to, so it ends here as the supervisor's own stop would end it.
+ * Returns when the process is still recorded. */
+function endIfCollected(transport: WorkerProcessTransport): void {
+  try { workerProcessState(transport); }
+  catch (error) {
+    if (!(error instanceof ProcessError)) throw error;
+    // SRCH: the process record is gone. CHILD: its job is.
+    if (error.errno !== ProcessErrno.SRCH && error.errno !== ProcessErrno.CHILD) throw error;
+    nodeProcess.exit(0);
+  }
+}
+
 async function run(data: GuestData) {
   const config = data.settings;
   const request = data.request;
@@ -159,6 +178,14 @@ async function run(data: GuestData) {
   let processHost: ReturnType<typeof createNodeProcess> | undefined;
   let linked: LinkedGroup | undefined;
   function finish(code: number, signal?: number): never {
+    // The engine host keeps what its exit callback throws, so this cannot be left to the last handler.
+    try { return settle(code, signal); }
+    catch (error) {
+      endIfCollected(data.transport);
+      throw error;
+    }
+  }
+  function settle(code: number, signal?: number): never {
     const selected = signals.finish(code, signal);
     linked?.dispose();
     cliFetch?.dispose();
@@ -167,7 +194,7 @@ async function run(data: GuestData) {
       else processHost.client.exit(selected.code);
       processHost.dispose();
     }
-    return nodeProcess.exit(selected.kind === "start-failed" ? selected.error === "ENOENT" ? 127 : 126 : selected.status) as never;
+    return nodeProcess.exit(hostStatus(selected)) as never;
   }
   let entered = false;
   try {
@@ -235,6 +262,7 @@ async function run(data: GuestData) {
 }
 
 void (isMainThread ? main() : run(workerData as GuestData)).catch(error => {
+  if (!isMainThread) endIfCollected((workerData as GuestData).transport);
   writeSync(2, `${error instanceof Error ? error.stack : error}\n`);
   nodeProcess.exit(1);
 });
