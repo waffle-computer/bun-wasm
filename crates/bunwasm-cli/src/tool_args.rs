@@ -421,7 +421,7 @@ fn read_shorts<'a>(
             }
             Takes::Value => {
                 let inline =
-                    Some(inline.strip_prefix('=').unwrap_or(inline)).filter(|_| !inline.is_empty());
+                    (!inline.is_empty()).then(|| inline.strip_prefix('=').unwrap_or(inline));
                 let value = inline
                     .or_else(|| rest.next())
                     .ok_or_else(|| lacks_value(&format!("-{letter}")))?;
