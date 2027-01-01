@@ -17,24 +17,33 @@ const umd = `(function(root, init) {
   else init(root.Lib = {});
 })(globalThis, lib => { lib.v = 3; });`;
 
+// Check all three names in one child. Repeated fresh Wasm memories can
+// exhaust Chromium's allocator before it reclaims those of exited children.
+const names = ["module", "exports", "require"];
+const types = '[typeof module, typeof exports, typeof require].join("/")';
+const vars = `
+  var module, exports;
+  const initial = [typeof module, typeof exports].join("/");
+  var module = module || { id: "local" };
+  const id = module.id;
+  var exports = {}; exports.a = 1;
+  var module = { exports: {} }; module.exports.b = 2;
+  const b = module.exports.b;
+  for (var module of [3, 4]) {}
+  var require = n => n + 1;`;
+
 for (const [form, suffix] of forms) {
   const add = (label: string, setup: string, value: string) => {
     rows.push({ label: form + " " + label, setup: setup + "\n" + suffix, value });
   };
-  add("plain", "", "2 + 3");
-  add("names", "", '[typeof module, typeof exports, typeof require].join("/")');
-  add("UMD", umd, 'globalThis.Lib?.v ?? (this === module.exports && exports.v)');
-  add("var module", "var module = module || { id: 'local' };", "module.id");
-  add("var module.exports", "var module = { exports: {} }; module.exports.a = 1;", "module.exports.a");
-  add("var exports", "var exports = {}; exports.a = 1;", "exports.a");
-  add("var loop", "for (var module of [1, 2]) {}", "module");
-  for (const name of ["module", "exports", "require"]) {
-    add("var " + name + " bare", "var " + name + ";", "typeof " + name);
-    add("var " + name + " value", "var " + name + " = 7;", name);
-    add("let " + name, "let " + name + " = 8;", name);
-    add("function " + name, "function " + name + "() { return 9; }", name + "()");
-    add("class " + name, "class " + name + " { static n = 10; }", name + ".n");
-  }
+  if (form === "script" || form === "export") add("plain", "", "2 + 3");
+  add("UMD", umd, `[${types}, globalThis.Lib?.v ?? (this === module.exports && exports.v)].join(":")`);
+  if (form !== "script" && form !== "both") continue;
+  add("var", vars, '[initial, id, exports.a, b, module, require(4)].join(":")');
+  add("var require bare", "var require;", "typeof require");
+  add("let", "let module = 2, exports = 3, require = 4;", "module + exports + require");
+  add("function", names.map((name, i) => `function ${name}() { return ${i + 1}; }`).join("\n"), "module() + exports() + require()");
+  add("class", names.map((name, i) => `class ${name} { static n = ${i + 3}; }`).join("\n"), "module.n + exports.n + require.n");
 }
 
 async function cli(option: string, code: string) {

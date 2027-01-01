@@ -1,89 +1,17 @@
 entry | -e | -p | eval | Blob | File | Blob+preload | File+preload
 script plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
-script names | object/object/function | object/object/function | object/object/function | object/object/function | object/object/function | object/object/function | object/object/function
-script UMD | 3 | 3 | 3 | 3 | 3 | 3 | 3
-script var module | . | . | . | . | . | . | .
-script var module.exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-script var exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-script var loop | 2 | 2 | 2 | 2 | 2 | 2 | 2
-script var module bare | object | object | object | object | object | object | object
-script var module value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-script let module | 8 | 8 | 8 | 8 | 8 | 8 | 8
-script function module | 9 | 9 | 9 | 9 | 9 | 9 | 9
-script class module | 10 | 10 | 10 | 10 | 10 | 10 | 10
-script var exports bare | object | object | object | object | object | object | object
-script var exports value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-script let exports | 8 | 8 | 8 | 8 | 8 | 8 | 8
-script function exports | 9 | 9 | 9 | 9 | 9 | 9 | 9
-script class exports | 10 | 10 | 10 | 10 | 10 | 10 | 10
+script UMD | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3
+script var | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5
 script var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-script var require value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-script let require | 8 | 8 | 8 | 8 | 8 | 8 | 8
-script function require | 9 | 9 | 9 | 9 | 9 | 9 | 9
-script class require | 10 | 10 | 10 | 10 | 10 | 10 | 10
+script let | 9 | 9 | 9 | 9 | 9 | 9 | 9
+script function | 6 | 6 | 6 | 6 | 6 | 6 | 6
+script class | 12 | 12 | 12 | 12 | 12 | 12 | 12
 export plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
-export names | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function
-export UMD | 3 | 3 | 3 | 3 | 3 | 3 | 3
-export var module | local | local | local | local | local | local | local
-export var module.exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-export var exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-export var loop | 2 | 2 | 2 | 2 | 2 | 2 | 2
-export var module bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-export var module value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-export let module | 8 | 8 | 8 | 8 | 8 | 8 | 8
-export function module | 9 | 9 | 9 | 9 | 9 | 9 | 9
-export class module | 10 | 10 | 10 | 10 | 10 | 10 | 10
-export var exports bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-export var exports value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-export let exports | 8 | 8 | 8 | 8 | 8 | 8 | 8
-export function exports | 9 | 9 | 9 | 9 | 9 | 9 | 9
-export class exports | 10 | 10 | 10 | 10 | 10 | 10 | 10
-export var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-export var require value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-export let require | 8 | 8 | 8 | 8 | 8 | 8 | 8
-export function require | 9 | 9 | 9 | 9 | 9 | 9 | 9
-export class require | 10 | 10 | 10 | 10 | 10 | 10 | 10
-await plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
-await names | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function
-await UMD | 3 | 3 | 3 | 3 | 3 | 3 | 3
-await var module | local | local | local | local | local | local | local
-await var module.exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-await var exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-await var loop | 2 | 2 | 2 | 2 | 2 | 2 | 2
-await var module bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-await var module value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-await let module | 8 | 8 | 8 | 8 | 8 | 8 | 8
-await function module | 9 | 9 | 9 | 9 | 9 | 9 | 9
-await class module | 10 | 10 | 10 | 10 | 10 | 10 | 10
-await var exports bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-await var exports value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-await let exports | 8 | 8 | 8 | 8 | 8 | 8 | 8
-await function exports | 9 | 9 | 9 | 9 | 9 | 9 | 9
-await class exports | 10 | 10 | 10 | 10 | 10 | 10 | 10
-await var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-await var require value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-await let require | 8 | 8 | 8 | 8 | 8 | 8 | 8
-await function require | 9 | 9 | 9 | 9 | 9 | 9 | 9
-await class require | 10 | 10 | 10 | 10 | 10 | 10 | 10
-both plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
-both names | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function | undefined/undefined/function
-both UMD | 3 | 3 | 3 | 3 | 3 | 3 | 3
-both var module | local | local | local | local | local | local | local
-both var module.exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-both var exports | 1 | 1 | 1 | 1 | 1 | 1 | 1
-both var loop | 2 | 2 | 2 | 2 | 2 | 2 | 2
-both var module bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-both var module value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-both let module | 8 | 8 | 8 | 8 | 8 | 8 | 8
-both function module | 9 | 9 | 9 | 9 | 9 | 9 | 9
-both class module | 10 | 10 | 10 | 10 | 10 | 10 | 10
-both var exports bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-both var exports value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-both let exports | 8 | 8 | 8 | 8 | 8 | 8 | 8
-both function exports | 9 | 9 | 9 | 9 | 9 | 9 | 9
-both class exports | 10 | 10 | 10 | 10 | 10 | 10 | 10
+export UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+await UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+both UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+both var | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5
 both var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
-both var require value | 7 | 7 | 7 | 7 | 7 | 7 | 7
-both let require | 8 | 8 | 8 | 8 | 8 | 8 | 8
-both function require | 9 | 9 | 9 | 9 | 9 | 9 | 9
-both class require | 10 | 10 | 10 | 10 | 10 | 10 | 10
+both let | 9 | 9 | 9 | 9 | 9 | 9 | 9
+both function | 6 | 6 | 6 | 6 | 6 | 6 | 6
+both class | 12 | 12 | 12 | 12 | 12 | 12 | 12
