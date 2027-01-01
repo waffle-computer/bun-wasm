@@ -1,0 +1,2048 @@
+From 499a6b056e87c74a868194157d791868b3bc9e50 Mon Sep 17 00:00:00 2001
+From: Shaul Lavochkin <shaul9191@gmail.com>
+Date: Thu, 31 Dec 2026 17:41:57 +0200
+Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
+ page's own
+
+---
+ .../PackageManager/PackageManagerEnqueue.rs   |  92 +--
+ .../PackageManager/PackageManagerOptions.rs   |  13 +-
+ .../PackageManager/install_with_manager.rs    |  91 +--
+ src/install/PackageManager/page_lockfile.rs   | 591 ++++++++++++++++++
+ src/install/PackageManager/page_needs.rs      | 178 ++++++
+ src/install/PackageManager/page_record.rs     | 172 +++++
+ src/install/PackageManager/runTasks.rs        |   6 +-
+ src/install/lockfile/bun.lock.rs              |   2 +
+ src/install/lockfile/bun.lockb.rs             |   6 +
+ src/install/lockfile/reachable.rs             |  50 +-
+ src/install/npm.rs                            |   6 +-
+ src/install/prune.rs                          |  21 +-
+ src/install/wasi_platform.rs                  | 386 ++++++------
+ src/install_types/resolver_hooks.rs           |   4 +-
+ 14 files changed, 1254 insertions(+), 364 deletions(-)
+ create mode 100644 src/install/PackageManager/page_lockfile.rs
+ create mode 100644 src/install/PackageManager/page_needs.rs
+ create mode 100644 src/install/PackageManager/page_record.rs
+
+diff --git a/src/install/PackageManager/PackageManagerEnqueue.rs b/src/install/PackageManager/PackageManagerEnqueue.rs
+index 81709b37..a9115c6f 100644
+--- a/src/install/PackageManager/PackageManagerEnqueue.rs
++++ b/src/install/PackageManager/PackageManagerEnqueue.rs
+@@ -1514,6 +1514,27 @@ fn look_ahead(this: &mut PackageManager, first: Wanted) {
+     }
+ }
+ 
++/// Requests the manifests of the packages that `page_lockfile` installs for `id`. Returns true if
++/// one of them takes its place.
++#[cfg(target_os = "wasi")]
++fn look_ahead_for_page(this: &mut PackageManager, id: PackageID, unplaced: bool) -> bool {
++    use crate::package_manager_real::install_with_manager::page_lockfile;
++    if !page_lockfile::is_for_page(this) {
++        return false;
++    }
++    let Some(change) = crate::wasi_platform::PackageChange::of(&this.lockfile, id) else {
++        return false;
++    };
++    if !unplaced && this.options.do_.contains(Do::PREFETCH_RESOLVED_TARBALLS) {
++        for (name, version) in change.packages() {
++            let hash = Semver::string::Builder::string_hash(name.as_bytes());
++            let (name, version) = (name.as_bytes(), version.as_bytes());
++            look_ahead(this, Wanted::new(name, version, name, hash, false));
++        }
++    }
++    change.replacement.is_some()
++}
++
+ /// Pushes what the version that `wanted` most likely resolves to depends on, except for the
+ /// packages that were looked at before. The manifest of `wanted` is in memory.
+ fn follow_likely_version(this: &mut PackageManager, wanted: &Wanted, stack: &mut Vec<Wanted>) {
+@@ -1893,32 +1914,6 @@ fn asked_version<'a>(
+             }
+         }
+     }
+-    #[cfg(target_os = "wasi")]
+-    if let Some((sub_name, exact_ver)) = crate::wasi_platform::get_row_override(id) {
+-        let bytes = sub_name.as_bytes();
+-        let ver_bytes = exact_ver.as_bytes();
+-        let mut sb = this.lockfile.string_builder();
+-        sb.count(bytes);
+-        sb.count(ver_bytes);
+-        let _ = sb.allocate();
+-        name = sb.append(bytes);
+-        let literal: Semver::String = sb.append(ver_bytes);
+-        sb.clamp();
+-        name_hash = Semver::string::Builder::string_hash(bytes);
+-        let sliced = literal.sliced(this.lockfile.buffers.string_bytes.as_slice());
+-        if let Some(parsed) = dependency::parse_with_tag(
+-            name,
+-            Some(name_hash),
+-            sliced.slice,
+-            dependency::version::Tag::Npm,
+-            &sliced,
+-            None,
+-            None,
+-        ) {
+-            *replacement = Some(parsed);
+-        }
+-    }
+-
+     let replacement: &'a Option<dependency::Version> = replacement;
+     Ok(Asked {
+         name,
+@@ -2068,20 +2063,6 @@ pub(crate) fn bind_row(
+                         }
+                         return Ok(Row::Done);
+                     }
+-                    #[cfg(target_os = "wasi")]
+-                    if let Some((sub, _)) = crate::wasi_platform::get_row_override(id)
+-                        && sub.as_bytes() != this.lockfile.str(&name)
+-                    {
+-                        return bind_row(
+-                            this,
+-                            id,
+-                            dependency,
+-                            invalid_package_id,
+-                            install_peer,
+-                            success_fn,
+-                            is_root,
+-                        );
+-                    }
+                     if !version.tag.is_npm() {
+                         return Ok(Row::Done);
+                     }
+@@ -2194,21 +2175,6 @@ pub(crate) fn bind_row(
+                                     let _ = this.network_dedupe_map.remove(&task_id);
+                                     continue 'retry_with_new_resolve_result;
+                                 }
+-                                #[cfg(target_os = "wasi")]
+-                                if let Some((sub, _)) = crate::wasi_platform::get_row_override(id)
+-                                    && sub.as_bytes() != this.lockfile.str(&name)
+-                                {
+-                                    let _ = this.network_dedupe_map.remove(&task_id);
+-                                    return bind_row(
+-                                        this,
+-                                        id,
+-                                        dependency,
+-                                        invalid_package_id,
+-                                        install_peer,
+-                                        success_fn,
+-                                        is_root,
+-                                    );
+-                                }
+                             }
+ 
+                             // The offline modes treat every cached manifest as fresh. In that case
+@@ -3405,19 +3371,6 @@ fn get_or_put_resolved_package_with_find_result(
+     };
+     let find_result = patched.unwrap_or(find_result);
+ 
+-    #[cfg(target_os = "wasi")]
+-    {
+-        let pkg_name = manifest.name();
+-        let resolved_version = format!("{}", find_result.version.fmt(&manifest.string_buf));
+-        if let Some(sub_name) =
+-            crate::wasi_platform::substitute_package(pkg_name, resolved_version.as_bytes())
+-            && sub_name.as_bytes() != pkg_name
+-        {
+-            crate::wasi_platform::record_row_override(dependency_id, sub_name, resolved_version);
+-            return Ok(None);
+-        }
+-    }
+-
+     let npm_resolution = Resolution::init(ResolutionTagged::Npm(ResolutionNpmValue {
+         version: find_result.version,
+         url: find_result.package.tarball_url.value,
+@@ -3487,6 +3440,9 @@ fn get_or_put_resolved_package_with_find_result(
+         };
+ 
+         let unplaced = is_row_unplaced(this, &package, behavior, dependency_id, inside_bundle);
++        // Another package is installed in its place.
++        #[cfg(target_os = "wasi")]
++        let unplaced = look_ahead_for_page(this, package.meta.id, unplaced) || unplaced;
+         if unplaced {
+             this.lockfile.mark_unplaced_subtree(package.dependencies);
+             if inside_bundle {
+diff --git a/src/install/PackageManager/PackageManagerOptions.rs b/src/install/PackageManager/PackageManagerOptions.rs
+index 8f8a637e..511548a6 100644
+--- a/src/install/PackageManager/PackageManagerOptions.rs
++++ b/src/install/PackageManager/PackageManagerOptions.rs
+@@ -874,8 +874,6 @@ impl Options {
+             if let Some(frozen_lockfile) = config.frozen_lockfile {
+                 if frozen_lockfile && !bunx_install {
+                     self.enable.set(Enable::FROZEN_LOCKFILE, true);
+-                    #[cfg(target_os = "wasi")]
+-                    self.enable.set(Enable::EXPLICIT_FROZEN_LOCKFILE, true);
+                 }
+             }
+ 
+@@ -1202,8 +1200,6 @@ impl Options {
+ 
+         if cli.frozen_lockfile {
+             self.enable.set(Enable::FROZEN_LOCKFILE, true);
+-            #[cfg(target_os = "wasi")]
+-            self.enable.set(Enable::EXPLICIT_FROZEN_LOCKFILE, true);
+         }
+ 
+         if cli.force {
+@@ -1362,9 +1358,7 @@ bitflags::bitflags! {
+         const GLOBAL_VIRTUAL_STORE   = 1 << 9;
+         /// `bun add` was given a group, so an entry that's in another group moves into it.
+         const MOVE_TO_GROUP          = 1 << 10;
+-        #[cfg(target_os = "wasi")]
+-        const EXPLICIT_FROZEN_LOCKFILE = 1 << 11;
+-        // _: u4/u5 padding
++        // _: u5 padding
+     }
+ }
+ 
+@@ -1441,11 +1435,6 @@ impl Enable {
+     pub fn frozen_lockfile(self) -> bool {
+         self.contains(Enable::FROZEN_LOCKFILE)
+     }
+-    #[cfg(target_os = "wasi")]
+-    #[inline]
+-    pub fn explicit_frozen_lockfile(self) -> bool {
+-        self.contains(Enable::EXPLICIT_FROZEN_LOCKFILE)
+-    }
+     #[inline]
+     pub fn force_save_lockfile(self) -> bool {
+         self.contains(Enable::FORCE_SAVE_LOCKFILE)
+diff --git a/src/install/PackageManager/install_with_manager.rs b/src/install/PackageManager/install_with_manager.rs
+index 54bdb5e7..a30ed43e 100644
+--- a/src/install/PackageManager/install_with_manager.rs
++++ b/src/install/PackageManager/install_with_manager.rs
+@@ -51,6 +51,10 @@ use crate::package_manager_task as Task;
+ 
+ use super::security_scanner;
+ 
++#[cfg(target_os = "wasi")]
++#[path = "page_lockfile.rs"]
++pub(crate) mod page_lockfile;
++
+ pub fn install_with_manager(
+     manager: &mut PackageManager,
+     ctx: Command::Context,
+@@ -131,18 +135,6 @@ pub fn install_with_manager(
+         return Err(crate::Error::IntegrityCheckFailed);
+     }
+ 
+-    #[cfg(target_os = "wasi")]
+-    if manager.options.enable.explicit_frozen_lockfile()
+-        && matches!(load_result, lockfile::LoadResult::NotFound)
+-    {
+-        if log_level != Options::LogLevel::Silent {
+-            bun_core::pretty_errorln!(
+-                "<r><red>error<r><d>:<r> lockfile not found, cannot run frozen install"
+-            );
+-        }
+-        return Err(crate::Error::InstallFailed);
+-    }
+-
+     manager.options.enable.set(
+         Enable::FORCE_SAVE_LOCKFILE,
+         manager.options.enable.force_save_lockfile()
+@@ -289,19 +281,6 @@ pub fn install_with_manager(
+                         extension_rows = rows;
+                     }
+                 }
+-                #[cfg(target_os = "wasi")]
+-                if manager.lockfile.needs_wasi_platform_reconcile() {
+-                    if manager.options.enable.frozen_lockfile() {
+-                        if log_level != Options::LogLevel::Silent {
+-                            bun_core::pretty_errorln!(
+-                                "<r><red>error<r><d>:<r> lockfile had changes, but lockfile is frozen"
+-                            );
+-                        }
+-                        return Err(crate::Error::InstallFailed);
+-                    }
+-                    manager.summary.package_extensions_changed = true;
+-                    manager.options.enable.set(Enable::FORCE_SAVE_LOCKFILE, true);
+-                }
+ 
+                 // A lockfile from an older Bun has no entries for these workspaces. They are added the
+                 // next time the dependencies change. Until then that lockfile is valid as it is.
+@@ -630,21 +609,6 @@ pub fn install_with_manager(
+                         enqueue_row(manager, row);
+                     }
+ 
+-                    #[cfg(target_os = "wasi")]
+-                    if !manager.options.enable.frozen_lockfile() {
+-                        let log = manager.log_mut();
+-                        let wasi_rows = manager.lockfile.reconcile_wasi_platform(log)?;
+-                        if !wasi_rows.is_empty() {
+-                            let _ = manager.get_cache_directory();
+-                            let _ = manager.get_temporary_directory();
+-                            for row in wasi_rows {
+-                                manager.lockfile.buffers.resolutions[row as usize] =
+-                                    invalid_package_id;
+-                                enqueue_row(manager, row);
+-                            }
+-                        }
+-                    }
+-
+                     if manager.summary.update > 0 {
+                         root.scripts = Default::default();
+                     }
+@@ -716,33 +680,6 @@ pub fn install_with_manager(
+         resolve_pending_tasks(manager, &root, log_level, &mut named, moved_direct)?;
+     }
+ 
+-    #[cfg(target_os = "wasi")]
+-    if !manager.options.enable.frozen_lockfile()
+-        || matches!(load_result, lockfile::LoadResult::NotFound)
+-    {
+-        let subst_rows = manager.lockfile.reconcile_wasi_resolved_substitutions();
+-        if !subst_rows.is_empty() {
+-            let _ = manager.get_cache_directory();
+-            let _ = manager.get_temporary_directory();
+-            for row in subst_rows {
+-                manager.lockfile.buffers.resolutions[row as usize] = invalid_package_id;
+-                enqueue_row(manager, row);
+-            }
+-            manager.drain_dependency_list();
+-            if manager.pending_task_count() > 0 || manager.peer_dependencies.readable_length() > 0 {
+-                resolve_pending_tasks(
+-                    manager,
+-                    &root,
+-                    log_level,
+-                    &mut NamedUpdates::default(),
+-                    None,
+-                )?;
+-            }
+-            crate::wasi_platform::clear_row_overrides();
+-            had_any_diffs = true;
+-        }
+-    }
+-
+     if manager.summary.changes_resolutions()
+         && !manager.options.enable.frozen_lockfile()
+         && reresolve_links_to_dropped_workspaces(manager)
+@@ -1025,6 +962,12 @@ pub fn install_with_manager(
+             !load_result.migrated_from_npm() && manager.lockfile.workspace_paths.len() > 0,
+         );
+     let mut removes_collapsed_copies = false;
++    #[cfg(target_os = "wasi")]
++    let mut page = page_lockfile::PageLockfile::enter(
++        manager,
++        (&workspace_filters, install_root_dependencies),
++        log_level,
++    )?;
+     let mut install_summary: PackageInstallSummary = 'install_summary: {
+         if !manager.options.do_.install_packages() {
+             break 'install_summary PackageInstallSummary::default();
+@@ -1106,6 +1049,9 @@ pub fn install_with_manager(
+         .filter(|_| install_summary.fail == 0)
+         .map(crate::prune::OldModules::remove);
+ 
++    #[cfg(target_os = "wasi")]
++    page.swap(manager);
++
+     let did_meta_hash_change =
+         // If the lockfile was frozen, we already checked it
+         !manager.options.enable.frozen_lockfile()
+@@ -1155,11 +1101,16 @@ pub fn install_with_manager(
+     // Before root lifecycle scripts, which exit the process on failure.
+     super::package_json_write_back::flush(manager)?;
+ 
++    #[cfg(target_os = "wasi")]
++    page.swap(manager);
++
+     // These folders are removed only after the save. If the save fails, bun exits above, and
+     // bun.lock and package.json still refer to them.
+     if removes_collapsed_copies && isolated {
+         crate::prune::unlink_dropped_dependencies(manager, &lockfile_before_clean);
+     } else if removes_collapsed_copies {
++        #[cfg(target_os = "wasi")]
++        let lockfile_before_clean = page.before(&lockfile_before_clean);
+         crate::prune::remove_collapsed_copies(manager, &lockfile_before_clean);
+     }
+     let runs_root_scripts =
+@@ -1185,9 +1136,15 @@ pub fn install_with_manager(
+         manager.summary.add = manager.lockfile.packages.len() as u32;
+     }
+ 
++    #[cfg(target_os = "wasi")]
++    page.swap(manager);
+     if manager.options.do_.save_yarn_lock() {
+         write_yarn_lock_with_progress(manager, log_level)?;
+     }
++    #[cfg(target_os = "wasi")]
++    page.swap(manager);
++    #[cfg(target_os = "wasi")]
++    page.record(manager);
+ 
+     if runs_root_scripts {
+         run_root_lifecycle_scripts(manager, ctx, log_level)?;
+diff --git a/src/install/PackageManager/page_lockfile.rs b/src/install/PackageManager/page_lockfile.rs
+new file mode 100644
+index 00000000..68bc6c70
+--- /dev/null
++++ b/src/install/PackageManager/page_lockfile.rs
+@@ -0,0 +1,591 @@
++//! The packages that an install in a page puts into `node_modules`.
++//!
++//! `bun.lock` is what Bun on Linux would write: it names `esbuild`, whose program no page can run.
++//! An install therefore works from a copy of it, in which such a package is exchanged for its
++//! WebAssembly build of the same version. The copy is made anew each time. `page_record` keeps
++//! what `bun.lock` doesn't have, so that the next install asks no registry for it and gets the same.
++
++use bun_collections::{DynamicBitSet, HashMap};
++use bun_core::UnwrapOrOom;
++use bun_semver::semver_string::Builder;
++
++use super::*;
++use crate::dependency::Behavior;
++use crate::lockfile_real::Cloner;
++use crate::npm::MinimumReleaseAgeExcludes;
++use crate::package_manager::WorkspaceFilter;
++use crate::wasi_platform::PackageChange;
++
++#[path = "page_needs.rs"]
++mod page_needs;
++#[path = "page_record.rs"]
++mod page_record;
++use page_needs::{Answers, Need, Needs};
++use page_record::{Recorded, contains, label};
++
++/// Returns false if the packages are for another machine (`--cpu`), or are not placed at all.
++pub(crate) fn is_for_page(manager: &PackageManager) -> bool {
++    manager.options.cpu == crate::npm::Architecture::CURRENT
++        // `bun prune --dry-run` doesn't install, but it compares with what an install places.
++        && (manager.options.do_.install_packages() || manager.subcommand == Subcommand::Prune)
++        && !manager.options.runtime_auto_install
++}
++
++/// A package of `bun.lock` that is installed differently here.
++struct Change {
++    id: PackageID,
++    label: String,
++    package: PackageChange,
++    need: Need,
++}
++
++impl Change {
++    fn all(lockfile: &Lockfile) -> Vec<Change> {
++        (0..lockfile.packages.len() as PackageID)
++            .filter_map(|id| {
++                let mut package = PackageChange::of(lockfile, id)?;
++                // The project's own `overrides` go first.
++                (package.pinned).take_if(|(name, _)| {
++                    let hash = Builder::string_hash(name.as_bytes());
++                    lockfile.overrides.has_rule_for_name(hash)
++                });
++                (!package.packages().is_empty()).then_some(())?;
++                Some(Change {
++                    id,
++                    package,
++                    label: label(lockfile, id)?,
++                    need: Need::Required,
++                })
++            })
++            .collect()
++    }
++}
++
++/// While the packages are placed, `manager.lockfile` is the copy. `swap` puts `bun.lock`'s content
++/// back to compare and save it.
++pub(crate) struct PageLockfile {
++    /// The other one of the two. `None` if `bun.lock` is installed as it is.
++    other: Option<Box<Lockfile>>,
++    recorded: Option<Recorded>,
++    answers: Answers,
++    /// The builds that could not be had and that the install can do without.
++    left_out: Vec<String>,
++}
++
++impl PageLockfile {
++    /// Makes `manager` work from the copy.
++    pub(crate) fn enter(
++        manager: &mut PackageManager,
++        (filters, installs_root): (&[WorkspaceFilter], bool),
++        log_level: Options::LogLevel,
++    ) -> crate::Result<PageLockfile> {
++        let mut page = PageLockfile {
++            other: None,
++            recorded: Recorded::read(manager),
++            answers: Answers::default(),
++            left_out: Vec::new(),
++        };
++        if !is_for_page(manager) {
++            return Ok(page);
++        }
++        let importers = crate::lockfile::reachable::importers(
++            filters,
++            installs_root,
++            manager,
++            &manager.lockfile,
++            &manager.lockfile.buffers.resolutions,
++        );
++        let mut changes = Change::all(&manager.lockfile);
++        page.answers =
++            page_needs::settle_processors(manager, &importers, &changes, page.recorded.as_ref())?;
++        let needs = Needs::of(manager, &importers, &changes, false);
++        for change in &mut changes {
++            change.need = needs.need_of(change.id);
++        }
++        if !changes.is_empty() || !page.answers.is_empty() || manager.lockfile.has_url_userinfo() {
++            page.build(manager, changes, log_level)?;
++        }
++        Ok(page)
++    }
++
++    fn build(
++        &mut self,
++        manager: &mut PackageManager,
++        mut changes: Vec<Change>,
++        log_level: Options::LogLevel,
++    ) -> crate::Result<()> {
++        let saved = clean_lockfile(manager, log_level)?;
++        rebind_to_cleaned_lockfile(manager, &saved);
++        manager.lockfile.mark_loaded_packages()?;
++        manager.lockfile.sanitize_lockfile_urls()?;
++        for change in &mut changes {
++            change.id = package_after_clean(&saved, &manager.lockfile, change.id)
++                .ok_or(crate::Error::InstallFailed)?;
++        }
++        changes.sort_by_key(|change| change.need);
++        if !changes.is_empty() {
++            self.left_out = exchange(manager, &changes, self.recorded.as_mut(), log_level)?;
++        }
++        clean_lockfile(manager, log_level)?;
++        manager.verify_resolutions(log_level);
++        self.other = Some(saved);
++        Ok(())
++    }
++
++    /// Returns true if the copy lacks a package because the registry gave no answer about it. 404 is
++    /// an answer.
++    pub(crate) fn is_uncertain(&self, manager: &PackageManager) -> bool {
++        let lacks_any = self.answers.are_partial || !self.left_out.is_empty();
++        lacks_any
++            && (manager.options.offline == Options::OfflineMode::Offline
++                || (manager.manifest_failures.values()).any(|failure| !failure.is_missing))
++    }
++
++    /// Exchanges the two lockfiles. What isn't saved, or is filled in by the install, moves along.
++    pub(super) fn swap(&mut self, manager: &mut PackageManager) {
++        let Some(other) = &mut self.other else {
++            return;
++        };
++        core::mem::swap(other, &mut manager.lockfile);
++        let lockfile = &mut manager.lockfile;
++        core::mem::swap(
++            &mut lockfile.trusted_dependencies,
++            &mut other.trusted_dependencies,
++        );
++        core::mem::swap(&mut lockfile.scripts, &mut other.scripts);
++        core::mem::swap(
++            &mut lockfile.package_extensions.rules,
++            &mut other.package_extensions.rules,
++        );
++        // The digest of a tarball that no registry describes is known once it was downloaded.
++        for id in 0..lockfile.packages.len() {
++            if lockfile.packages.items_resolution()[id].tag == ResolutionTag::Npm {
++                continue;
++            }
++            if let Some(same) = package_after_clean(lockfile, other, id as PackageID) {
++                let digest = other.packages.items_meta()[same as usize].integrity;
++                lockfile.pin_archive(id as PackageID, digest);
++            }
++        }
++    }
++
++    /// The lockfile that describes `node_modules` as it was before this install.
++    pub(super) fn before<'a>(&'a self, saved_before: &'a Lockfile) -> &'a Lockfile {
++        (self.recorded.as_ref()).map_or(saved_before, |recorded| &*recorded.lockfile)
++    }
++
++    /// Keeps what was installed. `manager.lockfile` is the copy.
++    pub(super) fn record(self, manager: &mut PackageManager) {
++        if !manager.options.do_.install_packages() {
++            return;
++        }
++        match self.other {
++            Some(saved) => {
++                let before = self.recorded.as_ref();
++                Recorded::write(manager, &saved, self.answers, before, &self.left_out);
++            }
++            None => Recorded::remove(),
++        }
++    }
++}
++
++/// Puts the changes into `manager.lockfile`, the required ones first. Returns the builds of the
++/// packages that are left out.
++fn exchange(
++    manager: &mut PackageManager,
++    changes: &[Change],
++    recorded: Option<&mut Recorded>,
++    log_level: Options::LogLevel,
++) -> crate::Result<Vec<String>> {
++    let mut left_out = Vec::new();
++    let wanted = Wanted::ask_for(manager, changes)?;
++    let mut carried = match recorded {
++        Some(recorded) => Carried::of(manager, recorded)?,
++        None => Carried::default(),
++    };
++    // `bun.lock` has decided on these versions already.
++    let names = (changes.iter())
++        .flat_map(|change| change.package.packages())
++        .map(|(name, _)| name.as_bytes());
++    let excludes = manager.options.minimum_release_age_excludes;
++    let with_wanted = MinimumReleaseAgeExcludes::with_packages(excludes, names);
++    manager.options.minimum_release_age_excludes =
++        Some(&*bun_core::heap::release(Box::new(with_wanted)));
++    // A workspace doesn't stand in for a package from the registry.
++    let links_workspaces = manager.options.link_workspace_packages;
++    manager.options.link_workspace_packages = false;
++
++    let required = changes.partition_point(|change| change.need == Need::Required);
++    let (required, others) = changes.split_at(required);
++    // One that can be left out must not fail another one.
++    for group in core::iter::once(required).chain(others.chunks(1)) {
++        let Some(need) = group.first().map(|change| change.need) else {
++            continue;
++        };
++        let is_resolved = wanted.resolve(manager, group, need, &mut carried, log_level)?;
++        for change in group {
++            if !wanted.apply(manager, change, log_level)? {
++                let builds = change.package.packages().into_iter();
++                left_out.extend(builds.map(|(name, version)| format!("{name}@{version}")));
++            }
++        }
++        if !is_resolved && need == Need::Required {
++            return Err(crate::Error::InstallFailed);
++        }
++    }
++    manager.options.link_workspace_packages = links_workspaces;
++    manager.options.minimum_release_age_excludes = excludes;
++    Ok(left_out)
++}
++
++/// The packages that the changes bring in, each with the row that asks for it.
++struct Wanted(Vec<(String, DependencyID)>);
++
++impl Wanted {
++    fn ask_for(manager: &mut PackageManager, changes: &[Change]) -> crate::Result<Wanted> {
++        let mut wanted = Wanted(Vec::new());
++        let log = manager.log_mut();
++        for (name, version) in changes.iter().flat_map(|change| change.package.packages()) {
++            let build = format!("{name}@{version}");
++            if wanted.row_of(&build).is_some() {
++                continue;
++            }
++            // `overrides`, catalogs and aliases of the project don't apply to an `npm:` alias. A
++            // failure is reported by `apply`, which knows what the build is for.
++            let alias = format!("npm:{build}");
++            let row = (manager.lockfile).push_unowned_row(name, &alias, Behavior::OPTIONAL, log)?;
++            wanted.0.push((build, row));
++        }
++        Ok(wanted)
++    }
++
++    fn row_of(&self, build: &str) -> Option<DependencyID> {
++        (self.0.iter()).find_map(|(it, row)| (it == build).then_some(*row))
++    }
++
++    /// Resolves what `changes` bring in, and what that depends on. Returns false on an error.
++    fn resolve(
++        &self,
++        manager: &mut PackageManager,
++        changes: &[Change],
++        need: Need,
++        carried: &mut Carried,
++        log_level: Options::LogLevel,
++    ) -> crate::Result<bool> {
++        let mut is_resolved = true;
++        let mut rows: Vec<DependencyID> = (changes.iter())
++            .flat_map(|change| change.package.packages())
++            .filter_map(|(name, version)| self.row_of(&format!("{name}@{version}")))
++            .collect();
++        while !rows.is_empty() {
++            if need == Need::Unplaced {
++                carried.restore(manager, &rows);
++            } else {
++                is_resolved &= resolve(manager, &rows, need, log_level)?;
++            }
++            rows = carried.reached(&manager.lockfile);
++        }
++        Ok(is_resolved)
++    }
++
++    /// The package for `build`. Otherwise what is missing for it.
++    fn package(&self, lockfile: &Lockfile, build: String) -> Result<PackageID, String> {
++        let id = (self.row_of(&build)).map(|row| lockfile.buffers.resolutions[row as usize]);
++        let id = id.filter(|&id| (id as usize) < lockfile.packages.len());
++        match id.filter(|&id| label(lockfile, id).is_some_and(|it| it == build)) {
++            Some(id) => missing_below(lockfile, id).map_or(Ok(id), Err),
++            None => Err(build),
++        }
++    }
++
++    /// Puts a change into the copy. Returns false if an optional package is left out instead.
++    fn apply(
++        &self,
++        manager: &mut PackageManager,
++        change: &Change,
++        log_level: Options::LogLevel,
++    ) -> crate::Result<bool> {
++        let log = manager.log_mut();
++        let lockfile = &mut manager.lockfile;
++        let mut targets = Vec::new();
++        for (name, version) in change.package.packages() {
++            match self.package(lockfile, format!("{name}@{version}")) {
++                Ok(target) => targets.push((name, version, target)),
++                Err(_) if change.need == Need::Unplaced => return Ok(true),
++                Err(missing) => {
++                    report_missing(change, &missing, log_level);
++                    if change.need == Need::Required {
++                        return Err(crate::Error::InstallFailed);
++                    }
++                    point(lockfile, invalid_package_id, |it, bound| {
++                        bound == change.id && it.behavior.is_optional()
++                    });
++                    return Ok(false);
++                }
++            }
++        }
++        for (name, version, target) in targets {
++            if change.package.replacement == Some(name) {
++                report_patch(lockfile, change, change.id, target, log_level);
++                // A bundled package came in the tarball of its parent.
++                point(lockfile, target, |it, bound| {
++                    bound == change.id && !it.behavior.is_bundled()
++                });
++            } else if change.package.pinned == Some((name, version)) {
++                let hash = Builder::string_hash(name.as_bytes());
++                let rows = lockfile.packages.items_dependencies()[change.id as usize];
++                let mut rows = rows.begin() as usize..rows.end() as usize;
++                let deps = &lockfile.buffers.dependencies;
++                if let Some(row) = rows.find(|&row| deps[row].name_hash == hash) {
++                    let before = lockfile.buffers.resolutions[row];
++                    report_patch(lockfile, change, before, target, log_level);
++                    lockfile.buffers.resolutions[row] = target;
++                }
++            } else {
++                lockfile.add_dependency(change.id, name, target, version, log)?;
++            }
++        }
++        Ok(true)
++    }
++}
++
++/// Binds the rows that `selects` picks to `target`.
++fn point(
++    lockfile: &mut Lockfile,
++    target: PackageID,
++    selects: impl Fn(&Dependency, PackageID) -> bool,
++) {
++    let buffers = &mut lockfile.buffers;
++    for (row, bound) in buffers.resolutions.iter_mut().enumerate() {
++        if selects(&buffers.dependencies[row], *bound) {
++            *bound = target;
++        }
++    }
++}
++
++/// A dependency below the package `id` that it can't do without and that led to nothing.
++fn missing_below(lockfile: &Lockfile, id: PackageID) -> Option<String> {
++    let buf = lockfile.buffers.string_bytes.as_slice();
++    let len = lockfile.packages.len();
++    let mut seen = DynamicBitSet::init_empty(len).unwrap_or_oom();
++    let mut stack = vec![id];
++    while let Some(id) = stack.pop() {
++        if id as usize >= len || seen.is_set(id as usize) {
++            continue;
++        }
++        seen.set(id as usize);
++        let rows = lockfile.packages.items_dependencies()[id as usize];
++        let bound = &lockfile.buffers.resolutions[rows.begin() as usize..rows.end() as usize];
++        let needed = (rows.get(&lockfile.buffers.dependencies).iter().zip(bound))
++            .filter(|(it, _)| !it.behavior.is_optional() && !it.behavior.is_peer());
++        for (dependency, &target) in needed {
++            if target as usize >= len {
++                let name = bstr::BStr::new(dependency.name.slice(buf));
++                return Some(format!("{name}@{}", dependency.version.literal.fmt(buf)));
++            }
++            stack.push(target);
++        }
++    }
++    None
++}
++
++fn report_missing(change: &Change, missing: &str, log_level: Options::LogLevel) {
++    if log_level == Options::LogLevel::Silent {
++        return;
++    }
++    if change.need == Need::Required {
++        bun_core::pretty_errorln!(
++            "<r><red>error<r><d>:<r> {} needs {} in a page, which could not be resolved",
++            change.label,
++            missing,
++        );
++    } else {
++        bun_core::pretty_errorln!(
++            "<r><yellow>warn<r><d>:<r> {} is left out, because {}, which a page needs for it, could not be resolved",
++            change.label,
++            missing,
++        );
++    }
++}
++
++/// A patch is for the files of `patched`, and `target` has others.
++fn report_patch(
++    lockfile: &Lockfile,
++    change: &Change,
++    patched: PackageID,
++    target: PackageID,
++    log_level: Options::LogLevel,
++) {
++    if change.need == Need::Unplaced || log_level == Options::LogLevel::Silent {
++        return;
++    }
++    let (Some(patched), Some(target)) = (label(lockfile, patched), label(lockfile, target)) else {
++        return;
++    };
++    let key = Builder::string_hash(patched.as_bytes());
++    if let Some(patch) = lockfile.patched_dependencies.get(&key) {
++        bun_core::pretty_errorln!(
++            "<r><yellow>warn<r><d>:<r> {} is not applied, because a page gets {} instead of {}",
++            bstr::BStr::new(lockfile.str(&patch.path)),
++            target,
++            patched,
++        );
++    }
++}
++
++/// The packages of the record that `bun.lock` doesn't name, with the digests that pin them. A
++/// published version never changes, so nothing has to be asked for it again.
++#[derive(Default)]
++struct Carried {
++    /// The ones that nothing leads to yet. `clean` drops those that stay here.
++    unused: Vec<PackageID>,
++    /// What their dependencies led to. It is only for packages that aren't placed. The others are
++    /// resolved anew, because that is for the project's `overrides` to decide.
++    bindings: HashMap<DependencyID, PackageID>,
++}
++
++impl Carried {
++    fn of(manager: &mut PackageManager, recorded: &mut Recorded) -> crate::Result<Carried> {
++        let old = &mut *recorded.lockfile;
++        let old_len = old.packages.len();
++        let mut lockfile = core::mem::take(&mut manager.lockfile);
++        let first = lockfile.packages.len();
++        manager.ensure_preinstall_state_list_capacity(first + old_len);
++        let mut mapping = vec![invalid_package_id; old_len];
++        for id in 0..old_len as PackageID {
++            if !contains(&recorded.adds, &label(old, id))
++                || package_after_clean(old, &lockfile, id).is_some()
++            {
++                continue;
++            }
++            let package = *old.packages.get(id as usize);
++            let log = manager.log_mut();
++            package.clone(&mut Cloner {
++                clone_queue: Default::default(),
++                weak_peers: Default::default(),
++                lockfile: &mut lockfile,
++                old: &mut *old,
++                mapping: &mut mapping,
++                log,
++                old_preinstall_state: vec![crate::PreinstallState::Unknown; old_len],
++                manager: &mut *manager,
++            })?;
++        }
++        let mut carried = Carried::default();
++        for (old_id, &id) in mapping.iter().enumerate() {
++            if id == invalid_package_id {
++                continue;
++            }
++            carried.unused.push(id);
++            let old_rows = old.packages.items_dependencies()[old_id];
++            let rows = lockfile.packages.items_dependencies()[id as usize];
++            for (old_row, row) in (old_rows.begin()..old_rows.end()).zip(rows.begin()..rows.end()) {
++                lockfile.buffers.resolutions[row as usize] = invalid_package_id;
++                let target = old.buffers.resolutions[old_row as usize];
++                if let Some(target) = package_after_clean(old, &lockfile, target) {
++                    carried.bindings.insert(row, target);
++                }
++            }
++        }
++        manager.lockfile = lockfile;
++        Ok(carried)
++    }
++
++    /// Binds `rows` as the record has them.
++    fn restore(&self, manager: &mut PackageManager, rows: &[DependencyID]) {
++        for &row in rows {
++            let recorded = self.bindings.get(&row).copied();
++            if let Some(id) = recorded.or_else(|| known_package(manager, row)) {
++                manager.lockfile.buffers.resolutions[row as usize] = id;
++            }
++        }
++    }
++
++    /// The rows of the packages that something leads to now and didn't before.
++    fn reached(&mut self, lockfile: &Lockfile) -> Vec<DependencyID> {
++        let bound = &lockfile.buffers.resolutions;
++        let lists = lockfile.packages.items_dependencies();
++        let used = self.unused.extract_if(.., |id| bound.contains(id));
++        used.flat_map(|id| lists[id as usize].begin()..lists[id as usize].end())
++            .collect()
++    }
++}
++
++/// The package that `row` leads to, if the copy has one and no rule of the project decides.
++fn known_package(manager: &PackageManager, row: DependencyID) -> Option<PackageID> {
++    let lockfile: &Lockfile = &manager.lockfile;
++    let dependency = &lockfile.buffers.dependencies[row as usize];
++    let version = &dependency.version;
++    if dependency.behavior.is_peer() {
++        return None;
++    }
++    let buf = lockfile.buffers.string_bytes.as_slice();
++    let asked = version.try_npm()?;
++    let name = asked.name.slice(buf);
++    let hash = Builder::string_hash(name);
++    if !asked.is_alias
++        && (lockfile.overrides.has_rule_for_name(hash)
++            || manager.known_npm_aliases.contains_key(&hash))
++    {
++        return None;
++    }
++    lockfile.resolve_package_from_name_and_version(name, version, buf)
++}
++
++/// Returns false on an error, which is only a warning if the install can do without.
++fn resolve(
++    manager: &mut PackageManager,
++    rows: &[DependencyID],
++    need: Need,
++    log_level: Options::LogLevel,
++) -> crate::Result<bool> {
++    let _ = manager.get_cache_directory();
++    let _ = manager.get_temporary_directory();
++    for &row in rows {
++        match known_package(manager, row) {
++            Some(id) => manager.lockfile.buffers.resolutions[row as usize] = id,
++            None => enqueue_row(manager, row),
++        }
++    }
++    manager.drain_dependency_list();
++    // The lines about resolving were printed for `bun.lock`.
++    let log_level = match log_level.show_progress() {
++        true => log_level,
++        false => Options::LogLevel::Silent,
++    };
++    let root = manager.lockfile.root_package().unwrap_or_default();
++    let mut is_resolved = accept_errors(manager, need);
++    // An error ends the wait early. If the install goes on, nothing may be left that reports to this
++    // lockfile later.
++    while (is_resolved || need != Need::Required)
++        && (manager.pending_task_count() > 0 || manager.peer_dependencies.readable_length() > 0)
++    {
++        resolve_pending_tasks(
++            manager,
++            &root,
++            log_level,
++            &mut NamedUpdates::default(),
++            None,
++        )?;
++        is_resolved &= accept_errors(manager, need);
++    }
++    let log = manager.log_mut();
++    log.print(std::ptr::from_mut(Output::error_writer()))?;
++    log.reset();
++    Ok(is_resolved)
++}
++
++/// Turns errors into warnings if the install can do without. Returns false if there were any.
++fn accept_errors(manager: &mut PackageManager, need: Need) -> bool {
++    let log = manager.log_mut();
++    let has_errors = log.has_errors();
++    if need == Need::Required {
++        return !has_errors;
++    }
++    let errors = (log.msgs.iter_mut()).filter(|msg| msg.kind == bun_ast::Kind::Err);
++    for msg in errors {
++        msg.kind = bun_ast::Kind::Warn;
++    }
++    log.warnings += core::mem::take(&mut log.errors);
++    !has_errors
++}
+diff --git a/src/install/PackageManager/page_needs.rs b/src/install/PackageManager/page_needs.rs
+new file mode 100644
+index 00000000..dec0f5d3
+--- /dev/null
++++ b/src/install/PackageManager/page_needs.rs
+@@ -0,0 +1,178 @@
++//! Which packages of a lockfile an install in a page places.
++
++use bun_collections::DynamicBitSet;
++use bun_core::UnwrapOrOom;
++
++use super::super::*;
++use super::Change;
++use super::page_record::{Recorded, contains, label};
++use crate::lockfile::reachable;
++use crate::lockfile_real::Lockfile;
++use crate::npm::Architecture;
++use crate::package_manager_real::populate_manifest_cache::{Packages, populate_manifest_cache};
++use crate::wasi_platform::is_unrecorded;
++
++/// What an install needs a package for. The order is the one in which they are resolved.
++#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++pub(super) enum Need {
++    /// Without it the install fails.
++    Required,
++    /// It can be left out.
++    Optional,
++    /// This install doesn't place it. What is known about it is only kept for another one.
++    Unplaced,
++}
++
++/// What this install leads to from `importers`, given `--production`, `--omit` and `--filter`.
++pub(super) struct Needs {
++    placed: DynamicBitSet,
++    /// What a dependency leads to that isn't optional.
++    required: DynamicBitSet,
++}
++
++impl Needs {
++    pub(super) fn need_of(&self, id: PackageID) -> Need {
++        if !self.placed.is_set(id as usize) {
++            return Need::Unplaced;
++        }
++        if !self.required.is_set(id as usize) {
++            return Need::Optional;
++        }
++        Need::Required
++    }
++
++    pub(super) fn of(
++        manager: &PackageManager,
++        importers: &[PackageID],
++        changes: &[Change],
++        any_platform: bool,
++    ) -> Needs {
++        let lockfile: &Lockfile = &manager.lockfile;
++        // Nothing is installed for a package that another one replaces.
++        let mut resolutions = lockfile.buffers.resolutions.clone();
++        for change in changes.iter().filter(|it| it.package.replacement.is_some()) {
++            let rows = lockfile.packages.items_dependencies()[change.id as usize];
++            resolutions[rows.begin() as usize..rows.end() as usize].fill(invalid_package_id);
++        }
++        let mut options = reachable::Options::install(manager);
++        if any_platform {
++            options.platform = None;
++        }
++        let none = DynamicBitSet::init_empty(lockfile.packages.len()).unwrap_or_oom();
++        Needs {
++            placed: reachable::packages_from(lockfile, &resolutions, importers, false, options),
++            required: reachable::required_without(
++                lockfile,
++                &resolutions,
++                importers,
++                options,
++                &none,
++            ),
++        }
++    }
++}
++
++/// What the registry said about the packages of `bun.lock` whose `cpu` there isn't the whole truth,
++/// each as `name@version`.
++#[derive(Default)]
++pub(super) struct Answers {
++    /// A page can run them although `bun.lock` doesn't say so.
++    pub(super) runs: Vec<String>,
++    /// A page can't run them.
++    pub(super) skips: Vec<String>,
++    /// There are others that nobody answered about.
++    pub(super) are_partial: bool,
++}
++
++impl Answers {
++    pub(super) fn is_empty(&self) -> bool {
++        self.runs.is_empty() && self.skips.is_empty()
++    }
++}
++
++/// Finds out which packages a page can run although `bun.lock` doesn't say so. Bun on Linux ignores
++/// `wasm32` in a `cpu` list, so `["wasm32"]` is recorded as `none`, like a processor that it doesn't
++/// know, and `["wasm32", "x64"]` as `x64`. The registry has the list.
++pub(super) fn settle_processors(
++    manager: &mut PackageManager,
++    importers: &[PackageID],
++    changes: &[Change],
++    recorded: Option<&Recorded>,
++) -> crate::Result<Answers> {
++    let packages = 0..manager.lockfile.packages.len() as PackageID;
++    let mut answers = Answers::default();
++    // Also the answers about packages that this install doesn't place.
++    for id in recorded.map_or(0..0, |_| packages.clone()) {
++        let label = label(&manager.lockfile, id);
++        if recorded.is_some_and(|it| contains(&it.answers.runs, &label)) {
++            allow(manager, id);
++        } else if recorded.is_some_and(|it| contains(&it.answers.skips, &label)) {
++            answers.skips.extend(label);
++        }
++    }
++    let mut unknown = unclear_packages(manager, importers, changes);
++    unknown.retain(|&id| !contains(&answers.skips, &label(&manager.lockfile, id)));
++    if !unknown.is_empty() {
++        populate_manifest_cache(manager, Packages::Exact(&unknown))?;
++    }
++    for id in unknown {
++        match listed_processors(manager, id) {
++            Some(cpu) if cpu.is_match(Architecture::CURRENT) => allow(manager, id),
++            Some(_) => answers.skips.extend(label(&manager.lockfile, id)),
++            // The registry can't be reached, so the next install asks again.
++            None => answers.are_partial = true,
++        }
++    }
++    let metas = manager.lockfile.packages.items_meta();
++    answers.runs = (packages.filter(|&id| is_unrecorded(metas[id as usize].arch)))
++        .filter_map(|id| label(&manager.lockfile, id))
++        .collect();
++    Ok(answers)
++}
++
++/// Every optional package for another processor may be one that a page can run too. Only the ones
++/// recorded as `none` are asked for, and those that something can't do without.
++fn unclear_packages(
++    manager: &PackageManager,
++    importers: &[PackageID],
++    changes: &[Change],
++) -> Vec<PackageID> {
++    let needs = Needs::of(manager, importers, changes, true);
++    let metas = manager.lockfile.packages.items_meta();
++    let resolutions = manager.lockfile.packages.items_resolution();
++    (0..metas.len())
++        .filter(|&id| resolutions[id].tag == ResolutionTag::Npm && needs.placed.is_set(id))
++        .filter(|&id| {
++            let meta = &metas[id];
++            !meta.arch.is_match(Architecture::CURRENT)
++                && meta.os.is_match(manager.options.os)
++                && meta.libc.is_match(manager.options.libc)
++                && (meta.arch == Architecture::NONE || needs.required.is_set(id))
++        })
++        .map(|id| id as PackageID)
++        .collect()
++}
++
++fn allow(manager: &mut PackageManager, id: PackageID) {
++    let meta = &mut manager.lockfile.packages.items_meta_mut()[id as usize];
++    meta.arch.0 |= Architecture::WASM32;
++}
++
++fn listed_processors(manager: &mut PackageManager, id: PackageID) -> Option<Architecture> {
++    let version = manager.lockfile.packages.items_resolution()[id as usize]
++        .npm()
++        .version;
++    let name = manager.lockfile.packages.items_name()[id as usize];
++    let name = manager.lockfile.str(&name).to_vec();
++    let cache = manager.manifest_disk_cache_ctx();
++    let needs_extended_manifest = manager.options.minimum_release_age_ms.is_some();
++    let scope = bun_ptr::BackRef::new(manager.options.scope_for_package_name(&name));
++    let manifest = manager.manifests.by_name_allow_expired(
++        cache,
++        scope.get(),
++        &name,
++        None,
++        needs_extended_manifest,
++    )?;
++    Some(manifest.find_by_version(version)?.package.cpu)
++}
+diff --git a/src/install/PackageManager/page_record.rs b/src/install/PackageManager/page_record.rs
+new file mode 100644
+index 00000000..a85a9693
+--- /dev/null
++++ b/src/install/PackageManager/page_record.rs
+@@ -0,0 +1,172 @@
++//! `node_modules/.bun-wasm.lock`: what an install in a page knows and `bun.lock` doesn't say.
++//!
++//! `bun.lock` decides what is installed. The record has the packages that came in addition, with the
++//! digests that pin them, and the registry's answers about `cpu`.
++
++use bun_sys::{Fd, File};
++
++use super::super::*;
++use super::page_needs::Answers;
++use crate::config_version::ConfigVersion;
++use crate::integrity::Integrity;
++use crate::lockfile_real::{Lockfile, bun_lock as TextLockfile};
++use crate::npm::Architecture;
++use crate::wasi_platform::is_unrecorded;
++
++const FILE: &ZStr = bun_core::zstr!("node_modules/.bun-wasm.lock");
++const UNFINISHED: &ZStr = bun_core::zstr!("node_modules/.bun-wasm.lock.new");
++/// The first line, before the digest of all that follows. The number is the version of the format.
++const HEADER: &str = "// bun-wasm 3 ";
++/// The packages that `bun.lock` doesn't name.
++const ADDS: &str = "// adds";
++/// The packages that a page can run although their `cpu` in a lockfile doesn't say so.
++const RUNS: &str = "// runs";
++/// The packages about which the registry said that a page can't run them.
++const SKIPS: &str = "// skips";
++
++pub(super) struct Recorded {
++    digest: String,
++    pub(super) adds: Vec<String>,
++    pub(super) answers: Answers,
++    /// What the last install worked from.
++    pub(super) lockfile: Box<Lockfile>,
++}
++
++impl Recorded {
++    /// Returns `None` if there is no whole record. Then the registry is asked again.
++    pub(super) fn read(manager: &PackageManager) -> Option<Recorded> {
++        let text = String::from_utf8(File::read_from(Fd::cwd(), FILE.as_bytes()).ok()?).ok()?;
++        let (digest, mut rest) = text.strip_prefix(HEADER)?.split_once('\n')?;
++        if digest != digest_of(rest.as_bytes()) {
++            return None;
++        }
++        let mut list = |label: &str| {
++            let (line, below) = rest.split_once('\n')?;
++            rest = below;
++            let words = line.strip_prefix(label)?.split_ascii_whitespace();
++            Some(Vec::from_iter(words.map(str::to_owned)))
++        };
++        let adds = list(ADDS)?;
++        let answers = Answers {
++            runs: list(RUNS)?,
++            skips: list(SKIPS)?,
++            are_partial: false,
++        };
++        let mut lockfile = parse(manager, &text)?;
++        for id in 0..lockfile.packages.len() {
++            if contains(&answers.runs, &label(&lockfile, id as PackageID)) {
++                lockfile.packages.items_meta_mut()[id].arch.0 |= Architecture::WASM32;
++            }
++        }
++        Some(Recorded {
++            digest: digest.to_owned(),
++            adds,
++            answers,
++            lockfile,
++        })
++    }
++
++    /// Without a record the next install asks the registry again, so a failure is no error.
++    pub(super) fn write(
++        manager: &mut PackageManager,
++        saved: &Lockfile,
++        answers: Answers,
++        before: Option<&Recorded>,
++        left_out: &[String],
++    ) {
++        // Something that they need could not be had this time. That must not remove what pins them.
++        if before.is_some_and(|before| left_out.iter().any(|build| before.adds.contains(build))) {
++            return;
++        }
++        let (mut adds, mut runs) = (Vec::new(), answers.runs);
++        for id in 0..manager.lockfile.packages.len() {
++            if package_after_clean(&manager.lockfile, saved, id as PackageID).is_some() {
++                continue;
++            }
++            let meta = manager.lockfile.packages.items_meta()[id];
++            // The registry named no digest, or the package came from Bun's cache. It pins nothing, so
++            // the next install asks again.
++            if !meta.integrity.tag.is_supported() {
++                continue;
++            }
++            let label = label(&manager.lockfile, id as PackageID);
++            if is_unrecorded(meta.arch) {
++                runs.extend(label.clone());
++            }
++            adds.extend(label);
++        }
++        let mut below = String::new();
++        for (label, words) in [(ADDS, adds), (RUNS, runs), (SKIPS, answers.skips)] {
++            below += &format!("{label} {}\n", words.join(" "));
++        }
++        let mut below = below.into_bytes();
++        let config_version = manager.options.config_version;
++        below.extend_from_slice(&text_of(&mut manager.lockfile, config_version));
++        let digest = digest_of(&below);
++        if before.is_some_and(|before| before.digest == digest) {
++            return;
++        }
++        let mut text = format!("{HEADER}{digest}\n").into_bytes();
++        text.extend_from_slice(&below);
++        let written = File::write_file(Fd::cwd(), UNFINISHED, &text)
++            .and_then(|()| bun_sys::rename(UNFINISHED, FILE));
++        if written.is_err() {
++            let _ = bun_sys::unlink(UNFINISHED);
++        }
++    }
++
++    pub(super) fn remove() {
++        let _ = bun_sys::unlink(FILE);
++    }
++}
++
++fn parse(manager: &PackageManager, text: &str) -> Option<Box<Lockfile>> {
++    // What was parsed before this stays in use.
++    let _store = bun_ast::DisableStoreReset::new();
++    let mut log = bun_ast::Log::init();
++    let source = Source::init_path_string(FILE.as_bytes(), text.as_bytes());
++    let parsed = bun_parsers::json::ParsedJson::parse_package_json(&source, &mut log).ok()?;
++    let mut lockfile: Box<Lockfile> = Box::default();
++    TextLockfile::parse_into_binary_lockfile(
++        &mut lockfile,
++        parsed.root,
++        &source,
++        &mut log,
++        Some(manager),
++    )
++    .ok()?;
++    lockfile.rebase_folder_dependencies().ok()?;
++    Some(lockfile)
++}
++
++/// The text that `bun.lock` has for `lockfile`.
++fn text_of(lockfile: &mut Lockfile, config_version: Option<ConfigVersion>) -> Vec<u8> {
++    let mut text = Vec::new();
++    TextLockfile::Stringifier::save_from_binary(
++        lockfile,
++        &lockfile::LoadResult::NotFound,
++        config_version.unwrap_or(ConfigVersion::CURRENT),
++        &mut text,
++    )
++    .unwrap_or_else(|_| bun_core::out_of_memory());
++    text
++}
++
++fn digest_of(bytes: &[u8]) -> String {
++    Integrity::for_bytes(bytes).to_string()
++}
++
++/// `name@version` for a package from the registry.
++pub(super) fn label(lockfile: &Lockfile, id: PackageID) -> Option<String> {
++    let resolution = &lockfile.packages.items_resolution()[id as usize];
++    if resolution.tag != ResolutionTag::Npm {
++        return None;
++    }
++    let buf = lockfile.buffers.string_bytes.as_slice();
++    let name = bstr::BStr::new(lockfile.packages.items_name()[id as usize].slice(buf));
++    Some(format!("{name}@{}", resolution.npm().version.fmt(buf)))
++}
++
++pub(super) fn contains(list: &[String], label: &Option<String>) -> bool {
++    label.as_ref().is_some_and(|label| list.contains(label))
++}
+diff --git a/src/install/PackageManager/runTasks.rs b/src/install/PackageManager/runTasks.rs
+index 945117eb..bbbe9838 100644
+--- a/src/install/PackageManager/runTasks.rs
++++ b/src/install/PackageManager/runTasks.rs
+@@ -2321,7 +2321,11 @@ fn leave_failure_to_dependencies(
+     failure: ManifestFailure,
+ ) -> crate::Result<bool> {
+     let Some(waiting) = manager.task_queue.get_mut(&task_id).map(core::mem::take) else {
+-        let _ = (manager.manifest_failures).insert(task_id, ManifestFailure::already_reported());
++        let reported = ManifestFailure {
++            is_missing: failure.is_missing,
++            ..ManifestFailure::already_reported()
++        };
++        let _ = manager.manifest_failures.insert(task_id, reported);
+         return Ok(false);
+     };
+     manager.keep_manifest_failure(task_id, log_mark, failure);
+diff --git a/src/install/lockfile/bun.lock.rs b/src/install/lockfile/bun.lock.rs
+index a7fc7c2a..fc8323be 100644
+--- a/src/install/lockfile/bun.lock.rs
++++ b/src/install/lockfile/bun.lock.rs
+@@ -1041,6 +1041,8 @@ impl Stringifier {
+             write_key(&mut *writer, b" \"bundled\": true")?;
+         }
+ 
++        #[cfg(target_os = "wasi")]
++        let meta = &crate::wasi_platform::as_recorded(meta);
+         if meta.os != Npm::OperatingSystem::ALL {
+             write_key(&mut *writer, b" \"os\": ")?;
+             Negatable::<Npm::OperatingSystem>::to_json(meta.os, &mut AsFmt::new(writer))?;
+diff --git a/src/install/lockfile/bun.lockb.rs b/src/install/lockfile/bun.lockb.rs
+index 29e29599..eddb8e7f 100644
+--- a/src/install/lockfile/bun.lockb.rs
++++ b/src/install/lockfile/bun.lockb.rs
+@@ -171,7 +171,11 @@ pub(crate) fn save(
+         }
+     }
+ 
++    #[cfg(target_os = "wasi")]
++    let architectures = crate::wasi_platform::record_architectures(&mut this.packages);
+     package::serializer::save(&this.packages, &mut stream)?;
++    #[cfg(target_os = "wasi")]
++    crate::wasi_platform::restore_architectures(&mut this.packages, &architectures);
+     buffers::save(this, options, &mut stream)?;
+     stream.write_int_le(0u64)?;
+ 
+@@ -394,6 +398,8 @@ pub(crate) fn load(
+             *name_hash = semver::string::Builder::string_hash(name.slice(string_bytes));
+         }
+     }
++    #[cfg(target_os = "wasi")]
++    crate::wasi_platform::adopt_architectures(lockfile);
+ 
+     // < Bun v1.0.4 stopped right here when reading the lockfile
+     // So we add an extra 8 byte tag to say "hey, there's more data here"
+diff --git a/src/install/lockfile/reachable.rs b/src/install/lockfile/reachable.rs
+index b5d703a7..e3b8e357 100644
+--- a/src/install/lockfile/reachable.rs
++++ b/src/install/lockfile/reachable.rs
+@@ -116,27 +116,47 @@ impl Linked {
+             if workspace_filters.is_empty() && install_root_dependencies && pruned.is_empty() {
+                 return packages(lockfile, resolutions, options);
+             }
+-            // `--filter` or a pruned checkout links only some importers.
+-            let mut roots: Vec<PackageID> = Vec::new();
+-            if install_root_dependencies {
+-                roots.push(0);
+-            }
+-            for row in dep_slices[0].begin() as usize..dep_slices[0].end() as usize {
+-                let workspace = resolutions[row];
+-                if deps[row].behavior.is_workspace()
+-                    && (workspace as usize) < dep_slices.len()
+-                    && !pruned.contains(&deps[row].name_hash)
+-                    && WorkspaceFilter::is_selected(workspace_filters, workspace)
+-                {
+-                    roots.push(workspace);
+-                }
+-            }
++            let roots = importers(
++                workspace_filters,
++                install_root_dependencies,
++                manager,
++                lockfile,
++                resolutions,
++            );
+             packages_from(lockfile, resolutions, &roots, false, options)
+         });
+         !linked.is_set(resolutions[dep_id as usize] as usize)
+     }
+ }
+ 
++/// The root and the workspaces that are linked. `--filter` or a pruned checkout links only some.
++pub(crate) fn importers(
++    workspace_filters: &[WorkspaceFilter],
++    install_root_dependencies: bool,
++    manager: &PackageManager,
++    lockfile: &Lockfile,
++    resolutions: &[PackageID],
++) -> Vec<PackageID> {
++    let deps = lockfile.buffers.dependencies.as_slice();
++    let dep_slices = lockfile.packages.items_dependencies();
++    let pruned = &manager.summary.pruned_workspaces;
++    let mut roots: Vec<PackageID> = Vec::new();
++    if install_root_dependencies {
++        roots.push(0);
++    }
++    for row in dep_slices[0].begin() as usize..dep_slices[0].end() as usize {
++        let workspace = resolutions[row];
++        if deps[row].behavior.is_workspace()
++            && (workspace as usize) < dep_slices.len()
++            && !pruned.contains(&deps[row].name_hash)
++            && WorkspaceFilter::is_selected(workspace_filters, workspace)
++        {
++            roots.push(workspace);
++        }
++    }
++    roots
++}
++
+ // `resolutions` is passed separately so callers can walk a candidate resolution buffer (dedupe).
+ pub fn packages(lockfile: &Lockfile, resolutions: &[PackageID], options: Options) -> DynamicBitSet {
+     packages_from(
+diff --git a/src/install/npm.rs b/src/install/npm.rs
+index 7b6bad6a..6b069322 100644
+--- a/src/install/npm.rs
++++ b/src/install/npm.rs
+@@ -1176,9 +1176,10 @@ pub mod package_manifest {
+         // adapter changes what it keeps, so older adapted entries are refetched
+         // instead of revalidated with a 304.
+         // - wasi2: registry releases are no longer dropped over devDependencies URLs
++        // - wasi3: dependencies are kept as published, because bun.lock records them
+         #[cfg(target_os = "wasi")]
+         const HEADER_BYTES: &'static str =
+-            concat!("#!/usr/bin/env bun\n", "bun-npm-manifest-v0.0.8-wasi2\n");
++            concat!("#!/usr/bin/env bun\n", "bun-npm-manifest-v0.0.8-wasi3\n");
+ 
+         // Field order is hardcoded (descending alignment). Re-verify if the
+         // layout changes.
+@@ -2470,7 +2471,6 @@ impl PackageManifest {
+         // `'static` references here (PORTING.md §Forbidden lifetime extension).
+         #[cfg(target_os = "wasi")]
+         let adapted_json = crate::wasi_platform::adapt_packument_json(
+-            expected_name,
+             json_buffer,
+             &scope.token,
+             &scope.auth,
+@@ -2901,6 +2901,8 @@ impl PackageManifest {
+ 
+                 if let Some(cpu) = version_obj.and_then(|o| o.get(b"cpu")) {
+                     package_version.cpu = negatable_from_json_value::<Architecture>(cpu);
++                    #[cfg(target_os = "wasi")]
++                    crate::wasi_platform::read_wasm32(&mut package_version.cpu, cpu);
+                 }
+ 
+                 if let Some(os) = version_obj.and_then(|o| o.get(b"os")) {
+diff --git a/src/install/prune.rs b/src/install/prune.rs
+index e225258b..3dbfc4a5 100644
+--- a/src/install/prune.rs
++++ b/src/install/prune.rs
+@@ -303,6 +303,22 @@ pub fn prune(manager: &mut PackageManager, original_cwd: &[u8]) -> crate::Result
+ 
+     manager.options.enable.set(Enable::FROZEN_LOCKFILE, true);
+     manager.summary = exit_unless_lockfile_matches_package_json(manager, "prune")?;
++    #[cfg(target_os = "wasi")]
++    {
++        use crate::package_manager_real::install_with_manager::page_lockfile::PageLockfile;
++        use crate::package_manager_real::populate_manifest_cache::print_fetch_failures;
++        let page = PageLockfile::enter(manager, (&[], true), manager.options.log_level)?;
++        if page.is_uncertain(manager) {
++            if !quiet {
++                print_fetch_failures(manager)?;
++                Output::err_generic(
++                    "nothing is removed, because the registry didn't say which packages a page needs",
++                    (),
++                );
++            }
++            Global::exit(1);
++        }
++    }
+ 
+     let node_modules = match Dir::open(ROOT_DIR) {
+         Ok(node_modules) => node_modules,
+@@ -1913,13 +1929,16 @@ fn links_package(
+             };
+             let name = lockfile.packages.items_name()[pkg_id as usize];
+             let key = store_entry::fmt_store_key(name, res, buf).to_string();
++            let name = name.slice(buf);
++            #[cfg(target_os = "wasi")]
++            let (name, key) = crate::wasi_platform::store_key(lockfile, pkg_id, name, key);
+             // An entry's name can end in `+<hash>`, for its peers or for a tarball's integrity.
+             if &*found != key.as_bytes() && without_build(&found) != key.as_bytes() {
+                 return false;
+             }
+             join(
+                 &join(&join(STORE_DIR, &found), b"node_modules"),
+-                name.slice(buf),
++                name,
+             )
+         }
+     };
+diff --git a/src/install/wasi_platform.rs b/src/install/wasi_platform.rs
+index 07fe1e50..120da02b 100644
+--- a/src/install/wasi_platform.rs
++++ b/src/install/wasi_platform.rs
+@@ -1,15 +1,18 @@
+-//! WASI hooks for explicit WASM platform-distribution substitutions,
+-//! packument adaptations, URL credential sanitization, and lockfile
+-//! reconciliation owned by `bunwasm-pm`.
+-
+-use core::cell::RefCell;
+-use std::collections::HashMap;
++//! WASI hooks for the WebAssembly builds of native packages, packument
++//! adaptations and URL credential sanitization owned by `bunwasm-pm`.
++//! `PackageManager/page_lockfile.rs` puts those builds into an install.
+ 
++use bun_ast::E::JsonValue;
+ use bun_core::AllocError;
++use bun_install_types::resolver_hooks::Architecture;
+ use bun_semver as Semver;
+ 
+ use crate::dependency::{self, Behavior, Dependency, TagExt, version::Tag as VersionTag};
+-use crate::lockfile_real::{DependencySlice, Lockfile, PackageIDSlice, package::PackageColumns};
++use crate::integrity::Integrity;
++use crate::lockfile_real::{
++    DependencySlice, Lockfile, PackageIDSlice, PackageList,
++    package::{Meta, PackageColumns},
++};
+ use crate::resolution::Tag as ResolutionTag;
+ use crate::{DependencyID, PackageID, invalid_package_id};
+ 
+@@ -20,7 +23,6 @@ unsafe extern "Rust" {
+     ) -> Option<&'static str>;
+ 
+     fn __bun_wasi_adapt_packument_json(
+-        expected_name: &[u8],
+         json_buffer: &[u8],
+         scope_token: &[u8],
+         scope_auth: &[u8],
+@@ -33,6 +35,12 @@ unsafe extern "Rust" {
+         existing_deps: &[(&[u8], &[u8], bool)],
+     ) -> Vec<(&'static str, String)>;
+ 
++    fn __bun_wasi_pinned_dependency(
++        package_name: &[u8],
++        version: &[u8],
++        existing_deps: &[(&[u8], &[u8], bool)],
++    ) -> Option<(&'static str, &'static str)>;
++
+     fn __bun_wasi_has_ephemeral_cache() -> bool;
+ 
+     fn __bun_wasi_is_bunx_install() -> bool;
+@@ -48,25 +56,6 @@ pub(crate) fn is_bunx_install() -> bool {
+     unsafe { __bun_wasi_is_bunx_install() }
+ }
+ 
+-thread_local! {
+-    static ROW_OVERRIDES: RefCell<HashMap<DependencyID, (&'static str, String)>> =
+-        RefCell::new(HashMap::new());
+-}
+-
+-pub(crate) fn get_row_override(id: DependencyID) -> Option<(&'static str, String)> {
+-    ROW_OVERRIDES.with(|map| map.borrow().get(&id).cloned())
+-}
+-
+-pub(crate) fn clear_row_overrides() {
+-    ROW_OVERRIDES.with(|map| map.borrow_mut().clear());
+-}
+-
+-pub(crate) fn record_row_override(id: DependencyID, sub_name: &'static str, exact_version: String) {
+-    ROW_OVERRIDES.with(|map| {
+-        map.borrow_mut().insert(id, (sub_name, exact_version));
+-    });
+-}
+-
+ pub(crate) fn substitute_package(
+     package_name: &[u8],
+     version_literal: &[u8],
+@@ -76,77 +65,158 @@ pub(crate) fn substitute_package(
+ }
+ 
+ pub(crate) fn adapt_packument_json(
+-    expected_name: &[u8],
+     json_buffer: &[u8],
+     scope_token: &[u8],
+     scope_auth: &[u8],
+     scope_user: &[u8],
+ ) -> Result<Option<Vec<u8>>, ()> {
+     // SAFETY: linked by `bunwasm-pm`.
+-    unsafe {
+-        __bun_wasi_adapt_packument_json(
+-            expected_name,
+-            json_buffer,
+-            scope_token,
+-            scope_auth,
+-            scope_user,
+-        )
+-    }
++    unsafe { __bun_wasi_adapt_packument_json(json_buffer, scope_token, scope_auth, scope_user) }
+ }
+ 
+-fn lockfile_extra_dependencies(
+-    package_name: &[u8],
+-    version: &[u8],
+-    existing_deps: &[(&[u8], &[u8], bool)],
+-) -> Vec<(&'static str, String)> {
+-    // SAFETY: linked by `bunwasm-pm`.
+-    unsafe { __bun_wasi_lockfile_extra_dependencies(package_name, version, existing_deps) }
++/// What an install in a page changes about one package of `bun.lock`.
++#[derive(Default)]
++pub(crate) struct PackageChange {
++    /// The version of the package itself. Its WebAssembly builds have the same.
++    pub(crate) version: String,
++    /// The package that is installed in its place.
++    pub(crate) replacement: Option<&'static str>,
++    /// Packages that it needs here and doesn't list.
++    pub(crate) missing: Vec<(&'static str, String)>,
++    /// The version that one of its dependencies has to have here.
++    pub(crate) pinned: Option<(&'static str, &'static str)>,
+ }
+ 
+-fn package_extras(lockfile: &Lockfile, id: PackageID) -> Vec<(&'static str, String)> {
+-    let resolution = lockfile.packages.items_resolution()[id as usize];
+-    if resolution.tag != ResolutionTag::Npm {
+-        return Vec::new();
++impl PackageChange {
++    /// The packages that this change brings into the install, each with its exact version.
++    pub(crate) fn packages(&self) -> Vec<(&'static str, &str)> {
++        let replacement = self.replacement.map(|name| (name, self.version.as_str()));
++        let missing = (self.missing.iter()).map(|(name, version)| (*name, version.as_str()));
++        Vec::from_iter(replacement.into_iter().chain(missing).chain(self.pinned))
+     }
+-    let string_buf = lockfile.buffers.string_bytes.as_slice();
+-    let pkg_name = lockfile.packages.items_name()[id as usize].slice(string_buf);
+-    let version = format!("{}", resolution.npm().version.fmt(string_buf));
+-    let slice = lockfile.packages.items_dependencies()[id as usize];
+-    let deps = slice.get(lockfile.buffers.dependencies.as_slice());
+-    let existing: Vec<(&[u8], &[u8], bool)> = deps
+-        .iter()
+-        .map(|dep| {
+-            (
+-                dep.name.slice(string_buf),
+-                dep.version.literal.slice(string_buf),
+-                dep.behavior.contains(Behavior::OPTIONAL),
+-            )
++
++    /// Returns `None` if the package is installed as `bun.lock` has it.
++    pub(crate) fn of(lockfile: &Lockfile, id: PackageID) -> Option<PackageChange> {
++        let resolution = lockfile.packages.items_resolution()[id as usize];
++        if resolution.tag != ResolutionTag::Npm {
++            return None;
++        }
++        let buf = lockfile.buffers.string_bytes.as_slice();
++        let name = lockfile.packages.items_name()[id as usize].slice(buf);
++        let version = format!("{}", resolution.npm().version.fmt(buf));
++        if let Some(replacement) = substitute_package(name, version.as_bytes()) {
++            return Some(PackageChange {
++                version,
++                replacement: Some(replacement),
++                ..Default::default()
++            });
++        }
++        let listed: Vec<(&[u8], &[u8], bool)> = lockfile.packages.items_dependencies()[id as usize]
++            .get(lockfile.buffers.dependencies.as_slice())
++            .iter()
++            .map(|dep| {
++                (
++                    dep.name.slice(buf),
++                    dep.version.literal.slice(buf),
++                    dep.behavior.contains(Behavior::OPTIONAL),
++                )
++            })
++            .collect();
++        // SAFETY: linked by `bunwasm-pm`.
++        let missing =
++            unsafe { __bun_wasi_lockfile_extra_dependencies(name, version.as_bytes(), &listed) };
++        // SAFETY: linked by `bunwasm-pm`.
++        let pinned = unsafe { __bun_wasi_pinned_dependency(name, version.as_bytes(), &listed) };
++        (!missing.is_empty() || pinned.is_some()).then_some(PackageChange {
++            version,
++            replacement: None,
++            missing,
++            pinned,
+         })
+-        .collect();
+-    lockfile_extra_dependencies(pkg_name, version.as_bytes(), &existing)
++    }
+ }
+ 
+-fn row_substitution_target(lockfile: &Lockfile, row: usize) -> Option<(&'static str, String)> {
+-    let res_id = lockfile.buffers.resolutions[row];
+-    if res_id == invalid_package_id || (res_id as usize) >= lockfile.packages.len() {
+-        return None;
++/// The name and store key under which the isolated linker has the package `id` of `bun.lock`.
++pub(crate) fn store_key<'a>(
++    lockfile: &Lockfile,
++    id: PackageID,
++    name: &'a [u8],
++    key: String,
++) -> (&'a [u8], String) {
++    let replaced = PackageChange::of(lockfile, id)
++        .and_then(|change| Some((change.replacement?, change.version)));
++    match replaced {
++        Some((name, version)) => {
++            let key = format!("{}@{version}", name.replace('/', "+"));
++            (name.as_bytes(), key)
++        }
++        None => (name, key),
+     }
+-    let dep = &lockfile.buffers.dependencies[row];
+-    if !matches!(dep.version.tag, VersionTag::Npm | VersionTag::DistTag) {
+-        return None;
++}
++
++/// Adds to `arch`, which Bun computed without knowing `wasm32`, whether a page is in the `cpu` list
++/// of a manifest.
++pub(crate) fn read_wasm32(arch: &mut Architecture, cpu: &JsonValue) {
++    let names = |word: &[u8]| match cpu {
++        JsonValue::Array(words) => {
++            (words.get().items().iter()).any(|it| it.as_str().is_some_and(|it| it == word))
++        }
++        JsonValue::String(it) => it.slice() == word,
++        _ => false,
++    };
++    if names(b"!wasm32") {
++        arch.0 &= !Architecture::WASM32;
++    } else if names(b"wasm32") {
++        arch.0 |= Architecture::WASM32;
+     }
+-    let string_buf = lockfile.buffers.string_bytes.as_slice();
+-    let resolved_res = lockfile.packages.items_resolution()[res_id as usize];
+-    if resolved_res.tag != ResolutionTag::Npm {
+-        return None;
++}
++
++/// What every build of Bun writes into a `bun.lock`.
++pub(crate) fn as_recorded(meta: &Meta) -> Meta {
++    let mut meta = *meta;
++    meta.arch.0 |= Architecture::WASM32;
++    if meta.arch != Architecture::ALL {
++        meta.arch.0 &= !Architecture::WASM32;
+     }
+-    let resolved_name = lockfile.packages.items_name()[res_id as usize].slice(string_buf);
+-    let version_for_match = format!("{}", resolved_res.npm().version.fmt(string_buf));
+-    let sub_name = substitute_package(resolved_name, version_for_match.as_bytes())?;
+-    if resolved_name == sub_name.as_bytes() {
+-        return None;
++    meta
++}
++
++/// Returns true if `arch` says that a page can run the package, and a lockfile can't say it.
++pub(crate) fn is_unrecorded(arch: Architecture) -> bool {
++    arch.has(Architecture::WASM32)
++        && !loaded(Architecture(arch.0 & !Architecture::WASM32)).has(Architecture::WASM32)
++}
++
++/// A list like `!x64` includes a page. The writer takes that form if most names are included.
++fn loaded(recorded: Architecture) -> Architecture {
++    let included = recorded.0.count_ones() as usize;
++    if included * 2 > Architecture::NAME_MAP_KVS.len() {
++        return Architecture(recorded.0 | Architecture::WASM32);
++    }
++    recorded
++}
++
++/// A `bun.lockb` stores the bits themselves.
++pub(crate) fn adopt_architectures(lockfile: &mut Lockfile) {
++    for meta in lockfile.packages.items_meta_mut() {
++        meta.arch = loaded(meta.arch);
++    }
++}
++
++/// Leaves what Bun on Linux stores in a `bun.lockb`, and returns what was there.
++pub(crate) fn record_architectures(packages: &mut PackageList) -> Vec<Architecture> {
++    let metas = packages.items_meta_mut();
++    Vec::from_iter(metas.iter_mut().map(|meta| {
++        let arch = meta.arch;
++        meta.arch.0 &= !Architecture::WASM32;
++        arch
++    }))
++}
++
++pub(crate) fn restore_architectures(packages: &mut PackageList, architectures: &[Architecture]) {
++    for (meta, arch) in packages.items_meta_mut().iter_mut().zip(architectures) {
++        meta.arch = *arch;
+     }
+-    Some((sub_name, version_for_match))
+ }
+ 
+ fn strip_url_userinfo(raw: &[u8]) -> Option<Vec<u8>> {
+@@ -223,6 +293,7 @@ fn build_wasi_dependency_row(
+     lockfile: &mut Lockfile,
+     name_str: &str,
+     version_str: &str,
++    behavior: Behavior,
+     log: &mut bun_ast::Log,
+ ) -> Result<Dependency, AllocError> {
+     let name_bytes = name_str.as_bytes();
+@@ -234,7 +305,7 @@ fn build_wasi_dependency_row(
+     Ok(Dependency {
+         name,
+         name_hash,
+-        behavior: Behavior::PROD,
++        behavior,
+         version: dependency::parse_with_tag(
+             name,
+             Some(name_hash),
+@@ -249,27 +320,8 @@ fn build_wasi_dependency_row(
+ }
+ 
+ impl Lockfile {
+-    /// Returns true if an existing lockfile loaded from disk still references
+-    /// native packages that have Wasm replacements, lacks required Wasm
+-    /// companion bindings, or contains URL userinfo credentials.
+-    pub(crate) fn needs_wasi_platform_reconcile(&self) -> bool {
+-        let pkg_count = self.packages.len();
+-        for id in 0..pkg_count {
+-            if package_url_has_userinfo(self, id) {
+-                return true;
+-            }
+-            let slice = self.packages.items_dependencies()[id];
+-            let (off, len) = (slice.off as usize, slice.len as usize);
+-            for row in off..off + len {
+-                if row_substitution_target(self, row).is_some() {
+-                    return true;
+-                }
+-            }
+-            if !package_extras(self, id as PackageID).is_empty() {
+-                return true;
+-            }
+-        }
+-        false
++    pub(crate) fn has_url_userinfo(&self) -> bool {
++        (0..self.packages.len()).any(|id| package_url_has_userinfo(self, id))
+     }
+ 
+     /// Validates and sanitizes every resolution and dependency URL in a
+@@ -346,7 +398,7 @@ impl Lockfile {
+     }
+ 
+     /// Strips URL userinfo from existing lockfile package URLs in place.
+-    fn sanitize_lockfile_urls(&mut self) -> Result<(), AllocError> {
++    pub(crate) fn sanitize_lockfile_urls(&mut self) -> Result<(), AllocError> {
+         let pkg_count = self.packages.len();
+         for id in 0..pkg_count {
+             if !package_url_has_userinfo(self, id) {
+@@ -384,111 +436,53 @@ impl Lockfile {
+         Ok(())
+     }
+ 
+-    /// Finds resolved rows (e.g. `rollup@latest` -> `rollup@4.0.0`) whose
+-    /// resolved version matches a Wasm substitution, records their target
+-    /// override for `asked_version`, and returns the rows to re-enqueue.
+-    pub(crate) fn reconcile_wasi_resolved_substitutions(&mut self) -> Vec<DependencyID> {
+-        clear_row_overrides();
+-        let mut unresolved = Vec::new();
+-        let pkg_count = self.packages.len();
+-        for id in 0..pkg_count {
+-            let slice = self.packages.items_dependencies()[id];
+-            let (off, len) = (slice.off as usize, slice.len as usize);
+-            for row in off..off + len {
+-                if let Some((sub_name, exact_ver)) = row_substitution_target(self, row) {
+-                    record_row_override(row as DependencyID, sub_name, exact_ver);
+-                    unresolved.push(row as DependencyID);
+-                }
+-            }
+-        }
+-        unresolved
+-    }
+-
+-    /// Reconciles an existing lockfile against Wasm package substitutions,
+-    /// companion promotions, and URL credential sanitization, returning every
+-    /// dependency row that must be re-resolved.
+-    pub(crate) fn reconcile_wasi_platform(
++    /// Appends the row `name@version` without an owner, and returns it. `clean` drops such rows,
++    /// and the packages that only they resolve to.
++    pub(crate) fn push_unowned_row(
+         &mut self,
++        name: &str,
++        version: &str,
++        behavior: Behavior,
+         log: &mut bun_ast::Log,
+-    ) -> Result<Vec<DependencyID>, AllocError> {
+-        self.sanitize_lockfile_urls()?;
+-        let mut unresolved = self.reconcile_wasi_resolved_substitutions();
+-        let pkg_count = self.packages.len();
+-        for id in 0..pkg_count as PackageID {
+-            let extras = package_extras(self, id);
+-            if extras.is_empty() {
+-                continue;
+-            }
+-            self.apply_wasi_package_extras(id, &extras, log, &mut unresolved)?;
+-        }
+-        Ok(unresolved)
++    ) -> Result<DependencyID, AllocError> {
++        let row = build_wasi_dependency_row(self, name, version, behavior, log)?;
++        let id = self.buffers.dependencies.len() as DependencyID;
++        self.buffers.dependencies.push(row);
++        self.buffers.resolutions.push(invalid_package_id);
++        Ok(id)
+     }
+ 
+-    fn promote_existing_optional_row(
+-        &mut self,
+-        off: usize,
+-        len: usize,
+-        extra_hash: u64,
+-        unresolved: &mut Vec<DependencyID>,
+-    ) -> bool {
+-        let Some(row) =
+-            (off..off + len).find(|&r| self.buffers.dependencies[r].name_hash == extra_hash)
+-        else {
+-            return false;
+-        };
+-        let behavior = &mut self.buffers.dependencies[row].behavior;
+-        behavior.remove(Behavior::OPTIONAL);
+-        behavior.insert(Behavior::PROD);
+-        if self.buffers.resolutions[row] == invalid_package_id {
+-            unresolved.push(row as DependencyID);
++    /// Keeps the digest that was computed for the archive of a package without one.
++    pub(crate) fn pin_archive(&mut self, id: PackageID, digest: Integrity) {
++        let meta = self.packages.items_meta_mut().get_mut(id as usize);
++        if let Some(meta) = meta.filter(|meta| !meta.integrity.tag.is_supported()) {
++            meta.integrity = digest;
+         }
+-        true
+     }
+ 
+-    fn apply_wasi_package_extras(
++    /// Adds `name` to the dependencies of the package `id`, which moves its rows.
++    pub(crate) fn add_dependency(
+         &mut self,
+         id: PackageID,
+-        extras: &[(&'static str, String)],
++        name: &str,
++        resolved: PackageID,
++        version: &str,
+         log: &mut bun_ast::Log,
+-        unresolved: &mut Vec<DependencyID>,
+     ) -> Result<(), AllocError> {
+-        let slice = self.packages.items_dependencies()[id as usize];
+-        let (off, len) = (slice.off as usize, slice.len as usize);
+-        let mut to_append: Vec<(&'static str, &str)> = Vec::new();
+-        for (extra_name, extra_ver) in extras {
+-            let extra_hash = Semver::string::Builder::string_hash(extra_name.as_bytes());
+-            if !self.promote_existing_optional_row(off, len, extra_hash, unresolved) {
+-                to_append.push((*extra_name, extra_ver.as_str()));
+-            }
++        let row = build_wasi_dependency_row(self, name, version, Behavior::PROD, log)?;
++        let rows = self.packages.items_dependencies()[id as usize];
++        let start = self.buffers.dependencies.len() as u32;
++        for i in rows.begin() as usize..rows.end() as usize {
++            let moved = self.buffers.dependencies[i].clone();
++            self.buffers.dependencies.push(moved);
++            let resolution = self.buffers.resolutions[i];
++            self.buffers.resolutions.push(resolution);
+         }
+-        if to_append.is_empty() {
+-            return Ok(());
+-        }
+-
+-        let mut rows: Vec<(Dependency, PackageID)> = Vec::with_capacity(len + to_append.len());
+-        for i in off..off + len {
+-            rows.push((
+-                self.buffers.dependencies[i].clone(),
+-                self.buffers.resolutions[i],
+-            ));
+-        }
+-        for (extra_name, extra_ver) in to_append {
+-            let row = build_wasi_dependency_row(self, extra_name, extra_ver, log)?;
+-            rows.push((row, invalid_package_id));
+-        }
+-
+-        let new_off = self.buffers.dependencies.len() as u32;
+-        let new_len = rows.len() as u32;
+-        for (row, resolved) in rows {
+-            if resolved == invalid_package_id {
+-                unresolved.push(self.buffers.dependencies.len() as DependencyID);
+-            }
+-            self.buffers.dependencies.push(row);
+-            self.buffers.resolutions.push(resolved);
+-        }
+-        self.packages.items_dependencies_mut()[id as usize] =
+-            DependencySlice::new(new_off, new_len);
+-        self.packages.items_resolutions_mut()[id as usize] = PackageIDSlice::new(new_off, new_len);
++        self.buffers.dependencies.push(row);
++        self.buffers.resolutions.push(resolved);
++        let len = rows.len + 1;
++        self.packages.items_dependencies_mut()[id as usize] = DependencySlice::new(start, len);
++        self.packages.items_resolutions_mut()[id as usize] = PackageIDSlice::new(start, len);
+         Ok(())
+     }
+ }
+diff --git a/src/install_types/resolver_hooks.rs b/src/install_types/resolver_hooks.rs
+index b0319ce1..a5c26c2f 100644
+--- a/src/install_types/resolver_hooks.rs
++++ b/src/install_types/resolver_hooks.rs
+@@ -928,7 +928,8 @@ impl Architecture {
+     pub(crate) const S390X: u16 = 1 << 9;
+     pub(crate) const X32: u16 = 1 << 10;
+     pub(crate) const X64: u16 = 1 << 11;
+-    pub(crate) const WASM32: u16 = 1 << 12;
++    /// A page. Its bit says whether the package runs there. Lockfiles have no name for it.
++    pub const WASM32: u16 = if cfg!(target_arch = "wasm32") { 1 << 12 } else { 0 };
+ 
+     pub const ALL_VALUE: u16 = Self::ARM
+         | Self::ARM64
+@@ -968,7 +969,6 @@ negatable_names! { Architecture: u16, ARCHITECTURE_NAMES => [
+     b"arm" => ARM, b"ppc" => PPC, b"x32" => X32, b"x64" => X64,
+     b"ia32" => IA32, b"mips" => MIPS, b"s390" => S390,
+     b"arm64" => ARM64, b"ppc64" => PPC64, b"s390x" => S390X, b"mipsel" => MIPSEL,
+-    b"wasm32" => WASM32,
+ ] }
+ 
+ // ─── Repository (data) ────────────────────────────────────────────────────
