@@ -11,6 +11,19 @@ pub struct ToolGlobals {
     pub check_chain: Option<usize>,
 }
 
+pub const WATCH: &str = "--watch";
+#[allow(dead_code)]
+const CWD: &str = "--cwd";
+#[allow(dead_code)]
+const PRELOAD: &str = "--preload";
+#[allow(dead_code)]
+const REQUIRE: &str = "--require";
+#[allow(dead_code)]
+const IMPORT: &str = "--import";
+#[allow(dead_code)]
+pub const NO_CLEAR_SCREEN: &str = "--no-clear-screen";
+pub const WATCH_KILL_SIGNAL: &str = "--watch-kill-signal";
+
 /// Bun's long flags whose value is the next argument (`AUTO_PARAMS` in upstream
 /// `src/runtime/cli/Arguments.rs`, the `<VALUE>` ones without `?`). A tool word there is a value:
 /// `bun --conditions check run x.ts` runs `x.ts`.
@@ -36,7 +49,7 @@ const LONG_WITH_VALUE: &[&str] = &[
     "--heap-prof-dir",
     "--heap-prof-interval",
     "--heap-prof-name",
-    "--import",
+    IMPORT,
     "--install",
     "--jsx-factory",
     "--jsx-fragment",
@@ -47,9 +60,9 @@ const LONG_WITH_VALUE: &[&str] = &[
     "--max-http-header-size",
     "--origin",
     "--port",
-    "--preload",
+    PRELOAD,
     "--redirect-warnings",
-    "--require",
+    REQUIRE,
     "--shell",
     "--stack-trace-limit",
     "--title",
@@ -58,12 +71,58 @@ const LONG_WITH_VALUE: &[&str] = &[
     "--tsconfig-override",
     "--unhandled-rejections",
     "--user-agent",
-    "--watch-kill-signal",
+    WATCH_KILL_SIGNAL,
 ];
-/// Bun's short flags with a value: the rest of the chain (`-Fpattern`), or else the next argument.
-const SHORT_WITH_VALUE: &[u8] = b"deFlpru";
-/// Bun's short flags without one, which a chain like `-be` may continue after.
-const SHORT_WITHOUT_VALUE: &[u8] = b"bhiv";
+/// Those of them that `bun test` doesn't know (`AUTO_ONLY_PARAMS`).
+#[allow(dead_code)]
+const NOT_OF_TEST: &[&str] = &["--elide-lines", "--filter", "--shell"];
+
+/// Who reads an option: the same letter isn't the same option everywhere.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Reader {
+    /// `bun FILE` and `bun -e CODE` (`AUTO_PARAMS`).
+    Bun,
+    /// `bun run` (`RUN_PARAMS`).
+    Run,
+    /// `bun test` (`TEST_PARAMS`).
+    Test,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Nothing,
+    /// The rest of the chain (`-Fpattern`), or else the next argument.
+    Value,
+    /// A value that is never the next argument. It ends the chain.
+    Optional,
+}
+
+/// A short option: its long name, and what it takes.
+fn short(reader: Reader, letter: u8) -> Option<(&'static str, Takes)> {
+    let is_test = reader == Reader::Test;
+    Some(match letter {
+        b'b' if !is_test => ("--bun", Takes::Nothing),
+        b'c' => ("--config", Takes::Optional),
+        b'd' => ("--define", Takes::Value),
+        b'e' => ("--eval", Takes::Value),
+        b'F' if !is_test => ("--filter", Takes::Value),
+        b'h' => ("--help", Takes::Nothing),
+        b'i' => ("-i", Takes::Nothing),
+        b'l' => ("--loader", Takes::Value),
+        b'p' => ("--print", Takes::Value),
+        b'r' => (PRELOAD, Takes::Value),
+        b't' if is_test => ("--test-name-pattern", Takes::Value),
+        b'u' if is_test => ("--update-snapshots", Takes::Nothing),
+        b'u' => ("--origin", Takes::Value),
+        b'v' if reader == Reader::Bun => ("--version", Takes::Nothing),
+        _ => return None,
+    })
+}
+
+fn takes(letter: u8) -> Option<Takes> {
+    short(Reader::Bun, letter).map(|(_, takes)| takes)
+}
 
 /// Splits `BUN_OPTIONS` into arguments the way Bun's `append_options_env`
 /// (src/bun_core/util.rs) does: `--flag=value`, `--flag "quoted"` and `--flag='quoted'`
@@ -181,11 +240,10 @@ fn short_with_value(flag: &str) -> Option<(u8, bool)> {
         return None;
     }
     for (at, short) in shorts.iter().enumerate() {
-        if SHORT_WITH_VALUE.contains(short) {
-            return Some((*short, at + 1 == shorts.len()));
-        }
-        if !SHORT_WITHOUT_VALUE.contains(short) {
-            return None;
+        match takes(*short)? {
+            Takes::Value => return Some((*short, at + 1 == shorts.len())),
+            Takes::Optional => return None,
+            Takes::Nothing => {}
         }
     }
     None
@@ -251,11 +309,8 @@ pub fn short_version_or_help(flag: &str) -> Option<u8> {
             saw_version = true;
             continue;
         }
-        if *short == b'c' || SHORT_WITH_VALUE.contains(short) {
+        if takes(*short)? != Takes::Nothing {
             return saw_version.then_some(b'v');
-        }
-        if !SHORT_WITHOUT_VALUE.contains(short) {
-            return None;
         }
     }
     saw_version.then_some(b'v')
@@ -269,13 +324,185 @@ fn is_bun_only_short_flag_chain(flag: &str) -> bool {
         return false;
     };
     !shorts.is_empty()
-        && shorts.iter().all(|b| SHORT_WITHOUT_VALUE.contains(b))
+        && shorts.iter().all(|b| takes(*b) == Some(Takes::Nothing))
         && shorts.iter().any(|b| matches!(b, b'b' | b'i'))
 }
 
 /// Whether `flag` is one of Bun's whose value is the next argument.
 pub fn takes_next_argument(flag: &str) -> bool {
     LONG_WITH_VALUE.contains(&flag) || short_with_value(flag).is_some_and(|(_, next)| next)
+}
+
+/// The same for a program's own options, `--cwd` and code among them.
+#[allow(dead_code)]
+pub fn takes_value(flag: &str) -> bool {
+    matches!(flag, CWD | "--eval" | "--print") || takes_next_argument(flag)
+}
+
+/// The long options of `bun test` alone whose value is the next argument (`TEST_ONLY_PARAMS`).
+#[allow(dead_code)]
+const TEST_WITH_VALUE: &[&str] = &[
+    "--coverage-dir",
+    "--coverage-reporter",
+    "--grep",
+    "--max-concurrency",
+    "--parallel-delay",
+    "--path-ignore-patterns",
+    "--reporter",
+    "--reporter-outfile",
+    "--rerun-each",
+    "--retry",
+    "--seed",
+    "--shard",
+    "--test-name-pattern",
+    "--timeout",
+    "--timings",
+];
+
+/// An option by its long name with its value, if it has one, or an operand.
+pub type Given<'a> = (&'a str, Option<&'a str>);
+
+fn is_operand(arg: &str) -> bool {
+    !arg.starts_with('-') || arg == "-"
+}
+
+fn lacks_value(option: &str) -> String {
+    format!("The argument '{option}' requires a value but none was supplied.")
+}
+
+/// Reads `arg`, and the next argument if that is its value. The message is Bun's.
+#[allow(dead_code)]
+fn read_argument<'a>(
+    reader: Reader,
+    arg: &'a str,
+    rest: &mut impl Iterator<Item = &'a str>,
+    found: &mut Vec<Given<'a>>,
+) -> Result<(), String> {
+    if !is_operand(arg) && !arg.starts_with("--") {
+        return read_shorts(reader, arg, rest, found);
+    }
+    let has_value = match reader {
+        Reader::Test if NOT_OF_TEST.contains(&arg) => false,
+        Reader::Test => TEST_WITH_VALUE.contains(&arg) || takes_value(arg),
+        Reader::Bun | Reader::Run => takes_value(arg),
+    };
+    if has_value {
+        let value = rest.next().ok_or_else(|| lacks_value(arg))?;
+        found.push((arg, Some(value)));
+        return Ok(());
+    }
+    let inline = arg.split_once('=').filter(|_| arg.starts_with("--"));
+    found.push(inline.map_or((arg, None), |(name, value)| (name, Some(value))));
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn read_shorts<'a>(
+    reader: Reader,
+    chain: &'a str,
+    rest: &mut impl Iterator<Item = &'a str>,
+    found: &mut Vec<Given<'a>>,
+) -> Result<(), String> {
+    let mut before = None;
+    for (at, letter) in chain.char_indices().skip(1) {
+        if let Some(before) = before.filter(|_| letter == '=') {
+            return Err(format!("The argument '-{before}' does not take a value."));
+        }
+        let (name, takes) = u8::try_from(letter)
+            .ok()
+            .and_then(|letter| short(reader, letter))
+            .ok_or_else(|| format!("Invalid Argument '-{letter}'"))?;
+        let inline = &chain[at + letter.len_utf8()..];
+        match takes {
+            Takes::Nothing => found.push((name, None)),
+            Takes::Optional => {
+                found.push((name, None));
+                return Ok(());
+            }
+            Takes::Value => {
+                let inline =
+                    (!inline.is_empty()).then(|| inline.strip_prefix('=').unwrap_or(inline));
+                let value = inline
+                    .or_else(|| rest.next())
+                    .ok_or_else(|| lacks_value(&format!("-{letter}")))?;
+                found.push((name, Some(value)));
+                return Ok(());
+            }
+        }
+        before = Some(letter);
+    }
+    Ok(())
+}
+
+/// Why Bun refuses `arg`, which has `rest` after it.
+#[allow(dead_code)]
+pub fn refusal(reader: Reader, arg: &str, rest: &[String]) -> Option<String> {
+    let mut rest = rest.iter().map(String::as_str);
+    read_argument(reader, arg, &mut rest, &mut Vec::new()).err()
+}
+
+/// The options among `args`, which all are options.
+#[allow(dead_code)]
+pub fn options(args: &[String]) -> Vec<Given<'_>> {
+    let mut rest = args.iter().map(String::as_str);
+    let mut found = Vec::new();
+    while let Some(arg) = rest.next() {
+        // `node` has letters of its own, which mean nothing here.
+        read_argument(Reader::Bun, arg, &mut rest, &mut found).ok();
+    }
+    found
+}
+
+/// The arguments of `bun test`, whose options may also follow the names of files: first each option
+/// as `--name` or `--name=value`, and after a `--` what chooses the files.
+#[allow(dead_code)]
+pub fn test_arguments(args: &[String]) -> Result<Vec<String>, String> {
+    let mut rest = args.iter().map(String::as_str);
+    let mut found = Vec::new();
+    while let Some(arg) = rest.next().filter(|arg| *arg != "--") {
+        read_argument(Reader::Test, arg, &mut rest, &mut found)?;
+    }
+    let (operands, options): (Vec<Given>, Vec<Given>) =
+        found.into_iter().partition(|(name, _)| is_operand(name));
+    let written = options.into_iter().map(|(name, value)| {
+        value.map_or_else(|| name.to_owned(), |value| format!("{name}={value}"))
+    });
+    Ok(written
+        .chain(["--".to_owned()])
+        .chain(operands.iter().map(|(name, _)| (*name).to_owned()))
+        .chain(rest.map(str::to_owned))
+        .collect())
+}
+
+/// The options among arguments that [`test_arguments`] has put in order.
+#[allow(dead_code)]
+pub fn test_options(args: &[String]) -> Vec<Given<'_>> {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .map(|arg| {
+            arg.split_once('=')
+                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)))
+        })
+        .collect()
+}
+
+/// The modules to import before the program. As in Bun, each way to name one has its turn.
+#[allow(dead_code)]
+pub fn preloads(given: &[Given]) -> Vec<String> {
+    [PRELOAD, REQUIRE, IMPORT]
+        .iter()
+        .flat_map(|option| given.iter().filter(move |(name, _)| name == option))
+        .filter_map(|(_, value)| value.map(str::to_owned))
+        .collect()
+}
+
+/// The folder to run in. The last `--cwd` counts, and starts from where the process is. An empty one
+/// stays there.
+#[allow(dead_code)]
+pub fn folder<'a>(given: &[Given<'a>]) -> Option<&'a str> {
+    let cwd = given.iter().rfind(|(name, _)| *name == CWD);
+    cwd.and_then(|(_, value)| *value)
+        .filter(|folder| !folder.is_empty())
 }
 
 fn is_tool(word: &str) -> bool {
@@ -319,7 +546,7 @@ pub fn pm_command_index(args: &[String]) -> Option<usize> {
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             word if is_pm_word(word) => return Some(at),
-            "--" | "-" | "-v" | "--version" | "--revision" | "--hot" | "--watch" => return None,
+            "--" | "-" | "-v" | "--version" | "--revision" | "--hot" | WATCH => return None,
             "--cwd" => at += 1,
             flag if evaluates(flag) => return None,
             flag if takes_next_argument(flag) => at += 1,
@@ -514,7 +741,7 @@ pub fn is_workspace_run_command(args: &[String]) -> bool {
         let is_of_tool = next.is_some_and(|word| is_flag_of_tool(word, s));
         if matches!(
             s,
-            "-h" | "--help" | "-v" | "--version" | "--revision" | "--hot" | "--watch"
+            "-h" | "--help" | "-v" | "--version" | "--revision" | "--hot" | WATCH
         ) || (!is_of_tool && (evaluates(s) || short_version_or_help(s).is_some()))
         {
             return false;

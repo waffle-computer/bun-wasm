@@ -1,17 +1,47 @@
-//! Process-local import requests and text-only ESM identities.
+//! Process-local import requests, and names for the modules whose loader an import chose.
 use std::collections::HashMap;
 
 use crate::data::NativeError;
 use crate::resolve::{Kind, Resolved};
-use crate::{State, modules};
+use crate::transpiler::Loader;
+use crate::{State, data_url, modules};
 
 const REQUEST: &str = "bunwasm:request:";
-const TEXT: &str = "bunwasm:text:";
+const TYPED: &str = "bunwasm:typed:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImportMode {
     Inferred,
-    Text,
+    /// Its `type` attribute names the loader.
+    As(Loader),
+}
+
+impl ImportMode {
+    /// The mode that the page side names.
+    pub fn named(name: &str) -> Option<Self> {
+        if name == "inferred" {
+            return Some(Self::Inferred);
+        }
+        Loader::named(name).map(Self::As)
+    }
+
+    /// The loader, where the module needs a name of its own for it.
+    fn chosen(self, path: &str) -> Option<Loader> {
+        let loader = match self {
+            Self::Inferred => {
+                return data_url::is_imported_as_address(path).then_some(Loader::File);
+            }
+            Self::As(Loader::Text) => return Some(Loader::Text),
+            Self::As(loader) => loader,
+        };
+        // A file is read as its name says.
+        if !data_url::is_data_url(path) {
+            return None;
+        }
+        let inferred = data_url::loader(path);
+        let is_same = loader == inferred || loader.is_code() && inferred.is_code();
+        (!is_same).then_some(loader)
+    }
 }
 
 pub struct ImportRequest<'a> {
@@ -36,16 +66,17 @@ impl ModuleName {
 pub type InternImport<'a> = dyn for<'s> FnMut(ImportRequest<'s>) -> RequestToken + 'a;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct TextModuleKey {
-    path: String,
+pub(crate) struct TypedModule {
+    pub(crate) path: String,
+    pub(crate) loader: Loader,
 }
 
 #[derive(Default)]
 pub(crate) struct ImportRequests {
     requests: HashMap<(String, ImportMode), String>,
     tokens: HashMap<String, (String, ImportMode)>,
-    modules: HashMap<TextModuleKey, String>,
-    paths: HashMap<String, String>,
+    names: HashMap<TypedModule, String>,
+    modules: HashMap<String, TypedModule>,
 }
 
 impl State {
@@ -62,12 +93,12 @@ impl State {
     }
 
     pub fn module_path(&self, name: &str) -> String {
-        self.import_requests
-            .borrow()
-            .paths
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| name.to_owned())
+        self.typed_module(name)
+            .map_or_else(|| name.to_owned(), |module| module.path)
+    }
+
+    pub(crate) fn typed_module(&self, name: &str) -> Option<TypedModule> {
+        self.import_requests.borrow().modules.get(name).cloned()
     }
 
     pub fn resolve_module_name(
@@ -76,7 +107,7 @@ impl State {
         referrer: &str,
     ) -> Result<ModuleName, NativeError> {
         let table = self.import_requests.borrow();
-        if table.paths.contains_key(specifier) {
+        if table.modules.contains_key(specifier) {
             return Ok(ModuleName(specifier.to_owned()));
         }
         let request = table.tokens.get(specifier).cloned();
@@ -90,7 +121,7 @@ impl State {
                 referrer,
             );
         }
-        if specifier.starts_with(REQUEST) || specifier.starts_with(TEXT) {
+        if specifier.starts_with(REQUEST) || specifier.starts_with(TYPED) {
             return Err(NativeError::type_error("Unknown process import identity"));
         }
         self.resolve_physical_import(specifier, referrer, ImportMode::Inferred)
@@ -132,7 +163,9 @@ impl State {
                 )
             })?;
         let path = match resolved {
-            Resolved::Builtin(name) if mode == ImportMode::Inferred => return Ok(ModuleName(name)),
+            Resolved::Builtin(name) if mode != ImportMode::As(Loader::Text) => {
+                return Ok(ModuleName(name));
+            }
             Resolved::Builtin(_) => {
                 return Err(NativeError::type_error("Text imports require a file")
                     .prop("specifier", specifier)
@@ -140,41 +173,37 @@ impl State {
             }
             Resolved::File(path) => path,
         };
-        if mode == ImportMode::Inferred {
+        let Some(loader) = mode.chosen(&path) else {
             return Ok(ModuleName(path));
-        }
-        let key = TextModuleKey { path: path.clone() };
+        };
+        let module = TypedModule { path, loader };
         let mut table = self.import_requests.borrow_mut();
-        if let Some(name) = table.modules.get(&key) {
+        if let Some(name) = table.names.get(&module) {
             return Ok(ModuleName(name.clone()));
         }
-        let name = format!("{TEXT}{}", table.modules.len());
-        table.paths.insert(name.clone(), path);
-        table.modules.insert(key, name.clone());
+        let name = format!("{TYPED}{}", table.names.len());
+        table.modules.insert(name.clone(), module.clone());
+        table.names.insert(module, name.clone());
         Ok(ModuleName(name))
     }
+}
 
-    pub fn text_module_source(&self, name: &ModuleName) -> Result<Option<String>, NativeError> {
-        let path = self
-            .import_requests
-            .borrow()
-            .paths
-            .get(name.as_str())
-            .cloned();
-        let Some(path) = path else {
-            return Ok(None);
-        };
-        let bytes = std::fs::read(&path)
-            .map_err(|error| crate::natives::io_error(error, "open", Some(&path)))?;
-        let text = String::from_utf8_lossy(&bytes);
-        Ok(Some(format!(
-            "export default {};",
-            serde_json::to_string(&*text).unwrap()
-        )))
-    }
-
-    pub(crate) fn load_text_module(&self, name: &str) -> Result<Option<String>, NativeError> {
-        self.text_module_source(&ModuleName(name.to_owned()))
+impl TypedModule {
+    /// The ES module for a loader that gives one text.
+    pub(crate) fn text_source(&self) -> Result<Option<String>, NativeError> {
+        let json = |text: &str| serde_json::to_string(text).unwrap();
+        match self.loader {
+            Loader::Text => {
+                let bytes = data_url::read_module(&self.path)?;
+                let text = json(&String::from_utf8_lossy(&bytes));
+                Ok(Some(format!("export default {text};")))
+            }
+            Loader::File => Ok(Some(format!(
+                "export const __esModule = true; export default {};",
+                json(&self.path)
+            ))),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -222,7 +251,7 @@ mod tests {
         let state = state();
         let request = || ImportRequest {
             specifier: "./page.html",
-            mode: ImportMode::Text,
+            mode: ImportMode::As(Loader::Text),
         };
         let token = state.intern_import_request(request());
         assert_eq!(
@@ -247,7 +276,7 @@ mod tests {
             .resolve_import(
                 ImportRequest {
                     specifier: "../a/page.html",
-                    mode: ImportMode::Text,
+                    mode: ImportMode::As(Loader::Text),
                 },
                 &files.entry("b"),
             )
@@ -268,7 +297,7 @@ mod tests {
             .resolve_import(
                 ImportRequest {
                     specifier: "./page.html",
-                    mode: ImportMode::Text,
+                    mode: ImportMode::As(Loader::Text),
                 },
                 &files.entry("a"),
             )
@@ -300,7 +329,7 @@ mod tests {
         let from = files.entry("a");
         let token = state.intern_import_request(ImportRequest {
             specifier: "./absent.html",
-            mode: ImportMode::Text,
+            mode: ImportMode::As(Loader::Text),
         });
         let error = state
             .resolve_module_name(token.as_str(), &from)
@@ -319,7 +348,7 @@ mod tests {
                 .resolve_import(
                     ImportRequest {
                         specifier: "node:fs",
-                        mode: ImportMode::Text
+                        mode: ImportMode::As(Loader::Text)
                     },
                     &from
                 )
@@ -335,8 +364,42 @@ mod tests {
         );
         assert!(
             state
-                .resolve_module_name("bunwasm:text:unknown", &from)
+                .resolve_module_name("bunwasm:typed:unknown", &from)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn an_address_is_code_unless_its_end_or_its_import_says_otherwise() {
+        let state = state();
+        let load = |specifier: &str, mode: ImportMode| {
+            let request = ImportRequest { specifier, mode };
+            let name = state.resolve_import(request, "/a/entry.mjs").unwrap();
+            let (source, format) = state.load_source(name.as_str()).unwrap();
+            (name.0, source.to_string(), format)
+        };
+        let code = "data:application/json,export default 1//.js";
+        let (name, source, format) = load(code, ImportMode::Inferred);
+        assert_eq!((name.as_str(), &*source), (code, "export default 1//.js"));
+        assert_eq!(format, modules::Format::Esm);
+        assert_eq!(load(code, ImportMode::As(Loader::Js)).0, code);
+
+        let address = "data:text/javascript,console.log(1)";
+        let (_, source, _) = load(address, ImportMode::Inferred);
+        assert_eq!(
+            source,
+            format!("export const __esModule = true; export default \"{address}\";")
+        );
+        let as_code = ImportMode::As(Loader::Ts);
+        assert_eq!(as_code.chosen(address), None);
+
+        let data = "data:application/json,{\"a\":1}";
+        let (name, source, format) = load(data, ImportMode::As(Loader::Json));
+        assert_ne!(name, data);
+        assert_eq!((&*source, format), ("{\"a\":1}", modules::Format::Json));
+        assert_eq!(
+            load(data, ImportMode::As(Loader::Text)).1,
+            r#"export default "{\"a\":1}";"#
         );
     }
 }

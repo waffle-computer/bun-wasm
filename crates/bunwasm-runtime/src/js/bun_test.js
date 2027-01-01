@@ -67,7 +67,7 @@
 
   // maxConcurrency 0 means no limit, as in Bun.
   const options = { timeout: 5000, namePattern: null, only: false, bail: 0, runTodo: false, agent: false, updateSnapshots: false, concurrent: false, maxConcurrency: 20 };
-  const preloads = [];
+  let preloads = [];
 
   const summary = { pass: 0, fail: 0, skip: 0, todo: 0, filtered: 0, files: 0, expectations: 0, errors: 0 };
 
@@ -3151,29 +3151,24 @@
 
   // ───────────────────────────── CLI ─────────────────────────────
 
+  // tool_args.rs has put them in order: `--name` or `--name=value`, then `--` and the filters.
   function parseArgs(args) {
-    const filters = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
-      const [flag, inline] = splitFlag(arg);
-      const value = () => (inline !== undefined ? inline : args[++i]);
-      if (flag === "--timeout") options.timeout = Number(value());
-      else if (flag === "--preload") preloads.push(value());
-      else if (flag === "-t" || flag === "--test-name-pattern") setNamePattern(value());
-      else if (flag === "--bail") options.bail = inline === undefined ? 1 : Number(inline);
+    const end = args.indexOf("--");
+    for (const arg of args.slice(0, end)) {
+      const [flag, value] = splitFlag(arg);
+      if (flag === "--timeout") options.timeout = Number(value);
+      else if (flag === "--test-name-pattern" || flag === "--grep") setNamePattern(value);
+      else if (flag === "--bail") options.bail = value === undefined ? 1 : Number(value);
       else if (flag === "--only") options.only = true;
       else if (flag === "--concurrent") options.concurrent = true;
-      else if (flag === "--max-concurrency") options.maxConcurrency = Number(value());
+      else if (flag === "--max-concurrency") options.maxConcurrency = Number(value);
       else if (flag === "--todo") options.runTodo = true;
-      else if (flag === "--update-snapshots" || flag === "-u") options.updateSnapshots = true;
-      else if (arg.startsWith("-")) continue;
-      else filters.push(arg);
+      else if (flag === "--update-snapshots") options.updateSnapshots = true;
     }
-    return filters;
+    return args.slice(end + 1);
   }
 
   function splitFlag(arg) {
-    if (!arg.startsWith("--")) return [arg, undefined];
     const eq = arg.indexOf("=");
     return eq < 0 ? [arg, undefined] : [arg.slice(0, eq), arg.slice(eq + 1)];
   }
@@ -3221,7 +3216,7 @@
     }
   };
 
-  async function importPreloads(file, cwd) {
+  async function importPreloads(file) {
     if (preloads.length === 0 || preloadImport === "ready") return true;
     if (preloadImport !== "unattempted") return false;
     preloadImport = "loading";
@@ -3231,7 +3226,7 @@
     file.scope = preloadScope;
     preloading = true;
     try {
-      for (const preload of preloads) await internal.importModule(resolveArgument(cwd, preload));
+      for (const preload of preloads) await internal.importModule(preload);
       preloadImport = "ready";
       return true;
     } catch (error) {
@@ -3245,11 +3240,11 @@
     }
   }
 
-  async function collectFile(file, cwd) {
+  async function collectFile(file) {
     if (preloadImport === "stopped") return false;
     collecting = file;
     try {
-      if (!await importPreloads(file, cwd)) return false;
+      if (!await importPreloads(file)) return false;
       file.root.parent = preloadScope;
       await internal.importModule(file.path);
       return true;
@@ -3300,7 +3295,7 @@
     file.scope = file.root;
     startFileHeader(relativePath(cwd, abs));
     const errorsBefore = summary.errors;
-    let collected = await collectFile(file, cwd);
+    let collected = await collectFile(file);
     if (collected) {
       await loopTurn();
       // An unhandled error while the file loaded fails it: Bun runs none of its tests.
@@ -3321,11 +3316,13 @@
     const bun = globalThis.Bun;
     const version = `${bun.version} (${String(bun.revision).slice(0, 9)})`;
     native.writeStdout(output().markup(output().stdout)`<r><b>bun test <r><d>v${version}<r>\n`);
-    const filters = parseArgs(Array.from(args || []));
+    preloads = native.preloads().map(internal.preloadPath);
+    const filters = parseArgs(args);
     const cwd = native.cwd();
     const state = discover(cwd, filters);
     if (state.files.length === 0) {
       printNoTestsFound(filters, state);
+      internal.watchRun?.stop();
       globalThis.process.exitCode = 1;
       return;
     }

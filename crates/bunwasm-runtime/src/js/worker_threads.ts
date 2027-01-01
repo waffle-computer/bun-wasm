@@ -57,7 +57,7 @@
     const value = record(JSON.parse(text));
     const path = parseRoute(value.route);
     if (typeof value.envGroup !== "string" || !Array.isArray(value.argv) || !value.argv.every(arg => typeof arg === "string") || !Array.isArray(value.execArgv) || !value.execArgv.every(arg => typeof arg === "string")) throw new TypeError("Invalid worker initialization");
-    return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv,
+    return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv, hasOwnPreloads: value.hasOwnPreloads === true,
       name: typeof value.name === "string" ? value.name : "", resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
   }
   function webOptions(value: unknown): BunWasm.WebWorkerOptions | null {
@@ -765,13 +765,11 @@
   function entry(filename: unknown, options: Record<string, unknown>) {
     if (options.eval) {
       if (typeof filename !== "string") throw Object.assign(new TypeError("options.eval must be false when filename is not a string"), { code: "ERR_INVALID_ARG_VALUE" });
-      return { argv: ["-e", filename], name: "[worker eval]" };
+      return { argv: ["-e", filename, "--"], name: "[worker eval]" };
     }
     if (filename instanceof URL) {
       if (filename.protocol === "data:") {
-        const comma = filename.pathname.indexOf(",");
-        const source = filename.pathname.slice(0, comma).endsWith(";base64") ? new TextDecoder().decode(native.base64Decode(filename.pathname.slice(comma + 1))) : decodeURIComponent(filename.pathname.slice(comma + 1));
-        return { argv: ["-e", source], name: filename.href };
+        return { argv: ["-e", dataSource(filename.href), "--"], name: filename.href };
       }
       filename = internal.require("node_url").fileURLToPath(filename);
     }
@@ -791,10 +789,15 @@
     internal.require("node_checks").validateString(name, "options.name");
     return (name as string).trim();
   }
+  /** What the address holds. What is wrong with it reaches the program as an error of the worker. */
+  function dataSource(href: string) {
+    try { return native.dataUrlText(href); }
+    catch (error) { return `throw ${(error as Error).name}(${JSON.stringify((error as Error).message)});`; }
+  }
   function webEntry(target: { argv: string[]; name: string }, web: BunWasm.WebWorkerOptions) {
     if (target.argv[0] === "--") return target;
     const preloads = web.preload.map(path => `await import(${JSON.stringify(path)});`).join("\n");
-    return { argv: ["-e", preloads + "\n;import.meta.__bunwasm_workerEntry?.();\n" + target.argv[1]], name: target.name };
+    return { argv: ["-e", preloads + "\n;import.meta.__bunwasm_workerEntry?.();\n" + target.argv[1], "--"], name: target.name };
   }
   type ExecOption = { kind: "require"; value: string } | { kind: "flag"; value: string };
   const workerFlags = ["--no-warnings", "--no-deprecation", "--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--pending-deprecation", "--expose-gc", "--experimental-strip-types"];
@@ -849,7 +852,7 @@
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
       env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv,
-        name: this.#name, resourceLimits: this.resourceLimits, web });
+        hasOwnPreloads: options.execArgv !== undefined, name: this.#name, resourceLimits: this.resourceLimits, web });
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
@@ -1087,7 +1090,11 @@
     internal.require("process_warning").configure(process, exec.options.flatMap(option => option.kind === "flag" ? [option.value] : []));
     const requirePreload = internal.builtin("node:module").createRequire(process.cwd() + "/__worker_preload__.cjs");
     for (const option of exec.options) {
-      if (option.kind === "require") { requirePreload(option.value); continue; }
+      if (option.kind === "require") {
+        // Those of the command line are for the program, as in Bun.
+        if (config.hasOwnPreloads) requirePreload(option.value);
+        continue;
+      }
       const arg = option.value;
       if (arg === "--expose-gc") Object.defineProperty(globalThis, "gc", { configurable: true, writable: true, value: () => native.gc() });
     }

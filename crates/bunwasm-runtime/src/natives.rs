@@ -164,6 +164,14 @@ pub fn io_error(err: io::Error, syscall: &str, path: Option<&str>) -> NativeErro
         .prop("code", code)
 }
 
+/// Bun's words when `--cwd` names no folder.
+pub(crate) fn no_folder(error: &io::Error, folder: &str) -> String {
+    let (code, _, reason) = errno_info(error);
+    let (first, rest) = reason.split_at(1);
+    let first = first.to_uppercase();
+    format!("{code}: {first}{rest}: Could not change directory to \"{folder}\" (chdir)")
+}
+
 fn millis(time: io::Result<SystemTime>) -> f64 {
     time.ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -638,6 +646,7 @@ pub fn table(state: &Rc<State>) -> Table {
     crate::network_natives::install(&mut t);
     crate::process_natives::install(&mut t, state);
     crate::watch_natives::install(&mut t);
+    crate::watch_run::install(&mut t, state);
     crate::sqlite::install(&mut t);
     // Last, so it sees every native that can create a path.
     forget_required_after_path_changes(&mut t, state);
@@ -726,11 +735,17 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
     let st = state.clone();
     t.add("mainArg", move |_| Ok(st.main_arg.borrow().clone().into()));
     let st = state.clone();
+    t.add("preloads", move |_| {
+        Ok(Val::Array(
+            st.preloads.iter().map(|s| Val::from(s.as_str())).collect(),
+        ))
+    });
+    let st = state.clone();
     t.add("runMode", move |_| {
-        Ok(if st.mode == crate::RunMode::Hot {
-            "hot"
-        } else {
-            "once"
+        Ok(match st.mode {
+            crate::RunMode::Once => "once",
+            crate::RunMode::Hot => "hot",
+            crate::RunMode::Watch => "watch",
         }
         .into())
     });
@@ -1451,11 +1466,8 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     let st = state.clone();
     t.add("resolveImport", move |a| {
         use crate::import_requests::{ImportMode, ImportRequest};
-        let mode = match a.str(2)? {
-            "inferred" => ImportMode::Inferred,
-            "text" => ImportMode::Text,
-            _ => return Err(NativeError::type_error("Invalid import mode")),
-        };
+        let mode = ImportMode::named(a.str(2)?)
+            .ok_or_else(|| NativeError::type_error("Invalid import mode"))?;
         let name = st.resolve_import(
             ImportRequest {
                 specifier: a.str(0)?,
@@ -1467,6 +1479,12 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     });
     let st = state.clone();
     t.add("modulePath", move |a| Ok(st.module_path(a.str(0)?).into()));
+    t.add("dataUrlText", |a| crate::data_url::worker_text(a.str(0)?));
+    let st = state.clone();
+    t.add("moduleText", move |a| {
+        let bytes = crate::data_url::read_module(&st.module_path(a.str(0)?))?;
+        Ok(String::from_utf8_lossy(&bytes).as_ref().into())
+    });
     let st = state.clone();
     t.add("workerSource", move |a| {
         let path = a.str(1)?;

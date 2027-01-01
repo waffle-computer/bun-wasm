@@ -1,0 +1,35 @@
+arguments
+  preload in the program
+  thread s --cwd=s --preload=./dep.mjs
+  exit 0
+  web worker s --cwd=s --preload=./dep.mjs
+  ends: 0
+BUN_OPTIONS with a folder
+  thread s --cwd=s
+  exit 0
+  web worker s --cwd=s
+  ends: 0
+BUN_OPTIONS with a preload
+  preload in the program
+  thread s --preload=./dep.mjs
+  exit 0
+  web worker s --preload=./dep.mjs
+  ends: 0
+BUN_OPTIONS with both
+  preload in the program
+  thread s --cwd=s --import=./dep.mjs
+  exit 0
+  web worker s --cwd=s --import=./dep.mjs
+  ends: 0
+-r
+  required in the program
+  thread s -r ./dep.cjs
+  exit 0
+  web worker s -r ./dep.cjs
+  ends: 0
+BUN_OPTIONS with -r
+  required in the program
+  thread s -r ./dep.cjs
+  exit 0
+  web worker s -r ./dep.cjs
+  ends: 0

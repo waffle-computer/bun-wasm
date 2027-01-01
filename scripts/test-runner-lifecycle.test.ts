@@ -60,7 +60,7 @@ async function runner(load: (api: API, file: string, uncaught: (error: unknown) 
   };
   const internal: { testUncaught?: (error: unknown) => void } & Record<string, unknown> = {
     primordials: { Boolean },
-    native: { now: () => performance.now(), cwd: () => "/", stat: () => ({ mode: 0o100644 }),
+    native: { now: () => performance.now(), cwd: () => "/", preloads: () => preloads, stat: () => ({ mode: 0o100644 }),
       getAsyncContext: () => undefined,
       writeStdout() {}, writeStderr: (value: string) => { stderr += value; } },
     // No async context in this harness: every frame is empty and runs its callback directly.
@@ -71,6 +71,7 @@ async function runner(load: (api: API, file: string, uncaught: (error: unknown) 
     fakeTimers: { api: {} },
     promiseState: Bun.peek.status,
     isPromise: types.isPromise,
+    preloadPath: (file: string) => file,
     importModule: async (file: string) => {
       if (imported.has(file)) return;
       imported.add(file);
@@ -84,7 +85,7 @@ async function runner(load: (api: API, file: string, uncaught: (error: unknown) 
   // Plain reports, whatever FORCE_COLOR the harness runs under.
   modules.pretty_output = { prettyFmt: output.prettyFmt, markup: output.markup, stdout: false, stderr: false };
   const runtime = factory("bun_test.js")(internal);
-  await runtime.run(preloads.flatMap(file => ["--preload", file]).concat(args, files));
+  await runtime.run(args.concat("--", files));
   return { stderr, exit: process.exitCode, api: runtime.exports, origin: runtime.getExpectationOrigin, written };
 }
 
@@ -521,8 +522,8 @@ function selectionControl(api: API, file: string, events: string[], mode: string
 
 test("global preload hooks run once even when selection leaves no runnable test", async () => {
   const cases = [
-    { mode: "normal", args: ["-t", "b"], bodies: ["body b"] },
-    { mode: "normal", args: ["-t", "missing"], bodies: [] },
+    { mode: "normal", args: ["--test-name-pattern=b"], bodies: ["body b"] },
+    { mode: "normal", args: ["--test-name-pattern=missing"], bodies: [] },
     { mode: "normal", args: ["--only"], bodies: [] },
     { mode: "skip", args: [], bodies: [] },
     { mode: "empty", args: [], bodies: [] },

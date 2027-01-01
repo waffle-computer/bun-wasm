@@ -1,0 +1,7 @@
+a file
+  it appears: quiet, running
+a package
+  it appears: quiet, running
+a package with a file for import only
+  nothing: quiet, running
+  it appears: quiet, running

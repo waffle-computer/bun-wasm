@@ -4,6 +4,8 @@ declare namespace BunWasm {
   }
   interface PrettyOutput {
     readonly RESET: string;
+    /** Whether an environment variable with this value is on. */
+    isTruthy(value: string): boolean;
     /** Whether Bun writes ANSI colours to stdout (console.log) and stderr (errors, `bun test`). */
     readonly stdout: boolean;
     readonly stderr: boolean;

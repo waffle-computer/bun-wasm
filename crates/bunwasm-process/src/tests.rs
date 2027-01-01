@@ -254,6 +254,27 @@ fn a_process_can_become_another_program() {
     assert_eq!(end_of(pid), Exit::Code(7));
 }
 
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_program_that_begins_afresh_gets_only_what_is_kept_and_no_blocked_signal() {
+    let (kept, _writer) = pipe(Keep::Read).expect("a pipe");
+    let (_reader, dropped) = pipe(Keep::Write).expect("another one");
+    // SAFETY: the child only changes itself, calls `exec` and ends.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        // SAFETY: a number. Without the flag, `exec` alone would hand it on.
+        unsafe { libc::fcntl(dropped, libc::F_SETFD, 0) };
+        set_disposition(libc::SIGTERM, Disposition::Handle).expect("a handler");
+        let look = format!(
+            "[ -e /proc/self/fd/{kept} ] && ! [ -e /proc/self/fd/{dropped} ] && kill -TERM $$; exit 1"
+        );
+        exec_afresh("/bin/sh", &[text("sh"), text("-c"), look], &[kept]);
+        // SAFETY: ends the child.
+        unsafe { libc::_exit(2) };
+    }
+    assert_eq!(end_of(pid), Exit::Signal(libc::SIGTERM));
+}
+
 /// A guest has one thread, and its tests run one after the other.
 #[cfg(target_os = "wasi")]
 fn alone(test: fn()) {
@@ -307,6 +328,42 @@ fn a_handled_signal_waits_for_its_turn() {
         let refused = set_disposition(libc::SIGSTOP, Disposition::Handle);
         assert_eq!(refused, Err(libc::EINVAL));
     });
+}
+
+#[test]
+fn a_held_signal_waits_until_it_is_released() {
+    alone(|| {
+        for _ in 0..2 {
+            hold(libc::SIGINT).expect("a signal to hold");
+            assert_eq!(release(), Ok(false));
+            hold(libc::SIGINT).expect("a signal to hold");
+            kill(id(), libc::SIGINT).expect("a signal");
+            assert_eq!(poll(&[], -1), Ok(true), "it ends a wait");
+            assert_eq!(next_signal(), None, "nobody handles it");
+            assert_eq!(release(), Ok(true));
+            assert_eq!(release(), Ok(false));
+        }
+        set_disposition(libc::SIGINT, Disposition::Handle).expect("a handler");
+        hold(libc::SIGINT).expect("nothing to do");
+        kill(id(), libc::SIGINT).expect("a signal");
+        assert_eq!(release(), Ok(false), "it goes to its handler");
+        assert_eq!(next_signal(), Some(libc::SIGINT));
+    });
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_released_signal_does_its_default() {
+    // SAFETY: the child only changes its own signals and ends.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        hold(libc::SIGINT).expect("a signal to hold");
+        release().expect("a held signal");
+        kill(id(), libc::SIGINT).expect("a signal");
+        // SAFETY: ends the child.
+        unsafe { libc::_exit(0) };
+    }
+    assert_eq!(end_of(pid), Exit::Signal(libc::SIGINT));
 }
 
 /// It was read together with another one, and its handler went away before it ran.

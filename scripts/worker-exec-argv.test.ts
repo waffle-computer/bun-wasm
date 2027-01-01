@@ -67,7 +67,7 @@ for (const { execArgv, conditions, preloads } of operandCases) {
   test(`worker launch and initialization agree on operands: ${execArgv.join(" ")}`, () => {
     const parent = workerModule();
     const launch = parent.launch({ execArgv, argv: ["--conditions=app-argument"] });
-    expect(launch.argv).toEqual(["bun"].concat(conditions, ["-e", "", "--conditions=app-argument"]));
+    expect(launch.argv).toEqual(["bun"].concat(conditions, ["-e", "", "--", "--conditions=app-argument"]));
     expect(launch.argv.every(arg => typeof arg === "string")).toBe(true);
     const child = workerModule({ ...launch.env, BUNWASM_WORKER_CONTROL: '{"input":12,"output":15}' });
     child.implementation.initialize();
@@ -104,9 +104,9 @@ test("worker conditions inherit, explicitly replace and isolate parent and sibli
   const inherited = parent.launch();
   const empty = parent.launch({ execArgv: [] });
   const explicit = parent.launch({ execArgv: ["--conditions=child"] });
-  expect(inherited.argv).toEqual(["bun"].concat(execArgv, ["-e", ""]));
-  expect(empty.argv).toEqual(["bun", "-e", ""]);
-  expect(explicit.argv).toEqual(["bun", "--conditions=child", "-e", ""]);
+  expect(inherited.argv).toEqual(["bun"].concat(execArgv, ["-e", "", "--"]));
+  expect(empty.argv).toEqual(["bun", "-e", "", "--"]);
+  expect(explicit.argv).toEqual(["bun", "--conditions=child", "-e", "", "--"]);
   expect(JSON.parse(inherited.env.BUNWASM_WORKER_INIT!).execArgv).toEqual(execArgv);
   expect(JSON.parse(empty.env.BUNWASM_WORKER_INIT!).execArgv).toEqual([]);
   expect(parent.process.execArgv).toEqual(execArgv);
@@ -121,6 +121,16 @@ test("worker bootstrap applies real flags and preloads in order without consumin
   expect(child.process.execArgv).toEqual(execArgv);
   expect(child.warningFlags).toEqual([["--no-deprecation", "--no-warnings", "--expose-gc"]]);
   expect(Object.hasOwn(child.context, "gc")).toBe(true);
+});
+
+test("a worker that inherits the program's execArgv doesn't run its preloads again", () => {
+  const execArgv = ["--require", "first", "--no-warnings"];
+  const parent = workerModule({}, execArgv);
+  const child = workerModule({ ...parent.launch().env, BUNWASM_WORKER_CONTROL: '{"input":12,"output":15}' });
+  child.implementation.initialize();
+  expect(child.preloads).toEqual([]);
+  expect(child.process.execArgv).toEqual(execArgv);
+  expect(child.warningFlags).toEqual([["--no-warnings"]]);
 });
 
 // Native Bun 1.4.4 starts each of these workers with its execArgv unchanged.

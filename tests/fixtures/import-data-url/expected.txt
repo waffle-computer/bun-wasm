@@ -1,0 +1,34 @@
+static: [5,"static",{"a":1.5},"plain. Words",{"a":1}]
+percent: 100%?#é
+as it is: %zz?b#c
+base64: a.b/c
+padding: 1
+empty: {}
+CommonJS: {"a":1,"name":"data:text/javascript"}
+types: [2,3]
+one module: true
+await: waited
+with a dot: [true,false]
+read as JavaScript: ["a"]
+JSON: [1.5]
+text: 1.5
+YAML: [1,2]
+imports: ["a file of the current folder","/","b","another address","function"]
+meta: ["file:///data:text/javascript;base64","/data:text",false]
+require: {"a":1}
+require a module: {"b":2,"default":3}
+require with a dot: [[],true]
+resolve: ["data:,1","data:,2","data:,3"]
+no comma: ["Cannot resolve invalid data URL 'data:text/javascript' from 'index.ts'","ERR_MODULE_NOT_FOUND"]
+no comma in require: ["Cannot resolve invalid data URL 'data:text/javascript' from 'index.ts'","MODULE_NOT_FOUND"]
+bad base64: ["Base64DecodeError decoding data \"data:text/javascript;base64,@@\"",null]
+no padding: ["Base64DecodeError decoding data \"data:text/javascript;base64,MQ\"",null]
+syntax: ["Unexpected end of file",null]
+JSON as code: ["Expected \";\" but found \":\"",null]
+bad JSON: SyntaxError
+throws: ["thrown",null]
+other case: ERR_MODULE_NOT_FOUND
+thread: ["a?b#c1.5",0]
+thread of base64: ["data:text/javascript",0]
+thread without a comma: ["error: Cannot resolve invalid data URL 'data:text/javascript' from 'bun:main'",1]
+thread of bad base64: ["Base64DecodeError decoding data \"data:text/javascript;base64,@@\"",1]

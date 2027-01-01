@@ -247,6 +247,7 @@
       },
       finish() { read(Infinity); end(); },
       close,
+      get isWhole() { return canWrite(); },
       end,
       ref() { explicitRef = true; return channel; },
       unref() { explicitRef = false; return channel; },
@@ -285,7 +286,9 @@
     for (const fd of [input, output]) if (native.procAdopt(fd) < 0) throw new TypeError("Invalid IPC descriptors");
     const channel = open(process, { input, output, serialization }, true);
     Object.assign(process, { send: channel.send, disconnect: channel.disconnect });
-    process.once("exit", () => channel.close());
+    internal.parentChannel = channel;
+    // The program that follows this one in the same process goes on with it (watch_run.ts).
+    process.once("exit", () => { if (!internal.replaceProgram) channel.close(); });
   }
 
   return { open, initialize, bunSerialization, nodeSerialization };

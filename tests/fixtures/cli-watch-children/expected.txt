@@ -1,0 +1,14 @@
+a channel goes on
+  one
+  two
+  heard hello
+a channel goes on after process.exit()
+  one
+  two
+  heard hello
+a channel that the child has closed
+  one,disconnect
+a channel that the parent has closed
+  one
+workers end, and other children go on
+  ends: 0

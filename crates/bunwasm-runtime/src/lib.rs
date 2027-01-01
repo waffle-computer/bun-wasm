@@ -15,6 +15,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -30,6 +31,7 @@ mod crypto_ec;
 mod crypto_pqc;
 mod csrf;
 pub(crate) mod data;
+pub mod data_url;
 mod directory;
 mod encoding;
 pub mod engine_host;
@@ -64,6 +66,7 @@ mod test_diff;
 mod tls;
 pub mod transpiler;
 mod watch_natives;
+mod watch_run;
 mod x509;
 mod zlib_ffi;
 
@@ -93,11 +96,28 @@ pub enum Entry {
 pub enum RunMode {
     #[default]
     Once,
+    /// A changed module replaces the old one in the running program.
     Hot,
+    /// A changed file starts the program again.
+    Watch,
+}
+
+/// How [`RunMode::Watch`] starts the program again.
+#[derive(Default)]
+pub struct WatchOptions {
+    /// The text of the terminal stays.
+    pub keeps_screen: bool,
+    /// The name of the signal whose listeners run before. Without one it is `SIGTERM`.
+    pub kill_signal: Option<String>,
 }
 
 pub struct Options {
     pub mode: RunMode,
+    pub watch: WatchOptions,
+    /// Where the program runs, if not where the process is.
+    pub folder: Option<String>,
+    /// The modules to import before the program.
+    pub preloads: Vec<String>,
     pub entry: Entry,
     /// Arguments after the entry point, exposed through `process.argv`.
     pub args: Vec<String>,
@@ -151,6 +171,9 @@ pub(crate) struct State {
     exec_argv: Vec<String>,
     experimental_stream_iter: bool,
     mode: RunMode,
+    /// Only with [`RunMode::Watch`].
+    watch: Option<RefCell<watch_run::WatchRun>>,
+    preloads: Vec<String>,
 }
 
 impl State {
@@ -192,6 +215,8 @@ impl State {
             exec_argv,
             experimental_stream_iter,
             mode: RunMode::Once,
+            watch: None,
+            preloads: Vec::new(),
         }
     }
 
@@ -235,32 +260,25 @@ pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
     io::stderr().write_all(bytes)
 }
 
-/// A worker is a thread of its program, which puts the terminal back.
-const WORKER: &str = "BUNWASM_WORKER_INIT";
+/// A worker is a thread of its program: that puts the terminal back, and has run its own preloads.
+#[must_use]
+pub fn is_worker() -> bool {
+    std::env::var_os("BUNWASM_WORKER_INIT").is_some()
+}
 
 pub fn run(options: Options) -> i32 {
     // First of all, because the other programs of a pipeline start at the same time and may change it.
-    if std::env::var_os(WORKER).is_none() {
+    if !is_worker() {
         bunwasm_process::remember_terminal();
     }
-    let Options {
-        entry,
-        args,
-        conditions,
-        exec_argv,
-        experimental_stream_iter,
-        transpiler,
-        mode,
-    } = options;
-    let (state, main_path) = new_state(
-        &entry,
-        &args,
-        &conditions,
-        &exec_argv,
-        experimental_stream_iter,
-        mode,
-        transpiler,
-    );
+    let started_in = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    if let Some(folder) = &options.folder
+        && let Err(error) = std::env::set_current_dir(folder)
+    {
+        eprintln!("{}", natives::no_folder(&error, folder));
+        return 1;
+    }
+    let (entry, state, main_path) = new_state(options, started_in);
     engine_host::init(entry, state, main_path)
 }
 
@@ -269,27 +287,32 @@ pub fn host_engine_ready() -> bool {
     engine_host::bunwasm_ready() == 1
 }
 
-/// The process state for a program, and the entry's absolute path.
-fn new_state(
-    entry: &Entry,
-    args: &[String],
-    conditions: &[String],
-    exec_argv: &[String],
-    experimental_stream_iter: bool,
-    mode: RunMode,
-    transpiler: Box<dyn Transpiler>,
-) -> (Rc<State>, String) {
+/// What to run with the process state for it, and the entry's absolute path. A restart begins in
+/// `started_in` again.
+fn new_state(options: Options, started_in: PathBuf) -> (Entry, Rc<State>, String) {
+    let Options {
+        mode,
+        watch,
+        folder: _,
+        preloads,
+        entry,
+        args,
+        conditions,
+        exec_argv,
+        experimental_stream_iter,
+        transpiler,
+    } = options;
     let cwd = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "/".to_owned());
-    let main_path = match entry {
+    let main_path = match &entry {
         Entry::File(path) if path == "-" => format!("{}/[stdin]", cwd.trim_end_matches('/')),
         Entry::File(path) => resolve::join(&cwd, path),
         Entry::Eval(_) => format!("{}/[eval]", cwd.trim_end_matches('/')),
         Entry::Test(_) => format!("{}/", cwd.trim_end_matches('/')),
     };
     // Like Bun, `-e` code gets no script path in argv.
-    let script = match entry {
+    let script = match &entry {
         Entry::File(path) if path == "-" => Some("-".to_owned()),
         Entry::File(_) => Some(main_path.clone()),
         Entry::Eval(_) => None,
@@ -297,25 +320,29 @@ fn new_state(
     };
     let argv = std::iter::once(std::env::args().next().unwrap_or_else(|| "bun".into()))
         .chain(script)
-        .chain(args.iter().cloned())
+        .chain(args)
         .collect::<Vec<_>>();
     if mode == RunMode::Hot {
         transpiler.use_module_records();
     }
     let mut state = State::with_conditions(
         argv,
-        conditions.to_vec(),
-        exec_argv.to_vec(),
+        conditions,
+        exec_argv,
         experimental_stream_iter,
         transpiler,
     );
     state.mode = mode;
+    state.preloads = preloads;
+    if mode == RunMode::Watch {
+        state.start_watching(watch, started_in);
+    }
     let state = Rc::new(state);
     *state.main.borrow_mut() = main_path.clone();
-    if let Entry::File(arg) = entry {
+    if let Entry::File(arg) = &entry {
         *state.main_arg.borrow_mut() = arg.clone();
     }
-    (state, main_path)
+    (entry, state, main_path)
 }
 
 #[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]

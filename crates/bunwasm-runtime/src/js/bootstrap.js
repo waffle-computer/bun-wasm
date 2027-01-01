@@ -337,6 +337,7 @@
     // encodeURI leaves a few characters that URL paths must escape.
     return "file://" + encodeURI(path).replace(/[?#]/g, encodeURIComponent);
   }
+  const isDataUrl = name => name.startsWith("data:");
   internal.dirname = dirname;
   internal.basename = basename;
   internal.pathToFileHref = pathToFileHref;
@@ -1006,7 +1007,7 @@
   // nested require (docs/stack-limits.md).
   function moduleWrapper(mod, path, kind) {
     if (kind === "json") {
-      mod.exports = JSON.parse(native.readFileUtf8(path));
+      mod.exports = JSON.parse(native.moduleText(path));
       return undefined;
     }
     if (kind === "html") {
@@ -1014,7 +1015,7 @@
       return undefined;
     }
     if (kind === "text") {
-      mod.exports = native.readFileUtf8(path);
+      mod.exports = native.moduleText(path);
       return undefined;
     }
     if (kind !== "esm") return native.compileCjs(path);
@@ -1122,13 +1123,15 @@
 
   internal.initImportMeta = function initImportMeta(meta, path, isMain) {
     path = native.modulePath(path);
+    // As in Bun, a module from an address says that it is a file of the root folder.
+    const file = isDataUrl(path) ? "/" + path : path;
     defineHidden(meta, {
-      url: pathToFileHref(path),
-      dir: dirname(path),
-      dirname: dirname(path),
-      path,
-      filename: path,
-      file: basename(path),
+      url: pathToFileHref(file),
+      dir: dirname(file),
+      dirname: dirname(file),
+      path: file,
+      filename: file,
+      file: basename(file),
       main: isMain,
       require: makeRequire(path, undefined),
       requireNamespace(spec) {
@@ -1155,6 +1158,29 @@
     });
   };
 
+  function plainError(message) {
+    return Object.assign(new Error(message), { __bunwasmPlain: true });
+  }
+
+  internal.preloadPath = (name) => {
+    try {
+      return native.resolveImport(name, native.cwd() + "/", "inferred");
+    } catch {
+      if (isDataUrl(name)) throw plainError(`InvalidDataURL resolving preload ${JSON.stringify(name)}`);
+      throw plainError(`preload not found ${JSON.stringify(name)}`);
+    }
+  };
+
+  // What `--preload`, `--require` and `--import` name runs before the program, one after the other.
+  internal.afterPreloads = (start) => {
+    const names = native.preloads();
+    if (names.length === 0) return start();
+    return (async () => {
+      for (const name of names) await internal.importModule(internal.preloadPath(name));
+      return start();
+    })();
+  };
+
   internal.runMain = function __bunwasm_runtime__runMain(requested) {
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
@@ -1162,18 +1188,23 @@
     if (native.runMode() === "hot") {
       if (typeof path !== "string" || stdin || process.env.BUNWASM_WORKER_INIT) throw new Error("--hot supports only file-based ESM server entries, not package scripts, stdin or workers");
       internal.hotRun = internal.require("hot_run");
-      return internal.hotRun.run(path);
+      return internal.afterPreloads(() => internal.hotRun.run(path));
     }
-    if (typeof path !== "string") return scripts.run(path);
+    if (typeof path !== "string") {
+      // As in Bun, a package script runs once: the programs that it starts have flags of their own.
+      internal.watchRun?.stop();
+      return scripts.run(path);
+    }
     if (stdin) internal.require("node_globals");
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
-      const err = new Error(`Module not found "${native.mainArg() || path}"`);
-      err.code = "ERR_MODULE_NOT_FOUND";
-      err.__bunwasmPlain = true;
-      throw err;
+      throw Object.assign(plainError(`Module not found "${native.mainArg() || path}"`), { code: "ERR_MODULE_NOT_FOUND" });
     }
+    return internal.afterPreloads(() => runMainFile(path));
+  };
+
+  function runMainFile(path) {
     const format = native.moduleFormat(path);
     if (format === "html") return internal.require("html_server").start(path);
     if (format === "esm") return internal.importModule(path, internal.entryStarted);
@@ -1183,11 +1214,11 @@
     evaluateModule(mainModule, path, format);
     internal.entryStarted?.();
     return undefined;
-  };
+  }
   internal.runEval = path => {
     // They belong to the command line: the code of a worker doesn't have them.
     if (!internal.workerError) internal.require("node_globals");
-    return internal.importModule(path, internal.entryStarted);
+    return internal.afterPreloads(() => internal.importModule(path, internal.entryStarted));
   };
   internal.getMainModule = () => mainModule;
 
@@ -1329,23 +1360,35 @@
   }
 
   // Plain messages like `Module not found "x"` print without a stack.
-  function printFatal(err) {
+  function printFatal(err, versionLine = true) {
+    const version = versionLine ? `Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n` : "";
     if (err && err.name === "ResolveMessage" && Array.isArray(err.notes)) {
-      native.writeStderr(`${internal.require("resolve_message").format(err)}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(internal.require("resolve_message").format(err) + version);
       return;
     }
     if (err && typeof err.__bunwasmFormatted === "string") {
-      native.writeStderr(`${err.__bunwasmFormatted}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(err.__bunwasmFormatted + version);
       return;
     }
     if (err && err.__bunwasmPlain) {
       native.writeStderr(`error: ${err.message}\n\nBun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
       return;
     }
-    printError(err);
+    printError(err, versionLine);
   }
 
-  internal.reportHotError = printFatal;
+  internal.reportHotError = (err) => printFatal(err);
+
+  // With --watch an error ends the program, but not the process: that waits for a change, and what
+  // the program has left behind goes on (loopStopped). As in Bun, a missing entry ends both.
+  // Answers whether it is so.
+  function survivesError(err) {
+    if (!internal.watchRun || err?.__bunwasmPlain) return false;
+    printFatal(err, false);
+    unclaimedErrors++;
+    if (native.wake) native.wake(0);
+    return true;
+  }
 
   internal.handleUncaught = function handleUncaught(err) {
     // Bun's test runner reports uncaught exceptions itself; the program's own listeners and
@@ -1359,7 +1402,7 @@
     const claimed = origin
       ? internal.runInContext(origin.context, () => dispatchUncaught(err, false), undefined, [])
       : dispatchUncaught(err, false);
-    if (claimed) return true;
+    if (claimed || survivesError(err)) return true;
     fatalExit("uncaught-exception", 1, err);
     return false;
   };
@@ -1385,6 +1428,7 @@
       return true;
     } catch (inner) {
       if (internal.exitStarted) throw inner;
+      if (survivesError(inner)) return false;
       fatalExit(reason, code, inner);
       return false;
     }
@@ -1442,6 +1486,7 @@
       }
       return true;
     }
+    if (survivesError(reason)) return true;
     if (internal.workerError) internal.workerError(reason);
     internal.traceExit("unhandled-rejection", 1, reason);
     if (!internal.workerError) printFatal(reason);
