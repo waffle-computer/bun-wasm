@@ -3,3 +3,5 @@ client closed: 4002 bye true
 server saw: one, two, 4002 bye
 server saw: one, abcd, bc, abcd, abcd, bc, abcd, 4003 reused
 terminated: 1006 false 1
+pinged while closing: ping, pong, close 1000
+rejected: 1006 false
