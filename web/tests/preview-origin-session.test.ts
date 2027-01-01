@@ -239,6 +239,23 @@ const HEAD_LIMIT = 64 * 1024;
 const HEAD_START = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n";
 const HEAD_COOKIE = "Set-Cookie: sid=secret; Path=/; HttpOnly\r\n";
 
+test("removing Set-Cookie from an upgrade preserves bytes 0x80 through 0x9f", async () => {
+  const f = setup();
+  const socket = await openSocket(f);
+  // The UTF-8 continuation bytes cover the entire range that Windows-1252 would remap.
+  const first = 0x80;
+  const last = 0x9f;
+  const value = Array.from({ length: last - first + 1 }, (_, i) => String.fromCharCode(first + i)).join("");
+  const kept = `X-Bytes: ${value}\r\n\r\nFRAME`;
+  // The final byte of だ is 0xa0, which must also survive removal of HTTP whitespace.
+  socket.exchange.postMessage({ type: "data", chunk: bytes(`${HEAD_START}Set-Cookie: ws=日本だ\r\n${kept}`) });
+  await eventually(() => socket.page.length === 2);
+  socket.port.close();
+  f.session.close();
+  expect(socket.page).toEqual(["accepted", HEAD_START + kept]);
+  expect(f.jar.scriptString("/")).toBe("ws=日本だ");
+});
+
 /** An upgrade response head of exactly `length` bytes, blank line included, with Set-Cookie as its last header. */
 function headOf(length: number): string {
   const padding = length - HEAD_START.length - "X-Pad: \r\n".length - HEAD_COOKIE.length - 2;
