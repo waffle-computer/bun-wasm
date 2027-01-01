@@ -57,7 +57,10 @@ raw: [
   ]
 ]
 all none: []
-insert all/values/get: [] null null
+insert all/values/get: [] [] null
+no columns: insert into people (name) values ('z') [] []
+no columns: delete from people where name = 'z' [] []
+no columns: pragma user_version = 1 [] []
 returning: {
   id: 5,
   name: "Z",

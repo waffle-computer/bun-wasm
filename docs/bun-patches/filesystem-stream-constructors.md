@@ -4,6 +4,7 @@ Class **Host feature** + **Port** (close and custom-write state machines). `crat
 
 The `ReadStream.prototype.close(cb)` premature-close callback wiring and `WriteStream`'s custom `options.fs` (`open`/`write`/`writev`/`close`/`fsync`), `options.flush`, deferred `_destroy` (`kIsPerformingIO`/`kIoDone`), and short-write retry state machines adapt Bun's `src/js/internal/fs/streams.ts` at `9510e74152073d850a18758ca41114d8f214ffa6`. Local changes compared to Bun's file:
 - Options (`options.fs`, `options.flush`, `start`, `end`, and `FileHandle` + `options.fs` rejection) are validated before linking a `FileHandle`, so a rejected constructor leaves the handle usable and closable.
+- `WriteStream.prototype.close(cb)` calls back on the next tick when the stream has already closed, as Bun's does at `a7733435c`. A local difference stays: the callback of an earlier close is registered with `once`.
 - Missing or `null` custom `write`/`writev` hooks are treated as absent while validating only the hooks that will be called.
 - Default-backend `flush: true` runs `fsyncSync(fd)` before closing the descriptor or `FileHandle`, and still closes on sync failure.
 - Short-write retries in `writeAllCustom`/`writevAllCustom` preserve `pos === undefined` for cursor-based writes and advance `pos` cleanly for explicit-position writes.

@@ -7,6 +7,7 @@ import type { ImmediateQueue } from "../../../crates/bunwasm-runtime/src/js/imme
 
 export interface SourcePort extends EventTarget {
   on(event: string, listener: (value: unknown) => void): void;
+  once(event: string, listener: (value: unknown) => void): void;
   postMessage(value: unknown, transfer?: readonly unknown[]): void;
   close(): void;
   ref(): void;
@@ -183,7 +184,7 @@ function sourceImmediateClock(active?: () => boolean) {
   };
 }
 /** With a channel it is a worker. The first frame there is that of its start, and `initialize` waits for it. */
-export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: Channel | ((link?: ObjectLink) => Channel); active?: () => boolean; realLoop?: boolean } & TransferHooks = {}) {
+export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: Channel | ((link?: ObjectLink) => Channel); active?: () => boolean; realLoop?: boolean; route?: readonly number[] } & TransferHooks = {}) {
   const source = sourceWeb();
   const runtimeNative = { ...native, now: () => performance.now(), procPoll() { options.whileWaiting?.(); return 1; }, transferArrayBuffers(buffers: ArrayBuffer[]) {
     options.beforeDetach?.();
@@ -193,7 +194,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: 
   let pump: (() => void) | undefined;
   // The runtime's own event-loop waiter, so a test can run real steps.
   let waiter: BunWasm.IoWaiter | undefined;
-  const env = options.channel ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [] }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
+  const env = options.channel ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: options.route ?? [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [] }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
   const modules = new Map<string, unknown>([
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],

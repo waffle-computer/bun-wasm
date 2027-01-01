@@ -1,5 +1,9 @@
 import net from "node:net";
 import { once } from "node:events";
+import { overSockets } from "./http-ends";
+
+// Every event of a node:http request and its response, for each way they can end.
+await overSockets((name, events) => console.log(`${name}: ${events.join(" | ")}`));
 
 // fetch() rejects a response head that does not parse, and a redirect it must not
 // follow, with Bun's error codes. Only the redirect statuses 301, 302, 303, 307 and
@@ -43,4 +47,19 @@ await outcome(`redirect "error", 302 without Location:`, head("302 Found", ""), 
 
 for (const location of ["file:/etc/hosts", "file:hosts", "data:text/plain,hi"]) {
   await outcome(`follow to ${location}:`, head("302 Found", `Location: ${location}\r\n`));
+}
+
+// Bun.connect calls connectError, and neither error nor close, when nothing answers.
+{
+  const { server } = await rawServer("");
+  const { port } = server.address() as net.AddressInfo;
+  await new Promise(resolve => server.close(resolve));
+  const seen: string[] = [];
+  const note = (name: string) => () => { seen.push(name); };
+  const handlers = { open: note("open"), data: note("data"), end: note("end"), error: note("error"), close: note("close") };
+  for (const socket of [handlers, { ...handlers, connectError: note("connectError") }]) {
+    const failure = await Bun.connect({ hostname: "127.0.0.1", port, socket }).then(() => "none", error => error.code);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    console.log("refused Bun.connect:", failure, seen.splice(0).join(", ") || "no callback");
+  }
 }

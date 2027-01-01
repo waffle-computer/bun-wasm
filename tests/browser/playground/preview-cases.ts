@@ -31,6 +31,13 @@ export async function openLink(visit: Visit, link: string): Promise<Previewed> {
   return new Previewed(page, LINKED);
 }
 
+/** Runs in the previewed page, and answers with the first message of the app's own worker. */
+const workerSays = (type: WorkerType): Promise<string> => new Promise((done, fail) => {
+  const worker = new Worker("/worker.js", { type });
+  worker.onmessage = ({ data }) => { done(data); worker.terminate(); };
+  worker.onerror = () => fail(new Error(`the ${type} worker never started`));
+});
+
 /** Does what a browser does with a worker that had no request for a while. Only Chromium has a call for it. */
 async function stopWorkers({ page }: Tab, port: number): Promise<void> {
   if (page.context().browser()?.browserType().name() !== "chromium")
@@ -114,6 +121,17 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     // Neither the page of the playground nor the browser has any of these cookies.
     assert.equal(await tab.page.evaluate(() => document.cookie), "");
     assert.deepEqual((await visit.context.cookies()).map(({ name }) => name).filter(name => /^(?:sid|theme|client)$/.test(name)), []);
+  },
+
+  /** The page is isolated, so the browser demands a policy that the app's server does not send. */
+  async "starts an app's own workers"(visit) {
+    const tab = await visit.open();
+    await writeServer(tab, "app.ts");
+    await tab.type("bun app.ts\n");
+    await tab.shows("[preview] localhost:3000");
+    const preview = await openLink(visit, await linkOf(tab, 3000));
+    await preview.shows("#name", "one");
+    for (const type of ["classic", "module"] as const) assert.equal(await preview.tells(workerSays, type), "worker arrived", type);
   },
 
   async "comes back to the place that an app went to"(visit) {

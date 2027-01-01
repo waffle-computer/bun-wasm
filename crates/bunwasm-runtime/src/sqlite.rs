@@ -843,8 +843,7 @@ fn start(reg: &Shared, id: u32, values: Option<&[Val]>) -> Result<*mut ffi::sqli
 fn install_statements(t: &mut Table, reg: &Shared) {
     let r = reg.clone();
     // get() / all() / values() / raw(): mode 0 = first row object (or null),
-    // 1 = row objects, 2 = row arrays, 3 = row arrays of bytes (2 and 3 give
-    // null for statements without columns).
+    // 1 = row objects, 2 = row arrays, 3 = row arrays of bytes.
     t.add("sqlite.rows", move |a| {
         let stmt = start(&r, handle(&a, 0)?, a.array(1))?;
         let (mode, safe) = (a.u32(2)?, a.bool(3));
@@ -872,9 +871,6 @@ fn install_statements(t: &mut Table, reg: &Shared) {
             }
         }
         unsafe { ffi::sqlite3_reset(stmt) };
-        if names.is_empty() && shape != Shape::Object {
-            return Ok(Val::Null);
-        }
         Ok(Val::Array(out))
     });
     let r = reg.clone();
@@ -928,20 +924,26 @@ fn install_statements(t: &mut Table, reg: &Shared) {
         ))
     });
     let r = reg.clone();
-    t.add("sqlite.columnTypes", move |a| {
+    t.add("sqlite.readOnly", move |a| {
         let stmt = r.borrow().live_stmt(handle(&a, 0)?)?;
         // SAFETY: `stmt` is live.
-        if unsafe { ffi::sqlite3_stmt_readonly(stmt) } == 0 {
-            return Err(throw_error(
-                "columnTypes is not available for non-read-only statements (INSERT, UPDATE, DELETE, etc.)",
-            ));
-        }
-        // Types of the first row: safe to step a read-only statement.
+        Ok((unsafe { ffi::sqlite3_stmt_readonly(stmt) } != 0).into())
+    });
+    let r = reg.clone();
+    // Types of the first row. This steps the statement, so the caller passes only a read-only one.
+    t.add("sqlite.columnTypes", move |a| {
+        let stmt = r.borrow().live_stmt(handle(&a, 0)?)?;
         let count = unsafe { ffi::sqlite3_column_count(stmt) };
         unsafe { ffi::sqlite3_reset(stmt) };
         let found = step(stmt)?;
         let types = (0..count)
-            .map(|i| Val::from(if found { type_name(unsafe { ffi::sqlite3_column_type(stmt, i) }) } else { "NULL" }))
+            .map(|i| {
+                Val::from(if found {
+                    type_name(unsafe { ffi::sqlite3_column_type(stmt, i) })
+                } else {
+                    "NULL"
+                })
+            })
             .collect();
         unsafe { ffi::sqlite3_reset(stmt) };
         Ok(Val::Array(types))

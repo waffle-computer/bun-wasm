@@ -6,6 +6,7 @@ declare namespace BunWasm {
   interface WebSocketCloseInfo { code: number; reason: string; clean: boolean }
   interface WebSocketFrame { fin: boolean; opcode: number; bytes: Uint8Array; length: number }
   interface WebSocketSendItem { bytes: Uint8Array | Blob; size: number; opcode: number }
+  interface WebSocketCloseRequest { code: number | null; reason: string }
   interface WebSocketHooks {
     message(data: WebSocketMessage): void;
     error?(error: Error): void;
@@ -49,7 +50,7 @@ declare namespace BunWasm {
     publish(topic: unknown, data: WebSocketData): number;
     publishText(topic: unknown, data: unknown): number;
     publishBinary(topic: unknown, data: WebSocketData): number;
-    cork(callback: () => void): void;
+    cork<Result>(callback: (this: WebSocketServerSocket, socket: WebSocketServerSocket) => Result): Result;
     getBufferedAmount(): number;
   }
   type WebSocketPublish = (topic: string, data: WebSocketData, exclude: WebSocketServerSocket | null) => number;

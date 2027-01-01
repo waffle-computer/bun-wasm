@@ -98,28 +98,37 @@ interface PairHooks extends TransferHooks {
   /** Runs when the worker's process is there, and nothing of its runtime has run yet. */
   beforeStart?(parent: SourceProgram, toChild: SourcePort): void;
 }
-/** A program and its worker: the runtime's own sources, pipes between them, and the page beside them. */
-export function workerPair(cleanup: Set<() => void>, workerData: unknown = null, hooks: PairHooks = {}) {
-  const kernel = testKernel(cleanup);
-  const parentProcess = kernel.start(), childProcess = kernel.start(parentProcess);
-  const parentProgram = parentProcess.run(), childProgram = childProcess.run();
-  const upward = pipe(), downward = pipe(), { room = Infinity } = hooks;
-  downward.limit(() => room);
-  const parentObjects: ObjectPort = openObjectPort(parentProgram.port), childObjects: ObjectPort = openObjectPort(childProgram.port);
+/** A program that starts workers: the runtime's own sources, pipes between them, and the page beside them. */
+export function workerGroup(cleanup: Set<() => void>, hooks: PairHooks = {}) {
+  const kernel = testKernel(cleanup), parentProcess = kernel.start(), parentProgram = parentProcess.run();
+  const parentObjects: ObjectPort = openObjectPort(parentProgram.port);
   const parent = sourcePorts({ sharedObjects: parentObjects, ...hooks });
-  const { port1, port2 } = new parent.MessageChannel();
-  const plan = parent.codec.prepare([workerData, [], port2], [port2]);
-  const link = parentObjects.linkToWorker(childProcess.pid);
-  const parentChannel = sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), link);
-  plan.commit();
-  parentChannel.send({ kind: "start", body: { graph: plan.graph } });
-  parent.__fixtureChild(parentChannel, plan.graph);
-  hooks.beforeStart?.(parent, port1);
-  let childChannel!: Channel;
-  const child = sourcePorts({ sharedObjects: childObjects, whileWaiting: () => parent.pump(), beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
-  child.initialize();
-  cleanup.add(() => { parent.__fixtureShutdown(); child.__fixtureShutdown(); });
-  return { parent, child, toChild: port1, stock: parentObjects.stock, parentProgram, childProgram, childProcess, childChannel, upward, downward, pump() { parent.pump(); child.pump(); parent.pump(); } };
+  cleanup.add(() => parent.__fixtureShutdown());
+  let workers = 0;
+  function start(workerData: unknown = null) {
+    const id = workers++, childProcess = kernel.start(parentProcess), childProgram = childProcess.run();
+    const upward = pipe(), downward = pipe(), { room = Infinity } = hooks;
+    downward.limit(() => room);
+    const childObjects: ObjectPort = openObjectPort(childProgram.port);
+    const { port1, port2 } = new parent.MessageChannel();
+    const plan = parent.codec.prepare([workerData, [], port2], [port2]);
+    const parentChannel = sourceChannel(pipeNatives(upward, downward, hooks.whileWaiting), parentObjects.linkToWorker(childProcess.pid));
+    plan.commit();
+    parentChannel.send({ kind: "start", body: { graph: plan.graph } });
+    parent.__fixtureChild(parentChannel, plan.graph, id);
+    hooks.beforeStart?.(parent, port1);
+    let childChannel!: Channel;
+    const child = sourcePorts({ sharedObjects: childObjects, route: [id], whileWaiting: () => parent.pump(), beforeDetach: hooks.beforeDetach, channel: own => childChannel = sourceChannel(pipeNatives(downward, upward), own) });
+    child.initialize();
+    cleanup.add(() => child.__fixtureShutdown());
+    return { child, toChild: port1, childProgram, childProcess, parentChannel, childChannel, upward, downward };
+  }
+  return { parent, parentProgram, stock: parentObjects.stock, start };
+}
+/** A program and its worker. */
+export function workerPair(cleanup: Set<() => void>, workerData: unknown = null, hooks: PairHooks = {}) {
+  const { parent, parentProgram, stock, start } = workerGroup(cleanup, hooks), worker = start(workerData);
+  return { ...worker, parent, parentProgram, stock, pump() { parent.pump(); worker.child.pump(); parent.pump(); } };
 }
 
 /** What a port says about messages that it couldn't read. */

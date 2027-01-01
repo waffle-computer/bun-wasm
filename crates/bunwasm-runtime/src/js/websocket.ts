@@ -8,6 +8,7 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const MAX_PAYLOAD = 16 * 1024 * 1024;
+  const CLOSE_LIMIT_MS = 10000;
   const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
   function present<T>(value: T | null | undefined): T {
@@ -155,13 +156,14 @@
     }
     receive({ fin, opcode, bytes }: BunWasm.WebSocketFrame) {
       if (opcode === 8) return this.receiveClose(bytes);
+      // After the close frame nothing else is answered or reported.
+      if (this.state !== 1) return;
       if (opcode === 9) {
         this.sendFrame(10, bytes);
         this.hooks.ping?.(Buffer.from(bytes));
         return;
       }
       if (opcode === 10) return this.hooks.pong?.(Buffer.from(bytes));
-      if (this.state !== 1) return;
       if (opcode === 0 && !this.fragmentOpcode) throw new Error("Unexpected WebSocket continuation");
       if (opcode !== 0 && this.fragmentOpcode) throw new Error("Expected WebSocket continuation");
       if (opcode !== 0) this.fragmentOpcode = opcode;
@@ -207,8 +209,16 @@
       const bytes = code === null ? new Uint8Array(0) : closePayload(code, reason);
       if (this.state !== 1) return;
       this.state = 2;
-      this.closeTimer = setTimeout(() => this.conn.destroy(), 10000);
+      this.limitClose();
       this.sendFrame(8, bytes);
+    }
+    // Ends a peer that took no queued bytes for ten seconds, or did not answer the close frame in that time.
+    limitClose() {
+      const queued = this.bufferedAmount;
+      this.closeTimer = setTimeout(() => {
+        if (this.bufferedAmount >= queued) return this.conn.destroy();
+        this.limitClose();
+      }, CLOSE_LIMIT_MS);
     }
     terminate() {
       this.conn.destroy();
@@ -289,7 +299,7 @@
       publish(topic, data) { return publish(String(topic), data, handlers().publishToSelf ? null : socket); },
       publishText(topic, data) { return socket.publish(topic, String(data)); },
       publishBinary(topic, data) { return socket.publish(topic, payload(data)); },
-      cork(callback) { callback(); },
+      cork(callback) { return callback.call(socket, socket); },
       getBufferedAmount() { return peer.bufferedAmount; },
     };
     const message = peer.hooks.message;
@@ -326,6 +336,7 @@
       declare _sendQueue: BunWasm.WebSocketSendItem[];
       declare _sending: boolean;
       declare _pendingBytes: number;
+      declare _pendingClose: BunWasm.WebSocketCloseRequest | null;
       declare _conn: BunWasm.WebSocketConnection | undefined;
       declare _key: string | undefined;
       declare _head: Uint8Array | null;
@@ -352,6 +363,7 @@
         this._sendQueue = [];
         this._sending = false;
         this._pendingBytes = 0;
+        this._pendingClose = null;
         const headers = new Headers(options.headers);
         const handle = internal.native.hostConnect(url.hostname.replace(/^\[|\]$/g, ""), Number(url.port || 80));
         if (handle < 0) {
@@ -376,14 +388,14 @@
         this._conn.write(encoder.encode(lines.concat(["", ""]).join("\r\n")));
         this._conn.startReading();
       }
-      _fail(err: unknown, code = 1006) {
+      _fail(err: unknown) {
         if (this._state === 3) return;
         this._state = 3;
         this._conn?.destroy();
         const message = (err as { message?: unknown }).message;
         // Defer coercion until the constructor reads message. String() would accept Symbols.
         event(this, "error", { error: err, get message() { return message === undefined ? "" : `${message}`; } });
-        event(this, "close", { code, reason: "", wasClean: false });
+        event(this, "close", { code: 1006, reason: "", wasClean: false });
       }
       _handshake(bytes: Uint8Array) {
         this._head = internal.concatBytes([present(this._head), bytes]);
@@ -392,19 +404,26 @@
         if (end < 0 && this._head.length < 16384) return;
         const lines = text.slice(0, end).split("\r\n");
         const headers = responseHeaders(lines);
-        if (!headers) return this._fail(new Error("Invalid WebSocket handshake"), 1002);
+        if (!headers) return this._fail(new Error("Invalid WebSocket handshake"));
         const protocol = headers.get("sec-websocket-protocol");
         const validProtocol = protocol === null ? this._protocols.length === 0 : this._protocols.includes(protocol);
-        if (end < 0 || end > 16384 || !/^HTTP\/1\.1 101(?: |$)/.test(lines[0]) || headers.get("upgrade")?.toLowerCase() !== "websocket" || !headers.get("connection")?.toLowerCase().split(/\s*,\s*/).includes("upgrade") || headers.get("sec-websocket-accept") !== acceptKey(present(this._key)) || headers.has("sec-websocket-extensions") || !validProtocol) return this._fail(new Error("Invalid WebSocket handshake"), 1002);
+        if (end < 0 || end > 16384 || !/^HTTP\/1\.1 101(?: |$)/.test(lines[0]) || headers.get("upgrade")?.toLowerCase() !== "websocket" || !headers.get("connection")?.toLowerCase().split(/\s*,\s*/).includes("upgrade") || headers.get("sec-websocket-accept") !== acceptKey(present(this._key)) || headers.has("sec-websocket-extensions") || !validProtocol) return this._fail(new Error("Invalid WebSocket handshake"));
         this.protocol = protocol || "";
         const initial = this._head.slice(end + 4);
         this._head = null;
         this._peer = new Peer(present(this._conn), true, {
-          message: (data) => event(this, "message", { data: this._binary(data), origin: new URL(this.url).origin }),
+          message: (data) => {
+            // The peer stays open while close() waits for queued sends, but the socket is already closing.
+            if (this._state === 1) event(this, "message", { data: this._binary(data), origin: new URL(this.url).origin });
+          },
           error: (err) => event(this, "error", { error: err, message: err.message }),
-          ping: (data) => event(this, "ping", { data: this._binary(data) }),
-          pong: (data) => event(this, "pong", { data: this._binary(data) }),
+          ping: (data) => { if (this._state === 1) event(this, "ping", { data: this._binary(data) }); },
+          pong: (data) => { if (this._state === 1) event(this, "pong", { data: this._binary(data) }); },
           close: ({ code, reason, clean }) => {
+            this._sendQueue = [];
+            this._pendingBytes = 0;
+            // _fail() has already reported the end.
+            if (this._state === 3) return;
             this._state = 2;
             setTimeout(() => { this._state = 3; event(this, "close", { code, reason, wasClean: clean }); }, 0);
           },
@@ -434,26 +453,32 @@
         if (this.readyState >= 2) { this._discardedBytes += size; return; }
         if (!this._sending && !(bytes instanceof Blob)) { present(this._peer).sendFrame(opcode, bytes); return; }
         this._pendingBytes += size;
-        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : bytes.slice(), size, opcode });
+        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : new Uint8Array(bytes), size, opcode });
         if (!this._sending) void this._flushSends();
       }
       _sendQueued(item: BunWasm.WebSocketSendItem, bytes: Uint8Array) {
+        this._sendQueue.shift();
         this._pendingBytes -= item.size;
-        if (this.readyState === 1) present(this._peer).sendFrame(item.opcode, bytes);
+        // close() leaves the peer open until everything accepted before it is sent.
+        const peer = present(this._peer);
+        if (peer.state === 1) peer.sendFrame(item.opcode, bytes);
       }
       async _flushSends() {
         this._sending = true;
         try {
           while (this._sendQueue.length) {
-            const item = present(this._sendQueue.shift());
+            const item = present(this._sendQueue[0]);
             const bytes = item.bytes instanceof Blob ? new Uint8Array(await item.bytes.arrayBuffer()) : item.bytes;
+            // The connection ended during the read, and the queue with it.
+            if (this._sendQueue[0] !== item) return;
             this._sendQueued(item, bytes);
           }
-        } catch (err) { this._fail(err); }
+          if (this._pendingClose) present(this._peer).close(this._pendingClose.code, this._pendingClose.reason);
+        } catch (err) { if (this._peer?.state === 1) this._fail(err); }
         finally { this._sending = false; }
       }
       _abort() {
-        if (this._state >= 2) return;
+        if (this._state === 3) return;
         this._state = 2;
         if (this._peer) { setTimeout(() => present(this._peer).terminate(), 0); return; }
         if (this._conn) { this._conn.onClose = null; this._conn.destroy(); }
@@ -461,13 +486,16 @@
       }
       close(code?: number, reason = "") {
         if (code !== undefined && !validCode(code)) throw new DOMException(`Invalid WebSocket close code. Received ${code}`, "InvalidAccessError");
-        const size = encoder.encode(String(reason)).length;
+        const text = String(reason);
+        const size = encoder.encode(text).length;
         if (size > 123) throw new SyntaxError(`WebSocket close reason exceeds 123 UTF-8 bytes. Received ${size} bytes`);
         if (!this._peer) { this._abort(); return; }
         if (this._state >= 2) return;
         this._state = 2;
         // close() with no code sends no status, as browsers and Bun do; a reason alone needs 1000.
-        this._peer.close(code ?? (size ? 1000 : null), reason);
+        const request = { code: code ?? (size ? 1000 : null), reason: text };
+        if (this._sending) { this._pendingClose = request; return; }
+        this._peer.close(request.code, request.reason);
       }
       terminate() { this._abort(); }
     };

@@ -206,13 +206,16 @@ const lateGate = new BroadcastChannel(lateGateName);
 const late = new Worker("data:text/javascript," + encodeURIComponent(`
   const gate = new BroadcastChannel(${JSON.stringify(lateGateName)});
   const ready = new Promise(resolve => { gate.onmessage = () => { gate.close(); resolve(); }; });
-  postMessage("entry waiting");
+  onmessage = () => { onmessage = null; postMessage("started"); };
   await ready;
   onmessage = event => { postMessage(event.data); close(); };
   postMessage("installed");
 `));
 const lateClose = closed(late);
-assert.equal(await message(late), "entry waiting");
+// Until a worker takes messages, a broadcast may overtake them. The reply shows that it does.
+const started = message(late);
+late.postMessage("start");
+assert.equal(await started, "started");
 const installed = message(late);
 for (const value of [0, 1, 2]) late.postMessage(value);
 lateGate.postMessage("continue");

@@ -98,3 +98,16 @@ resolveObject "mailto:local1@domain1" "local2@domain2" {"protocol":"mailto:","sl
 resolve "mailto:local1@domain1" "local2@domain2" mailto:local2@domain2
 url.resolveObject "mailto:local1@domain1" "local2@domain2" {"protocol":"mailto:","slashes":null,"auth":"local2","host":"domain2","port":null,"hostname":"domain2","hash":null,"search":null,"query":null,"pathname":null,"path":null,"href":"mailto:local2@domain2"}
 url.resolveObject of an empty source a
+url.resolve "docs/" "intro.md" docs/intro.md
+url.resolve "../a" "b" ../b
+url.resolve "mailto:a@b" "c" mailto:a@c
+url.resolve "" "x" x
+url.resolve "a" "" a
+url.resolve "/one/two/three" "four" /one/two/four
+url.resolve "http://example.com/one" "/two" http://example.com/two
+url.resolve "http://[::1]:3000/a" "b" http://[::1]:3000/b
+url.resolve [ 5, "a" ] ERR_INVALID_ARG_TYPE
+url.resolve [ "a", undefined ] ERR_INVALID_ARG_TYPE
+format ::1 http://[::1]:3000 http://u:p@[::1]
+format [::1] http://[::1]:3000 http://u:p@[::1]
+format example.com http://example.com:3000 http://u:p@example.com

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   COOKIE_PATH, IDE_ONLY_MESSAGE, OWN_PAGE_ATTRIBUTE, RELAY_INSPECT_QUERY, RELAY_PATH, SHIM_PATH, SW_ATTACH, SW_COOKIES, SW_COOKIES_ACK, SW_NEED_PORT, SW_PATH, SW_SHIM, SW_SOCKET,
-  type SessionReply, type SessionRequest,
+  MAX_EXCHANGES, type SessionReply, type SessionRequest,
 } from "../src/preview-origin/protocol";
 import { insertAfterDoctype } from "../src/preview-html";
 import { createPreviewOriginServiceWorker, withoutFrameAncestors, type OriginClient } from "../src/preview-origin/sw-core";
@@ -38,7 +38,7 @@ class Ide {
 
 interface FakeClient extends OriginClient { readonly messages: unknown[] }
 
-function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?: number; userAgent?: string } = {}) {
+function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?: number; idleCheckMs?: number; userAgent?: string } = {}) {
   const clients = new Map<string, FakeClient>();
   const client = (id: string, url: string): FakeClient => {
     const item: FakeClient = { id, url, messages: [], postMessage(message) { item.messages.push(message); } };
@@ -54,6 +54,7 @@ function setup(options: { relays?: number; ideOrigins?: string[]; attachWaitMs?:
     ideOrigins: options.ideOrigins ?? [IDE],
     userAgent: options.userAgent ?? "TestAgent/1",
     attachWaitMs: options.attachWaitMs ?? 2_000,
+    idleCheckMs: options.idleCheckMs,
     pingTimeoutMs: 200,
     cookieAckMs: 200,
   });
@@ -86,13 +87,13 @@ function request(path: string, init: FakeRequest = {}): Request {
 const bytes = (value: string) => new TextEncoder().encode(value);
 
 /** Answers like Waffle's dispatcher: one body chunk per pull credit, which arrives once the page reads. */
-function respond(ide: Ide, id: number, headers: [string, string][], body: string[], status = 200): void {
+function respond(ide: Ide, id: number, headers: [string, string][], body: (string | Uint8Array<ArrayBuffer>)[], status = 200): void {
   const credits = ide.requests.filter(item => item.t === "input").length;
   void (async () => {
     ide.reply({ t: "output", id, output: { type: "accepted" } });
     ide.reply({ t: "output", id, output: { type: "head", status, statusText: "OK", headers } });
     for (const [index, chunk] of body.entries()) {
-      const data = bytes(chunk);
+      const data = typeof chunk === "string" ? bytes(chunk) : chunk;
       ide.reply({ t: "output", id, output: { type: "data", chunk: data } }, [data.buffer]);
       await ide.next("input", credits + index);
     }
@@ -245,6 +246,196 @@ test("a fetched HTML fragment keeps the app's own headers and bytes", async () =
   expect(response.headers.get("x-frame-options")).toBe("DENY");
   expect(response.headers.has("cross-origin-embedder-policy")).toBe(false);
   expect(await response.text()).toBe("<p>fragment</p>");
+  ide.port.close();
+});
+
+test("a dedicated worker's script gets the embedder policy its isolated page demands, and nothing else of the frame rules", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const kept: [string, string][] = [["content-type", "text/javascript"], ["x-frame-options", "DENY"], ["content-security-policy", "script-src 'self'; frame-ancestors 'none'"]];
+  const cases: [string, string | null, string | null][] = [
+    ["worker", null, "require-corp"],
+    ["worker", "unsafe-none", "require-corp"],
+    ["worker", "credentialless", "credentialless"],
+    ["script", null, null],
+    ["sharedworker", null, null],
+  ];
+  for (const [index, [destination, sent, expected]] of cases.entries()) {
+    const pending = worker.fetch(request("/worker.js", { destination, mode: "same-origin" }), "page")!;
+    const open = await ide.next("open", index);
+    respond(ide, open.id, sent === null ? kept : kept.concat([["cross-origin-embedder-policy", sent]]), ["postMessage('hi')"]);
+    const response = await pending;
+    expect(response.headers.get("cross-origin-embedder-policy")).toBe(expected);
+    for (const [name, value] of kept) expect(response.headers.get(name)).toBe(value);
+    expect(response.headers.has("cross-origin-resource-policy")).toBe(false);
+    expect(await response.text()).toBe("postMessage('hi')");
+  }
+  ide.port.close();
+});
+
+/** A worker whose IDE has no exchange left: `held` are the answers of the requests that took them all. */
+async function fullIde() {
+  const { worker, page, attach } = setup();
+  const ide = attach();
+  const held = Array.from({ length: MAX_EXCHANGES }, (_, index) => worker.fetch(request(`/held-${index}`), "page")!);
+  await ide.next("open", MAX_EXCHANGES - 1);
+  const opened = () => ide.requests.filter(item => item.t === "open").map(item => new URL(item.url).pathname).slice(MAX_EXCHANGES);
+  const finish = async (index: number) => {
+    const { id } = await ide.next("open", index);
+    ide.reply({ t: "output", id, output: { type: "head", status: 200, statusText: "OK", headers: [] } });
+    ide.reply({ t: "output", id, output: { type: "end" } });
+    ide.reply({ t: "finish", id });
+  };
+  return { worker, page, ide, held, opened, finish };
+}
+
+test("requests over the IDE's exchange limit are sent once each, in order, as the IDE frees its slots", async () => {
+  const { worker, ide, held, opened, finish } = await fullIde();
+  const paths = ["/one", "/two", "/three", "/four"];
+  const waiting = paths.map(path => worker.fetch(request(path, { method: "POST", body: path }), "page")!);
+  // The first response is complete, but the IDE still holds its exchange: one more request now would be its 257th.
+  const first = await ide.next("open", 0);
+  ide.reply({ t: "output", id: first.id, output: { type: "head", status: 200, statusText: "OK", headers: [] } });
+  ide.reply({ t: "output", id: first.id, output: { type: "end" } });
+  expect((await held[0]!).status).toBe(200);
+  await Bun.sleep(20);
+  expect(opened()).toEqual([]);
+  ide.reply({ t: "finish", id: first.id });
+  await ide.next("open", MAX_EXCHANGES);
+  await Bun.sleep(20);
+  expect(opened()).toEqual(["/one"]);
+  for (const index of [1, 2, 3]) await finish(index);
+  for (const [index, path] of paths.entries()) {
+    const open = await ide.next("open", MAX_EXCHANGES + index);
+    expect(new URL(open.url).pathname).toBe(path);
+    expect(new TextDecoder().decode(open.body!)).toBe(path);
+    respond(ide, open.id, [], [`answer to ${path}`]);
+    expect(await (await waiting[index]!).text()).toBe(`answer to ${path}`);
+  }
+  expect(opened()).toEqual(paths);
+  ide.port.close();
+});
+
+test("a request that waits for a slot holds back no cookie write and no socket, so a stream that needs the socket ends", async () => {
+  const { worker, page, ide, held, opened, finish } = await fullIde();
+  const waiting = worker.fetch(request("/waiting"), "page")!;
+  const target = new URL(COOKIE_PATH, ORIGIN);
+  target.searchParams.set("line", "client=1; Path=/");
+  const write = worker.fetch(request(target.href), "page")!;
+  const channel = new MessageChannel();
+  worker.message({ data: { type: SW_SOCKET }, ports: [channel.port2], source: page });
+  const cookie = await ide.next("cookie");
+  ide.reply({ t: "cookies", id: cookie.id, cookies: [] });
+  expect((await write).status).toBe(200);
+  await ide.next("socket");
+  expect(opened()).toEqual([]);
+  // The server ends this stream because the socket opened. Its slot then goes to the request that waited.
+  await finish(7);
+  expect(await (await held[7]!).text()).toBe("");
+  respond(ide, (await ide.next("open", MAX_EXCHANGES)).id, [], ["waited"]);
+  expect(await (await waiting).text()).toBe("waited");
+  channel.port1.close();
+  ide.port.close();
+});
+
+test("a waiting request that is aborted leaves at once, alone or with every request of a closed page", async () => {
+  const { worker, ide, opened, finish } = await fullIde();
+  const single = new AbortController();
+  const closedPage = new AbortController();
+  const aborted = worker.fetch(request("/aborted", { signal: single.signal }), "page")!;
+  const closed = ["/closed-1", "/closed-2"].map(path => worker.fetch(request(path, { signal: closedPage.signal }), "other")!);
+  const live = worker.fetch(request("/live"), "page")!;
+  await Bun.sleep(20);
+  // Every slot stays taken: nothing but the abort itself answers these.
+  single.abort();
+  expect((await aborted).status).toBe(503);
+  expect(worker.attachments[0]!.waiting.size).toBe(3);
+  closedPage.abort();
+  expect((await Promise.all(closed)).map(response => response.status)).toEqual([503, 503]);
+  expect(worker.attachments[0]!.waiting.size).toBe(1);
+  expect(opened()).toEqual([]);
+  await finish(0);
+  respond(ide, (await ide.next("open", MAX_EXCHANGES)).id, [], ["live"]);
+  expect(await (await live).text()).toBe("live");
+  expect(opened()).toEqual(["/live"]);
+  ide.port.close();
+});
+
+test("requests that wait for a slot fail at once with the port, like those in flight, and are not sent anywhere", async () => {
+  const { worker, ide, held, opened } = await fullIde();
+  const waiting = ["/one", "/two"].map(path => worker.fetch(request(path), "page")!);
+  await Bun.sleep(20);
+  ide.reply({ t: "detach" });
+  const failed = await Promise.all(waiting.concat(held));
+  expect(new Set(failed.map(item => item.status))).toEqual(new Set([502]));
+  expect(await failed[0]!.text()).toContain("disconnected");
+  expect(opened()).toEqual([]);
+  ide.port.close();
+});
+
+test("requests that wait for a slot fail when the IDE tab went away without a word", async () => {
+  const { worker, clients, relays, attach } = setup({ idleCheckMs: 50 });
+  const ide = attach();
+  const held = Array.from({ length: MAX_EXCHANGES }, () => worker.fetch(request("/held"), "page")!);
+  await ide.next("open", MAX_EXCHANGES - 1);
+  const waiting = worker.fetch(request("/waiting"), "page")!;
+  await Bun.sleep(20);
+  clients.delete(relays[0]!.id);
+  expect((await waiting).status).toBe(502);
+  expect((await held[0]!).status).toBe(502);
+  ide.port.close();
+});
+
+async function compressed(value: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await new Response(new Blob([value]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+}
+
+test("a gzip answer is decoded for the page, and a gzip document gets the page script like any other", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const halves = (value: Uint8Array<ArrayBuffer>) => [value.slice(0, 7), value.slice(7)];
+  const fetched = worker.fetch(request("/data.json"), "page")!;
+  respond(ide, (await ide.next("open")).id, [["content-type", "application/json"], ["content-encoding", "GZIP"]], halves(await compressed('{"hello":"world"}')));
+  expect(await (await fetched).json()).toEqual({ hello: "world" });
+
+  const framed = worker.fetch(request("/", { mode: "navigate", destination: "iframe" }), "")!;
+  respond(ide, (await ide.next("open", 1)).id, [["content-type", "text/html"], ["content-encoding", "gzip"]], halves(await compressed("<!doctype html><p>page</p>")));
+  const page = await framed;
+  expect(page.headers.has("content-encoding")).toBe(false);
+  expect(await page.text()).toMatch(new RegExp(`^<!doctype html><script src="${SHIM_PATH}"[^>]*></script><p>page</p>$`));
+
+  // No browser is sure to decode another encoding, so its bytes and its header stay together.
+  const other = worker.fetch(request("/other", { mode: "navigate", destination: "iframe" }), "")!;
+  respond(ide, (await ide.next("open", 2)).id, [["content-type", "text/html"], ["content-encoding", "br"]], ["as sent"]);
+  expect((await other).headers.get("content-encoding")).toBe("br");
+  expect(await (await other).text()).toBe("as sent");
+  ide.port.close();
+});
+
+test("a gzip answer without a body is empty, however the server framed it", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const framings: [string, string][] = [["content-length", "0"], ["transfer-encoding", "chunked"], ["connection", "close"]];
+  for (const [index, framing] of framings.entries()) {
+    const empty = worker.fetch(request(`/empty-${index}`), "page")!;
+    respond(ide, (await ide.next("open", index)).id, [["content-encoding", "gzip"], framing], []);
+    expect(await (await empty).text()).toBe("");
+  }
+  ide.port.close();
+});
+
+test("a cancelled gzip answer ends its exchange", async () => {
+  const { worker, attach } = setup();
+  const ide = attach();
+  const fetched = worker.fetch(request("/endless"), "page")!;
+  const open = await ide.next("open");
+  ide.reply({ t: "output", id: open.id, output: { type: "accepted" } });
+  ide.reply({ t: "output", id: open.id, output: { type: "head", status: 200, statusText: "OK", headers: [["content-encoding", "gzip"]] } });
+  const chunk = (await compressed("first".repeat(100))).slice(0, 12);
+  ide.reply({ t: "output", id: open.id, output: { type: "data", chunk } }, [chunk.buffer]);
+  expect((await ide.next("input")).input).toEqual({ type: "pull" });
+  await (await fetched).body!.cancel();
+  expect((await ide.next("input", 1)).input).toEqual({ type: "end" });
   ide.port.close();
 });
 
@@ -476,4 +667,97 @@ test("the shim goes after the doctype even when the first chunk is one byte", as
   expect(await new Response(insertAfterDoctype(source, "<script></script>")).text()).toBe("<!doctype html><script></script><html></html>");
   const bare = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes("<p>no doctype</p>")); controller.close(); } });
   expect(await new Response(insertAfterDoctype(bare, "<script></script>")).text()).toBe("<script></script><p>no doctype</p>");
+});
+
+const latin1 = (text: string) => new Uint8Array(Buffer.from(text, "latin1"));
+
+test("a byte order mark and comments stay ahead of the doctype, and no byte of the document changes, wherever it is cut", async () => {
+  const mark = "\u00ef\u00bb\u00bf";
+  const doctype = "<!doctype html>";
+  const script = "<script></script>";
+  const license = `<!-- ${"license > text ".repeat(100)}-->`;
+  // What must come before the script, and what must come after it. Every character is one byte.
+  const cases = [
+    [`${mark}${doctype}`, "<p>mark</p>"],
+    [mark, "<p>mark, no doctype</p>"],
+    [`<!-- a > b, \u00e9\u00ff -->\n<!-- c --!>\n${doctype}`, "<p>comments</p>"],
+    [`${mark}\n<!--><!--->${license}${doctype}`, "<p>empty and long comments</p>"],
+    [`<?xml version="1.0"?>\n<!DOCTYPE html PUBLIC "x">`, "<p>declaration</p>"],
+    ["<!-- a comment, no doctype -->", "<p>text</p>"],
+    ["<!--!> --><!---!> -->", "<!p>not comment ends</p>"],
+    // Three bytes that a lowercased byte order mark equals are content.
+    ["", `\u00cf\u00bb\u00bf${doctype}`],
+    ["", "<!do"],
+  ] as const;
+  const insert = async (chunks: readonly string[]) => {
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(latin1(chunk));
+        controller.close();
+      },
+    });
+    return Buffer.from(await new Response(insertAfterDoctype(source, script)).arrayBuffer()).toString("latin1");
+  };
+  for (const [before, after] of cases) {
+    const document = before + after;
+    const expected = `${before}${script}${after}`;
+    expect(await insert([document])).toBe(expected);
+    expect(await insert(Array.from(document))).toBe(expected);
+    for (let cut = 0; cut <= document.length; cut++) expect(await insert([document.slice(0, cut), document.slice(cut)])).toBe(expected);
+  }
+  // A page that ends inside a comment or its doctype has no place where a script would run.
+  for (const document of ["<!-- never closed <!doctype html>", "<!doctype html"]) expect(await insert([document])).toBe(document);
+});
+
+/** Counts the bytes and characters that `run` hands to the functions that search or decode a whole range. */
+async function searched(run: () => Promise<unknown>): Promise<number> {
+  const originals = { exec: RegExp.prototype.exec, decode: TextDecoder.prototype.decode, indexOf: Uint8Array.prototype.indexOf };
+  let count = 0;
+  RegExp.prototype.exec = function (text) { count += text.length; return originals.exec.call(this, text); };
+  TextDecoder.prototype.decode = function (input, options) { count += input?.byteLength ?? 0; return originals.decode.call(this, input, options); };
+  Uint8Array.prototype.indexOf = function (wanted, from = 0) {
+    const found = originals.indexOf.call(this, wanted, from);
+    count += (found < 0 ? this.length : found + 1) - from;
+    return found;
+  };
+  try { await run(); } finally {
+    RegExp.prototype.exec = originals.exec;
+    TextDecoder.prototype.decode = originals.decode;
+    Uint8Array.prototype.indexOf = originals.indexOf;
+  }
+  return count;
+}
+
+test("a page that goes on with comments arrives as it is sent, costs work in line with its length, and can be cancelled", async () => {
+  const comment = "<!-- a > waiting -->\n";
+  for (const [opening, repeated] of [["<!--", " a > never closed -"], ["", comment]] as const) {
+    const chunk = latin1(repeated);
+    const length = 2_000;
+    let sent = 0;
+    let cancelled: unknown;
+    // The source stays open until the reader cancels it. The limit only keeps a reader that waits for its end from hanging.
+    const source = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > 2 * length) { controller.close(); return; }
+        controller.enqueue(sent++ === 0 ? latin1(opening + repeated) : chunk);
+      },
+      cancel(reason) { cancelled = reason; },
+    });
+    const reader = insertAfterDoctype(source, "<script></script>").getReader();
+    let received = 0;
+    let behind = 0;
+    const work = await searched(async () => {
+      while (received < length * chunk.length) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        received += value.length;
+        behind = Math.max(behind, sent * chunk.length + opening.length - received);
+      }
+    });
+    // A few chunks wait in the streams' own queues, and no more are asked for than the reader takes.
+    expect(behind).toBeLessThan(8 * chunk.length);
+    expect(work).toBeLessThan(3 * received);
+    await reader.cancel("closed");
+    expect(cancelled).toBe("closed");
+  }
 });

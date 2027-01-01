@@ -26,9 +26,13 @@
   let nextWorker = 0;
   let applyingEnv = false;
   let initialized = false;
+  /** Ports in the middle of a delivery batch. */
+  const delivering = new Set<PortState>();
   const ThreadMessageKind = { Message: "thread-message", Result: "thread-result" } as const;
   /** The first frame carries workerData, the environment data, the port and any inline entry. */
   const START = "start";
+  /** Messages one port delivers before other due work gets a turn: Bun's `drainBatchLimit`. */
+  const DELIVERY_LIMIT = 1024;
   /** Set while the shared objects of `workerData` are on their way. */
   let startup: ReturnType<typeof deferredInitialization> | null = null;
   let parentPort: MessagePort | null = null;
@@ -270,6 +274,7 @@
       return;
     }
     if (body.kind === "broadcast" && typeof body.name === "string") {
+      if (channels.has(body.name)) selectAccepted();
       for (const channel of channels.get(body.name) || []) BroadcastChannel.receive(channel, strictCodec.decode(body.graph));
       return;
     }
@@ -277,6 +282,15 @@
     if (body.kind === ThreadMessageKind.Result) { messaging().settle(body); return; }
     if (typeof body.child === "number") { children.get(body.child)?.event(body); return; }
     throw new Error("Unknown worker delivery");
+  }
+  /**
+   * Messages and broadcasts come through the same pipes, so what is accepted by now was posted before the work that
+   * is queued next. Every batch under way delivers all of it first.
+   */
+  function selectAccepted() {
+    for (const { batch, queue } of delivering) {
+      if (batch?.queue === queue) batch.remaining = queue.length;
+    }
   }
   /** The pipes to the parent and to the workers. */
   function pipes() {
@@ -286,10 +300,10 @@
   function pump() {
     startup?.resume();
     if (startup?.pending) return false;
-    let progress = false;
-    for (const port of localPorts.values()) progress = portOps.retry(port) || progress;
-    progress = parentChannel?.pump(incoming) || progress;
+    let progress = parentChannel?.pump(incoming) || false;
     for (const child of Array.from(children.values())) progress = child.pump() || progress;
+    // After the reads, so that a message that is here by now still joins the batch of its port.
+    for (const port of localPorts.values()) progress = portOps.retry(port) || progress;
     return progress;
   }
 
@@ -298,7 +312,8 @@
     if (!("data" in packet) || !Array.isArray(packet.ports) || !packet.ports.every(port => port instanceof MessagePort)) throw new Error("Invalid worker message packet");
     return { data: packet.data, ports: packet.ports };
   }
-  interface DeliveryBatch { queue: unknown[]; remaining: number; }
+  /** `turns` counts the messages delivered since other due work last had a turn. */
+  interface DeliveryBatch { queue: unknown[]; remaining: number; turns: number; }
   interface PortState {
     id: string; peer: string | null; version: number; sent: number; received: number;
     queue: unknown[]; pending: Map<number, Graph>; peerClosing: number | null;
@@ -373,7 +388,7 @@
         snapshot,
         validate() { if (value.#state !== state || state.phase !== "open") throw cloneError("MessagePort changed during transfer"); },
         commit() {
-          internal.messagePortRefs.delete(state);
+          internal.messagePortRefs.delete(state); delivering.delete(state);
           deleteLocalPort(state.id); value.#state = null;
           const { queue: _queue, ...metadata } = snapshot;
           root({ kind: "moving", snapshot: metadata, origin: route });
@@ -433,6 +448,8 @@
     static #retry(port: MessagePort): boolean {
       const state = port.#state;
       if (!state || state.phase === "closed") return false;
+      // Most open ports have nothing waiting, and every pump asks each of them.
+      if (state.phase === "open" && !state.batch && !state.queue.length && !state.pending.size) return false;
       try { port.#retryDelivery(state); } catch { /* still owed */ }
       return !state.scheduled && Boolean(state.batch || state.phase === "closing" || state.started && state.queue.length);
     }
@@ -544,17 +561,17 @@
     #deliver(state: PortState) {
       state.scheduled = 0;
       if (this.#state !== state || state.phase !== "open" || !state.started || !state.queue.length) return;
-      const batch = { queue: state.queue, remaining: state.queue.length };
-      state.batch = batch;
+      const batch = { queue: state.queue, remaining: state.queue.length, turns: 0 };
+      state.batch = batch; delivering.add(state);
       this.#deliverBatch(state, batch);
     }
     /** The port has moved since the last step, and has taken along what was still queued. */
-    #stopBatch(state: PortState) { state.batch = null; state.scheduled = 0; }
+    #stopBatch(state: PortState) { state.batch = null; delivering.delete(state); state.scheduled = 0; }
     #deliverBatch(state: PortState, batch: DeliveryBatch) {
       if (this.#state !== state) { this.#stopBatch(state); return; }
       state.scheduled = 0;
       if (!batch.remaining || !batch.queue.length) { this.#continueBatch(state, batch); return; }
-      batch.remaining--;
+      batch.remaining--; batch.turns++;
       const packet = messagePacket(batch.queue.shift());
       try { this.dispatchEvent(messageEvent(packet.data, packet.ports)); }
       finally { this.#continueBatch(state, batch); }
@@ -562,11 +579,12 @@
     #continueBatch(state: PortState, batch: DeliveryBatch) {
       if (this.#state !== state) { this.#stopBatch(state); return; }
       if (!batch.remaining || !batch.queue.length) {
-        state.batch = null;
+        state.batch = null; delivering.delete(state);
         if (state.phase === "closing") { this.#scheduleLocalClose(state); return; }
         this.#schedule(); this.#maybeClose(); return;
       }
-      this.#scheduleStep(state, () => this.#deliverBatch(state, batch), internal.realTimers.queueSelectedTask);
+      if (batch.turns < DELIVERY_LIMIT) { this.#scheduleStep(state, () => this.#deliverBatch(state, batch), internal.realTimers.queueSelectedTask); return; }
+      this.#scheduleStep(state, () => { batch.turns = 0; this.#deliverBatch(state, batch); });
     }
     #scheduleStep(state: PortState, callback: () => void, enqueue: (callback: () => void) => unknown = internal.realTimers.setImmediate) {
       const turn = ++state.turn;
@@ -732,9 +750,12 @@
     postMessage(value: unknown) {
       if (this.#closed) throw new DOMException("BroadcastChannel is closed.", "InvalidStateError");
       if (!arguments.length) throw new TypeError("postMessage requires a message");
+      // What a worker has posted to another one comes through here, and may still be in its pipe.
+      for (const child of children.values()) child.pump();
       // The value is read once, so everybody gets the same.
       const message = clone(value);
       const graph = route.length || children.size ? strictCodec.encode(message, undefined, { asText: true }) : null;
+      selectAccepted();
       for (const peer of channels.get(this.name) || []) if (peer !== this) BroadcastChannel.receive(peer, clone(message));
       if (graph) root({ kind: "broadcast", name: this.name, graph, source: route });
     }
@@ -947,6 +968,8 @@
         this.#error = true;
         const error = strictCodec.decode(frame.graph);
         if (error instanceof Error && typeof frame.code === "string") Object.assign(error, { code: frame.code });
+        // What the worker posted before it failed comes first.
+        selectAccepted();
         internal.realTimers.setImmediate(() => this.emit("error", error)); return;
       }
       throw new Error("Unknown worker lifecycle event");

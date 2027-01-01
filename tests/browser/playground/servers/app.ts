@@ -16,6 +16,7 @@ function serve(port: number, name: string) {
   const answers: Record<string, (request: Request) => Response> = {
     "/probe.js": () => new Response(Bun.file(`${import.meta.dir}/probe.js`)),
     "/assets/app.js": () => new Response(SCRIPT, { headers: { "content-type": "text/javascript" } }),
+    "/worker.js": () => new Response(`postMessage("worker arrived")`, { headers: { "content-type": "text/javascript" } }),
     "/logo.svg": () => new Response(LOGO, { headers: { "content-type": "image/svg+xml" } }),
     "/api/name": () => new Response(name),
     "/api/request": ({ headers }) => Response.json({ cookie: headers.get("cookie") ?? "", host: headers.get("host"), origin: headers.get("origin") }),

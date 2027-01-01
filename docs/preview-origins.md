@@ -34,15 +34,23 @@ preview frame ── fetch ──> service worker of the preview origin ── M
 2. The relay frame registers the service worker and signals ready. The IDE sends a `MessagePort`,
    the relay forwards it, and the worker confirms on it. Once the IDE replies, the worker uses the
    port and the IDE shows the preview. Restarted dev servers keep their relay frame and get a new
-   port. The IDE closes an old port only after the worker confirms it, because WebKit crashes the
-   page if a port closes in transit.
+   port. A frame that did not answer within a minute is removed, and the next start of the server
+   mounts a new one. The IDE closes an old port only after the worker confirms it, because WebKit
+   crashes the page if a port closes in transit.
 3. The worker sends each request's method, unchanged URL, header pairs, and buffered body over the
    port. The IDE passes the request to Waffle with that port's single authorization grant and
-   streams the response back.
+   streams the response back. The IDE holds at most 256 requests per port. Further ones wait in the
+   worker, oldest first, until the IDE frees a slot. Cookie writes and sockets don't wait for them, so
+   a waiting request carries the cookies of the moment it leaves.
 4. Browsers stop idle service workers and drop their ports. A restarted worker asks visible relay
    frames for a new one, and the IDE sends a fresh channel for that server.
 5. When several tabs share a workspace, only the tab running the dev server attaches the relay.
    Preview frames in other tabs load the same origin and route through that tab.
+
+The browser never decodes a service worker's response, so the worker undoes gzip and drops the
+`Content-Encoding` header. It adds `Cross-Origin-Embedder-Policy: require-corp` to framed documents
+and dedicated worker scripts that send no compatible policy, because the isolated IDE page's browser
+refuses them otherwise.
 
 Service workers cannot carry WebSockets, so the worker injects a script into HTML documents. It
 replaces same-origin `WebSocket` calls with a direct `MessagePort` to the IDE, so hot-reload sockets
@@ -72,8 +80,9 @@ script-visible mirror, and script writes apply before later requests leave. Cook
 pass through the shim or a forwarded `Set-Cookie` land in this jar, not the browser's store, so
 third-party cookie rules do not affect them. A cookie the browser sets natively, outside the shim,
 is a separate browser cookie and follows the same-site rules below.
-Persistent workspaces save jars in the IDE origin's `localStorage`; memory workspaces keep them only
-in memory.
+A jar lasts as long as the IDE's `RootPreviews`, so restarting the dev server signs nobody out.
+Persistent workspaces also save jars in the IDE origin's `localStorage`; memory workspaces keep them
+only in memory.
 
 The jar records `SameSite` without enforcing it because a preview is always first-party to itself.
 
