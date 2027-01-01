@@ -35,7 +35,7 @@ not prove the shape of values from untyped callers. Mutable fields are still rea
 inside deferred callbacks and after Blob conversion, not captured earlier. Queue
 bookkeeping uses a synchronous helper without introducing another await. The
 absent close timer is passed to clearTimeout as undefined rather than null.
-Tests pin these exact changes and compare queued sends against the old source.
+Tests check the order of queued sends and the failures for missing state.
 
 Three dynamic-boundary assertion exceptions remain intentionally visible. A caught
 code keeps its raw value so each comparison and bitwise operation performs its
@@ -68,9 +68,9 @@ with synthetic byte connections to pin both handler lookups, the second receiver
 getter failures, one code lookup, four independently varying coercions, BigInt
 bitwise failures, raw close-code identity, and falsy getter/coercion throws.
 The latter are adapter JavaScript controls, not claims that Bun's native socket
-API exposes the same internal hooks. The syntax inverse explicitly reverses the
-message conversion as well as the earlier dispatcher and state checks; it still
-pins the original source hash and rejects mutations to those changes.
+API exposes the same internal hooks. Dispatch is checked by its behavior: each
+event reaches its own handler on the current handlers object, and a failure
+reaches `error`.
 
 Missing internal state fails at the explicit check, so invalid partial handshakes
 can fail earlier and null-dereference error messages change. This is a deliberate
@@ -81,18 +81,18 @@ only adapts the JavaScript WebSocket API to the existing byte connection.
 
 ## Close without a status code
 
-`WebSocket.close()` with no code sends a close frame with an empty body, so the server reports 1005, as browsers and native Bun do; a reason without a code sends 1000. The peer's `close(null)` sends that empty frame, and server sockets keep their default of 1000. `scripts/runtime-websocket.test.ts` pins the new syntax hash, and the `server.stop` check of `tests/fixtures/bun-probe-serve` compares the close codes with native Bun.
+`WebSocket.close()` with no code sends a close frame with an empty body, so the server reports 1005, as browsers and native Bun do; a reason without a code sends 1000. The peer's `close(null)` sends that empty frame, and server sockets keep their default of 1000. The `server.stop` check of `tests/fixtures/bun-probe-serve` compares the close codes with native Bun.
 
-A handshake response whose header block is complete but holds a field name or value that `Headers` rejects fails with `Invalid WebSocket handshake` and close code 1002, the same as any other invalid response. Before, the `Headers.append` throw escaped the data callback and left the socket in `CONNECTING`. `scripts/runtime-websocket.test.ts` pins the new syntax hash.
+A handshake response whose header block is complete but holds a field name or value that `Headers` rejects fails with `Invalid WebSocket handshake` and close code 1006, the same as any other rejected response and as in Bun. Before, the `Headers.append` throw escaped the data callback and left the socket in `CONNECTING`.
 
 For the repository's lint rules, the server error handler's result is discarded with an explicit `void`; a rejection from an async handler stays unhandled, as a synchronous throw does. It does not change behavior.
 
 ## Closing behind a queued Blob
 
-Reading a `Blob` is asynchronous here, so a `Blob` and everything sent after it wait in a queue. `close()` moves the socket to `CLOSING` at once and refuses later sends, but the close frame now waits until the queue is written. Before, the close frame went out first and the queued messages were dropped. Queued bytes are copied at `send()`, `ping()` and `pong()`, so the caller can reuse its buffer. If the other side closes first, or the connection ends, what is still queued is dropped. Messages that arrive while the queue drains are not dispatched, as the socket is already closing. Bun writes an in-memory `Blob` synchronously in `WebSocket.cpp`, so it needs no such queue; the order that the server sees is the same.
+Reading a `Blob` is asynchronous here, so a `Blob` and everything sent after it wait in a queue. `close()` moves the socket to `CLOSING` at once and refuses later sends, but the close frame now waits until the queue is written. Before, the close frame went out first and the queued messages were dropped. Queued bytes are copied at `send()`, `ping()` and `pong()`, so the caller can reuse its buffer. If the other side closes first, or the connection ends, what is still queued is dropped. Messages, pings and pongs that arrive while the queue drains are not dispatched, as the socket is already closing. Once the close frame is out, neither side answers a ping any more, as in Bun. Bun writes an in-memory `Blob` synchronously in `WebSocket.cpp`, so it needs no such queue; the order that the server sees is the same.
 
-The ten-second limit for the answer to a close frame starts when that frame is written, so a slow `Blob` gets the time it needs. A `Blob` that never finishes keeps the socket closing until the other side ends it or the program calls `terminate()`, which works in either wait and reports 1006. A read that fails while the socket is open reports one error and one close event with 1006, and one that finishes or fails after the end changes nothing. The end of the connection empties the queue and its part of `bufferedAmount`.
+The ten-second limit for the answer to a close frame starts when that frame is written, so a slow `Blob` gets the time it needs. The limit starts again as long as the queue in front of the host got shorter, so a slow peer gets everything that was sent. A peer that took nothing in one such period, or did not answer, ends with 1006, so at most twenty seconds after the last bytes left the queue. Bytes that the host has already taken are not visible here, so a peer that needs more than ten seconds for those alone is still cut off; Bun has no limit at all. A `Blob` that never finishes keeps the socket closing until the other side ends it or the program calls `terminate()`, which works in either wait and reports 1006. A read that fails while the socket is open reports one error and one close event with 1006, and one that finishes or fails after the end changes nothing. The end of the connection empties the queue and its part of `bufferedAmount`.
 
 `ServerWebSocket.cork()` calls its callback with the socket as argument and receiver and returns the callback's result, like `cork` in Bun's `ServerWebSocket.rs`. The adapter still writes each frame at once.
 
-`scripts/runtime-websocket.test.ts` holds a `Blob` back to check the order, and pins the new syntax hash. `tests/fixtures/runtime-ts-websocket` compares both with native Bun.
+`scripts/runtime-websocket.test.ts` holds a `Blob` back to check the order. `tests/fixtures/runtime-ts-websocket` compares both with native Bun.

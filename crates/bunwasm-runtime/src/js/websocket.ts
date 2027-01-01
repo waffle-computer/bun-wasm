@@ -7,6 +7,7 @@
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const MAX_PAYLOAD = 16 * 1024 * 1024;
+  const CLOSE_LIMIT_MS = 10000;
   const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
   function present<T>(value: T | null | undefined): T {
@@ -154,13 +155,14 @@
     }
     receive({ fin, opcode, bytes }: BunWasm.WebSocketFrame) {
       if (opcode === 8) return this.receiveClose(bytes);
+      // After the close frame nothing else is answered or reported.
+      if (this.state !== 1) return;
       if (opcode === 9) {
         this.sendFrame(10, bytes);
         this.hooks.ping?.(Buffer.from(bytes));
         return;
       }
       if (opcode === 10) return this.hooks.pong?.(Buffer.from(bytes));
-      if (this.state !== 1) return;
       if (opcode === 0 && !this.fragmentOpcode) throw new Error("Unexpected WebSocket continuation");
       if (opcode !== 0 && this.fragmentOpcode) throw new Error("Expected WebSocket continuation");
       if (opcode !== 0) this.fragmentOpcode = opcode;
@@ -206,8 +208,16 @@
       const bytes = code === null ? new Uint8Array(0) : closePayload(code, reason);
       if (this.state !== 1) return;
       this.state = 2;
-      this.closeTimer = setTimeout(() => this.conn.destroy(), 10000);
+      this.limitClose();
       this.sendFrame(8, bytes);
+    }
+    // Ends a peer that took no queued bytes for ten seconds, or did not answer the close frame in that time.
+    limitClose() {
+      const queued = this.bufferedAmount;
+      this.closeTimer = setTimeout(() => {
+        if (this.bufferedAmount >= queued) return this.conn.destroy();
+        this.limitClose();
+      }, CLOSE_LIMIT_MS);
     }
     terminate() {
       this.conn.destroy();
@@ -375,14 +385,14 @@
         this._conn.write(encoder.encode(lines.concat(["", ""]).join("\r\n")));
         this._conn.startReading();
       }
-      _fail(err: unknown, code = 1006) {
+      _fail(err: unknown) {
         if (this._state === 3) return;
         this._state = 3;
         this._conn?.destroy();
         const message = (err as { message?: unknown }).message;
         // Defer coercion until the constructor reads message. String() would accept Symbols.
         event(this, "error", { error: err, get message() { return message === undefined ? "" : `${message}`; } });
-        event(this, "close", { code, reason: "", wasClean: false });
+        event(this, "close", { code: 1006, reason: "", wasClean: false });
       }
       _handshake(bytes: Uint8Array) {
         this._head = internal.concatBytes([present(this._head), bytes]);
@@ -391,10 +401,10 @@
         if (end < 0 && this._head.length < 16384) return;
         const lines = text.slice(0, end).split("\r\n");
         const headers = responseHeaders(lines);
-        if (!headers) return this._fail(new Error("Invalid WebSocket handshake"), 1002);
+        if (!headers) return this._fail(new Error("Invalid WebSocket handshake"));
         const protocol = headers.get("sec-websocket-protocol");
         const validProtocol = protocol === null ? this._protocols.length === 0 : this._protocols.includes(protocol);
-        if (end < 0 || end > 16384 || !/^HTTP\/1\.1 101(?: |$)/.test(lines[0]) || headers.get("upgrade")?.toLowerCase() !== "websocket" || !headers.get("connection")?.toLowerCase().split(/\s*,\s*/).includes("upgrade") || headers.get("sec-websocket-accept") !== acceptKey(present(this._key)) || headers.has("sec-websocket-extensions") || !validProtocol) return this._fail(new Error("Invalid WebSocket handshake"), 1002);
+        if (end < 0 || end > 16384 || !/^HTTP\/1\.1 101(?: |$)/.test(lines[0]) || headers.get("upgrade")?.toLowerCase() !== "websocket" || !headers.get("connection")?.toLowerCase().split(/\s*,\s*/).includes("upgrade") || headers.get("sec-websocket-accept") !== acceptKey(present(this._key)) || headers.has("sec-websocket-extensions") || !validProtocol) return this._fail(new Error("Invalid WebSocket handshake"));
         this.protocol = protocol || "";
         const initial = this._head.slice(end + 4);
         this._head = null;
@@ -404,8 +414,8 @@
             if (this._state === 1) event(this, "message", { data: this._binary(data), origin: new URL(this.url).origin });
           },
           error: (err) => event(this, "error", { error: err, message: err.message }),
-          ping: (data) => event(this, "ping", { data: this._binary(data) }),
-          pong: (data) => event(this, "pong", { data: this._binary(data) }),
+          ping: (data) => { if (this._state === 1) event(this, "ping", { data: this._binary(data) }); },
+          pong: (data) => { if (this._state === 1) event(this, "pong", { data: this._binary(data) }); },
           close: ({ code, reason, clean }) => {
             this._sendQueue = [];
             this._pendingBytes = 0;

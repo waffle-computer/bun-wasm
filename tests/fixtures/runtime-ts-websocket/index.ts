@@ -7,7 +7,7 @@ const serverClosed = Promise.withResolvers<void>();
 const server = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch(request, server) {
-    if (server.upgrade(request, { data: "typed peer" })) return;
+    if (!request.url.endsWith("/rejected") && server.upgrade(request, { data: "typed peer" })) return;
     return new Response("not upgraded", { status: 400 });
   },
   websocket: {
@@ -18,6 +18,11 @@ const server = Bun.serve({
       assert.equal(socket.isSubscribed("fixture"), true);
     },
     message(socket, data) {
+      if (data === "ping me") {
+        socket.ping("a");
+        socket.pong("b");
+        return;
+      }
       serverLog.push(String(data));
       const sent = socket.cork(function(this: unknown, corked) {
         assert.equal(corked, socket);
@@ -86,6 +91,28 @@ async function terminateAfterClose() {
   console.log("terminated:", event.code, event.wasClean, closes);
 }
 
+// The server answers "ping me" before it reads the close frame, so that ping and pong reach a closing socket.
+async function pingWhileClosing() {
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}/pinged`);
+  const events: string[] = [];
+  const closed = new Promise<void>((resolve) => { socket.onclose = event => { events.push(`close ${event.code}`); resolve(); }; });
+  socket.addEventListener("ping", () => events.push("ping"));
+  socket.addEventListener("pong", () => {
+    events.push("pong");
+    socket.send("ping me");
+    socket.close(1000);
+  });
+  socket.onopen = () => { socket.send("ping me"); };
+  await closed;
+  console.log("pinged while closing:", events.join(", "));
+}
+
+async function rejectedHandshake() {
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}/rejected`);
+  const event = await new Promise<CloseEvent>((resolve) => { socket.onclose = resolve; });
+  console.log("rejected:", event.code, event.wasClean);
+}
+
 try {
   const socket = new WebSocket(`ws://127.0.0.1:${server.port}/fixture`);
   assert.equal(socket.readyState, 0);
@@ -117,6 +144,8 @@ try {
   await closeAfterBlob();
   await reuseAfterSend();
   await terminateAfterClose();
+  await pingWhileClosing();
+  await rejectedHandshake();
 } finally {
   await server.stop(true);
 }

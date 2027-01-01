@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import ts from "typescript-api";
-import { runtimeSyntax, withoutPrimordials } from "./runtime-syntax";
 import { join, resolve } from "node:path";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -42,11 +41,6 @@ test("WebSocket rejects unsupported TLS options before native connection or head
   expect(() => new Socket("ws://127.0.0.1/", { proxy: "fixture" })).toThrow("WebSocket proxy and TLS options are not supported by this networking host");
 });
 
-// Updated when close() without a code began sending no status, and when a malformed handshake header began failing the
-// handshake (docs/bun-patches/typed-websocket-byte-stream-adapter.md). Updated for the lint-only `void` on the error
-// handler's result. Updated when close() began waiting for queued sends, terminate() began
-// ending that wait and cork() began passing its socket.
-const originalHash = "368c1dd375f8e2de5c2f8704f30c91d469cb6bc1186dda27843e35f0e0920374";
 const sourcePath = join(root, "crates/bunwasm-runtime/src/js/websocket.ts");
 
 function emittedSource() {
@@ -55,145 +49,6 @@ function emittedSource() {
   expect(result.exitCode).toBe(0);
   return readFileSync(output, "utf8");
 }
-
-const dispatch = `const callHandler = (invocation) => {
-  const current = handlers();
-  switch (invocation[0]) {
-    case "open": return current.open?.(socket);
-    case "message": return current.message?.(socket, invocation[1]);
-    case "ping": return current.ping?.(socket, invocation[1]);
-    case "pong": return current.pong?.(socket, invocation[1]);
-    case "error": return current.error?.(socket, invocation[1]);
-    case "close": return current.close?.(socket, invocation[1], invocation[2]);
-    case "drain": return current.drain?.(socket);
-  }
-  const unhandled = invocation;
-  return unhandled;
-};`;
-const invoke = `const invoke = (...invocation) => {
-  try {
-    const result = callHandler(invocation);
-    if (result && typeof result.then === "function") result.catch((err) => invokeError(err));
-  } catch (err) { invokeError(err); }
-};`;
-const originalInvoke = `const invoke = (name, ...args) => {
-  try {
-    const result = handlers()[name]?.(socket, ...args);
-    if (result && typeof result.then === "function") result.catch((err) => invokeError(err));
-  } catch (err) { invokeError(err); }
-};`;
-
-const presentState = `function present(value) {
-  if (value === null || value === undefined) throw new TypeError("Missing WebSocket state");
-  return value;
-}`;
-const sendQueued = `_sendQueued(item, bytes) {
-  this._sendQueue.shift();
-  this._pendingBytes -= item.size;
-  const peer = present(this._peer);
-  if (peer.state === 1) peer.sendFrame(item.opcode, bytes);
-}`;
-
-function originalStateSyntax(text: string) {
-  const parsed = ts.createSourceFile("factory.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const edits: { start: number; end: number; replacement: string }[] = [];
-  const calls: string[] = [];
-  function replace(node: ts.Node, replacement: string) {
-    edits.push({ start: node.getStart(parsed), end: node.end, replacement });
-  }
-  function visit(node: ts.Node) {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === "present") {
-      expect(runtimeSyntax(node.getText(parsed))).toBe(runtimeSyntax(presentState));
-      replace(node, "");
-      return;
-    }
-    if (ts.isMethodDeclaration(node) && node.name.getText(parsed) === "_sendQueued") {
-      expect(runtimeSyntax(node.getText(parsed))).toBe(runtimeSyntax(sendQueued));
-      replace(node, "");
-      return;
-    }
-    if (ts.isCallExpression(node)) inspectCall(node);
-    ts.forEachChild(node, visit);
-  }
-  function argument(node: ts.CallExpression) {
-    const value = node.arguments[0];
-    if (!value || node.arguments.length !== 1) throw new Error("Expected one state argument");
-    return value.getText(parsed);
-  }
-  function inspectCall(node: ts.CallExpression) {
-    const name = node.expression.getText(parsed);
-    if (name === "present") {
-      const value = argument(node);
-      calls.push(value);
-      replace(node, `(${value})`);
-    }
-    if (name === "clearTimeout") {
-      expect(runtimeSyntax(argument(node))).toBe(runtimeSyntax("this.closeTimer ?? undefined"));
-      replace(node, "clearTimeout(this.closeTimer)");
-    }
-    if (name === "this._sendQueued") replace(node, "this._sendQueue.shift(); this._pendingBytes -= item.size; if (this._peer.state === 1) this._peer.sendFrame(item.opcode, bytes)");
-  }
-  visit(parsed);
-  expect(calls).toEqual(["this._conn", "this._head", "this._key", "this._conn", "this._peer", "this._sendQueue[0]", "this._peer", "this._peer"]);
-  expect(edits).toHaveLength(12);
-  edits.sort((left, right) => right.start - left.start);
-  for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
-  return text;
-}
-
-const failureMessage = `_fail(err, code = 1006) {
-  if (this._state === 3) return;
-  this._state = 3;
-  this._conn?.destroy();
-  const message = (err).message;
-  event(this, "error", { error: err, get message() { return message === undefined ? "" : \`\${message}\`; } });
-  event(this, "close", { code, reason: "", wasClean: false });
-}`;
-const originalFailureMessage = `_fail(err, code = 1006) {
-  if (this._state === 3) return;
-  this._state = 3;
-  this._conn?.destroy();
-  event(this, "error", { error: err, message: (err).message });
-  event(this, "close", { code, reason: "", wasClean: false });
-}`;
-
-function originalSyntax(text: string) {
-  text = originalStateSyntax(withoutPrimordials(text));
-  const parsed = ts.createSourceFile("factory.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const edits: { start: number; end: number; replacement: string }[] = [];
-  function visit(node: ts.Node) {
-    if (ts.isMethodDeclaration(node) && node.name.getText(parsed) === "_fail") {
-      expect(runtimeSyntax(node.getText(parsed))).toBe(runtimeSyntax(failureMessage));
-      edits.push({ start: node.getStart(parsed), end: node.end, replacement: originalFailureMessage });
-      return;
-    }
-    if (ts.isVariableStatement(node)) inspectDeclaration(node);
-    ts.forEachChild(node, visit);
-  }
-  function inspectDeclaration(node: ts.VariableStatement) {
-    const name = node.declarationList.declarations[0]?.name.getText(parsed);
-    if (name !== "callHandler" && name !== "invoke") return;
-    expect(runtimeSyntax(node.getText(parsed))).toBe(runtimeSyntax(name === "callHandler" ? dispatch : invoke));
-    edits.push({ start: node.getStart(parsed), end: node.end, replacement: name === "callHandler" ? "" : originalInvoke });
-  }
-  visit(parsed);
-  expect(edits).toHaveLength(3);
-  edits.sort((left, right) => right.start - left.start);
-  for (const edit of edits) text = text.slice(0, edit.start) + edit.replacement + text.slice(edit.end);
-  return createHash("sha256").update(runtimeSyntax(text)).digest("hex");
-}
-
-test("WebSocket syntax differs only by checked dispatch, state checks and native message conversion", () => {
-  expect(originalSyntax(emittedSource())).toBe(originalHash);
-});
-
-test("WebSocket syntax proof rejects a wrong handler or reordered failure", () => {
-  const emitted = emittedSource();
-  expect(() => originalSyntax(emitted.replace('current.pong?.(socket, invocation[1])', 'current.ping?.(socket, invocation[1])'))).toThrow();
-  expect(() => originalSyntax(emitted.replace('this._state = 3;', 'this._state = 2;'))).toThrow();
-  expect(() => originalSyntax(emitted.replace('value === null || value === undefined', 'value === null'))).toThrow();
-  expect(() => originalSyntax(emitted.replace('message === undefined ? "" : `${message}`', 'String(message)'))).toThrow();
-});
 
 function field(value: unknown, key: PropertyKey): unknown {
   if (value === null || typeof value !== "object" && typeof value !== "function") throw new TypeError("Expected an object");
@@ -227,38 +82,32 @@ function server(source: string, connection: Connection, handlers: () => object) 
   return call(api, "serverSocket", [connection, handlers, {}, () => {}, () => 0]);
 }
 
-async function dispatchTrace(source: string) {
+test("ServerWebSocket calls each event's own handler on the current handlers, and reports its failures to error", async () => {
   const trace: unknown[] = [];
-  const failure = new Error("synthetic callback failure");
+  const failure = new Error("handler failure");
   const connection = new Connection();
-  let expectedReceiver: object = {};
   const handlers = {
-    open(socket: unknown) { trace.push(["open", this === expectedReceiver, field(socket, "readyState")]); },
-    message(_socket: unknown, data: unknown) { trace.push(["message", this === expectedReceiver, data]); throw failure; },
-    drain(_socket: unknown) { trace.push(["drain", this === expectedReceiver]); return Promise.reject(failure); },
-    error(_socket: unknown, error: unknown) { trace.push(["error", this === expectedReceiver, error === failure]); },
-    close(_socket: unknown, code: number, reason: string) { trace.push(["close", this === expectedReceiver, code, reason]); },
+    open(this: unknown, socket: unknown) { trace.push(["open", this === handlers, field(socket, "readyState")]); },
+    message(this: unknown, _socket: unknown, data: unknown) { trace.push(["message", this === handlers, data]); throw failure; },
+    ping(this: unknown, _socket: unknown, data: unknown) { trace.push(["ping", this === handlers, String(data)]); },
+    pong(this: unknown, _socket: unknown, data: unknown) { trace.push(["pong", this === handlers, String(data)]); },
+    drain(this: unknown) { trace.push(["drain", this === handlers]); return Promise.reject(failure); },
+    error(this: unknown, _socket: unknown, error: unknown) { trace.push(["error", this === handlers, error === failure]); },
+    close(this: unknown, _socket: unknown, code: number, reason: string) { trace.push(["close", this === handlers, code, reason]); },
   };
-  const observed = new Proxy(handlers, { get(target, name, receiver) { trace.push(["get", String(name)]); return Reflect.get(target, name, receiver); } });
-  expectedReceiver = observed;
-  const active = server(source, connection, () => { trace.push("provider"); return observed; });
+  let current: object = {};
+  const active = server(emittedSource(), connection, () => current);
+  // Bun.serve's reload() replaces the handlers of open sockets.
+  current = handlers;
   call(active, "activate", [new Uint8Array([0x81, 0x81, 0, 0, 0, 0, 120])]);
+  connection.onData?.(new Uint8Array([0x89, 0x81, 0, 0, 0, 0, 121, 0x8a, 0x81, 0, 0, 0, 0, 122]));
   connection.onDrain?.();
   await Promise.resolve();
   connection.onClose?.();
-  return trace;
-}
-
-test("WebSocket synthetic dispatch preserves provider reads, receiver, arguments and failures", async () => {
-  const before = readFileSync(join(root, "crates/bunwasm-runtime/src/js/websocket.ts"), "utf8");
-  const emitted = emittedSource();
-  expect(originalSyntax(emitted)).toBe(originalHash);
-  const original = originalStateSyntax(emitted).replace(/const callHandler = [\s\S]*?(?=    const invokeError)/, originalInvoke + "\n");
-  const expected = await dispatchTrace(original);
-  expect(await dispatchTrace(emitted)).toEqual(expected);
-  expect(expected).toContainEqual(["message", true, "x"]);
-  expect(expected).toContainEqual(["error", true, true]);
-  expect(before).toContain("const unhandled: never = invocation");
+  expect(trace).toEqual([
+    ["open", true, 1], ["message", true, "x"], ["error", true, true], ["ping", true, "y"], ["pong", true, "z"],
+    ["drain", true], ["error", true, true], ["close", true, 1006, ""],
+  ]);
 });
 
 function setField(receiver: unknown, key: PropertyKey, value: unknown) {
@@ -327,7 +176,6 @@ async function queuedTrace(source: string) {
 
 test("WebSocket queue keeps byte order and reads the current peer after Blob await", async () => {
   const source = emittedSource();
-  expect(await queuedTrace(source)).toEqual(await queuedTrace(originalStateSyntax(source)));
   expect(await queuedTrace(source)).toEqual([[2, [97]], [2, [98]], 0, false]);
 });
 
@@ -473,6 +321,44 @@ test("WebSocket close gives a slow Blob its time and limits only the wait for th
   expect(field(socket, "bufferedAmount")).toBe(0);
 });
 
+test("WebSocket close waits for a slow peer while queued bytes leave, and then ends one that stops or never answers", () => {
+  for (const [name, queued] of [["answers nothing", [30, 20, 0, 0]], ["stops taking bytes", [30, 20, 20]], ["takes nothing", [30, 30]]] as const) {
+    const timers: (() => void)[] = [];
+    const { socket, connection, events } = openClient(timers);
+    setField(connection, "bufferedAmount", queued[0]);
+    call(socket, "close", [4002, "bye"]);
+    for (const [turn, left] of queued.slice(1).entries()) {
+      expect([name, timers.length, field(connection, "closed")]).toEqual([name, turn + 1, false]);
+      setField(connection, "bufferedAmount", left);
+      timers[turn]?.();
+    }
+    expect([name, field(connection, "closed")]).toEqual([name, true]);
+    timers.at(-1)?.();
+    expect(events).toEqual([["close", 1006, false]]);
+  }
+});
+
+const ping = [0x89, 1, 65];
+const pong = [0x8a, 1, 65];
+
+test("WebSocket gives no ping or pong event and sends no answer once it is closing", () => {
+  for (const blob of [null, new HeldBlob(["one"])]) {
+    const { socket, connection, frames, destroy } = openClient([]);
+    const seen: string[] = [];
+    for (const type of ["ping", "pong"]) call(socket, "addEventListener", [type, () => seen.push(type)]);
+    call(connection, "onData", [new Uint8Array(ping.concat(pong))]);
+    expect(seen).toEqual(["ping", "pong"]);
+    if (blob) call(socket, "send", [blob]);
+    call(socket, "close", [4002, "bye"]);
+    frames.length = 0;
+    call(connection, "onData", [new Uint8Array(ping.concat(pong))]);
+    expect(seen).toEqual(["ping", "pong"]);
+    // While a Blob is read the close frame is not out yet, so the server still gets its pong.
+    expect(frames.map(({ opcode }) => opcode)).toEqual(blob ? [10] : []);
+    destroy();
+  }
+});
+
 test("WebSocket reports one end when the peer goes away while a Blob is read, whatever the Blob does next", async () => {
   const ends: [unknown[], (connection: unknown, destroy: () => void) => void][] = [
     [["close", 1006, false], (_connection, destroy) => destroy()],
@@ -550,13 +436,16 @@ test("WebSocket state checks reject missing peer and handshake input rather than
   expect(() => call(socket, "_handshake", [new Uint8Array([1])])).toThrow(TypeError);
 });
 
-test("WebSocket fails a complete handshake response with a malformed header instead of staying connecting", () => {
-  const socket = client(emittedSource());
-  const events: unknown[] = [];
-  for (const type of ["open", "error", "close"]) call(socket, "addEventListener", [type, (event: Event) => events.push([type, field(event, "code") ?? field(event, "message")])]);
-  call(socket, "_handshake", [new TextEncoder().encode("HTTP/1.1 101 Switching Protocols\r\nBad Name: x\r\n\r\n")]);
-  expect(events).toEqual([["error", "Invalid WebSocket handshake"], ["close", 1002]]);
-  expect(field(socket, "readyState")).toBe(3);
+test("WebSocket fails a rejected or malformed handshake response with 1006", () => {
+  const source = emittedSource();
+  for (const response of ["HTTP/1.1 404 Not Found\r\n\r\n", "HTTP/1.1 101 Switching Protocols\r\nBad Name: x\r\n\r\n"]) {
+    const socket = client(source);
+    const events: unknown[] = [];
+    for (const type of ["open", "error", "close"]) call(socket, "addEventListener", [type, (event: Event) => events.push([type, field(event, "code") ?? field(event, "message")])]);
+    call(socket, "_handshake", [new TextEncoder().encode(response)]);
+    expect(events).toEqual([["error", "Invalid WebSocket handshake"], ["close", 1006]]);
+    expect(field(socket, "readyState")).toBe(3);
+  }
 });
 
 test("WebSocket retains only the three explicit dynamic-boundary assertion exceptions", () => {
