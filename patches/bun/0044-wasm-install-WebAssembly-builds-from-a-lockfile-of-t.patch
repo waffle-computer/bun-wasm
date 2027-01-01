@@ -1,4 +1,4 @@
-From 0c4317cecbf2589db92a6dceef775b54565f5023 Mon Sep 17 00:00:00 2001
+From 499a6b056e87c74a868194157d791868b3bc9e50 Mon Sep 17 00:00:00 2001
 From: Shaul Lavochkin <shaul9191@gmail.com>
 Date: Thu, 31 Dec 2026 17:41:57 +0200
 Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
@@ -8,7 +8,7 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
  .../PackageManager/PackageManagerEnqueue.rs   |  92 +--
  .../PackageManager/PackageManagerOptions.rs   |  13 +-
  .../PackageManager/install_with_manager.rs    |  91 +--
- src/install/PackageManager/page_lockfile.rs   | 590 ++++++++++++++++++
+ src/install/PackageManager/page_lockfile.rs   | 591 ++++++++++++++++++
  src/install/PackageManager/page_needs.rs      | 178 ++++++
  src/install/PackageManager/page_record.rs     | 172 +++++
  src/install/PackageManager/runTasks.rs        |   6 +-
@@ -19,7 +19,7 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
  src/install/prune.rs                          |  21 +-
  src/install/wasi_platform.rs                  | 386 ++++++------
  src/install_types/resolver_hooks.rs           |   4 +-
- 14 files changed, 1253 insertions(+), 364 deletions(-)
+ 14 files changed, 1254 insertions(+), 364 deletions(-)
  create mode 100644 src/install/PackageManager/page_lockfile.rs
  create mode 100644 src/install/PackageManager/page_needs.rs
  create mode 100644 src/install/PackageManager/page_record.rs
@@ -375,10 +375,10 @@ index 54bdb5e7..a30ed43e 100644
          run_root_lifecycle_scripts(manager, ctx, log_level)?;
 diff --git a/src/install/PackageManager/page_lockfile.rs b/src/install/PackageManager/page_lockfile.rs
 new file mode 100644
-index 00000000..649bd4d6
+index 00000000..68bc6c70
 --- /dev/null
 +++ b/src/install/PackageManager/page_lockfile.rs
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,591 @@
 +//! The packages that an install in a page puts into `node_modules`.
 +//!
 +//! `bun.lock` is what Bun on Linux would write: it names `esbuild`, whose program no page can run.
@@ -407,7 +407,8 @@ index 00000000..649bd4d6
 +/// Returns false if the packages are for another machine (`--cpu`), or are not placed at all.
 +pub(crate) fn is_for_page(manager: &PackageManager) -> bool {
 +    manager.options.cpu == crate::npm::Architecture::CURRENT
-+        && manager.options.do_.install_packages()
++        // `bun prune --dry-run` doesn't install, but it compares with what an install places.
++        && (manager.options.do_.install_packages() || manager.subcommand == Subcommand::Prune)
 +        && !manager.options.runtime_auto_install
 +}
 +

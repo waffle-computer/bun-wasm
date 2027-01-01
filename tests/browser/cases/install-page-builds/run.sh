@@ -61,6 +61,11 @@ for linker in hoisted isolated; do
   install install --linker $linker; rm -f $record; install prune; runs esbuild tool
   echo '{"name":"app","dependencies":{"esbuild":"0.1.0","tool":"1.0.0"}}' > package.json; install install --lockfile-only; install prune; runs esbuild tool; ls node_modules/helper 2>&1 | grep -c 'No such file'
 done
+# A dry run names what the real one removes.
+for linker in hoisted isolated; do
+  project "dry-run-$linker" '{"name":"app","dependencies":{"esbuild":"0.1.0","for-wasm32-and-x64":"1.0.0"}}'
+  install install --linker $linker; install prune --dry-run; grep '^- ' "$here/log"; install prune; grep '^- ' "$here/log"; runs esbuild for-wasm32-and-x64
+done
 
 # The project's own packages may change, if it says so.
 project tarball '{"name":"app","dependencies":{"esbuild":"0.1.0","pkg":"http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz"}}'

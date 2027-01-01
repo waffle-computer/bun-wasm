@@ -180,6 +180,18 @@ bun prune → 0
 esbuild 0.1.0 runs
 tool 1.0.0 runs
 1
+# dry-run-hoisted
+bun install --linker hoisted → 0
+bun prune --dry-run → 0
+bun prune → 0
+esbuild 0.1.0 runs
+for-wasm32-and-x64 1.0.0 runs
+# dry-run-isolated
+bun install --linker isolated → 0
+bun prune --dry-run → 0
+bun prune → 0
+esbuild 0.1.0 runs
+for-wasm32-and-x64 1.0.0 runs
 # tarball
 bun install → 0
 bun install --force → 0
