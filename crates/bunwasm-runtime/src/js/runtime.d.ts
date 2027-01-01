@@ -14,6 +14,8 @@ declare namespace BunWasm {
   /** Builtins captured by bootstrap.js before user code can replace the globals. */
   interface Primordials {
     readonly Boolean: BooleanConstructor;
+    readonly FinalizationRegistry: FinalizationRegistryConstructor;
+    readonly objectEntries: typeof Object.entries;
   }
   interface Internal {
     readonly primordials: Primordials;
@@ -312,7 +314,7 @@ declare namespace BunWasm {
       addAbortSignal: unknown;
     };
   }
-  interface Internal { web: { DOMException: typeof DOMException; EventTarget: typeof EventTarget; Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream; parseForm(bytes: Uint8Array, contentType: string, fail: (reason: string) => Error): FormData } }
+  interface Internal { web: { AbortSignal: typeof AbortSignal; Blob: typeof Blob; DOMException: typeof DOMException; EventTarget: typeof EventTarget; TextDecoder: typeof TextDecoder; URL: typeof URL; Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream; parseForm(bytes: Uint8Array, contentType: string, fail: (reason: string) => Error): FormData } }
   type HTMLHandlerKind = "element" | "comments" | "text" | "doctype" | "end" | "endTag";
   interface HTMLStepEvent { handler: number; kind: HTMLHandlerKind }
   interface HTMLStep { output: Uint8Array; event?: HTMLStepEvent }

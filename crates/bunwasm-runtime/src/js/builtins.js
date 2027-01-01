@@ -461,7 +461,7 @@
       maxHeaderSize: 16384,
       validateHeaderName(name) { internal.require("http_common").validateHeaderName(name); },
       validateHeaderValue: internal.require("http_common").validateHeaderValue,
-      setMaxIdleHTTPParsers() {},
+      setMaxIdleHTTPParsers(max) { internal.require("node_checks").validateInteger(max, "max", 1); },
       setGlobalProxyFromEnv(proxyEnv = globalThis.process.env) { return internal.require("http_information").setGlobalProxyFromEnv(proxyEnv); },
       CloseEvent: globalThis.CloseEvent,
       MessageEvent: globalThis.MessageEvent,

@@ -9,6 +9,7 @@
   type StatementHandle = BunWasm.SQLiteStatementHandle;
   const sql = internal.native.sqlite;
   const { thrower } = internal.require("unsupported");
+  const { FinalizationRegistry, objectEntries } = internal.primordials;
 
   const Open = { ReadOnly: 0x1, ReadWrite: 0x2, Create: 0x4, Uri: 0x40 } as const;
   const Config = { Defensive: 1010, DoubleQuotesInQueries: 1013, DoubleQuotesInSchema: 1014, ForeignKeys: 1002 } as const;
@@ -44,7 +45,7 @@
     SQLITE_DROP_VIEW: 17, SQLITE_INSERT: 18, SQLITE_PRAGMA: 19, SQLITE_READ: 20, SQLITE_SELECT: 21, SQLITE_TRANSACTION: 22,
     SQLITE_UPDATE: 23, SQLITE_ATTACH: 24, SQLITE_DETACH: 25, SQLITE_ALTER_TABLE: 26, SQLITE_REINDEX: 27, SQLITE_ANALYZE: 28,
     SQLITE_CREATE_VTABLE: 29, SQLITE_DROP_VTABLE: 30, SQLITE_FUNCTION: 31, SQLITE_SAVEPOINT: 32, SQLITE_COPY: 0, SQLITE_RECURSIVE: 33,  };
-  for (const [name, value] of Object.entries(values)) Object.defineProperty(constants, name, { value, enumerable: true });
+  for (const [name, value] of objectEntries(values)) Object.defineProperty(constants, name, { value, enumerable: true });
 
   // --- errors ----------------------------------------------------------------
 
@@ -104,7 +105,7 @@
   function pathOfBytes(bytes: Uint8Array): string {
     if (bytes.includes(0)) throw pathError();
     try {
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      return new internal.web.TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       throw typeError('The "path" argument must be a Uint8Array containing a valid UTF-8 byte sequence.', "ERR_INVALID_ARG_VALUE");
     }
@@ -503,7 +504,7 @@
   function limitsOf(database: DatabaseSync): object {
     class DatabaseSyncLimits {}
     const limits = new DatabaseSyncLimits();
-    for (const [name, id] of Object.entries(LimitIds)) {
+    for (const [name, id] of objectEntries(LimitIds)) {
       Object.defineProperty(limits, name, {
         enumerable: true,
         get: () => sql.limit(handleOf(database), id, READ_LIMIT),
@@ -616,7 +617,7 @@
   // --- shape -----------------------------------------------------------------
 
   function ownGetters(target: object, getters: Record<string, () => unknown>) {
-    for (const [name, get] of Object.entries(getters)) Object.defineProperty(target, name, { get, enumerable: true });
+    for (const [name, get] of objectEntries(getters)) Object.defineProperty(target, name, { get, enumerable: true });
   }
 
   function member(Class: Function, name: string, value: Function) {

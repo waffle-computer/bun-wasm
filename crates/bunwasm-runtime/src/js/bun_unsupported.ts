@@ -1,5 +1,6 @@
 // The members of `Bun` that bun-wasm does not have. Each is there, so that an import of its name ends
 // no program, and says at its first use why it cannot work. Bun has them as plain properties.
+// `bun.js` has the names, and asks for a value when a program reads one.
 (function (internal: BunWasm.Internal) {
   "use strict";
   const NO_CLIENT = "the client is written in Bun's native code, which is not part of this build";
@@ -31,32 +32,16 @@
     ]],
   };
 
-  const load = () => internal.require("unsupported");
+  const { thrower, throwers, unusable } = internal.require("unsupported");
 
-  /** Loaded at the first read, as few programs name one. */
-  function property(make: () => unknown): PropertyDescriptor {
-    let value: unknown;
-    let isMade = false;
-    return {
-      get() {
-        if (!isMade) [value, isMade] = [make(), true];
-        return value;
-      },
-      set(given: unknown) { [value, isMade] = [given, true]; },
-      enumerable: true,
-      configurable: false,
-    };
-  }
-
-  function functionOf(name: string, why: string) {
-    const { thrower, throwers } = load();
-    return Object.assign(thrower(`Bun.${name}`, why), throwers(`Bun.${name}`, why, MEMBERS[name] ?? []));
-  }
-
-  return function unsupportedMembers(): PropertyDescriptorMap {
-    const functions = Object.entries(FUNCTIONS).map(([name, why]): [string, PropertyDescriptor] => [name, property(() => functionOf(name, why))]);
-    const clients = CLIENTS.map((name): [string, PropertyDescriptor] => [name, property(() => load().unusable(`Bun.${name}`, NO_CLIENT))]);
-    const objects = Object.entries(OBJECTS).map(([name, [why, members]]): [string, PropertyDescriptor] => [name, property(() => load().throwers(`Bun.${name}`, why, members))]);
-    return Object.fromEntries(functions.concat(clients, objects));
+  return function unsupportedMember(name: string): object {
+    const what = `Bun.${name}`;
+    if (CLIENTS.includes(name)) return unusable(what, NO_CLIENT);
+    if (name in OBJECTS) {
+      const [why, members] = OBJECTS[name];
+      return throwers(what, why, members);
+    }
+    const why = FUNCTIONS[name];
+    return Object.assign(thrower(what, why), throwers(what, why, MEMBERS[name] ?? []));
   };
 })

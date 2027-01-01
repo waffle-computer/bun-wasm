@@ -11,3 +11,14 @@ module file, ready first: ready, with fs undefined; got hello 0
 a function: DataCloneError
 a function: DataCloneError
 unhandled: 0
+broken.cjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+throws.cjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+listens-throws.cjs: delivered | exit 1 | errors 1
+broken.mjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+missing-import.mjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+broken-import.mjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+throws.mjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+listens-throws.mjs: delivered | exit 1 | errors 1
+waits-throws.mjs: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+eval that is broken: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1
+eval that throws: ERR_WORKER_MESSAGING_FAILED | exit 1 | errors 1

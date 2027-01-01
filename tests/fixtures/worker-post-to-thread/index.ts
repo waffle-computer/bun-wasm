@@ -24,6 +24,9 @@ if (!isMainThread) {
   await postMessageToThread(0, 1).catch(e => console.log(show(e)));
   await postMessageToThread(99, 1).catch(e => console.log(show(e)));
   await postMessageToThread(99, 1, [], -1).catch(e => console.log(show(e)));
+  // What would have gone along stays with the sender: here with a number that no thread has, later with one of a thread that ended.
+  const kept = new ArrayBuffer(8);
+  await postMessageToThread(99, kept, [kept]).catch(e => console.log(show(e), kept.byteLength));
   const { port1, port2 } = new wt.MessageChannel();
   const byPort = new Promise(r => port1.once("message", r));
   await postMessageToThread(a.threadId, { port: port2 }, [port2]);
@@ -33,6 +36,6 @@ if (!isMainThread) {
   process.on("workerMessage", (v, s) => console.log("main got", v, typeof s));
   const again = next(b); b.postMessage(0); console.log(await again);
   const gone = new Promise(r => a.once("exit", r)); a.postMessage(0); console.log("exit", await gone, a.threadId, a.threadName);
-  await postMessageToThread(1, 1).catch(e => console.log(show(e)));
+  await postMessageToThread(1, kept, [kept]).catch(e => console.log(show(e), kept.byteLength));
   await b.terminate();
 }

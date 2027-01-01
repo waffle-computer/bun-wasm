@@ -34,7 +34,7 @@
   /** The members of a web interface, which are enumerable, but for those that Bun hides. */
   function expose(constructor: { name: string; prototype: object }, hidden: readonly string[] = []) {
     const { prototype } = constructor;
-    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(prototype))) {
+    for (const [name, descriptor] of internal.primordials.objectEntries(Object.getOwnPropertyDescriptors(prototype))) {
       if (name === "constructor" || hidden.includes(name)) continue;
       Object.defineProperty(prototype, name, { ...descriptor, enumerable: true });
     }
@@ -81,7 +81,7 @@
   /** The two kinds of entry that carry a detail, which is a clone. */
   function detailOf(options: Detail | undefined) {
     const detail = options?.detail;
-    return detail === undefined || detail === null ? null : structuredClone(detail);
+    return detail === undefined || detail === null ? null : internal.require("structured_clone").structuredClone(detail);
   }
 
   class PerformanceMark extends PerformanceEntry {

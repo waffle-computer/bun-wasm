@@ -1191,6 +1191,7 @@ class EngineHost {
     try {
       started = this.ticks ? this.ticks.runTask(run) : run();
     } catch (err) {
+      internal.entryFailed?.();
       this.uncaught(err);
       return;
     }
@@ -1199,7 +1200,7 @@ class EngineHost {
       internal.entryPending = true;
       this.track(started).then(
         () => this.entrySettled(),
-        (err) => { this.uncaught(err); this.entrySettled(); },
+        (err) => { internal.entryFailed?.(); this.uncaught(err); this.entrySettled(); },
       );
     }
   }

@@ -6,6 +6,7 @@ Error | The destination thread threw an error while processing the message. | ER
 Error | Cannot send a message to the same thread. | ERR_WORKER_MESSAGING_SAME_THREAD
 Error | The destination thread no longer exists or is not listening for `workerMessage` events. | ERR_WORKER_MESSAGING_FAILED
 RangeError | The value of "timeout" is out of range. It must be >= 0. Received -1 | ERR_OUT_OF_RANGE
+Error | The destination thread no longer exists or is not listening for `workerMessage` events. | ERR_WORKER_MESSAGING_FAILED 8
 by port
 [ "got", {
     from: "number",
@@ -15,4 +16,4 @@ main got {
 } number
 sent
 exit 0 -1 null
-Error | The destination thread no longer exists or is not listening for `workerMessage` events. | ERR_WORKER_MESSAGING_FAILED
+Error | The destination thread no longer exists or is not listening for `workerMessage` events. | ERR_WORKER_MESSAGING_FAILED 8

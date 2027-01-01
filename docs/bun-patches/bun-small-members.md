@@ -11,12 +11,16 @@ Upstream: Bun `src/runtime/api/BunObject.rs`, `src/runtime/webcore/prompt.rs`, `
 - `node_ffi.ts`: `bun:ffi` with its types, whose uses throw.
 - `web_extras.ts`: members of web classes that few programs call.
 - `bun_unsupported.ts` and `unsupported.ts`: names that cannot work here. Each says why at its first use, so that an
-  import of one ends no program and no call pretends to succeed.
+  import of one ends no program and no call pretends to succeed. `bun.js` has the list of names; the modules load when
+  a program reads one.
 
 Local changes: `Bun.unsafe.gcAggressionLevel` refuses every level but the lowest, as the browser decides when to collect. `fetch.preconnect` checks its arguments and opens nothing, as a page has no such call. `prompt` reads its
 line through the runtime's standard input.
 
-`tests/fixtures/bun-small-members` runs the same on Linux; `tests/fixtures/unsupported-names-say-so` has a wanted output of its own.
+These modules load after a program may have replaced globals, as a DOM for tests does. They take the web classes from
+`internal.web`, so that an object of the runtime stays what it is.
+
+`tests/fixtures/bun-small-members` and `tests/fixtures/replaced-web-globals` run the same on Linux; `tests/fixtures/unsupported-names-say-so` has a wanted output of its own.
 
 ## Classification
 

@@ -23,7 +23,7 @@ interface UrlAdapter {
 const adapter: UrlAdapter = runInNewContext(readFileSync(output, "utf8"), { URL, URLSearchParams, TypeError })({
   primordials: { Boolean },
   native: { domainToUnicode(domain: string) { calls.push(domain); return "native result"; } },
-  web: { URLSearchParams },
+  web: { URL, URLSearchParams },
   require: (name: string) => runtimeModule(name),
   describe: (input: unknown) => `type ${typeof input} (${String(input)})`,
 });

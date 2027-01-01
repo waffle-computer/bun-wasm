@@ -11,6 +11,8 @@
     return Object.assign(new TypeError(`The "${name}" argument must be ${expected}. Received ${internal.describe(value)}`), { code: "ERR_INVALID_ARG_TYPE" });
   }
 
+  /** The runtime's own class: a program may have put another in its place. */
+  const { URL } = internal.web;
   const hrefGetter = Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get;
 
   function isURL(value: unknown): value is URL {
@@ -570,7 +572,7 @@
   }
 
   const module = {
-    URL,
+    URL: globalThis.URL,
     URLSearchParams,
     Url,
     fileURLToPath,

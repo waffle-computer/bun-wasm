@@ -671,8 +671,23 @@
   // `bun:test` for the file that asks, which Bun's node:test uses.
   Object.defineProperty(Bun, "jest", { value: function jest(_path) { return internal.require("bun_test").exports; }, writable: true });
   Object.defineProperty(Bun, "version_with_sha", { enumerable: false, writable: false });
-  const unsupportedMembers = internal.require("bun_unsupported")();
-  Object.defineProperties(Bun, unsupportedMembers);
-  internal.lateExports.set(Bun, new Set(Object.keys(unsupportedMembers).concat("$", "CSRF", "XML", "markdown", "password")));
+  // Their names are here from the start. The first read makes the value, which says why it cannot work.
+  const unsupportedNames = [
+    "FFI", "FileSystemRouter", "Image", "ModuleGraph", "RedisClient", "S3Client", "SQL", "Terminal", "WebView", "cron",
+    "generateHeapSnapshot", "mmap", "postgres", "redis", "s3", "secrets", "sql",
+  ];
+  const unsupportedValues = Object.create(null);
+  for (const name of unsupportedNames) {
+    Object.defineProperty(Bun, name, {
+      get() {
+        if (!(name in unsupportedValues)) unsupportedValues[name] = internal.require("bun_unsupported")(name);
+        return unsupportedValues[name];
+      },
+      set(value) { unsupportedValues[name] = value; },
+      enumerable: true,
+      configurable: false,
+    });
+  }
+  internal.lateExports.set(Bun, new Set(unsupportedNames.concat("$", "CSRF", "XML", "markdown", "password")));
   return Bun;
 })

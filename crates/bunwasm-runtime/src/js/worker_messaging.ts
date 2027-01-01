@@ -15,9 +15,32 @@
   } as const;
   const { error, validateNumber } = internal.require("node_checks");
 
-  return function messaging({ Kind, threadId, threadIdOf, route, encode, decode, root }: BunWasm.ThreadLinks): BunWasm.ThreadMessaging {
+  return function messaging({ Kind, threadId, threadIdOf, route, encode, decode, root, down, hasPrefix, isMissing }: BunWasm.ThreadLinks): BunWasm.ThreadMessaging {
     const waiting = new Map<number, (outcome: unknown) => void>();
+    /** On the main thread: the messages that other threads, or this one, still wait for. */
+    const unanswered = new Map<string, { source: BunWasm.WorkerRoute; id: unknown; target: BunWasm.WorkerRoute }>();
+    const keyOf = (source: BunWasm.WorkerRoute, id: unknown) => `${source.join()}:${id}`;
+    const failed = () => error(Failure.Failed, "Error", "The destination thread no longer exists or is not listening for `workerMessage` events.");
     let nextMessage = 0;
+
+    function expectAnswer(body: BunWasm.ThreadMessage, target: BunWasm.WorkerRoute) {
+      const source = body.source as BunWasm.WorkerRoute;
+      unanswered.set(keyOf(source, body.id), { source, id: body.id, target });
+    }
+
+    function answer(body: BunWasm.ThreadMessage) {
+      const source = body.path as BunWasm.WorkerRoute;
+      unanswered.delete(keyOf(source, body.id));
+      down(source, body);
+    }
+
+    /** However a thread ended, and however far its code had come: what it has not answered by now gets no other answer. */
+    function gone(path: BunWasm.WorkerRoute) {
+      for (const { source, id, target } of Array.from(unanswered.values())) {
+        if (hasPrefix(target, path)) answer({ kind: Kind.Result, path: source, id });
+        else if (hasPrefix(source, path)) unanswered.delete(keyOf(source, id));
+      }
+    }
 
     function receive(body: BunWasm.ThreadMessage) {
       root({ kind: Kind.Result, path: body.source, id: body.id, outcome: deliver(decode(body.graph), threadIdOf(body.source as readonly number[])) });
@@ -53,25 +76,25 @@
       const [list, limit] = typeof transferList === "number" && timeout === undefined ? [undefined, transferList] : [transferList, timeout];
       if (limit !== undefined) validateNumber(limit, "timeout", 0);
       if (target === threadId) throw error(Failure.SameThread, "Error", "Cannot send a message to the same thread.");
+      // Before the value is taken, so what would have gone along stays with the sender, as in Bun.
+      if (isMissing(target)) throw failed();
       // A value that can't be copied fails here, before anything waits.
       const graph = encode(value, list);
       const id = nextMessage++;
-      const answer = answered(id, limit as number | undefined);
+      const reply = answered(id, limit as number | undefined);
       try {
         root({ kind: Kind.Message, target, source: route, id, graph });
       } catch (failure) {
         waiting.get(id)?.(undefined);
         throw failure;
       }
-      const outcome = await answer;
-      if (outcome === Outcome.NoListeners || outcome === undefined) {
-        throw error(Failure.Failed, "Error", "The destination thread no longer exists or is not listening for `workerMessage` events.");
-      }
+      const outcome = await reply;
+      if (outcome === Outcome.NoListeners || outcome === undefined) throw failed();
       if (outcome === Outcome.ListenerError) throw error(Failure.Errored, "Error", "The destination thread threw an error while processing the message.");
     }
 
     return {
-      postMessageToThread, receive,
+      postMessageToThread, receive, expectAnswer, answer, gone,
       settle(body) { waiting.get(body.id as number)?.(body.outcome); },
     };
   };

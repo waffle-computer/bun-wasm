@@ -84,12 +84,22 @@ declare namespace BunWasm {
     decode(graph: unknown): unknown;
     /** Hands a command to the main thread. */
     root(body: ThreadMessage): void;
+    /** Hands a message to the thread of a path. */
+    down(path: WorkerRoute, body: ThreadMessage): void;
+    hasPrefix(path: WorkerRoute, prefix: WorkerRoute): boolean;
+    /** Whether this thread knows already that there is no such thread. */
+    isMissing(thread: unknown): boolean;
   }
   interface ListenerOwner { rawListeners(event: string): Function[] }
   interface ThreadMessaging {
     postMessageToThread(target: unknown, value: unknown, transferList?: unknown, timeout?: unknown): Promise<void>;
     receive(body: ThreadMessage): void;
     settle(body: ThreadMessage): void;
+    /** On the main thread: a message goes on to the thread of `target`, which owes an answer. */
+    expectAnswer(body: ThreadMessage, target: WorkerRoute): void;
+    answer(body: ThreadMessage): void;
+    /** On the main thread: the thread of `path` has ended, and with it each one that it started. */
+    gone(path: WorkerRoute): void;
   }
   interface Native {
     timeOrigin(): number;

@@ -317,6 +317,8 @@ declare namespace BunWasm {
     importModule(path: string, started?: () => void): unknown;
     /** Set in a worker: its code has run up to its first wait. */
     entryStarted?: () => void;
+    /** Set in a worker: its code has thrown. Called before the error is reported, as that may end the worker. */
+    entryFailed?: () => void;
   }
   interface GuestProcess { emit(event: string, value: unknown): boolean; removeListener(event: string, listener: EventListener): unknown; }
 }

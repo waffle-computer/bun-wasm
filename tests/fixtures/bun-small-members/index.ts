@@ -16,3 +16,8 @@ await t("timingSafeEqual",()=>[crypto.timingSafeEqual(new Uint8Array([1,2]),new 
 await t("ws",()=>{const w=new WebSocket("ws://127.0.0.1:1");w.onerror=()=>{};w.close();return w.URL});
 const {OutgoingMessage}=await import("node:http");
 await t("message",()=>{const m=new OutgoingMessage();return j([m.closed,m.errored,m.socket,m.writableEnded,m.writableFinished,m.writableLength])});
+// Hints that a program can give only in the right form, and what a name resolves to.
+const {setMaxIdleHTTPParsers}=await import("node:http");
+for(const a of [[],[1],["localhost"],["localhost",80],["localhost","80"],["localhost",65536]]) await t("prefetch "+j(a),()=>Bun.dns.prefetch(...a));
+for(const a of [[],["x"],[0],[1.5],[1]]) await t("parsers "+j(a),()=>setMaxIdleHTTPParsers(...a));
+await t("resolve",async()=>j(await Bun.dns.resolve("localhost","A")));

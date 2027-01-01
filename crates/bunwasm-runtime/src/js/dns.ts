@@ -14,6 +14,7 @@
 
   const Hint = { V4MAPPED: 8, ALL: 16, ADDRCONFIG: 32 } as const;
   const DNS_PORT = 53;
+  const LARGEST_PORT = 65535;
   const LOCAL_SERVER = "127.0.0.1";
   const NO_SERVER = "a page reaches no DNS server by itself";
   /** A socket with one of these takes whatever address the system chooses. */
@@ -64,10 +65,10 @@
     return error;
   }
 
-  function addresses(hostname: string, type: string): (LookupResult & { ttl: number })[] {
+  function addresses(hostname: string, type: string): { address: string; ttl: number }[] {
     try {
       // The C library tells no time to live: 0 says not to keep the answer.
-      return lookupNow(hostname, Families[type], 0).map(found => ({ ...found, ttl: 0 }));
+      return lookupNow(hostname, Families[type], 0).map(({ address }) => ({ address, ttl: 0 }));
     } catch (error) {
       const isUnknown = (error as { code?: string }).code === Failure.NotFound.code;
       throw failure(syscallOf(type), hostname, isUnknown ? Failure.NotFound : Failure.Refused);
@@ -177,8 +178,13 @@
       lookup,
       ...queries,
       // The names are kept outside the program, which hears nothing of it. A hint may go unused; numbers may not be made up.
-      prefetch() {},
-      getCacheStats: internal.require("unsupported").thrower("Bun.dns.getCacheStats", "the names are kept outside the program, which hears nothing of it"),
+      prefetch(hostname?: unknown, port?: unknown) {
+        if (typeof hostname !== "string") throw internal.require("bun_extras").invalidArgument("hostname must be a string");
+        if (port !== undefined) internal.require("node_checks").validateInteger(port, "port", 0, LARGEST_PORT);
+      },
+      getCacheStats(): never {
+        throw internal.require("unsupported").error("Bun.dns.getCacheStats", "the names are kept outside the program, which hears nothing of it");
+      },
       ...Hint,
     };
     return bunInstance;

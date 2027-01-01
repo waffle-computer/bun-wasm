@@ -48,7 +48,7 @@
   function preconnect(...given: unknown[]): void {
     if (given.length === 0) throw withCode(new TypeError("Not enough arguments to 'fetch.preconnect'. Expected 1, got 0."), "ERR_MISSING_ARGS");
     const url = typeof given[0] === "object" ? String((given[0] as { href?: unknown } | null)?.href) : String(given[0]);
-    if (!URL.canParse(url)) throw invalidArgument("Invalid URL");
+    if (!internal.web.URL.canParse(url)) throw invalidArgument("Invalid URL");
     if (!/^https?:/i.test(url)) throw invalidArgument("URL must be HTTP or HTTPS");
     // A hint: the browser keeps the connections of a page, and opens this one with the first request.
   }
@@ -108,7 +108,7 @@
       throw internal.require("node_checks").error(INVALID_ARG_TYPE, "TypeError", "stream", "ReadableStream", stream);
     }
     if (boundary === undefined || boundary === null) return streamForm(stream, "application/x-www-form-urlencoded");
-    const text = isBytes(boundary) ? new TextDecoder().decode(internal.toUint8(boundary)) : String(boundary);
+    const text = isBytes(boundary) ? new internal.web.TextDecoder().decode(internal.toUint8(boundary)) : String(boundary);
     return streamForm(stream, `multipart/form-data; boundary=${text}`);
   }
 

@@ -173,15 +173,17 @@
     if (body.kind === "port-data") claim(carriedPorts(body.graph), endpoint.owner, false);
     down(endpoint.owner, body);
   }
+  const memberOf = (thread: unknown) => Array.from(members.values()).find(({ route: path }) => threadIdOf(path) === thread);
   /** A message for a thread, or the answer that there is no such thread. */
   function toThread(body: Record<string, unknown>) {
-    const member = Array.from(members.values()).find(({ route: path }) => threadIdOf(path) === body.target);
+    const member = memberOf(body.target);
     if (!member) {
       retire(body.graph);
       rootCommand({ kind: ThreadMessageKind.Result, path: body.source, id: body.id });
       return;
     }
     claim(carriedPorts(body.graph), member.route, false);
+    messaging().expectAnswer(body, member.route);
     down(member.route, body);
   }
   function rootCommand(body: Record<string, unknown>) {
@@ -221,27 +223,34 @@
         return;
       }
       case ThreadMessageKind.Message: toThread(body); return;
-      case ThreadMessageKind.Result: down(parseRoute(body.path), body); return;
+      case ThreadMessageKind.Result: messaging().answer(body); return;
       case "gone": {
         const path = parseRoute(body.path);
         for (const [key, member] of members) if (hasPrefix(member.route, path)) members.delete(key);
         for (const [id, endpoint] of owners) {
           if (hasPrefix(endpoint.owner || endpoint.origin, path)) closePort(id, endpoint);
         }
+        threadMessaging?.gone(path);
         return;
       }
       default: throw new Error("Unknown worker broker command");
     }
   }
-  /** Until the code of the worker has run up to its first wait: its listeners come with it, so a thread's message waits for it. */
-  let loading: Promise<void> | undefined;
+  /** Until the code of the worker has run up to its first wait: its listeners come with it, so a thread's message is held until then. */
+  let held: BunWasm.ThreadMessage[] | undefined;
+  function releaseHeld() {
+    const messages = held;
+    held = undefined;
+    for (const body of messages ?? []) messaging().receive(body);
+  }
   function trackLoading() {
-    loading = new Promise(resolve => {
-      internal.entryStarted = () => { loading = undefined; resolve(); };
-    });
+    held = [];
+    internal.entryStarted = () => { void Promise.resolve().then(releaseHeld); };
+    // Code that throws in its first turn has read nothing yet of what was sent before.
+    internal.entryFailed = () => { pump(); releaseHeld(); };
   }
   function threadMessage(body: BunWasm.ThreadMessage) {
-    if (loading) void loading.then(() => messaging().receive(body));
+    if (held) held.push(body);
     else messaging().receive(body);
   }
   function direct(body: Record<string, unknown>) {
@@ -688,7 +697,9 @@
   const codec = internal.require("worker_codec").create({ ...codecHooks, copyShared: internal.sharedObjects?.copy });
   let threadMessaging: BunWasm.ThreadMessaging | undefined;
   const messaging = () => threadMessaging ??= internal.require("worker_messaging")({
-    Kind: ThreadMessageKind, threadId, threadIdOf, route, root,
+    Kind: ThreadMessageKind, threadId, threadIdOf, route, root, down, hasPrefix,
+    // Only the main thread knows them all.
+    isMissing: thread => route.length === 0 && !memberOf(thread),
     encode(value, transferList) {
       const plan = strictCodec.prepare(value, transfers(transferList), { asText: true });
       plan.commit();

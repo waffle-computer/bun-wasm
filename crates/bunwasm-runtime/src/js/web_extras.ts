@@ -10,14 +10,14 @@
     if (input === undefined || input === null) throw invalidArgument("input must not be empty");
     if (typeof input === "string") return internal.native.utf8Encode(input);
     if (isBytes(input)) return internal.toUint8(input);
-    if (input instanceof Blob) return input._bytes();
+    if (input instanceof internal.web.Blob) return input._bytes();
     throw invalidArgument("input must be a string or ArrayBufferView");
   }
 
   function boundaryText(boundary: unknown): string {
     if (boundary === undefined || boundary === null) return "";
     if (typeof boundary === "string") return boundary;
-    if (isBytes(boundary)) return new TextDecoder().decode(internal.toUint8(boundary));
+    if (isBytes(boundary)) return new internal.web.TextDecoder().decode(internal.toUint8(boundary));
     throw invalidArgument("boundary must be a string or ArrayBufferView");
   }
 

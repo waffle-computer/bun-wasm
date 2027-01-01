@@ -92,7 +92,7 @@
 
   /** Resolves when `signal` aborts. The wait ends with `resource`, which only the registry holds. */
   function aborted(signal: AbortSignal, resource: object): Promise<void> {
-    if (!(signal instanceof AbortSignal)) throw error("ERR_INVALID_ARG_TYPE", "TypeError", "signal", "AbortSignal", signal);
+    if (!(signal instanceof internal.web.AbortSignal)) throw error("ERR_INVALID_ARG_TYPE", "TypeError", "signal", "AbortSignal", signal);
     const isObject = resource !== null && (typeof resource === "object" || typeof resource === "function");
     if (!isObject) throw error("ERR_INVALID_ARG_TYPE", "TypeError", "resource", "object", resource);
     if (signal.aborted) return Promise.resolve();

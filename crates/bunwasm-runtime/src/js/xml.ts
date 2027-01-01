@@ -226,7 +226,7 @@
 
   function parse(input: unknown, options: unknown): unknown {
     const isText = typeof input === "string";
-    const isBytes = ArrayBuffer.isView(input) || input instanceof ArrayBuffer || input instanceof SharedArrayBuffer || input instanceof Blob;
+    const isBytes = ArrayBuffer.isView(input) || input instanceof ArrayBuffer || input instanceof SharedArrayBuffer || input instanceof internal.web.Blob;
     if (!isText && !isBytes) throw invalidArgument("input must be a string, ArrayBuffer, ArrayBufferView or Blob");
     if (isCompact(options)) return formats.parse(input, isText ? "XML" : "XML-bytes");
     return formats.parse(input, isText ? "XML-nodes" : "XML-nodes-bytes");
