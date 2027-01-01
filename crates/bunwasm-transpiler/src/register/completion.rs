@@ -84,9 +84,15 @@ impl Completion<'_> {
                 }
             }
             StmtData::SExportDefault(mut export) => {
-                if let StmtOrExpr::Expr(value) = &mut export.value {
-                    *value = Expr::assign(target, *value);
-                }
+                let StmtOrExpr::Expr(value) = &mut export.value else {
+                    return true;
+                };
+                let expression = if value.is_anonymous_named() {
+                    super::named_expression(self.arena, *value, stmt.loc, b"starDefault")
+                } else {
+                    *value
+                };
+                *value = Expr::assign(target, expression);
             }
             _ => return false,
         }

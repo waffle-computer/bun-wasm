@@ -37,6 +37,7 @@ true
 true
 [Function]
 [class (anonymous)]
+[Function: starDefault]
 undefined
 undefined
 b:6

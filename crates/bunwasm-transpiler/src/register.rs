@@ -695,7 +695,15 @@ fn const_declaration(arena: &Arena, local: Ref, value: js_ast::Expr, loc: js_ast
 /// `({ default: value }).default`: the anonymous function or class gets the name
 /// `"default"` through NamedEvaluation, as `export default` gives it natively.
 fn named_default(arena: &Arena, value: js_ast::Expr, loc: js_ast::Loc) -> js_ast::Expr {
-    let key: &[u8] = b"default";
+    named_expression(arena, value, loc, b"default")
+}
+
+fn named_expression(
+    arena: &Arena,
+    value: js_ast::Expr,
+    loc: js_ast::Loc,
+    key: &'static [u8],
+) -> js_ast::Expr {
     let mut properties = bun_alloc::AstAlloc::vec();
     properties.push(js_ast::G::Property {
         key: Some(js_ast::Expr::allocate(

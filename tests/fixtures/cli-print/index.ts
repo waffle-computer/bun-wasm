@@ -33,7 +33,7 @@ try {
     '"plain string"', 'console.log("last")',
     '"use strict"; 5', '"use strict"; console.log("ran")', 'module.exports = 7',
     'typeof module', 'require.main === module', 'exports.a = 1; exports',
-    'module.exports === exports && this === exports', 'x => x', '(class {})',
+    'module.exports === exports && this === exports', 'x => x', '(class {})', 'export default () => {}',
     'for (let i = 0; i < 4; i++) { if (i == 2) break; i }',
     'try { 1; throw 0 } catch {}',
   ]) console.log(run(code));
