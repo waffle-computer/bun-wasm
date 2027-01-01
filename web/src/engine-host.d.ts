@@ -36,7 +36,7 @@ export interface EngineHostOptions {
     /** Run a host-internal callback outside any guest async context (for example scheduling host timers). */
     runRoot?<T>(fn: () => T): T;
   };
-  /** Called exactly once when the program ends (process.exit, uncaught error, empty event loop). */
+  /** Called exactly once when the program ends: `process.exit()`, an uncaught error, and an empty event loop if there is no `onEnd`. */
   onExit?(code: number): void;
   /** In place of `onExit` when the program has come to its end by itself, so that nothing of it is on the stack. */
   onEnd?(code: number): void;
