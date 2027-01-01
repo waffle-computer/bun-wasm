@@ -201,7 +201,7 @@ pub fn __bun_wasi_process_kill(process: &mut Process, signal: u8) -> Maybe<()> {
     process::kill(process.pid, i32::from(signal)).map_err(failure)
 }
 
-/// The three streams of a child.
+/// The standard streams of a child and any additional descriptors it inherits.
 #[derive(Default)]
 struct Streams {
     childs: Vec<Source>,
@@ -214,7 +214,8 @@ struct Streams {
 impl Streams {
     fn new(options: &PosixSpawnOptions) -> Result<Streams, Errno> {
         let mut streams = Streams::default();
-        for wanted in [&options.stdin, &options.stdout, &options.stderr] {
+        let standard = [&options.stdin, &options.stdout, &options.stderr];
+        for wanted in standard.into_iter().chain(&options.extra_fds) {
             let source = streams.connect(streams.childs.len(), wanted)?;
             streams.childs.push(source);
         }
@@ -226,7 +227,9 @@ impl Streams {
             PosixStdio::Inherit => Ok(Source::Descriptor(stream as i32)),
             PosixStdio::Ignore => Ok(Source::Nothing),
             PosixStdio::Pipe(fd) => Ok(Source::Descriptor(fd.native())),
-            PosixStdio::Buffer => self.pipe(stream),
+            // Only standard streams have a known direction. Extra pipes come
+            // from the caller as explicit descriptors.
+            PosixStdio::Buffer if stream < self.kept.len() => self.pipe(stream),
             _ => Err(libc::ENOTSUP),
         }
     }
