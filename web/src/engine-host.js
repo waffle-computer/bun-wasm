@@ -67,6 +67,8 @@ const hostOrigin = /https?:\/\/[^/\s]+\//.exec(new Error("address").stack ?? "")
 const nativeMapSet = uncurryThis(Map.prototype.set);
 const nativeStringSlice = uncurryThis(String.prototype.slice);
 const nativeStringIndexOf = uncurryThis(String.prototype.indexOf);
+const DATA_SCHEME = "data:";
+const isDataUrl = name => nativeStringSlice(name, 0, DATA_SCHEME.length) === DATA_SCHEME;
 
 // A `for await` loop's iterator record, made by `__bunwasm_iterate` with the
 // reads and calls of GetIterator(iterable, async) and given to the loop in
@@ -740,7 +742,7 @@ class EngineHost {
   // asks for it by that name again.
   nameAddress(address, filename) {
     nativeMapSet(this.paths, address, filename);
-    if (nativeStringSlice(filename, 0, 5) === "data:") nativeMapSet(this.paths, filename, filename);
+    if (isDataUrl(filename)) nativeMapSet(this.paths, filename, filename);
   }
 
   /**
@@ -782,13 +784,15 @@ class EngineHost {
   // The fragment names the file: fetching ignores it, but a V8 stack frame's URL (and
   // CallSite#getFileName) then ends with the module's path. WebKit drops the fragment,
   // so the table keys the URL without it (displayName strips it). A data: URL also
-  // encodes parentheses, which stack-trace eval origins use as delimiters.
+  // encodes parentheses, which stack-trace eval origins use as delimiters. A module from a
+  // `data:` URL has no path, and its name is all of its code: the table alone knows it,
+  // because Chromium and WebKit refuse a URL of more than 2 MiB.
   url(source, key) {
     const base = this.o.moduleUrls === "blob" && nativeCreateObjectURL
       ? nativeCreateObjectURL(new NativeBlob([source], { type: "text/javascript" }))
       : `data:text/javascript;charset=utf-8,${escapeParentheses(nativeEncodeURIComponent(source))}`;
     this.nameAddress(base, key);
-    return `${base}#${nativeEncodeURIComponent(key)}`;
+    return `${base}#${nativeEncodeURIComponent(isDataUrl(key) ? DATA_SCHEME : key)}`;
   }
 
   importKey(key) {

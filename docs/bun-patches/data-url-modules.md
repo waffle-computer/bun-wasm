@@ -9,7 +9,7 @@ Class **Host feature**, **original adapter**. No Bun implementation is copied. A
 - **Import attributes.** `type` chooses the loader for an address: `js`, `jsx`, `ts`, `tsx`, `json`, `jsonc`, `json5`, `toml`, `yaml`, `text` and `file`. Of a file, only `type: "text"` changes how it is read, as before. A module whose import chose the loader has a name of its own inside the runtime (`import_requests.rs`), so the same address can also be code.
 - **Imports from inside.** A package or a relative name is looked up from the program's current folder, as in Bun. In Bun that is so for static imports; here `import()` and `require()` do the same.
 - **`require()` of an ES module.** The bundler that turns one into CommonJS reads every address as plain JavaScript. The runtime takes types and JSX out first when it has to.
-- **Names.** Stacks show the address. `import.meta` names a file of the root folder, as in Bun. A browser's own stack also has `data:` URLs of this host, so `engine-host.js` evaluates CommonJS code from an address under a name that it can turn back.
+- **Names.** Stacks show the address. `import.meta` names a file of the root folder, as in Bun. A browser's own stack also has `data:` URLs of this host, so `engine-host.js` evaluates CommonJS code from an address under a name that it can turn back. An ES module gets a blob address without its name, because Chromium and WebKit load no URL of more than 2 MiB.
 
 The fixtures `import-data-url`, `data-url-stack` and `preload-data-url` have the output of Bun 1.4.5 as their expectation. Rust tests are in `data_url.rs` and `import_requests.rs`.
 

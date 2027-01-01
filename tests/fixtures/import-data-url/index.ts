@@ -52,6 +52,11 @@ show("imports", (await import(base64(`
 `))).default);
 show("meta", (await import(base64("export default [import.meta.url.slice(0, 35), import.meta.dir, import.meta.main]"))).default);
 
+// Longer than the URL that a browser loads.
+const large = base64(`/* ${"x".repeat(3 * 1024 * 1024)} */ export default "loaded"`);
+show("large", (await import(large)).default);
+show("large, static", (await import(base64(`export { default } from "${large}"`))).default);
+
 show("require", require("data:text/javascript,module.exports = { a: 1 }"));
 show("require a module", { ...require("data:text/javascript,export const b = 2; export default 3") });
 show("require with a dot", [Object.keys(require("data:text/javascript,globalThis.ranToo = 1.5")), "ranToo" in globalThis]);
