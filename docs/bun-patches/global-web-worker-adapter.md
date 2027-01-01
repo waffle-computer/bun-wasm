@@ -22,7 +22,15 @@ and the Blob MIME type. The original `installWorkerSource` adapter registers tha
 source in the child. The loader follows Bun's `src/runtime/webcore/Blob.rs` at
 `a7733435cf40429e3b35c36072769df2052b80f1`. A File uses its extension.
 For a Blob, Bun's `src/http_types/MimeType.rs` and `src/bundler/options.rs`
-select the loader. Unspecified types default to TSX. The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
+select the loader. Unspecified types default to TSX.
+
+Bun's text and JSON loaders produce a default export without a symbol for its
+name. The registration pass prepares the data as JavaScript before adding the
+worker preloads, just as it prepares a file module. A CSS File loads as text in
+a worker. A Blob with the MIME type `text/css` uses Bun's TSX fallback.
+`tests/fixtures/worker-inline-loaders` checks both forms.
+
+The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
 
 The original adapter in `crates/bunwasm-runtime/src/modules.rs` marks entry-body
 startup through an import-meta hook.

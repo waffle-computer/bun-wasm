@@ -918,7 +918,7 @@ mod tests {
     fn module_records_default_export_the_record_and_map_through_the_prefix() {
         let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let source = "export const n = 1;\nthrow new Error('mapped');\n";
-        let record = crate::register_module(source, "/mapped.mjs", None, false).unwrap();
+        let record = crate::register_module("", source, "/mapped.mjs", None, false).unwrap();
         assert!(
             record.code.starts_with("export default ({r:[]"),
             "{}",

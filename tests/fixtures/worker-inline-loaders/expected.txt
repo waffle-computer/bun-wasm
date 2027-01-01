@@ -1,0 +1,14 @@
+text [] 0
+text file [] 0
+empty JSON object [] 0
+JSON object [] 0
+JSON array [] 0
+invalid JSON ["error"] 1
+JSONC [] 0
+JSON5 [] 0
+TOML [] 0
+YAML [] 0
+CSS file [] 0
+CSS MIME [3] 0
+unknown MIME [3] 0
+unknown extension [3] 0

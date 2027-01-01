@@ -260,6 +260,7 @@ mod bun_transpiler {
 
         fn register_module(
             &self,
+            prologue: &str,
             source: &str,
             path: &str,
             entry: Option<&bunwasm_runtime::transpiler::EvalEntry>,
@@ -268,7 +269,7 @@ mod bun_transpiler {
             let loader = entry
                 .map(|entry| BunLoader::inline(entry.filename.as_deref(), entry.mime.as_deref()));
             record(bunwasm_transpiler::register_module(
-                source, path, loader, print,
+                prologue, source, path, loader, print,
             ))
         }
 

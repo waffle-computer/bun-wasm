@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-/// The virtual entry is parsed just once, with its original File name or Blob type.
+/// The virtual entry keeps its original File name or Blob type until loader selection.
 #[derive(Default)]
 pub struct EvalEntry {
     pub prologue: String,
@@ -192,6 +192,7 @@ pub trait Transpiler {
     /// record, for a host that evaluates records as modules.
     fn register_module(
         &self,
+        _prologue: &str,
         _source: &str,
         path: &str,
         _entry: Option<&EvalEntry>,

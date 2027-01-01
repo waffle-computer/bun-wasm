@@ -422,6 +422,9 @@ impl Loader {
         use bun_bundler::options::LoaderExt as _;
         use bun_http_types::MimeType::{self, MimeType as Mime};
         if let Some(name) = filename {
+            if name.ends_with(".css") {
+                return Self::Text;
+            }
             return Self::from_path(name).unwrap_or(Self::Tsx);
         }
         let Some(mime) = mime else { return Self::Tsx };
@@ -1043,12 +1046,13 @@ impl From<Pass> for Compilation<'_> {
 /// engines without native ES modules, linked and evaluated by the runtime's
 /// `esm_loader.ts`. See `register.rs` for the format.
 pub fn register(source: &str, path: &str, loader: Loader) -> Result<Transpiled, Failure> {
-    register_with(source, path, loader, Pass::Register)
+    register_with("", source, path, loader, Pass::Register)
 }
 
 /// [`register`] as an ES module that default-exports the record: for the browser engine,
 /// which evaluates records as modules so their functions keep a script URL in stack traces.
 pub fn register_module(
+    prologue: &str,
     source: &str,
     path: &str,
     entry: Option<Loader>,
@@ -1058,15 +1062,34 @@ pub fn register_module(
         inline: entry.is_some(),
         print,
     };
-    register_with(source, path, entry.unwrap_or(Loader::Js), pass)
+    register_with(prologue, source, path, entry.unwrap_or(Loader::Js), pass)
 }
 
 fn register_with(
+    prologue: &str,
     source: &str,
     path: &str,
     loader: Loader,
     pass: Pass,
 ) -> Result<Transpiled, Failure> {
+    // Bun's data loaders emit default exports without a binding symbol. Prepare
+    // their JavaScript first, as for files. A worker prologue isn't part of the
+    // data to be parsed, and must still run when the worker loads that module.
+    let prepared;
+    let (body, loader) = match loader {
+        Loader::Js | Loader::Jsx | Loader::Ts | Loader::Tsx => (source, loader),
+        _ => {
+            prepared = prepare_module(source, path, loader, false, false, &mut str::to_owned)?;
+            (prepared.code.as_str(), Loader::Js)
+        }
+    };
+    let joined;
+    let source = if prologue.is_empty() {
+        body
+    } else {
+        joined = format!("{prologue}{body}");
+        &joined
+    };
     let mut collector = ChunkCollector::default();
     let mut out = with_state(|state| {
         Ok(with_record_parse(state, |state| {

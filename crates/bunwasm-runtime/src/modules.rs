@@ -380,11 +380,17 @@ impl State {
         let entry = self.eval_entry.borrow();
         let entry = entry.as_ref().filter(|_| name == *self.main.borrow());
         let extra = entry.map_or("", |entry| entry.prologue.as_str());
-        let source = esm_source_with(self, name, code, extra);
+        let prologue = module_prologue(self, name, code, extra);
         let out = self
             .transpiler
-            .register_module(&source, name, entry, self.print_eval && entry.is_some())
-            .map_err(|error| module_compile_error(error, &source))?;
+            .register_module(
+                &prologue,
+                code,
+                name,
+                entry,
+                self.print_eval && entry.is_some(),
+            )
+            .map_err(|error| module_compile_error(error, code))?;
         self.positions
             .borrow_mut()
             .entry(name.to_owned())
@@ -769,6 +775,10 @@ pub fn polyfill_source(name: &str) -> Option<&'static str> {
 
 /// Prefix a module with the host or worker setup and record its position shift.
 pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> String {
+    module_prologue(state, name, code, extra) + code
+}
+
+fn module_prologue(state: &State, name: &str, code: &str, extra: &str) -> String {
     let entry = !state.main_arg.borrow().is_empty() && name == state.main.borrow().as_str();
     let worker = if entry {
         "import.meta.__bunwasm_workerEntry?.(); "
@@ -778,7 +788,7 @@ pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> St
     let prologue = format!("{extra}{worker}{}", esm_prologue(code));
     state.record_module(name);
     state.record_prologue(name, prologue.chars().count());
-    format!("{prologue}{code}")
+    prologue
 }
 
 /// Replace the source of the virtual entry before the host imports it.
@@ -877,13 +887,14 @@ mod tests {
 
         fn register_module(
             &self,
+            prologue: &str,
             source: &str,
             _: &str,
             _: Option<&crate::transpiler::EvalEntry>,
             _: bool,
         ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
-                code: source.to_owned(),
+                code: format!("{prologue}{source}"),
                 mappings: Some("AAAA".into()),
                 ..Default::default()
             })
