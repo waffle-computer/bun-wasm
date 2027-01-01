@@ -71,9 +71,10 @@
       drain(limit = DRAIN_LIMIT) {
         // The core keeps the frames it read until told this thread has them, so a call that
         // throws on its way back returns the same frames next time.
-        const [frames, more, terminal] = native.laneDrain(ref.slot, ref.generation, side, limit);
+        // Every pump reads every lane, most of them empty: indexes cost less than destructuring.
+        const read = native.laneDrain(ref.slot, ref.generation, side, limit), frames = read[0];
         if (frames.length) native.laneDrained(ref.slot, ref.generation, side);
-        return { frames, more, terminal };
+        return { frames, more: read[1], terminal: read[2] };
       },
       closeRead() { native.laneCloseRead(ref.slot, ref.generation, side); },
       closeEnd() { return native.laneCloseEnd(ref.slot, ref.generation, side) === 1; },

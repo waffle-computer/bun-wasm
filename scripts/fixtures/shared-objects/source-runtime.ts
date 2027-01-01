@@ -7,6 +7,7 @@ import type { ImmediateQueue } from "../../../crates/bunwasm-runtime/src/js/imme
 
 export interface SourcePort extends EventTarget {
   on(event: string, listener: (value: unknown) => void): void;
+  once(event: string, listener: (value: unknown) => void): void;
   postMessage(value: unknown, transfer?: readonly unknown[]): void;
   close(): void;
   ref(): void;

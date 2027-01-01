@@ -26,7 +26,13 @@ ports. Local-close completion uses the same tracked scheduler, so selected
 messages survive a failed continuation while later packets stay discarded.
 Selected continuations retain their batch order ahead of unrelated immediate
 work, including BroadcastChannel gates. Synchronous receives consume the same
-finite selection allowance; new packets start another ordinary batch.
+finite selection allowance; new packets start another ordinary batch unless a later
+broadcast extends the running one. Lanes are read after the control pipes, and a broadcast goes
+behind every message read by then, except those whose `after` note names it. Together these
+keep the order Bun gets from one task queue per context (`WorkerMessagingProxy.cpp`,
+`MessagePortPipe.cpp`, `BunBroadcastChannelRegistry.cpp`);
+`scripts/worker-broadcast-order.test.ts` forces each interleaving, and the
+`worker-broadcast-order` guest fixture checks real programs.
 The real-source continuation check uses the actual events and worker factories,
 including extra awaited continuations. The unchanged `worker-port-closure` guest
 fixture remains the integration regression. The scheduling-failure source

@@ -4,6 +4,7 @@
   type Route = BunWasm.WorkerRoute;
   type Graph = BunWasm.WorkerGraph;
   type Snapshot = BunWasm.PortSnapshot;
+  type Cast = BunWasm.BroadcastStamp;
   /** A port node's metadata: the snapshot without its queue, a group lane as its wire array. */
   type PortMeta = Omit<Snapshot, "queue" | "lane" | "groupLane"> & { lane?: [number, number, 0 | 1, number] };
   const native = internal.native;
@@ -41,6 +42,23 @@
   const LANE_OPEN = 1;
   const LANE_CLOSED = 3;
   const LANE_DRAIN = 1024;
+  /** Messages one port delivers before other due work gets a turn: Bun's drain limit. */
+  const DELIVERY_LIMIT = 1024;
+  /** Broadcasts this thread has sent. */
+  let casts = 0;
+  /** The broadcasts this thread has read, or no longer waits for: the last number, and the last count of each thread. */
+  let heard = 0;
+  const heardFrom = new Map<number, number>();
+  /** What the messages held back in the last pump name (see `pump`). */
+  let awaited: Cast[] = [];
+  /**
+   * Broadcasts and worker errors read from the pipes in this pump, on engines whose port messages
+   * travel in lanes or the route mailbox. `settleArrivals` places them among those messages.
+   */
+  interface Arrival { cast: Cast | null; deliver(): void; }
+  let arrivals: Arrival[] = [];
+  /** Ports with a delivery batch. */
+  const batches = new Set<PortState>();
   const config = workerConfig(process.env.BUNWASM_WORKER_INIT);
   const controlFds = process.env.BUNWASM_WORKER_CONTROL;
   const route = config?.route || [];
@@ -301,6 +319,8 @@
       }
       case "broadcast": {
         const source = parseRoute(body.source);
+        // Every broadcast passes here, so every thread reads them in this order.
+        (body.cast as Cast)[2] = ++heard;
         for (const member of members.values()) if (!sameRoute(member.route, source)) down(member.route, body);
         return;
       }
@@ -374,16 +394,14 @@
     }
   }
   function direct(body: Record<string, unknown>) {
-    if (body.kind === "port-wake") {
-      const port = typeof body.id === "string" ? localPorts.get(body.id) : undefined;
-      if (port) portOps.drainLane(port);
-      return;
-    }
+    // The pump reads the lanes after the pipes.
+    if (body.kind === "port-wake") return;
     if (body.kind === "port-data" || body.kind === "port-close") {
       if (typeof body.id !== "string" || typeof body.sequence !== "number") throw new Error("Invalid port packet");
       const port = localPorts.get(body.id);
       if (!port) { root(body); return; }
-      portOps.receivePacket(port, body.kind, body.sequence, body.graph); return;
+      // A close makes its port accept what the lane still holds, so it waits behind an arrival.
+      portOps.receivePacket(port, body.kind, body.sequence, body.graph, arrivals.length > 0); return;
     }
     if (body.kind === "env") {
       if (typeof body.key !== "string" || body.value !== undefined && typeof body.value !== "string") throw new Error("Invalid environment update");
@@ -394,18 +412,65 @@
       return;
     }
     if (body.kind === "broadcast" && typeof body.name === "string") {
-      for (const channel of channels.get(body.name) || []) BroadcastChannel.receive(channel, strictCodec.decode(body.graph));
+      hear(body.cast as Cast);
+      const receivers = channels.get(body.name);
+      if (!receivers) return;
+      arrive(body.cast as Cast, () => { for (const channel of receivers) BroadcastChannel.receive(channel, strictCodec.decode(body.graph)); });
       return;
     }
     if (typeof body.child === "number") { children.get(body.child)?.event(body); return; }
     throw new Error("Unknown worker delivery");
   }
+  /** Whether port messages travel apart from the pipes that carry broadcasts and errors. */
+  function portsLeavePipes() { return groupLanes !== undefined || Boolean(internal.sharedObjects?.routes?.enabled); }
+  /** Names, on a message that leaves the pipes, the broadcasts it was posted after. */
+  function stamp(graph: Graph): Graph {
+    if ((casts || heard) && portsLeavePipes()) graph.after = [threadId, casts, heard];
+    return graph;
+  }
+  function hear([thread, count, number]: Cast) {
+    heard = Math.max(heard, number);
+    heardFrom.set(thread, Math.max(heardFrom.get(thread) ?? 0, count));
+  }
+  /** Queues what a pipe brought behind every message posted before it. */
+  function arrive(cast: Cast | null, deliver: () => void) {
+    if (portsLeavePipes()) { arrivals.push({ cast, deliver }); return; }
+    selectAccepted();
+    deliver();
+  }
+  /** Lets every running delivery batch finish what its port has accepted before work queued next. */
+  function selectAccepted() {
+    for (const state of batches) {
+      if (state.batch?.queue === state.queue) state.batch.remaining = state.queue.length;
+    }
+  }
+  /**
+   * Places what the pipes brought. The lanes were read after them, so every message committed
+   * before an arrival was written is here. The arrival goes behind all of them, on every port,
+   * except messages that say they were posted after it.
+   */
+  function settleArrivals(): { error: unknown } | null {
+    if (!arrivals.length) return null;
+    const placing = arrivals;
+    arrivals = [];
+    let failed: { error: unknown } | null = null;
+    const waiting = Array.from(localPorts.values()).filter(portOps.waiting);
+    for (const { cast, deliver } of placing) {
+      for (const port of waiting) portOps.acceptBefore(port, cast);
+      selectAccepted();
+      try { deliver(); }
+      catch (error) { failed ??= { error }; }
+    }
+    return failed;
+  }
   function mailboxDelivery(body: Record<string, unknown>) {
     const routes = internal.sharedObjects?.routes;
     if (!routes || typeof body.receipt !== "string") throw new Error("Missing mailbox receipt");
     if (typeof body.id !== "string") throw new Error("Invalid mailbox target");
-    if (!localPorts.has(body.id)) return routes.send({ kind: "returned", receipt: body.receipt });
-    direct(body);
+    const port = localPorts.get(body.id);
+    if (!port) return routes.send({ kind: "returned", receipt: body.receipt });
+    if (body.kind === "port-data" && typeof body.sequence === "number") portOps.receivePacket(port, body.kind, body.sequence, body.graph, true);
+    else direct(body);
     return routes.send({ kind: "received", receipt: body.receipt });
   }
   function decodeReceived(graph: Graph) {
@@ -436,27 +501,41 @@
       try { portOps.resume(held); }
       catch { /* the pass over every port below tries again */ }
     }
+    // Pipes first: whatever was posted before a broadcast that is read here is then in its lane.
+    // The other way round, a message can name a broadcast that is still in the pipe. Each such
+    // broadcast holds it for one more read and no longer: the root may be blocked.
+    let progress = unsettled;
+    let failed: { error: unknown } | null = null;
+    try { progress = parentChannel?.pump(incoming) || progress; }
+    catch (error) { failed = { error }; }
+    for (const child of Array.from(children.values())) progress = child.pump() || progress;
+    for (const cast of awaited) hear(cast);
+    awaited = [];
+    // A group lane left with data past its drain quota counts as progress, so the loop steps
+    // again before sleeping.
+    const lanes = readLanes();
+    const placed = settleArrivals();
+    failed ??= lanes.failed ?? placed;
+    for (const port of localPorts.values()) progress = portOps.retry(port) || progress;
+    if (failed) throw failed.error;
+    return lanes.progress || awaited.length > 0 || progress;
+  }
+  /**
+   * Reads every lane and the route mailbox without accepting. A lane whose drain fails has lost
+   * nothing: the core keeps what it read for the next pump. Every other port is still served, and
+   * the first failure is returned, so it is reported and nothing waits behind it.
+   */
+  function readLanes(): { progress: boolean; failed: { error: unknown } | null } {
     const shared = internal.sharedObjects;
-    // Lanes first: a broker close behind lane data must not overtake it. A group lane left with
-    // data past its drain quota counts as progress, so the loop steps again before sleeping.
-    let lanes = false;
-    // A lane whose drain fails has lost nothing: the core keeps what it read for the next pump.
-    // Every other port, the mailbox and the control channels are still served in this one, and
-    // the first failure is thrown once they are, so it is reported and nothing waits behind it.
+    let progress = false;
     let failed: { error: unknown } | null = null;
     for (const port of Array.from(localPorts.values())) {
-      try { lanes = portOps.drainLane(port) || lanes; }
+      try { progress = portOps.drainLane(port, true) || progress; }
       catch (error) { failed ??= { error }; }
     }
     const drained = shared?.routes?.enabled ? shared.mailbox?.drain(bytes => mailboxDelivery(record(JSON.parse(native.utf8Decode(bytes))))) || 0 : 0;
     if (drained) shared?.routes?.credit();
-    let owed = false;
-    for (const port of localPorts.values()) owed = portOps.retry(port) || owed;
-    let progress = Boolean(drained) || lanes || owed || unsettled;
-    progress = parentChannel?.pump(incoming) || progress;
-    for (const child of Array.from(children.values())) progress = child.pump() || progress;
-    if (failed) throw failed.error;
-    return progress;
+    return { progress: Boolean(drained) || progress, failed };
   }
 
   function messagePacket(value: unknown) {
@@ -464,7 +543,8 @@
     if (!("data" in packet) || !Array.isArray(packet.ports) || !packet.ports.every(port => port instanceof MessagePort)) throw new Error("Invalid worker message packet");
     return { data: packet.data, ports: packet.ports };
   }
-  interface DeliveryBatch { queue: unknown[]; remaining: number; }
+  /** `turns` counts the messages delivered since other due work last had a turn. */
+  interface DeliveryBatch { queue: unknown[]; remaining: number; turns: number; }
   interface PortState {
     id: string; peer: string | null; version: number; sent: number; received: number;
     queue: unknown[]; pending: Map<number, Graph>; peerClosing: number | null;
@@ -587,7 +667,7 @@
     post.phase = "staged";
     const send = plan.stage();
     if (nonces >= MAX_NONCE || !Number.isSafeInteger(state.sent + 1)) throw cloneError("MessagePort has sent too many messages");
-    io.stage(JSON.stringify({ kind: "port-data", sequence: state.sent, graph: plan.graph }));
+    io.stage(JSON.stringify({ kind: "port-data", sequence: state.sent, graph: stamp(plan.graph) }));
     for (const port of send.ports) stageEnd(io, port);
     for (const port of send.ports) {
       // Listed before it detaches, so a rollback restores a port whose detach was interrupted.
@@ -733,11 +813,12 @@
     static #drainGroupLane(port: MessagePort, state: PortState, group: NonNullable<PortState["group"]>, defer: boolean) {
       if (state.phase !== "open") return false;
       const { frames, more, terminal } = group.io.drain(LANE_DRAIN);
-      for (const text of frames) MessagePort.#lanePacket(state, text);
       group.backlog = more; group.terminal = terminal;
+      if (!frames.length && !terminal) return more;
+      for (const text of frames) MessagePort.#lanePacket(state, text);
       // The writer is gone and every frame it committed is here: nothing later can arrive.
       if (terminal) state.peerClosing = Math.max(state.peerClosing ?? 0, MessagePort.#nextSequence(state));
-      if ((frames.length || terminal) && !defer && state.phase === "open") port.#accept();
+      if (!defer && state.phase === "open") port.#accept();
       return frames.length > 0 || more;
     }
     static #nextSequence(state: PortState) {
@@ -780,12 +861,13 @@
      * owner cannot see the complete frame at once. A group lane's post never comes here: it is
      * staged by `stagePost` and committed by the transfer native.
      */
-    #stagePacket(graph: Graph, sequence: number, other: MessagePort | undefined) {
+    #stagePacket(plain: Graph, sequence: number, other: MessagePort | undefined) {
       const state = this.#value();
       if (other) {
-        if (internal.sharedObjects?.routes?.enabled) registerLocalTransfers(graph);
+        if (internal.sharedObjects?.routes?.enabled) registerLocalTransfers(plain);
         return null;
       }
+      const graph = stamp(plain);
       // A shared-group engine never carries port data on the pipe.
       if (groupLanes) throw cloneError("MessagePort has no lane to its peer");
       if (!state.lane) { root({ kind: "port-data", id: state.peer, from: state.id, sequence, graph }); return null; }
@@ -881,6 +963,7 @@
     static #receive(port: MessagePort) {
       const state = port.#state;
       if (!state) return undefined;
+      if (!state.queue.length) MessagePort.#acceptHeld(port, state);
       if (!state.queue.length) {
         if (!port.#attachmentWait) return undefined;
         // The head frame cannot decode in this synchronous turn. It stays pending, whole, and delivers once this thread's event loop runs.
@@ -899,7 +982,9 @@
       if (kind === "port-close") {
         // A broker terminal can count fewer packets than the lane carried: take the lane's first.
         MessagePort.#drainLane(port, true);
-        state.peerClosing = Math.max(state.peerClosing ?? 0, sequence); port.#accept(); return;
+        state.peerClosing = Math.max(state.peerClosing ?? 0, sequence);
+        if (!defer) port.#accept();
+        return;
       }
       if (sequence < state.received) return;
       try {
@@ -909,10 +994,10 @@
         if (!defer) port.#accept();
       } catch (error) { internal.realTimers.setImmediate(() => port.dispatchEvent(new MessageEvent("messageerror", { data: error }))); }
     }
-    #accept() {
+    #accept(limit = Infinity) {
       const state = this.#value();
       this.#attachmentWait?.(); this.#attachmentWait = null;
-      while (this.#acceptNext(state)) { /* Keep contiguous messages in sequence order. */ }
+      while (state.received < limit && this.#acceptNext(state)) { /* Keep contiguous messages in sequence order. */ }
       this.#schedule();
       this.#maybeClose();
     }
@@ -960,6 +1045,23 @@
       }
       return receivedSettled();
     }
+    /** Accepts the messages read so far, up to the first that was posted after `cast`. It never throws: the pump accepts what is left. */
+    static #acceptBefore(port: MessagePort, cast: Cast | null) {
+      const state = port.#state;
+      if (state?.phase !== "open") return;
+      const after = cast && MessagePort.#firstNaming(state, ([thread, sent, seen]) => seen >= cast[2] || thread === cast[0] && sent >= cast[1]);
+      try { port.#accept(after?.sequence); }
+      catch { /* still owed */ }
+    }
+    /** The first message read so far that names broadcasts for which `test` holds. */
+    static #firstNaming(state: PortState, test: (after: Cast) => boolean) {
+      let sequence = state.received;
+      for (let graph = state.pending.get(sequence); graph; graph = state.pending.get(++sequence)) {
+        if (graph.after && test(graph.after)) return { sequence, after: graph.after };
+      }
+      return null;
+    }
+    static #waiting(port: MessagePort) { return Boolean(port.#state?.pending.size); }
     /** After the loop finished a graph this port could not finish itself: go on with the rest. */
     static #resume(port: MessagePort) {
       if (port.#state?.phase === "open") port.#accept();
@@ -974,22 +1076,40 @@
       this.#accept();
     }
     /**
-     * The pump's pass over a port: frames that waited for an attachment are decoded, and
-     * delivery that could not be queued when it was due is queued. True while delivery is still
-     * owed, so the loop steps again instead of sleeping on a queue nothing will deliver.
+     * The pump's pass over a port: frames read from its lane or that waited for an attachment
+     * are decoded, a finished port closes, and delivery that could not be queued when it was due
+     * is queued. True while delivery is still owed, so the loop steps again instead of sleeping
+     * on a queue nothing will deliver.
      */
     static #retry(port: MessagePort): boolean {
       const state = port.#state;
       if (!state || state.phase === "closed") return false;
+      // Most open ports have nothing waiting, and every pump asks each of them.
+      if (state.phase === "open" && state.peerClosing === null && !state.batch && !state.queue.length && !state.pending.size) return false;
       try { port.#retryDelivery(state); } catch { /* still owed */ }
       return !state.scheduled && Boolean(state.batch || state.phase === "closing" || state.started && state.queue.length);
     }
     #retryDelivery(state: PortState) {
-      if (state.phase === "open" && state.pending.size && !this.#attachmentWait) this.#accept();
+      if (state.phase === "open" && (state.pending.size || state.peerClosing !== null) && !this.#attachmentWait) this.#acceptHeard(state);
       if (state.scheduled) return;
       if (state.batch) { this.#continueBatch(state, state.batch); return; }
       if (state.phase === "closing") { this.#scheduleLocalClose(state); return; }
       this.#schedule();
+    }
+    /** Accepts up to the first message that names a broadcast this thread has yet to read. */
+    #acceptHeard(state: PortState) {
+      const early = MessagePort.#firstNaming(state, ([thread, sent, seen]) => thread !== threadId && (seen > heard || sent > (heardFrom.get(thread) ?? 0)));
+      if (early) awaited.push(early.after);
+      this.#accept(early?.sequence);
+    }
+    /**
+     * For a synchronous receive, which may be this thread's last pump: takes the one message it asks
+     * for, even if the pump holds it back for a broadcast. What follows keeps its place.
+     */
+    static #acceptHeld(port: MessagePort, state: PortState) {
+      if (state.phase !== "open" || !state.pending.size || port.#attachmentWait) return;
+      try { port.#accept(state.received + 1); }
+      catch { /* the pump queues the delivery again */ }
     }
     #maybeClose() {
       const state = this.#state;
@@ -1120,8 +1240,8 @@
     #deliver(state: PortState) {
       state.scheduled = 0;
       if (this.#state !== state || state.phase !== "open" || !state.started || !state.queue.length) return;
-      const batch = { queue: state.queue, remaining: state.queue.length };
-      state.batch = batch;
+      const batch = { queue: state.queue, remaining: state.queue.length, turns: 0 };
+      state.batch = batch; batches.add(state);
       this.#deliverBatch(state, batch);
     }
     /**
@@ -1130,12 +1250,12 @@
      * schedules the messages still queued, in order, and none is delivered twice because each
      * left the queue as it was dispatched. A batch left set here would block that for ever.
      */
-    #stopBatch(state: PortState) { state.batch = null; state.scheduled = 0; }
+    #stopBatch(state: PortState) { state.batch = null; batches.delete(state); state.scheduled = 0; }
     #deliverBatch(state: PortState, batch: DeliveryBatch) {
       if (this.#state !== state) { this.#stopBatch(state); return; }
       state.scheduled = 0;
       if (!batch.remaining || !batch.queue.length) { this.#continueBatch(state, batch); return; }
-      batch.remaining--;
+      batch.remaining--; batch.turns++;
       const packet = messagePacket(batch.queue.shift());
       try { this.dispatchEvent(messageEvent(packet.data, packet.ports)); }
       finally { this.#continueBatch(state, batch); }
@@ -1143,11 +1263,12 @@
     #continueBatch(state: PortState, batch: DeliveryBatch) {
       if (this.#state !== state) { this.#stopBatch(state); return; }
       if (!batch.remaining || !batch.queue.length) {
-        state.batch = null;
+        state.batch = null; batches.delete(state);
         if (state.phase === "closing") { this.#scheduleLocalClose(state); return; }
         this.#schedule(); this.#maybeClose(); return;
       }
-      this.#scheduleStep(state, () => this.#deliverBatch(state, batch), internal.realTimers.queueSelectedTask);
+      if (batch.turns < DELIVERY_LIMIT) { this.#scheduleStep(state, () => this.#deliverBatch(state, batch), internal.realTimers.queueSelectedTask); return; }
+      this.#scheduleStep(state, () => { batch.turns = 0; this.#deliverBatch(state, batch); });
     }
     #scheduleStep(state: PortState, callback: () => void, enqueue: (callback: () => void) => unknown = internal.realTimers.setImmediate) {
       const turn = ++state.turn;
@@ -1258,7 +1379,7 @@
     }
     static get internals() {
       return { pair: MessagePort.#pair, restore: MessagePort.#restore, activate: MessagePort.#activate,
-        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, discardRestored: MessagePort.#discardRestored, resume: MessagePort.#resume, receive: MessagePort.#receive, drainLane: (port: MessagePort) => MessagePort.#drainLane(port), receivePacket: MessagePort.#receivePacket,
+        prepare: MessagePort.#prepare, retry: MessagePort.#retry, discard: MessagePort.#discard, discardRestored: MessagePort.#discardRestored, resume: MessagePort.#resume, receive: MessagePort.#receive, drainLane: MessagePort.#drainLane, waiting: MessagePort.#waiting, acceptBefore: MessagePort.#acceptBefore, receivePacket: MessagePort.#receivePacket,
         isClosed: MessagePort.#isClosed, drained: MessagePort.#drained, sent: MessagePort.#sent, received: MessagePort.#received,
         forward: (port: MessagePort, type: "message" | "messageerror", listener: EventListener) => port.#registerForwarder(type, listener) };
     }
@@ -1311,9 +1432,11 @@
     postMessage(value: unknown) {
       if (this.#closed) throw new DOMException("BroadcastChannel is closed.", "InvalidStateError");
       if (!arguments.length) throw new TypeError("postMessage requires a message");
+      settlePosts();
       const message = clone(value);
+      selectAccepted();
       for (const peer of channels.get(this.name) || []) if (peer !== this) BroadcastChannel.receive(peer, clone(message));
-      if (route.length || children.size) root({ kind: "broadcast", name: this.name, graph: strictCodec.encode(value), source: route });
+      if (route.length || children.size) root({ kind: "broadcast", name: this.name, graph: strictCodec.encode(value), source: route, cast: [threadId, ++casts, 0] });
     }
     #deliver() { if (!this.#closed && this.#queue.length) this.dispatchEvent(messageEvent(this.#queue.shift())); }
     close() {
@@ -1495,7 +1618,8 @@
         this.#error = true;
         const error = strictCodec.decode(frame.graph);
         if (error instanceof Error && typeof frame.code === "string") Object.assign(error, { code: frame.code });
-        internal.realTimers.setImmediate(() => this.emit("error", error)); return;
+        // What the worker posted before it failed comes first.
+        arrive(null, () => { internal.realTimers.setImmediate(() => this.emit("error", error)); }); return;
       }
       throw new Error("Unknown worker lifecycle event");
     }
