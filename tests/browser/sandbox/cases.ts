@@ -71,9 +71,7 @@ const others: Readonly<Record<string, Case>> = {
     await tab.page.locator("#template:enabled").selectOption("hono");
     await tab.heading.getByText("Hello from hono").waitFor();
     assert.deepEqual(await leftBy(tab), LEFT);
-    await tab.page.locator("#reset:enabled").click();
-    await tab.page.locator('#server-dot[data-state="starting"]').waitFor();
-    await tab.ready();
+    await tab.startsAgain("#reset:enabled");
     assert.deepEqual(await leftBy(tab), NOTHING);
   },
 
@@ -88,9 +86,7 @@ const others: Readonly<Record<string, Case>> = {
 
   async "starts the dev server again"(visit) {
     const tab = await visit.open();
-    await tab.page.locator("#restart:enabled").click();
-    await tab.page.locator('#server-dot[data-state="starting"]').waitFor();
-    await tab.ready();
+    await tab.startsAgain("#restart:enabled");
     await tab.heading.getByText("Hello from hono").waitFor();
   },
 

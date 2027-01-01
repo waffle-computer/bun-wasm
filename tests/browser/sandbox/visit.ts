@@ -37,6 +37,15 @@ export class Tab {
     if (!text.startsWith("dev server ready")) throw new Error(`The dev server is not ready: ${text}`);
     return this;
   }
+  /**
+   * Presses a button that starts the dev server again, and waits until it is ready. A start can take less than half a
+   * second, and a locator looks no more often than that. So this looks at every frame, from before the press.
+   */
+  async startsAgain(button: string): Promise<void> {
+    const starting = this.page.waitForFunction(() => document.querySelector<HTMLElement>("#server-dot")?.dataset.state === "starting", undefined, { polling: "raf" });
+    await Promise.all([starting, this.page.locator(button).click()]);
+    await this.ready();
+  }
   /** Changes the text of the open file, as typing it would. */
   async edit(from: string, to: string): Promise<void> {
     await this.page.evaluate(([old, text]) => {
