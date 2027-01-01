@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bun = join(root, "vendor/bun");
@@ -77,8 +78,8 @@ const expectedHooks = Number(readFileSync(join(build, "codegen/GeneratedJS2Nativ
 if (Object.keys(hooks).length !== expectedHooks || Array.from({ length: expectedHooks }, (_, id) => hooks[id]).some(name => !name)) {
   throw new Error("Bun native-hook dispatch is not contiguous");
 }
-/** JavaScriptCore's own methods of Map, Set and Promise under a private name: here they have only the public one. */
-const engineMethods = new Set(["add", "delete", "forEach", "get", "has", "reject", "resolve", "set", "then"]);
+/** JavaScriptCore's own methods of Map and Set under a private name: here they have only the public one. */
+const collectionMethods = new Set(["add", "delete", "forEach", "get", "has", "set"]);
 const errorsTree = ts.createSourceFile("ErrorCode.ts", readFileSync(join(bun, "src/jsc/bindings/ErrorCode.ts"), "utf8"), ts.ScriptTarget.Latest, true);
 // The messages ErrorCode.cpp makes from text and arguments alone, with `{}` for each argument.
 const errorMessages = new Map();
@@ -125,29 +126,50 @@ function isExportMarker(node) {
   return ts.isExpressionStatement(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "$$EXPORT_END$$";
 }
 
+/** `Object.defineProperty(f, "prototype", { get() … })`, which only JavaScriptCore's builtin functions allow. */
+function definesPrototypeGetter(node) {
+  if (!ts.isCallExpression(node) || node.expression.getText?.() !== "Object.defineProperty") return false;
+  const [, name, descriptor] = node.arguments;
+  return ts.isStringLiteral(name) && name.text === "prototype" && ts.isObjectLiteralExpression(descriptor)
+    && descriptor.properties.some(property => property.name?.getText() === "get");
+}
+
 function lowerExport(node, factory, visit) {
   const marker = node.expression.expression;
   if (!ts.isCallExpression(marker) || marker.expression.text !== "$$EXPORT$$" || marker.arguments.length !== 1) throw new Error("Unexpected export marker");
   return factory.createReturnStatement(ts.visitNode(marker.arguments[0], visit));
 }
 
+/** JavaScriptCore's own methods of `Promise`, which builtins take only from there: `Promise.$resolve`, `Promise.prototype.$then`. */
+const promiseMethods = { reject: "promiseReject", resolve: "promiseResolve", then: "promiseThen" };
+
 function builtinTransformer(context) {
   const f = context.factory;
   const intrinsic = name => f.createPropertyAccessExpression(f.createIdentifier("intrinsics"), name);
   function visit(node) {
     if (isExportMarker(node)) return lowerExport(node, f, visit);
+    if (definesPrototypeGetter(node)) {
+      const [target, , descriptor] = node.arguments;
+      return f.createCallExpression(intrinsic("definePrototypeGetter"), undefined, [target, descriptor].map(part => ts.visitNode(part, visit)));
+    }
     if (ts.isPropertyAccessExpression(node) && intrinsicName(node.name)) return property(node);
+    if (ts.isPropertyAssignment(node) && intrinsicName(node.name)) return literalProperty(node);
     const name = intrinsicName(node);
     if (name) return intrinsic(name);
     if (ts.isIdentifier(node) && node.text.startsWith("__no_intrinsic__")) return f.createIdentifier(node.text.slice(16));
     return ts.visitEachChild(node, visit, context);
   }
+  const privateName = name => f.createCallExpression(intrinsic("privateName"), undefined, [f.createStringLiteral(name)]);
+  function literalProperty(node) {
+    return f.createPropertyAssignment(f.createComputedPropertyName(privateName(intrinsicName(node.name))), ts.visitNode(node.initializer, visit));
+  }
   function property(node) {
     const name = intrinsicName(node.name);
+    if (Object.hasOwn(promiseMethods, name)) return intrinsic(promiseMethods[name]);
     const target = ts.visitNode(node.expression, visit);
     if (["call", "apply", "bind"].includes(name)) return f.createCallExpression(intrinsic("uncurry"), undefined, [target, f.createStringLiteral(name)]);
-    if (engineMethods.has(name)) return f.createPropertyAccessExpression(target, name);
-    return f.createElementAccessExpression(target, f.createCallExpression(intrinsic("privateName"), undefined, [f.createStringLiteral(name)]));
+    if (collectionMethods.has(name)) return f.createPropertyAccessExpression(target, name);
+    return f.createElementAccessExpression(target, privateName(name));
   }
   return node => ts.visitNode(node, visit);
 }
@@ -162,16 +184,19 @@ function lower(source) {
   return factory;
 }
 
+/** As `quality:rust` wants it. */
+const formatted = rust => execFileSync("rustfmt", ["--edition", "2024"], { input: rust, encoding: "utf8" });
+
 const output = new Map();
 output.set("LICENSE.md", readFileSync(join(bun, "LICENSE.md"), "utf8"));
 const selectedIds = Array.from(selected).toSorted((a, b) => a - b);
 for (const id of selectedIds) {
   output.set(`${id}.js`, `// Generated from Bun ${revision}, src/js/${upstream(id)}.\n${lower(sources.get(names[id]))}`);
 }
-output.set("registry.rs", `// Generated by scripts/generate-bun-builtins.mjs.\npub static BUN_BUILTIN_NAMES: &[&str] = &[\n${names.map(name => `    ${JSON.stringify(name)},`).join("\n")}\n];\npub static BUN_BUILTINS: &[(usize, &str)] = &[\n${selectedIds.map(id => `    (${id}, include_str!("${id}.js")),`).join("\n")}\n];\n`);
+output.set("registry.rs", formatted(`// Generated by scripts/generate-bun-builtins.mjs.\npub static BUN_BUILTIN_NAMES: &[&str] = &[\n${names.map(name => `    ${JSON.stringify(name)},`).join("\n")}\n];\npub static BUN_BUILTINS: &[(usize, &str)] = &[\n${selectedIds.map(id => `    (${id}, include_str!("${id}.js")),`).join("\n")}\n];\n`));
 const strings = values => values.map(value => `    ${JSON.stringify(value)},`).join("\n");
 const hookNames = Array.from({ length: Object.keys(hooks).length }, (_, id) => hooks[id]);
-output.set("bindings.rs", `// Generated by scripts/generate-bun-builtins.mjs.\npub static BUN_BUILTIN_HOOK_NAMES: &[&str] = &[\n${strings(hookNames)}\n];\n/// Code, constructor, name, and the message with {} for each argument.\npub static BUN_BUILTIN_ERRORS: &[[&str; 4]] = &[\n${errorRows.map(row => `    [${row.map(text => JSON.stringify(text)).join(", ")}],`).join("\n")}\n];\n`);
+output.set("bindings.rs", formatted(`// Generated by scripts/generate-bun-builtins.mjs.\npub static BUN_BUILTIN_HOOK_NAMES: &[&str] = &[\n${strings(hookNames)}\n];\n/// Code, constructor, name, and the message with {} for each argument.\npub static BUN_BUILTIN_ERRORS: &[[&str; 4]] = &[\n${errorRows.map(row => `    [${row.map(text => JSON.stringify(text)).join(", ")}],`).join("\n")}\n];\n`));
 output.set("catalog.json", JSON.stringify({ revision, platform: "linux", arch: "x64", architecturePolicy: "Reject selected sources referencing process.arch", modules: catalog, hooks }, null, 2) + "\n");
 mkdirSync(destination, { recursive: true });
 for (const [file, text] of output) {

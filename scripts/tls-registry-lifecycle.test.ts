@@ -82,7 +82,7 @@ function terminalFixture() {
     finalizeWorkerChildren() { order.push("children"); },
     workerExit(code: number) { order.push(`worker:${code}`); },
   };
-  const native = { tlsDispose() { order.push("tls"); }, closeAllDirs() { order.push("directories"); } };
+  const native = { tlsDispose() { order.push("tls"); }, closeAllDirs() { order.push("directories"); }, restoreTerminal() {} };
   const start = fieldIndex(bootstrap, "const emitExit = ");
   const end = fieldIndex(bootstrap, "internal.emitExit = emitExit");
   const run: unknown = runInNewContext(bootstrap.slice(start, end).concat("\nemitExit;"), {

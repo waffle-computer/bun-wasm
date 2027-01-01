@@ -3,6 +3,9 @@
   const globals: Record<string, unknown> = {
     Array, ArrayBuffer, Buffer, Error, Function, Infinity, Map, Object, Promise, Proxy,
     RangeError, Reflect, RegExp, Set, String, Symbol, SyntaxError, TypeError, Uint8Array, URIError, isFinite,
+    // `Promise.$resolve`, `Promise.$reject` and `Promise.prototype.$then` in Bun's builtins: JSC's private names,
+    // whatever a program puts in the place of the public ones.
+    promiseResolve: Promise.resolve.bind(Promise), promiseReject: Promise.reject.bind(Promise), promiseThen: Promise.prototype.then,
   };
   for (const name of ["ReadableByteStreamController", "ReadableStream", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest", "ReadableStreamDefaultController", "ReadableStreamDefaultReader", "TransformStream", "TransformStreamDefaultController", "WritableStream", "WritableStreamDefaultController", "WritableStreamDefaultWriter"] satisfies (keyof typeof globalThis)[]) {
     globals[name] = globalThis[name];

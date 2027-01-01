@@ -772,14 +772,7 @@ fn install_process(t: &mut Table, state: &Rc<State>) {
         ok()
     });
     t.add("isatty", |a| {
-        use std::io::IsTerminal;
-        let tty = match a.i32(0)? {
-            0 => io::stdin().is_terminal(),
-            1 => io::stdout().is_terminal(),
-            2 => io::stderr().is_terminal(),
-            _ => false,
-        };
-        Ok(tty.into())
+        Ok(bunwasm_process::is_terminal(a.i32(0)?).into())
     });
     t.add("readStdin", |_| {
         let mut buf = Vec::new();

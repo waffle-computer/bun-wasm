@@ -29,7 +29,7 @@ var $, dns = Bun.dns, utilPromisifyCustomSymbol = Symbol.for("nodejs.util.promis
 };
 var IPv6RE = /^\[([^[\]]*)\]/, addrSplitRE = /(^.+?)(?::(\d+))?$/;
 function translateErrorCode(promise) {
-    return promise.catch((error) => intrinsics.Promise.reject(withTranslatedError(error)));
+    return promise.catch((error) => intrinsics.promiseReject(withTranslatedError(error)));
 }
 function withTranslatedError(error) {
     let code = error?.code;
@@ -436,14 +436,14 @@ var promisifyLookup = (order) => (res) => {
         else if (options !== intrinsics.undefined && typeof options !== "object")
             throw intrinsics.makeErrorWithCode(112, "options", ["integer", "object"], options);
         if (options = translateLookupOptions(options), validateLookupOptions(options), !hostname)
-            return invalidHostname(hostname), intrinsics.Promise.resolve(options.all ? [] : {
+            return invalidHostname(hostname), intrinsics.promiseResolve(options.all ? [] : {
                 address: null,
                 family: 4
             });
         let family = isIP(hostname);
         if (family) {
             let obj = { address: hostname, family };
-            return intrinsics.Promise.resolve(options.all ? [obj] : obj);
+            return intrinsics.promiseResolve(options.all ? [obj] : obj);
         }
         if (options.all)
             return translateErrorCode(dns.lookup(hostname, options).then(promisifyLookupAll(options.order)));
@@ -464,7 +464,7 @@ var promisifyLookup = (order) => (res) => {
         catch (err) {
             if (err.name === "TypeError" || err.name === "RangeError")
                 throw err;
-            return intrinsics.Promise.reject(withTranslatedError(err));
+            return intrinsics.promiseReject(withTranslatedError(err));
         }
     },
     resolve(hostname, rrtype) {

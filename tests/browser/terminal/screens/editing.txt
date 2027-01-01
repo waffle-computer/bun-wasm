@@ -1,0 +1,17 @@
+~/terminal $ bun ask.ts; echo status $?
+Name? 日Anne Lee
+"日Anne Lee"
+Color? green
+green     greenish
+
+Color? green
+"green"
+A long answer to a question that is long by itself, so that both together need m
+A long answer to a question that is long by itself, so that both together need more than one row of it all? -this is a text that somebody has pasted, and which is as long as the question
+"-this is a text that somebody has pasted, and which is as long as the question"
+Again? green!
+"green!"
+Stop? half
+stopped
+status 0
+~/terminal $

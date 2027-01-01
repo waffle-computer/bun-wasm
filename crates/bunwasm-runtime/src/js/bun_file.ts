@@ -2,6 +2,9 @@
   "use strict";
   const native = internal.native;
   const chunkSize = 64 * 1024;
+  const STDIN = 0;
+  const FILE_KIND = 0o170000;
+  const REGULAR_FILE = 0o100000;
   type Target = string | number;
 
   function validateDescriptor(fd: number) {
@@ -33,7 +36,7 @@
       if (typeof target === "number") fd = target;
       else { fd = native.open(target, 0); owned = true; }
       const stat = native.fstat(fd);
-      const regular = (stat.mode & 0o170000) === 0o100000;
+      const regular = (stat.mode & FILE_KIND) === REGULAR_FILE;
       const sharedCursor = regular && typeof target === "number" && !streaming;
       positional = regular && !sharedCursor;
       const total = regular ? stat.size : Infinity;
@@ -87,7 +90,15 @@
     return output;
   }
 
+  /** Whether the target is the whole input of a terminal, a pipe or a socket. */
+  function isLiveInput(target: Target, start: number, end: number | undefined): boolean {
+    if (target !== STDIN || start !== 0 || end !== undefined) return false;
+    const { FileKind, kindOf } = internal.require("live_input");
+    return kindOf(STDIN) !== FileKind.Regular;
+  }
+
   function stream(target: Target, start: number, end: number | undefined) {
+    if (isLiveInput(target, start, end)) return internal.require("input_source").open(STDIN).stream;
     const source = reader(target, start, end, true);
     const { ReadableStream } = internal.require("streams");
     return new ReadableStream({

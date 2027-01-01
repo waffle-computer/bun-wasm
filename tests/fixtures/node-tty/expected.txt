@@ -1,0 +1,12 @@
+ReadStream,WriteStream,isatty ReadStream WriteStream
+false,false,false,false,false
+true false false true true
+setRawMode failed with errno: 25
+true false
+true false undefined [ undefined, undefined ]
+dumb 1 false
+plain 4 false
+many 8 true
+all 24 true
+none 1 false
+a file true true

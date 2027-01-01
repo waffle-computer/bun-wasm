@@ -1,0 +1,14 @@
+~/terminal $ bun writers.ts
+1 true true 80,40
+all 24 true true
+many 8 true true
+few 4 true false
+dumb 1 false false
+2 true true 80,40
+all 24 true true
+many 8 true true
+few 4 true false
+dumb 1 false false
+true true false false
+cursor: moved
+~/terminal $

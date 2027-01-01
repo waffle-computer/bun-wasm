@@ -29,7 +29,6 @@ console.log("stdout states", stdout.writable, stdout.destroyed, stdout._writable
 assert.equal(stdout.cork(), undefined);
 assert.equal(stdout.uncork(), undefined);
 assert.equal(stdout.setDefaultEncoding("utf8"), stdout);
-console.log("window", JSON.stringify(stdout.getWindowSize()), stdout.getColorDepth(), stdout.hasColors());
 
 const warning = new Error("same warning");
 let warnings = 0;

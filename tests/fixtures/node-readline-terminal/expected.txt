@@ -1,0 +1,35 @@
+a line: ["hello",5] "\u001b[1G\u001b[0J> \u001b[3Ghello"
+in its middle: ["xhyelloz",8] "\u001b[5D\u001b[1G\u001b[0J> xhello\u001b[4G\u001b[1C\u001b[1G\u001b[0J> xhyello\u001b[6G\u001b[4Cz"
+words: [" ",1]
+undo: [" and ",5]
+ends: ["cd",0]
+return: ["",0] "\u001b[2C\r\n" ["(history cd)","cd"]
+wide characters: ["日本👍́",4] {"cols":8,"rows":0} "日本👍é\u001b[1G\u001b[0J> 日本👍́\u001b[9G"
+an emoji of several: ["日本👍👩‍👦🏽­́",12] {"cols":14,"rows":0}
+clear: ["日本👍👩‍👦🏽́",11] "\u001b[1;1H\u001b[0J\u001b[1G\u001b[0J> 日本👍👩‍👦🏽́\u001b[15G"
+a long line wraps: ["日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789",62] {"cols":24,"rows":1}
+home of a long line: ["日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789",0] "\u001b[1G\u001b[0J> 日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789\u001b[3G\u001b[1A"
+pasted lines: ["three",5] ["(history 日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789,cd)","日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789","(history one,日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789,cd)","one","(history two,one,日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789,cd)","two"]
+a character in two pieces: ["€",1]
+return and line feed apart: ["",0] ["(history €,two,one,日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789,cd)","€","(history x,€,two,one,日本👍👩‍👦🏽́01234567890123456789012345678901234567890123456789,cd)","x"]
+closed: ["(pause)","(close)"] [true,false]
+up: ["newest",6] ["old",3] ["",0] ["old",3]
+up from a beginning: ["new",3] ["new",3]
+history: ["",0] ["",0] ["(history old,newest,news)","old","(history fourth,old,newest,news)","fourth","(history fifth,fourth,old,newest)","fifth"]
+one completion: ["banana",6] "banana"
+the common part: ["appl",4] "\u001b[1G\u001b[0J> \u001b[3Gappl"
+a list: ["appl",4] ["appl",4] "\r\napple  apply\r\n\r\n\u001b[1G\u001b[0J> appl\u001b[7G\r\napple  apply\r\n\r\n\u001b[1G\u001b[0J> appl\u001b[7G"
+a tab in pasted text: ["a\tb",3]
+resized: "\u001b[1G\u001b[0JName? \u001b[7GAn\u001b[1G\u001b[0JName? An\u001b[9G"
+interrupted with a listener: ["text",4] ["(history Ann)","name Ann","(SIGINT)"]
+interrupted: ["(pause)","(close)"] true
+end in a line: undefined
+end of an empty line: true ["(pause)","(close)"]
+escape says nothing: ["ab[A",4] "ab[A"
+write: "written" 7
+the next interface: "ahead"
+left behind: 0 0 [true,false,true,false]
+cursor: "\u001b[4G\u001b[5;4H\u001b[2D\u001b[5B\u001b[2K\u001b[1K\u001b[0K\u001b[0J" [true,true,true,true,true,true,true,true,null,null,null]
+refused: "TypeError" "ERR_INVALID_ARG_VALUE" "The argument 'x' is invalid. Received NaN"
+refused: "TypeError" "ERR_INVALID_CURSOR_POS" "Cannot set cursor row without setting its column"
+refused: "TypeError" "ERR_INVALID_ARG_TYPE" "The \"callback\" argument must be of type function. Received type number (1)"

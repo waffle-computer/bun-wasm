@@ -1,0 +1,14 @@
+~/terminal $ bun dialogs.ts; echo status $?
+Name? Ann
+City? [Haifa] 
+Sure? [y/N] y
+Read this. [Enter] 
+["Ann","Haifa",true,null]
+Nothing? And now? something
+[null,"something"]
+lines: first
+got first
+end
+got end
+status 0
+~/terminal $

@@ -39,6 +39,9 @@
     }
   }
 
+  /** Bun.stdin, whose stream is the one that process.stdin and the console read too. */
+  let standardInput;
+
   // Bun.file(): a lazily read Blob backed by a path or a file descriptor.
   class BunFile extends Blob {
     #path;
@@ -114,6 +117,7 @@
         const error = this.#readsDirectory();
         return new ReadableStream({ start(controller) { controller.error(error); } });
       }
+      if (this === standardInput) return internal.require("input_source").standard().stream;
       if (this.#fd !== null) return internal.require("bun_file").stream(this.#fd, this.#start, this.#end);
       const stream = internal.require("bun_file").stream(absolute(this.#path), this.#start, this.#end);
       return internal.require("body_streams").rememberFile(stream, this);
@@ -634,7 +638,7 @@
       return file(2);
     },
     get stdin() {
-      return file(0);
+      return standardInput ??= file(0);
     },
     spawn: (cmd, options) => internal.require("spawn").spawn(cmd, options),
     spawnSync: (cmd, options) => internal.require("spawn").spawnSync(cmd, options),

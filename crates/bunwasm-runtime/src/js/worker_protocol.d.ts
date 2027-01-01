@@ -118,7 +118,7 @@ declare namespace BunWasm {
     procAdopt(fd: number): number;
     procClose(fd: number): number;
     /** Bytes, or 0 at end of file. */
-    procRead(fd: number, capacity?: number): Uint8Array | number;
+    procRead(fd: number, capacity?: number, waits?: boolean): Uint8Array | number;
     procWrite(fd: number, bytes: Uint8Array): number;
     /** As `procWrite`, with its result kept under this attempt (`fd` and `token`) for `procWriteResult`. `token` is never reused by this guest. */
     procWriteOnce(fd: number, bytes: Uint8Array, token: number): number;

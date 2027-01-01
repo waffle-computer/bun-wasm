@@ -37,6 +37,8 @@
       return { innerOk: internal.innerOk };
     },
     "internal:errors": fetchInternal("internal:errors"),
+    "internal:fs/streams": () => internal.require("terminal_streams"),
+    "internal:repl/node-shims": fetchInternal("internal:repl/node-shims"),
     "internal:streams/add-abort-signal": fetchInternal("internal:streams/add-abort-signal"),
     "internal:streams/destroy": fetchInternal("internal:streams/destroy"),
     "internal:streams/duplex": () => internal.builtin("node:stream").Duplex,
@@ -44,6 +46,7 @@
     "internal:streams/readable": fetchInternal("internal:streams/readable"),
     "internal:streams/writable": fetchInternal("internal:streams/writable"),
     "internal:tls": fetchInternal("internal:tls"),
+    "internal:util/inspect": fetchInternal("internal:util/inspect"),
     "internal:webstreams_adapters": fetchInternal("internal:webstreams_adapters"),
   };
 
@@ -52,9 +55,26 @@
   const captured = internal.bunBuiltinGlobals;
   const webClass = (name: string) => Object.hasOwn(captured, name) ? captured[name] : (globalThis as Record<string, unknown>)[name];
   const webClasses = (names: readonly string[]) => () => names.map(webClass);
+  /** ProcessBindingTTYWrap.cpp. `set_raw_mode` keeps what the terminal was, so a stream has no state for it. */
+  const terminalFunctions = {
+    isatty: native.isatty,
+    rawModeStateSize: 0,
+    setRawMode(fd: number, raw: boolean) {
+      const result = native.terminalSetRawMode(fd, raw);
+      return result < 0 ? -(internal.require("live_input").readError(result).errno ?? result) : 0;
+    },
+    getWindowSize(fd: number, size: number[]) {
+      const found = native.terminalSize(fd);
+      if (typeof found === "number") return false;
+      [size[0], size[1]] = found;
+      return true;
+    },
+  };
   const bindingHooks: Record<string, () => unknown> = {
+    createBunTTYFunctions: () => terminalFunctions,
     createNodeFetchInternalBinding: webClasses(["Response", "Request", "Blob", "Headers", "FormData", "File"]),
     createUndiciInternalBinding: webClasses(["Response", "Request", "Headers", "FormData", "File", "URL", "AbortSignal", "URLSearchParams", "WebSocket", "CloseEvent", "ErrorEvent", "MessageEvent"]),
+    js2native_wrap_jsFunctionBunStringWidth: () => Bun.stringWidth,
   };
 
   function requireBuiltin(id: string | number): unknown {
@@ -90,6 +110,9 @@
     const make = (message: string, fields?: object) => {
       const error = new constructors[constructor](message);
       if (name !== constructor) defineProperty(error, "name", { value: name, writable: true, configurable: true });
+      // As Node and Bun do: programs find the code in the text of the error, and its name stays that of the class.
+      const text = `${name} [${code}]: ${message}`;
+      defineProperty(error, "toString", { value: () => text, writable: true, configurable: true });
       return Object.assign(error, { code }, fields);
     };
     let next = 0;
@@ -152,8 +175,16 @@
       defineProperty(object, privateName(key), { value, writable: true, configurable: true });
       return value;
     },
-    getByIdDirectPrivate: (object: Record<symbol, unknown>, key: string) => object[privateName(key)],
+    getByIdDirectPrivate: (object: Record<symbol, unknown>, key: string) => object[privateName(key) as symbol],
     privateName,
+    /**
+     * Bun's builtin functions get their `prototype` at first use, from an accessor. Elsewhere a function has it from the
+     * start and can't change it to an accessor, so the getter runs now and sets the value itself.
+     */
+    definePrototypeGetter(target: object, descriptor: { get(): object }) {
+      descriptor.get.call(target);
+      return target;
+    },
     uncurry(fn: (...args: unknown[]) => unknown, operation: string) {
       if (operation === "call") return (...args: unknown[]) => apply(call, fn, args);
       if (operation === "apply") return (...args: unknown[]) => apply(functionApply, fn, args);
@@ -176,7 +207,7 @@
     throwTypeError(message: string) { throw new TypeError(message); },
     throwRangeError(message: string) { throw new RangeError(message); },
     makeAbortError(message?: string, options?: ErrorOptions) {
-      return (internal.require("bun_provided_internals").makeAbortError as (m?: string, o?: ErrorOptions) => Error)(message, options);
+      return (internal.require("bun_provided_internals").makeAbortError as (message?: string, options?: ErrorOptions) => Error)(message, options);
     },
     makeErrorWithCode: (id: number, ...args: unknown[]) => makeRow(native.bunBuiltinError(id), args),
   };

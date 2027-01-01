@@ -1,27 +1,91 @@
-# Readline input without waiting for EOF
+# node:readline and node:tty from Bun
 
-| Local source | Classification | Reference |
+| Source | Class | Change |
 | --- | --- | --- |
-| `src/js/node_readline.ts` and the `node:readline` registry entry in `src/js/builtins.js` | Original adapter | Node `readline.createInterface` and input-stream behavior. The previous local implementation is `builtins.js` at `d505fb24ed73215043266484040b65fa0e857176`. No upstream implementation is copied. |
+| `generated/builtins/` of `node:readline`, `node:readline/promises`, `node:tty` and the internal modules that they need | Port | Bun's generated modules, unchanged except for the [lowering of the intrinsics](bun-generated-builtins.md). |
+| The engine's own `then`, `Promise.resolve` and `Promise.reject`, `createBunTTYFunctions` and the string width in `src/js/bun_builtins.ts` | Host feature | What these modules ask of the engine and of Bun's native code. |
+| `internal:repl/node-shims` and `internal:util/inspect` in `src/js/bun_provided_internals.ts` | Host feature | Small internal modules over the runtime's own `util`. |
+| `src/js/terminal_streams.ts`, `src/js/live_input.ts` | Host feature | `internal:fs/streams` for `node:tty`: a read waits for the terminal while timers and servers go on. Bun reads on another thread. |
+| `getStringWidth` in `src/js/bun_provided_internals.ts` | Port | The width of a string, code point by code point. |
+| `remember_terminal` and `restore_terminal` in `crates/bunwasm-process/src/lib.rs` | Port | [Who puts the terminal back](#who-puts-the-terminal-back). |
+| `FileHandle.readLines` in `src/js/fs_file_handle.ts` | Port | Bun's method in `src/js/node/fs.promises.ts`. |
 
-The old adapter treated `process.stdin` differently from other streams. Adding a
-line listener scheduled a synchronous `native.readStdin()` call, which reads until
-EOF. Vite 7.1.12 installs this listener for its terminal shortcuts after announcing
-its HTTP listener. An open terminal therefore stopped the guest before it accepted
-a connection. The same read also blocked questions and async iteration.
+Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`. The modules are `src/js/node/readline.js`,
+`src/js/node/readline.promises.js` and `src/js/node/tty.ts`, and of `src/js/internal/`: `readline/*.js`,
+`abort_listener.ts`, `async_context_frame.ts`, `primordials.js`, `shared.ts`, `validators.ts`, `tty.ts`, `repl/history.js`, `repl/node-errors.js`,
+`repl/node-inspect.js` and `repl/node-primordials.js`.
 
-The TypeScript adapter consumes data and end events for every supplied input,
-including `process.stdin`. Questions use the next delivered line. Async iteration
-uses the same line events. Closing an interface removes its input listeners and
-pauses the reader without destroying the shared stdin descriptor. A scheduled
-startup checks whether the interface has already closed before attaching listeners.
+Before, `node:readline` was an adapter of our own. It split what came into lines, and had no line editor: no
+`emitKeypressEvents`, no history, no `Interface` class, no `readline/promises`, and cursor functions that did
+nothing. Programs that ask questions, such as `create-vite`, stopped at the first one. `node:tty` had only
+`isatty`. Both are Bun's own now, and the adapter is gone.
 
-The native fixture keeps its child stdin pipe open while requesting an HTTP page,
-waiting for a timer, and receiving a line. EOF is sent only after those assertions.
-The source tests run the actual builtin registry and adapter with a stream input.
-Their passing result is not compiled-guest or Vite application acceptance.
+## What the modules need
 
-The nested `nextLine` helper is an async function declaration. An equivalent
-function declaration parses and keeps the same captured line queue and wakeup. The ordinary runtime emitter erases types without rewriting either syntax. Source tests use that exact emitter rather than Bun's printer.
+- Bun's code reaches `then`, `Promise.resolve` and `Promise.reject` by JavaScriptCore's private names. No other engine
+  has those, so the loader takes the engine's three functions before the program runs. A program can replace `Promise.prototype.then`
+  or `Promise.resolve` and readline still works. `node:stream` takes `Promise.resolve` from there as well.
+- `$toClass` is `jsFunctionToClass` of `ZigGlobalObject.cpp`: it gives a function the prototype chain and the name
+  that a class has.
+- `createBunTTYFunctions` has `isatty`, the size and the raw mode. Bun keeps the settings of the terminal in each
+  stream. Here `set_raw_mode` in `crates/bunwasm-process` keeps them.
+- `isatty` answers for every descriptor, so a program can open `/dev/tty` and ask there while its data comes from a pipe.
+
+## Who puts the terminal back
+
+`remember_terminal` and `restore_terminal` in `crates/bunwasm-process` are adapted from `bun_initialize_process` and
+`bun_restore_stdio` in `src/jsc/bindings/c-bindings.cpp`. The settings are read at the start of the program and put back at
+its end, so they also come back after a child that had the raw mode on and was killed. Bun has handlers of SIGTERM
+and SIGINT that do it too. Here a program that a signal ends puts nothing back, and its parent or the shell does.
+
+Bun reads and writes the settings of descriptors 0 to 2 at every start and end. Here:
+
+- The first of the three that is a terminal is read, and only once: one system call at the start. A worker reads nothing,
+  because it is a thread of its program.
+- At the end nobody asks unless the program had the raw mode on or started a child. The settings are written only when they
+  are different from those of the start.
+- As in Bun, a program whose output doesn't go to a terminal leaves these settings alone, unless its raw mode went through
+  descriptor 0, 1 or 2. Otherwise `bun x.ts | less` would break `less`. If it has opened `/dev/tty` and turned the raw mode
+  on there, it puts back what was there before that.
+- A program in the background never changes the terminal at its end. Bun does, and takes the raw mode from the program in
+  front.
+- When descriptor 0 is closed by then, 1 or 2 is used.
+
+Two programs of a pipeline that have the raw mode on at the same time share one terminal. The first one to end can take
+the raw mode from the other one, here and in Bun: both put back what was there before. After both of them the settings are
+those of the start.
+
+`process.stdin` of a terminal has the prototype of `tty.ReadStream`, because programs ask with `instanceof` before
+they turn on the raw mode.
+
+`process.stdout` and `process.stderr` are still the runtime's own writers, which write at once. They answer as Bun's:
+
+- `getColorDepth` and `hasColors` are Bun's functions and look at `TERM`, `COLORTERM`, `NO_COLOR` and the others.
+- `instanceof tty.WriteStream` and `instanceof fs.WriteStream` are true. In Bun the two classes have one prototype, so
+  that is so for a pipe as well. The writers get it when `node:tty` loads.
+- The methods of a terminal and `isTTY` are there only on a terminal.
+
+- `Object.defineProperty(f, "prototype", { get() … })` is possible only for JavaScriptCore's builtin functions. The
+  generator makes it `definePrototypeGetter`, which runs the getter at once; the getter sets the value itself.
+- The `$ERR_…` errors come from [Bun's own table](bun-native-hooks.md), and the validators are Bun's. As in Bun, the
+  text of an error has its code: `TypeError [ERR_INVALID_ARG_TYPE]: …`.
+- `getStringWidth` counts each code point, as Bun's `src/js/internal/util/inspect.js` does. `Bun.stringWidth` counts
+  an emoji of several code points once.
+
+## Input that several readers share
+
+A paused `process.stdin` takes nothing from the descriptor, as in Bun: a child or the shell reads it next. See
+[process stdin](process-stdin-identity.md).
+
+## Tests
+
+The fixtures `node-readline-keys`, `node-readline-lines`, `node-readline-terminal`, `node-readline-promises`,
+`node-tty`, `readline-own-promise`, `stdio-writers` and `file-handle-read-lines`, and the case `stdin-paused`, print the
+same with Bun 1.4.5 on Linux.
+`tests/browser/terminal/` types at a terminal and compares the whole screen with Linux: keys, editing, pasted text,
+history, Ctrl+C, Ctrl+D, another size, a child that reads the same terminal, and the shell afterwards. One session ends
+a program in six ways with the raw mode on, one of them a signal, and starts the next one directly after it. Another one
+does so after a child that was killed with the raw mode on, and after two programs of a pipeline that both had it on. The session
+`questions` of `tests/browser/programs/` does it with four packages from npm.
 
 [Ledger scope and pinned revisions](scope.md).

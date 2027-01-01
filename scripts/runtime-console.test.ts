@@ -20,7 +20,8 @@ const originals: Record<string, string> = {
   // printing only its arguments (docs/bun-patches/terminal-colors.md).
   // Re-pinned for console.write asking for the error of its write (docs/bun-patches/standard-output-errors.md).
   // Re-pinned for record, recordEnd, screenshot and takeHeapSnapshot.
-  console: "1c7c12b6803103359f3449eab3dcaacc66cbb16e22534f112f464ba0b01fa16d",
+  // Re-pinned for the lines of standard input (docs/bun-patches/console-lines.md).
+  console: "2943ef2bcb07a123c576460e32b14967555283d408b95e9098d9454735829f4d",
   console_constructor: "d70e5d7de10633d8dc36e2a623d3f6253c9bcc7f785db581152bcf345beebbbf",
 };
 

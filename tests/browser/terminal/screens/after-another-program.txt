@@ -1,0 +1,27 @@
+~/terminal $ bun starts.ts 'with SIGTERM'; bun next.ts 0
+ended SIGTERM
+next 0:
+line 0 
+"line 0\n"
+~/terminal $ bun starts.ts 'with SIGKILL'; bun next.ts 1
+ended SIGKILL
+next 1:
+line 1 
+"line 1\n"
+~/terminal $ bun starts.ts 'after a time'; bun next.ts 2
+raw
+ended SIGTERM
+next 2:
+line 2 
+"line 2\n"
+~/terminal $ bun stays.ts 300 | bun stays.ts 1200; bun next.ts 3
+raw
+next 3:
+line 3 
+"line 3\n"
+~/terminal $ bun stays.ts 1200 | bun stays.ts 300; bun next.ts 4
+raw
+next 4:
+line 4 
+"line 4\n"
+~/terminal $

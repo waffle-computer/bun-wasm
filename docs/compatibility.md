@@ -28,12 +28,18 @@ Next.js in development can lose request data in the browser engine. If a layout 
 | `bun exec <script>`, `Bun.$` | Supported. Both run through `bash` if the system has it, otherwise through `/bin/sh`. |
 | `bun init` | Supported for the blank and minimal templates. With no template picker, it always takes Blank; `--react` is not supported. |
 | `bun create <template>` | Supported for npm `create-<template>` packages such as `bun create vite`. GitHub and local templates are not supported. |
-| `bun repl` | Supported for piped input only. It does not edit lines in a terminal yet. |
+| `bun repl` | Supported, in a terminal and for piped input. The Tab key completes nothing. |
 | `bun upgrade`, `publish`, `info`, `audit`, `completions`, `getcompletes`, `discord`, `deploy`, `cloud`, `config`, `use`, `auth`, `login`, `logout` | Not supported. Each prints `error: bun <command> is not supported in bun-wasm` and exits 1. |
 
 ## Browser differences
 
 See [JavaScript execution](engine-browser.md#what-is-inherently-different) for differences in promise inspection, module loading, stack traces, time zones and streams. The [browser-specific exceptions](../tests/browser/differences.ts) identify cases that need different expectations. Skips do not count as passes.
+
+Two small differences of standard input and the prompts:
+
+- When a loop `for await (const line of console)` ends early, the next one gets the whole last line. Bun loses the part
+  that it has already read ([console lines](bun-patches/console-lines.md)).
+- `alert`, `confirm` and `prompt` are not enumerable on `globalThis` ([prompts](bun-patches/web-prompts.md)).
 
 ## Bun upstream test suite
 

@@ -211,7 +211,7 @@ impl State {
     pub(crate) fn exit(&self, code: i32) -> ! {
         self.dispose_tls();
         self.directories.borrow_mut().close_all();
-        bunwasm_process::restore_terminal().ok();
+        bunwasm_process::restore_terminal();
         std::process::exit(code)
     }
 }
@@ -232,7 +232,14 @@ pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
     io::stderr().write_all(bytes)
 }
 
+/// A worker is a thread of its program, which puts the terminal back.
+const WORKER: &str = "BUNWASM_WORKER_INIT";
+
 pub fn run(options: Options) -> i32 {
+    // First of all, because the other programs of a pipeline start at the same time and may change it.
+    if std::env::var_os(WORKER).is_none() {
+        bunwasm_process::remember_terminal();
+    }
     let Options {
         entry,
         args,

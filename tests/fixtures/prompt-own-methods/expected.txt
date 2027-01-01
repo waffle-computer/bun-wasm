@@ -1,0 +1,4 @@
+TextDecoder "Name? \n\"Añña\"\n" 0
+TextDecoder.prototype.decode "Name? \n\"Añña\"\n" 0
+at, pop, push "Name? \n\"Añña\"\n" 0
+String "Name? \n\"Añña\"\n" 0

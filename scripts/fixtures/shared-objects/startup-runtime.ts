@@ -68,7 +68,7 @@ export function startupRuntime(options: { sharedObjects?: ObjectPort; graph: Gra
     base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
     base64Decode: (text: string) => new Uint8Array(Buffer.from(text, "base64")),
     transferArrayBuffers: (buffers: ArrayBuffer[]) => structuredClone(undefined, { transfer: buffers }),
-    tlsDispose() {}, closeAllDirs() {}, mapPosition() { return null; }, hostUseModuleRecords() {},
+    tlsDispose() {}, closeAllDirs() {}, restoreTerminal() {}, mapPosition() { return null; }, hostUseModuleRecords() {},
     writeStderr(text: string) { failures.push(text); },
     loadPolyfill(name: string) {
       if (name in modules) return () => modules[name];

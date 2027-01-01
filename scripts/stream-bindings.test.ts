@@ -151,6 +151,7 @@ test("stream bindings preserve native brands, and promise helpers", async () => 
   const bindings = factory({
     require: (name: string) => name === "streams" ? { ReadableStream: Readable, WritableStream: Writable } : { Buffer },
     builtin: (name: string) => name === "node:zlib" ? { constants: { Z_OK: 0 } } : { isAnyArrayBuffer: (value: unknown) => value instanceof ArrayBuffer },
+    bunBuiltinGlobals: { promiseResolve: (value: unknown) => Promise.resolve(value) },
   }).create(bundle);
   const readable = new Readable();
   expect(bindings.isReadableStream(readable)).toBe(true);
@@ -180,6 +181,7 @@ test("destroy hooks and terminal writable cleanup keep their callback behavior",
   const bindings = factory({
     require: (name: string) => name === "streams" ? { ReadableStream: Readable, WritableStream: Writable } : { Buffer },
     builtin: () => ({ constants: {}, isAnyArrayBuffer: () => false }),
+    bunBuiltinGlobals: { promiseResolve: (value: unknown) => Promise.resolve(value) },
   }).create(bundle);
   const listeners = new Map<string, Set<(...args: never[]) => void>>();
   const node = {

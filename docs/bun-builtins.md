@@ -48,8 +48,10 @@ No native hook is needed by `internal:freelist`, the initial loader probe. Engin
 | bunBuiltinNames | Generated upstream registry names | Implemented. |
 | bunBuiltinHookName | Generated JS2Native dispatch names | Implemented. |
 | bunBuiltinError | Bun's table of errors, including alternate constructors | Implemented. |
+| $then, $resolve, $reject | The engine's own functions, taken before the program runs | Implemented. |
+| createBunTTYFunctions, jsFunctionBunStringWidth | The runtime's terminal natives and `Bun.stringWidth` | Implemented. |
 | isPromise, isProxy, isError | Existing Engine methods through engine_natives.rs | Implemented. |
-| Bun JS2Native IDs | `bun_native_hooks.ts` has the validators and what the switched modules call ([record](bun-patches/bun-native-hooks.md)) | The others throw ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
+| Other Bun JS2Native IDs | `bun_native_hooks.ts` has the validators and what the switched modules call ([record](bun-patches/bun-native-hooks.md)) | The rest throw ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
 
 The catalog is the complete hook inventory. The following groups block the next module switches.
 
@@ -62,7 +64,6 @@ The catalog is the complete hook inventory. The following groups block the next 
 | string_decoder | Native module NodeStringDecoder, not a src/js JavaScript module at this revision. |
 | buffer | Native module NodeBuffer, with additional engine-specific allocation and encoding hooks. |
 | stream | Native stream transfer and sink bindings, buffer dependency. |
-| readline | Stream and terminal hooks. |
 | http | The native `HTTPParser` and the socket fields of Bun's server. |
 | http2 | The native `H2FrameParser`. |
 | cluster | A listening socket that several processes share. |
@@ -89,7 +90,7 @@ The catalog is the complete hook inventory. The following groups block the next 
 | string_decoder | Blocked | Native module, no engine-independent Bun JavaScript implementation. |
 | buffer | Blocked | Native module and allocation bindings. |
 | stream | Blocked | Native streams and dependencies. |
-| readline | Blocked | Stream and terminal dependencies. |
+| readline, readline/promises, tty | Bun's | Over the runtime's own streams and terminal functions. See [the record](bun-patches/readline-input.md). |
 | http, http2 | Blocked | Their native parsers. |
 | sqlite | Ours | Bun's module is C++. See [the record](bun-patches/node-sqlite.md). |
 | console | Bun's constructor | The global singleton remains ours. ConsoleObject.ts is a global-object builtin, outside the module registry. |
