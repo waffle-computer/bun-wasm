@@ -420,7 +420,7 @@ impl Loader {
     /// File names take precedence over MIME types, as in WebCore Blob::get_loader.
     pub fn inline(filename: Option<&str>, mime: Option<&str>) -> Self {
         use bun_bundler::options::LoaderExt as _;
-        use bun_http_types::MimeType::{self, MimeType as Mime};
+        use bun_http_types::MimeType::MimeType as Mime;
         if let Some(name) = filename {
             if name.ends_with(".css") {
                 return Self::Text;
@@ -428,10 +428,8 @@ impl Loader {
             return Self::from_path(name).unwrap_or(Self::Tsx);
         }
         let Some(mime) = mime else { return Self::Tsx };
-        let bytes = mime.as_bytes();
-        let kind =
-            MimeType::by_name_static(bytes).unwrap_or_else(|| Mime::init(bytes, false, None));
-        match BunLoader::from_mime_type(kind) {
+        // Blob.type is already canonical. Parse it once, as Blob::get_loader does.
+        match BunLoader::from_mime_type(Mime::init(mime.as_bytes(), false, None)) {
             BunLoader::Js => Self::Js,
             BunLoader::Jsx => Self::Jsx,
             BunLoader::Ts => Self::Ts,

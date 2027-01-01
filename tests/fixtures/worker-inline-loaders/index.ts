@@ -1,6 +1,10 @@
 // A data entry loads without executing its contents. A script can report a value.
 const send = "postMessage(3)";
 const cases: [string, Blob][] = [
+  ["plain", new Blob([send], { type: "text/plain" })],
+  ["plain charset", new Blob([send], { type: "text/plain;charset=utf-8" })],
+  ["plain spaced", new Blob([send], { type: "text/plain; charset=utf-8" })],
+  ["GeoJSON", new Blob([send], { type: "application/geo+json" })],
   ["text", new Blob([send], { type: "text/typescript" })],
   ["text file", new File([send], "worker.txt")],
   ["empty JSON object", new Blob(["{}"], { type: "application/json" })],
