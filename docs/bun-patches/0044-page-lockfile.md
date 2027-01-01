@@ -27,12 +27,10 @@ has the behavior.
   are read. It is written to a new file and renamed.
 - `PackageManager/install_with_manager.rs`: takes the copy before the packages are placed, exchanges it for the lockfile
   to compare and save, and takes it again to remove what is no longer needed. `yarn.lock` is written from the lockfile
-  itself. The answer to a security scan is a function of its own, because the packages that `bun.lock` doesn't name are
-  scanned too.
+  itself.
 - `lockfile/reachable.rs`: the workspaces that are linked are a function of their own, to use it here too.
 - `PackageManager/PackageManagerEnqueue.rs`: a package that is exchanged gets no download, like one for another platform,
   and the manifest of its WebAssembly build is requested early.
-- `PackageManager/security_scanner.rs`: `perform_security_scan_of`, for given packages.
 - `PackageManagerOptions.rs`: the flag for an explicit `--frozen-lockfile` is gone. Without a lockfile
   such an install succeeds, as on Linux.
 - `prune.rs`: `bun prune` goes by the copy. The link of a dropped dependency is

@@ -1,4 +1,4 @@
-From c7d9b5adb27130ffb254bab6fb7e61a8aef8db1d Mon Sep 17 00:00:00 2001
+From 34393c9838712e28bca0398c156c3c007d7ba456 Mon Sep 17 00:00:00 2001
 From: Shaul Lavochkin <shaul9191@gmail.com>
 Date: Thu, 31 Dec 2026 17:41:57 +0200
 Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
@@ -7,11 +7,10 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
 ---
  .../PackageManager/PackageManagerEnqueue.rs   |  92 +--
  .../PackageManager/PackageManagerOptions.rs   |  13 +-
- .../PackageManager/install_with_manager.rs    | 105 ++--
- src/install/PackageManager/page_lockfile.rs   | 593 ++++++++++++++++++
+ .../PackageManager/install_with_manager.rs    |  91 +--
+ src/install/PackageManager/page_lockfile.rs   | 570 ++++++++++++++++++
  src/install/PackageManager/page_needs.rs      | 176 ++++++
  src/install/PackageManager/page_record.rs     | 166 +++++
- .../PackageManager/security_scanner.rs        |  21 +
  src/install/lockfile/bun.lock.rs              |   2 +
  src/install/lockfile/bun.lockb.rs             |   6 +
  src/install/lockfile/reachable.rs             |  50 +-
@@ -19,7 +18,7 @@ Subject: [PATCH 44/44] wasm: install WebAssembly builds from a lockfile of the
  src/install/prune.rs                          |  11 +-
  src/install/wasi_platform.rs                  | 386 ++++++------
  src/install_types/resolver_hooks.rs           |   4 +-
- 14 files changed, 1266 insertions(+), 365 deletions(-)
+ 13 files changed, 1210 insertions(+), 363 deletions(-)
  create mode 100644 src/install/PackageManager/page_lockfile.rs
  create mode 100644 src/install/PackageManager/page_needs.rs
  create mode 100644 src/install/PackageManager/page_record.rs
@@ -208,7 +207,7 @@ index 8f8a637e..511548a6 100644
      pub fn force_save_lockfile(self) -> bool {
          self.contains(Enable::FORCE_SAVE_LOCKFILE)
 diff --git a/src/install/PackageManager/install_with_manager.rs b/src/install/PackageManager/install_with_manager.rs
-index 54bdb5e7..59240260 100644
+index 54bdb5e7..a30ed43e 100644
 --- a/src/install/PackageManager/install_with_manager.rs
 +++ b/src/install/PackageManager/install_with_manager.rs
 @@ -51,6 +51,10 @@ use crate::package_manager_task as Task;
@@ -317,7 +316,7 @@ index 54bdb5e7..59240260 100644
      if manager.summary.changes_resolutions()
          && !manager.options.enable.frozen_lockfile()
          && reresolve_links_to_dropped_workspaces(manager)
-@@ -1025,6 +962,14 @@ pub fn install_with_manager(
+@@ -1025,6 +962,12 @@ pub fn install_with_manager(
              !load_result.migrated_from_npm() && manager.lockfile.workspace_paths.len() > 0,
          );
      let mut removes_collapsed_copies = false;
@@ -327,12 +326,10 @@ index 54bdb5e7..59240260 100644
 +        (&workspace_filters, install_root_dependencies),
 +        log_level,
 +    )?;
-+    #[cfg(target_os = "wasi")]
-+    page.scan(manager, ctx, original_cwd);
      let mut install_summary: PackageInstallSummary = 'install_summary: {
          if !manager.options.do_.install_packages() {
              break 'install_summary PackageInstallSummary::default();
-@@ -1106,6 +1051,9 @@ pub fn install_with_manager(
+@@ -1106,6 +1049,9 @@ pub fn install_with_manager(
          .filter(|_| install_summary.fail == 0)
          .map(crate::prune::OldModules::remove);
  
@@ -342,7 +339,7 @@ index 54bdb5e7..59240260 100644
      let did_meta_hash_change =
          // If the lockfile was frozen, we already checked it
          !manager.options.enable.frozen_lockfile()
-@@ -1155,11 +1103,16 @@ pub fn install_with_manager(
+@@ -1155,11 +1101,16 @@ pub fn install_with_manager(
      // Before root lifecycle scripts, which exit the process on failure.
      super::package_json_write_back::flush(manager)?;
  
@@ -359,7 +356,7 @@ index 54bdb5e7..59240260 100644
          crate::prune::remove_collapsed_copies(manager, &lockfile_before_clean);
      }
      let runs_root_scripts =
-@@ -1185,9 +1138,15 @@ pub fn install_with_manager(
+@@ -1185,9 +1136,15 @@ pub fn install_with_manager(
          manager.summary.add = manager.lockfile.packages.len() as u32;
      }
  
@@ -375,36 +372,12 @@ index 54bdb5e7..59240260 100644
  
      if runs_root_scripts {
          run_root_lifecycle_scripts(manager, ctx, log_level)?;
-@@ -2717,13 +2676,21 @@ fn run_security_scanner(
-         &manager.lockfile,
-         moved,
-     ));
--    match security_scanner::perform_security_scan_after_resolution(
-+    let result = security_scanner::perform_security_scan_after_resolution(
-         manager,
-         ctx,
-         original_cwd,
-         &seeds,
-         loaded_bun_lockfile,
--    ) {
-+    );
-+    act_on_security_scan(manager, result);
-+}
-+
-+fn act_on_security_scan(
-+    manager: &PackageManager,
-+    result: crate::Result<Option<security_scanner::SecurityScanResults>>,
-+) {
-+    match result {
-         Err(err) => {
-             let message = match err {
-                 crate::Error::SecurityScannerInWorkspace => {
 diff --git a/src/install/PackageManager/page_lockfile.rs b/src/install/PackageManager/page_lockfile.rs
 new file mode 100644
-index 00000000..aaabda87
+index 00000000..e46f45dd
 --- /dev/null
 +++ b/src/install/PackageManager/page_lockfile.rs
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,570 @@
 +//! The packages that an install in a page puts into `node_modules`.
 +//!
 +//! `bun.lock` is what Bun on Linux would write: it names `esbuild`, whose program no page can run.
@@ -577,29 +550,6 @@ index 00000000..aaabda87
 +            Some(saved) => Recorded::write(manager, &saved, self.answers, self.recorded.as_ref()),
 +            None => Recorded::remove(),
 +        }
-+    }
-+
-+    /// The scan before this one saw what `bun.lock` names.
-+    pub(super) fn scan(
-+        &self,
-+        manager: &mut PackageManager,
-+        ctx: Command::Context,
-+        original_cwd: &[u8],
-+    ) {
-+        let Some(saved) = self
-+            .other
-+            .as_ref()
-+            .filter(|_| manager.options.security_scanner.is_some())
-+        else {
-+            return;
-+        };
-+        let added: Vec<PackageID> = (0..manager.lockfile.packages.len() as PackageID)
-+            .filter(|&id| package_after_clean(&manager.lockfile, saved, id).is_none())
-+            .collect();
-+        let requests = core::mem::take(&mut manager.update_requests);
-+        let result = security_scanner::perform_security_scan_of(manager, ctx, original_cwd, &added);
-+        manager.update_requests = requests;
-+        act_on_security_scan(manager, result);
 +    }
 +}
 +
@@ -1352,38 +1302,6 @@ index 00000000..d12e4f65
 +pub(super) fn contains(list: &[String], label: &Option<String>) -> bool {
 +    label.as_ref().is_some_and(|label| list.contains(label))
 +}
-diff --git a/src/install/PackageManager/security_scanner.rs b/src/install/PackageManager/security_scanner.rs
-index 1927df59..f1fdc9c5 100644
---- a/src/install/PackageManager/security_scanner.rs
-+++ b/src/install/PackageManager/security_scanner.rs
-@@ -259,6 +259,27 @@ pub fn perform_security_scan_for_all(
-     )
- }
- 
-+/// Scans only the packages `ids`.
-+#[cfg(target_os = "wasi")]
-+pub(crate) fn perform_security_scan_of(
-+    manager: &mut PackageManager,
-+    command_ctx: CommandContext,
-+    original_cwd: &[u8],
-+    ids: &[PackageID],
-+) -> Result<Option<SecurityScanResults>, Error> {
-+    let Some(security_scanner) = manager.options.security_scanner else {
-+        return Ok(None);
-+    };
-+    scan_installing_scanner_if_needed(
-+        manager,
-+        security_scanner,
-+        false,
-+        ids,
-+        command_ctx,
-+        original_cwd,
-+    )
-+}
-+
- fn scan_installing_scanner_if_needed(
-     manager: &mut PackageManager,
-     security_scanner: &[u8],
 diff --git a/src/install/lockfile/bun.lock.rs b/src/install/lockfile/bun.lock.rs
 index a7fc7c2a..fc8323be 100644
 --- a/src/install/lockfile/bun.lock.rs
