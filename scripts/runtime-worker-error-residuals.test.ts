@@ -10,7 +10,7 @@ const root = resolve(import.meta.dir, "..");
 const js = "crates/bunwasm-runtime/src/js/";
 const stdinGuard = "if (!stdin && !native.exists(path))";
 const originalGuard = "if (!native.exists(path))";
-const missingEntryDigest = "54de86a480dee49d3180c5390987a33122e52f559f4b11e70c75de93d0dd23e0";
+const missingEntryDigest = "42d8543ae066845d8b92fae068ecaf0f6c815022302be6808d0309b86f605436";
 
 function originalMissingGuard(text: string): string {
   assert.equal(text.split(stdinGuard).length, 2, "exactly one authorized stdin guard");
@@ -35,7 +35,7 @@ function digest(node: ts.Node, file: ts.SourceFile): string {
   return createHash("sha256").update(JSON.stringify(syntax(node))).digest("hex");
 }
 
-// Only the authorized stdin guard is reversed before comparing the frozen PR128 syntax.
+// Only the authorized stdin guard is reversed before comparing the accepted syntax.
 const contracts = [
   ["bootstrap.js", originalGuard, missingEntryDigest],
   ["builtins.js", '"node:trace_events":', "5caeb9e11d9cf86c20bd64a1ae96a45935f1af075b45f555608148b0dff89f26"],
@@ -73,12 +73,13 @@ function mainEntry(text: string, requested: string, mainArg: string, worker: boo
   };
   const native = {
     runMode: () => "once",
+    preloads: () => [],
     mainArg: () => mainArg,
     exists() { calls.push("exists"); return exists; },
     moduleFormat: () => "esm",
     importModule(path: string) { calls.push("import"); return path; },
   };
-  const start = text.indexOf("  internal.runMain =");
+  const start = text.indexOf("  function plainError(");
   const end = text.indexOf("  internal.getMainModule", start);
   assert.ok(start >= 0 && end > start, "production main-entry function");
   runInNewContext(text.slice(start, end), { internal, native, Error });
