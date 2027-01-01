@@ -22,7 +22,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
         pub fn exec(_path: &str, _argv: &[String]) -> i32 { 2 }
       }
       #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
-      enum Entry { File(String), Eval(String), Test(Vec<String>) }
+      enum Entry { File(String), Eval(String), Print(String), Test(Vec<String>) }
       mod tool_args { ${toolArgs} }
       const HELP: &str = "help";
     `;
@@ -31,7 +31,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
       fn main() {
         assert!(matches!(parse(args(&["test", "./sample.test.ts"]), "bun"), Command::Run(Entry::Test(values), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if values == args(&["./sample.test.ts"])));
         assert!(matches!(parse(args(&["-e", "console.log(42)", "tail"]), "node"), Command::Run(Entry::Eval(code), values, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "console.log(42)" && values == args(&["tail"])));
-        assert!(matches!(parse(args(&["-p", "21 * 2"]), "nodejs"), Command::Run(Entry::Eval(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code.contains("21 * 2") && code.contains("console.log")));
+        assert!(matches!(parse(args(&["-p", "21 * 2"]), "nodejs"), Command::Run(Entry::Print(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "21 * 2"));
         for name in ["test", "build", "run", "help", "alias", "app.js"] {
           assert!(matches!(parse(args(&[name, "tail"]), "/bin/node"), Command::Run(Entry::File(file), values, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if std::path::Path::new(&file).is_absolute() && file.ends_with(name) && values == args(&["tail"])));
         }
