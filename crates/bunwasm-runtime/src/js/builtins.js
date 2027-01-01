@@ -499,8 +499,8 @@
     "node:querystring": bunBuiltin("node:querystring"),
     "node:async_hooks": asyncHooksModule,
     "node:diagnostics_channel": bunBuiltin("node:diagnostics_channel"),
-    "node:readline": lazy("node_readline"),
-    "node:readline/promises": () => internal.builtin("node:readline").promises,
+    "node:readline": bunBuiltin("node:readline"),
+    "node:readline/promises": bunBuiltin("node:readline/promises"),
     "node:stream": streamModule,
     "node:stream/promises": () => internal.builtin("node:stream").promises,
     "node:stream/consumers": lazy("stream_consumers"),
@@ -509,11 +509,7 @@
       ? { "node:stream/iter": bunBuiltin("node:stream/iter") }
       : {}),
     "node:perf_hooks": bunBuiltin("node:perf_hooks"),
-    "node:tty": () => ({
-      isatty: (fd) => native.isatty(fd),
-      ReadStream: unsupported().thrower("tty.ReadStream", "no terminal streams"),
-      WriteStream: unsupported().thrower("tty.WriteStream", "no terminal streams"),
-    }),
+    "node:tty": bunBuiltin("node:tty"),
     "node:constants": lazy("node_constants", (tables) => tables.merged()),
     "node:worker_threads": lazy("worker_threads"),
     "node:child_process": () => internal.require("spawn").nodeChildProcess(),

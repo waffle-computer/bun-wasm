@@ -4,7 +4,7 @@ Upstream: Bun `src/jsc/bindings/ErrorCode.cpp`, `ErrorCode.ts`, `NodeValidator.c
 `$newCppFunction`, `$cpp`, `$bindgen` and `$newRustFunction`, revision `a7733435cf40429e3b35c36072769df2052b80f1`.
 
 `bun_native_hooks.ts` finds such a function by the name of its symbol. With it `internal:validators`, `node:test`,
-`node:dns`, `node:perf_hooks`, `node:diagnostics_channel`, `node:timers`, `node:domain`, `node:v8` and `node:inspector/promises` run as Bun ships them.
+`node:dns`, `node:readline`, `node:perf_hooks`, `node:diagnostics_channel`, `node:timers`, `node:domain`, `node:v8` and `node:inspector/promises` run as Bun ships them.
 `bun_native_errors.ts` makes the messages that `ErrorCode.cpp` composes; the generated table has the others, with the
 class and the name of each code. A hook that is not here throws `ERR_BUN_BUILTIN_UNSUPPORTED` when it is called.
 

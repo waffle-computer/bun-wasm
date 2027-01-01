@@ -21,6 +21,13 @@ export const HOME = "/home/user";
 /** Longer than anything here takes, so that only a hang meets it. */
 const WAIT_MS = 60_000;
 const SHOWN_LINES = 40;
+/** What a terminal sends for a key. */
+const KEYS: Readonly<Record<string, string>> = {
+  "\t": "Tab", "\r": "Enter", "\x1b": "Escape", "\x03": "Control+c", "\x04": "Control+d", "\x15": "Control+u", "\x7f": "Backspace", "\x1b[1;5D": "Control+ArrowLeft",
+  "\x1b[A": "ArrowUp", "\x1b[B": "ArrowDown", "\x1b[C": "ArrowRight", "\x1b[D": "ArrowLeft", "\x1b[H": "Home",
+};
+// eslint-disable-next-line no-control-regex
+const PIECES = /\x1b\[[\d;]*[A-Z]|[\t\r\x03\x04\x15\x1b\x7f]|[^\t\r\x03\x04\x15\x1b\x7f]+/g;
 
 export class Tab {
   readonly run: Locator;
@@ -50,9 +57,22 @@ export class Tab {
 
   /** Runs a line in the shell and answers its exit status. */
   submit(line: string): Promise<number> { return this.page.evaluate(text => globalThis.playground!.shell.submit(text), line); }
+  /** Takes what a terminal sends. Firefox types no control characters, so those are the keys that they come from. */
   async type(text: string): Promise<void> {
     await this.page.locator("#terminal textarea").focus();
+    for (const [piece] of text.matchAll(PIECES)) {
+      const key = KEYS[piece];
+      if (key === undefined) await this.enter(piece);
+      else await this.page.keyboard.press(key);
+    }
+  }
+  /**
+   * Firefox gets `日` as from an input method, and xterm.js reads that in a timer. A key that is there before the timer
+   * loses it, which no hand is fast enough for.
+   */
+  private async enter(text: string): Promise<void> {
     await this.page.keyboard.type(text);
+    await this.page.evaluate(() => new Promise<void>(done => { setTimeout(done, 0); }));
   }
   screen(): Promise<string> { return terminalText(this.page, "playground"); }
   async shows(text: string, waitMs = WAIT_MS): Promise<void> {

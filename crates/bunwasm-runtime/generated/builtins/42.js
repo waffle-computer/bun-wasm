@@ -54,7 +54,7 @@ var copyProps = (src, dest) => {
     else
         copyProps(unsafePrototype, safePrototype);
     return copyProps(unsafe, safe), Object.setPrototypeOf(safePrototype, null), Object.freeze(safePrototype), Object.freeze(safe), safe;
-}, StringIterator = uncurryThis(intrinsics.String.prototype[Symbol.iterator]), StringIteratorPrototype = Reflect.getPrototypeOf(StringIterator("")), ArrayPrototypeSymbolIterator = uncurryThis(intrinsics.Array.prototype[Symbol.iterator]), ArrayIteratorPrototypeNext = uncurryThis(intrinsics.Array.prototype[Symbol.iterator]().next), SafeArrayIterator = createSafeIterator(ArrayPrototypeSymbolIterator, ArrayIteratorPrototypeNext), PromisePrototypeThen = intrinsics.Promise.prototype.then, PromiseResolve = intrinsics.Promise.resolve.bind(intrinsics.Promise), safePromiseAllCollect = (promises, mapFn, returnVal) => new intrinsics.Promise((resolve, reject) => {
+}, StringIterator = uncurryThis(intrinsics.String.prototype[Symbol.iterator]), StringIteratorPrototype = Reflect.getPrototypeOf(StringIterator("")), ArrayPrototypeSymbolIterator = uncurryThis(intrinsics.Array.prototype[Symbol.iterator]), ArrayIteratorPrototypeNext = uncurryThis(intrinsics.Array.prototype[Symbol.iterator]().next), SafeArrayIterator = createSafeIterator(ArrayPrototypeSymbolIterator, ArrayIteratorPrototypeNext), PromisePrototypeThen = intrinsics.promiseThen, PromiseResolve = intrinsics.promiseResolve.bind(intrinsics.Promise), safePromiseAllCollect = (promises, mapFn, returnVal) => new intrinsics.Promise((resolve, reject) => {
     let { length } = promises;
     if (length === 0)
         resolve(returnVal ?? intrinsics.undefined);

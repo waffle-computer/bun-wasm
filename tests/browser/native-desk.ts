@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Terminal } from "@xterm/headless";
+import { type IBuffer, Terminal } from "@xterm/headless";
 import { SHELL_START } from "../../web/src/playground/shell.ts";
 import type { Desk } from "./desk.ts";
 
@@ -10,6 +10,12 @@ const WAIT_MS = 60_000;
 const COLS = 120;
 const ROWS = 40;
 const OSC_MARKS = 133;
+
+/** A line that needed more than one row is one line, as in `terminalText` of the page. */
+function linesOf(buffer: IBuffer): string {
+  const rows = Array.from({ length: buffer.length }, (_, y) => buffer.getLine(y)!);
+  return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").replace("\n", "");
+}
 
 export class NativeDesk implements Desk {
   private readonly screen = new Terminal({ cols: COLS, rows: ROWS, allowProposedApi: true, scrollback: 5000 });
@@ -41,11 +47,14 @@ export class NativeDesk implements Desk {
     return this.ready();
   }
   async type(keys: string): Promise<void> { this.shell.terminal!.write(keys); }
-
-  text(): string {
-    const { active } = this.screen.buffer;
-    return Array.from({ length: active.length }, (_, y) => active.getLine(y)!.translateToString(true)).join("\n").trimEnd();
+  /** As the page's terminal pastes: the ends of the lines are what Enter sends. */
+  paste(text: string): Promise<void> { return this.type(text.replaceAll("\n", "\r")); }
+  async resize(cols: number, rows: number): Promise<void> {
+    this.screen.resize(cols, rows);
+    this.shell.terminal!.resize(cols, rows);
   }
+
+  text(): string { return linesOf(this.screen.buffer.active).trimEnd(); }
   async shows(text: string): Promise<string> {
     const deadline = performance.now() + WAIT_MS;
     while (!this.text().includes(text)) {

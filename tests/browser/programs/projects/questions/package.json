@@ -1,0 +1,11 @@
+{
+  "name": "questions",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@clack/prompts": "latest",
+    "enquirer": "latest",
+    "inquirer": "latest",
+    "prompts": "latest"
+  }
+}

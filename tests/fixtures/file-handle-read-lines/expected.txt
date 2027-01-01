@@ -1,0 +1,11 @@
+true
+"one"
+"two"
+""
+"日本"
+"last"
+part "two"
+closed false []
+closed false [""]
+closed false ["one"]
+closed false ["one","two"]

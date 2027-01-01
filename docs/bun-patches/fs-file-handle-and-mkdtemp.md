@@ -4,14 +4,14 @@
 
 | Source | Class | Change |
 | --- | --- | --- |
-| `crates/bunwasm-runtime/src/js/fs_file_handle.ts` | Port | `FileHandle` from Bun's `src/js/node/fs.promises.ts`: EventEmitter base, reference counting and deferred `close()`, `readableWebStream`, `createReadStream`, `createWriteStream`, `pull`, `pullSync` and `writer`, over the synchronous fs natives. |
+| `crates/bunwasm-runtime/src/js/fs_file_handle.ts` | Port | `FileHandle` from Bun's `src/js/node/fs.promises.ts`: EventEmitter base, reference counting and deferred `close()`, `readableWebStream`, `createReadStream`, `readLines`, `createWriteStream`, `pull`, `pullSync` and `writer`, over the synchronous fs natives. |
 | `crates/bunwasm-runtime/src/js/fs_stream_constructors.ts` | Port | `options.fd` may be a FileHandle, as in Bun's `src/js/internal/fs/streams.ts` (`fileHandleStreamFs`, `streamFileHandleClose`). |
 | `crates/bunwasm-runtime/src/js/node_fs.js` | Original adapter | `mkdtemp` encoding option, empty prefix and error shape; FileHandle arguments to `promises.readFile`, `writeFile` and `appendFile`; lazy FileHandle module. |
 | `crates/bunwasm-runtime/src/js/uv_errors.ts` | Original adapter | libuv's error table for `process.binding("uv")` and fs error messages. |
 | `mkdtempDisposable`, `mkdtempDisposableSync` and `_toUnixTimestamp` in `crates/bunwasm-runtime/src/js/node_fs.js` | Port | Bun's functions over the runtime's `mkdtemp` and `rm`. |
 | `crates/bunwasm-runtime/src/js/process.ts` | Original adapter | `process.binding("uv")`. |
 
-Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`. Behaviour was
+Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`, and `a7733435cf40429e3b35c36072769df2052b80f1` for `readLines`. Behaviour was
 compared with native Bun 1.4.4. No upstream file is patched.
 
 ## FileHandle

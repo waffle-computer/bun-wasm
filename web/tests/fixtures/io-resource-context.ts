@@ -9,6 +9,7 @@ import { createScriptEvaluation } from "../../src/script-evaluation.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../../src/buffer-transfer.ts";
 import { fakeInotify, In } from "../../../scripts/inotify-fake.ts";
 import { createNodeAsyncContext } from "../../scripts/async-context.ts";
+import { observePromise } from "../../src/promise-reactions.ts";
 import { builtinsSource, engineHostSource } from "./engine-host-context.ts";
 import { CASES, RETIREMENT } from "./io-resource-scenarios.ts";
 
@@ -25,7 +26,7 @@ import { CASES, RETIREMENT } from "./io-resource-scenarios.ts";
 
 const MODULES = [
   "resource_frame", "events", "http_common", "net_port", "net_listener", "net_address", "net_hostname", "tls_transport", "http_response",
-  "serve_status_text", "serve_request_lifetime", "poll", "io_pump", "net", "fs_options", "fs_watch", "message_lines", "child_ipc", "spawn", "node_stream_core", "process_stdin",
+  "serve_status_text", "serve_request_lifetime", "poll", "io_pump", "net", "fs_options", "fs_watch", "message_lines", "child_ipc", "spawn", "node_stream_core", "live_input", "input_source", "process_stdin",
 ];
 const runtime = new URL("../../../crates/bunwasm-runtime/src/js/", import.meta.url);
 const JAVASCRIPT = new Set(["net", "node_stream_core"]);
@@ -42,8 +43,8 @@ function bootstrapSource(): string {
 
 function hostContext(native: boolean): Context {
   const context = createContext({
-    assert, TextEncoder, TextDecoder, URL, Blob, MessageChannel, AbortSignal, AbortController, setTimeout, clearTimeout,
-    queueMicrotask, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
+    assert, Uint8Array, TextEncoder, TextDecoder, URL, Blob, MessageChannel, AbortSignal, AbortController, setTimeout, clearTimeout,
+    queueMicrotask, observePromise, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
     EventEmitter, Buffer, nodePath, nodeUtil, Request, Response, Headers, ReadableStream, DOMException, structuredClone, WeakRef,
     provider: native ? createNodeAsyncContext() : undefined, kernel: fakeInotify(), change: [In.MODIFY],
   });
@@ -62,7 +63,8 @@ function hostContext(native: boolean): Context {
         if (fd >= FIRST_WATCH) return kernel.native.procRead(fd);
         const next = state.reads.shift() ?? -6;
         if (next instanceof Error) throw next;
-        return next;
+        // The kernel's bytes have a buffer of their own, which a stream may take.
+        return typeof next === "number" ? next : new Uint8Array(next);
       },
       procWrite: (_fd, bytes) => state.writable ? bytes.length : -6,
       procClose: fd => { if (fd >= FIRST_WATCH) return kernel.native.procClose(fd); state.closed.push(fd); return 0; }, procPoll: () => 0,
@@ -78,6 +80,7 @@ function hostContext(native: boolean): Context {
     host.native = native;
     const modules = {
       immediate_queue: immediateQueueFactory(),
+      streams: { ReadableStream },
       events: EventEmitter, buffer: { Buffer }, path: nodePath,
       process: Object.assign(new EventEmitter(), { env: {}, execPath: "bun", execArgv: [], cwd: () => "/work" }),
       package_scripts: { spawnArguments: argv => argv }, websocket: { clientClass: () => undefined },
@@ -87,7 +90,8 @@ function hostContext(native: boolean): Context {
       primordials: { Boolean },
       native, builtinFactories: {}, web: { Request, Response, Headers, ReadableStream, DOMException, AbortController },
       require: name => modules[name] ?? {},
-      builtin: name => name === "node:stream" ? modules.stream : name === "node:process" ? { nextTick: internal.nextTick, env: {}, emitWarning() {} }
+      promiseThen: (promise, fulfilled, rejected) => native.promiseThen(promise, fulfilled, rejected),
+      builtin: name => name === "node:stream" ? modules.stream : name === "node:fs" ? { ReadStream: modules.ReadStream } : name === "node:process" ? { nextTick: internal.nextTick, env: {}, emitWarning() {} }
         : name === "node:buffer" ? { Buffer } : name === "node:events" ? modules.events : nodeUtil,
       pumpSignals: () => false, handleUncaught: error => { throw error; }, printError: error => { throw error; },
       describe: String, toUint8: value => value, concatBytes: chunks => Buffer.concat(chunks),
@@ -111,6 +115,10 @@ function hostContext(native: boolean): Context {
     runInContext(`modules[${JSON.stringify(module)}] = factory(internal);`, context);
   }
   runInContext(`modules.stream = modules.node_stream_core.Stream;
+    modules.ReadStream = class ReadStream extends modules.stream.Readable {
+      constructor() { super({ highWaterMark: 65536, autoDestroy: false }); }
+      _construct(callback) { callback(); }
+    };
     const files = { statSync() {}, toPath: path => path, absolute: path => path };
     const { watch } = modules.fs_watch(files);`, context);
   return context;

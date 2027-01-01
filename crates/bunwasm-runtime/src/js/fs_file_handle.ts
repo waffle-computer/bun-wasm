@@ -303,6 +303,11 @@
         return deps.createReadStream(undefined, Object.assign({ highWaterMark: 64 * 1024 }, options, { fd: this }));
       }
 
+      readLines(options?: Options) {
+        const { Interface } = internal.builtin("node:readline");
+        return new Interface({ input: this.createReadStream(options), crlfDelay: Infinity });
+      }
+
       createWriteStream(options: Options = {}) {
         this.#open("createWriteStream");
         return deps.createWriteStream(undefined, Object.assign({ highWaterMark: 64 * 1024 }, options, { fd: this }));

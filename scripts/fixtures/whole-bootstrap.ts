@@ -28,6 +28,7 @@ export function bootstrapFixture() {
     setAsyncContext() {},
     tlsDispose() {},
     closeAllDirs() {},
+    restoreTerminal() {},
     streams: nativeTextDecoderCodec().streams,
     loadPolyfill(name: string): unknown {
       loaded.push(name);

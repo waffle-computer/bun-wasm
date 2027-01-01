@@ -186,9 +186,10 @@ export const CASES: Record<string, string> = {
       stdin.resume();
     });
     state.reads.push(Buffer.from("one"));`,
-  // A data listener destroys stdin and then throws: the read's failure is its own, with nothing
+  // A data listener destroys stdin and then throws: nobody caught that, as under Bun, there is nothing
   // more to deliver, and close keeps the read's frame.
   "stdin destroyed in data, then throws": `
+    host.uncaught = () => {};
     const stdin = modules.process_stdin();
     storage.run("B", () => {
       stdin.on("data", () => { see("data"); stdin.destroy(); throw new Error("listener"); });

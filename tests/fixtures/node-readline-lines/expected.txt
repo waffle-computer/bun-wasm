@@ -1,0 +1,26 @@
+endings: ["one","two","three","four","five","€","﻿mark","rest","(pause)","(close)"] false
+half a character at the end: ["a","(pause)","(close)"]
+pause: ["(pause)"] ["(pause)","(resume)","held"]
+after close: ["(pause)","(resume)","held","(pause)","(close)"] 0 0 0 false
+questions: ["name Ann","age 42","more"] "$ Name? Name? Age? " "$ "
+write: "written"
+a question taken back: ["line"]
+an interface taken back: ["(pause)","(close)"]
+an error of the input: "broken"
+closed: "Error" "ERR_USE_AFTER_CLOSE" "readline was closed"
+closed: "Error" "ERR_USE_AFTER_CLOSE" "readline was closed"
+closed: "Error" "ERR_USE_AFTER_CLOSE" "readline was closed"
+closed: "Error" "ERR_USE_AFTER_CLOSE" "readline was closed"
+iteration: ["a","b","c"]
+left after: "a"
+closed by it: 1
+watermarks: 1024 1 0 false
+refused: "TypeError" "ERR_INVALID_ARG_VALUE" "The property 'input.escapeCodeTimeout' is invalid. Received 500" true
+refused: "RangeError" "ERR_OUT_OF_RANGE" "The value of \"tabSize\" is out of range. It must be >= 1 && <= 4294967295. Received 0" true
+refused: "TypeError" "ERR_INVALID_ARG_VALUE" "The argument 'completer' is invalid. Received 'no'" true
+refused: "TypeError" "ERR_INVALID_ARG_VALUE" "The argument 'completer' is invalid. Received { a: [ 1 ] }" true
+refused: "TypeError" "ERR_INVALID_ARG_TYPE" "The \"history\" argument must be an instance of Array. Received type string ('no')" true
+refused: "TypeError" "ERR_INVALID_ARG_TYPE" "The \"history\" argument must be an instance of Array. Received type symbol (Symbol(s))" true
+refused: "RangeError" "ERR_OUT_OF_RANGE" "The value of \"size\" is out of range. It must be >= 0. Received -1" true
+refused: "TypeError" "ERR_INVALID_ARG_TYPE" "The \"size\" argument must be of type number. Received type symbol (Symbol(s))" true
+refused: "TypeError" "ERR_INVALID_ARG_TYPE" "The \"options.signal\" property must be of type AbortSignal. Received an instance of Object" true

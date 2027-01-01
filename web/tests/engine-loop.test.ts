@@ -30,7 +30,7 @@ function engine({ next = -1, untilTimer = next, pendingAsync = 0, io = 0 }: Turn
   const host = Object.assign(Object.create(EngineHost.prototype), {
     exited: false, testComplete: false, pendingAsync, timer: null, postGcTimer: null, newsListener,
     o: { news, onExit(code: number) { order.push(`exit ${code}`); } },
-    native: { closeAllDirs() {}, tlsDispose() { order.push("tls"); } },
+    native: { closeAllDirs() {}, restoreTerminal() {}, tlsDispose() { order.push("tls"); } },
     internal: {
       workerStartup: { cancel() { order.push("cancel"); } },
       pumpSignals() { order.push("signals"); return false; },

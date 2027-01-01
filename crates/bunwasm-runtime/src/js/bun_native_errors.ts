@@ -86,6 +86,13 @@
   const invalidValue: Make = ([name, value, reason = "is invalid"], create) =>
     create(`The ${kindOf(String(name))} '${String(name)}' ${String(reason)}. Received ${quoted(value)}`);
 
+  /** As Node and Bun do: programs find the code in the text of the error, and its name stays that of the class. */
+  function coded<T extends Error>(error: T, code: string): T & { code: string } {
+    const text = `${error.name} [${code}]: ${error.message}`;
+    Object.defineProperty(error, "toString", { value: () => text, writable: true, configurable: true });
+    return Object.assign(error, { code });
+  }
+
   const makers: Record<string, Make> = {
     ERR_INVALID_ARG_TYPE: ([name, expected, value], create) => {
       const types = Array.isArray(expected) ? grouped(expected) : phrase(String(expected));
@@ -118,5 +125,5 @@
     return Object.hasOwn(makers, code) ? makers[code] : undefined;
   }
 
-  return { maker, received, quoted, shown };
+  return { coded, maker, received, quoted, shown };
 })

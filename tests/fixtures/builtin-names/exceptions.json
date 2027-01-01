@@ -18,12 +18,6 @@
       }
     },
     {
-      "why": "The module has no cursor transactions yet.",
-      "missing": {
-        "readline/promises": "Readline"
-      }
-    },
-    {
       "why": "The loader reads this marker of a CommonJS module itself. A program that imports the module has every other name and its default.",
       "missing": {
         "bun:sqlite": "__esModule"
@@ -194,13 +188,6 @@
       "why": "Without a debugger there is no second console.",
       "missing": {
         "inspector.console": "context"
-      }
-    },
-    {
-      "why": "The module has no cursor transactions yet.",
-      "missing": {
-        "readline/promises": "Readline",
-        "readline/promises.Readline#": "clearLine clearScreenDown commit cursorTo moveCursor rollback"
       }
     }
   ]

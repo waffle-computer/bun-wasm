@@ -1,100 +1,130 @@
-// Node stream behavior over a nonblocking descriptor reader and readiness waiters.
+// process.stdin, adapted from getStdinStream in Bun's src/js/builtins/ProcessObjectInternals.ts.
+// See docs/bun-patches/process-stdin-identity.md.
 (function (internal: BunWasm.Internal) {
   "use strict";
-  const { Boolean } = internal.primordials;
-  const native = internal.native;
-  const readErrors: Record<number, readonly [string, number | undefined]> = {
-    2: ["EACCES", -13], 4: ["EADDRNOTAVAIL", -99], 8: ["EBADF", -9], 21: ["EFAULT", -14], 27: ["EINTR", -4],
-    28: ["EINVAL", -22], 29: ["EIO", -5], 31: ["EISDIR", -21], 48: ["ENOMEM", -12],
-    52: ["ENOSYS", -38], 58: ["ENOTSUP", -95], 61: ["EOVERFLOW", -75],
-    63: ["EPERM", -1], 64: ["EPIPE", -32], 76: ["ENOTCAPABLE", undefined],
-  };
-  function readError(result: number, syscall = "read") {
-    const [code, errno] = readErrors[-result] || [`E${-result}`, undefined];
-    return Object.assign(new Error(`${syscall} ${code}`), { code, errno, syscall });
+  type Reader = ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
+  type Read = ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
+  type Listener = (...args: unknown[]) => void;
+  const { native } = internal;
+  const STDIN = 0;
+  const { FileKind, kindOf } = internal.require("live_input");
+
+  function isPipeOrSocket(): boolean {
+    const kind = kindOf(STDIN);
+    return kind === FileKind.Pipe || kind === FileKind.Socket;
   }
+  function openStream(isTTY: boolean): BunWasm.ProcessReader {
+    if (isTTY) return new (internal.builtin("node:tty").ReadStream)(STDIN);
+    const { ReadStream } = internal.builtin("node:fs") as unknown as { ReadStream: new (path: null, options: object) => BunWasm.ProcessReader };
+    return new ReadStream(null, { fd: STDIN, autoClose: false });
+  }
+
   return function makeReader(): BunWasm.ProcessReader {
-    const { Readable } = internal.builtin("node:stream");
-    const frames = internal.require("resource_frame");
-    const subscription = internal.require("poll").readable(0);
-    let waiter: BunWasm.IoWaiter | undefined;
-    // The pending read's frame: data and end from a read run in the frame that started it, as
-    // under Bun. A read requested while one is pending joins it. The stream reads ahead while
-    // paused, where Bun does not read at all: such a read belongs to the frame that resumes.
-    let frame: BunWasm.ResourceFrame | undefined;
-    let readAhead = false;
-    let referenced = true;
-    let paused = false;
-    function updateReference() {
-      if (waiter) waiter.ref = referenced && !paused;
+    const source = internal.require("input_source").standard();
+    const isTTY = native.isatty(STDIN);
+    const stream = openStream(isTTY);
+    const { on: listen, read: take, resume: flow } = stream;
+    /** There while this stream owns the input. A child or the shell gets what comes otherwise. */
+    let reader: Reader | undefined;
+    let wantsRead = false;
+    let isUnreferenced = false;
+    let isDestroyed = false;
+    let hasEnded = false;
+
+    function own() {
+      if (hasEnded) return;
+      reader ??= source.stream.getReader();
+      source.updateRef(!isUnreferenced);
+      if (!wantsRead) return;
+      wantsRead = false;
+      readNext(reader);
     }
-    function step(): boolean {
-      if (stream.destroyed) return true;
-      const chunk = native.procRead(0, 65536);
-      if (chunk === -6) return false; // WASI EAGAIN, wait for descriptor readiness.
-      // This read is over; a push may start the next one, with its own waiter and frame.
-      const finished = frame;
-      waiter = undefined;
-      frame = undefined;
+    function disown() {
+      if (!reader) return;
+      const released = reader;
+      // The read that waits is refused, and knows by this that nothing is wrong.
+      reader = undefined;
+      released.releaseLock();
+    }
+    function askForMore() {
+      if (reader) readNext(reader);
+      else wantsRead = true;
+    }
+    // What a read brings comes in the async context of the read, as in Bun.
+    function readNext(from: Reader) {
+      void internal.promiseThen(from.read(), result => receive(result), error => {
+        if (from === reader) stream.destroy(error);
+        else askForMore();
+      });
+    }
+    function receive({ value }: Read) {
       try {
-        if (typeof chunk === "number" && chunk < 0) throw readError(chunk);
-        if (typeof chunk === "number") stream.push(null);
-        else stream.push(internal.require("buffer").Buffer.from(chunk));
-      } finally {
-        finished?.release();
-      }
-      return true;
-    }
-    function read() {
-      if (waiter || stream.destroyed) return;
-      internal.require("net");
-      readAhead = paused;
-      frame = frames.capture();
-      waiter = internal.addIoWaiter(frame.bind({ step, ref: referenced && !paused, subscriptions: () => subscription, fail }));
-    }
-    function fail(error: unknown) {
-      waiter = undefined;
-      stream.destroy(error);
-    }
-    function destroy(error: unknown, callback: (error?: unknown) => void) {
-      if (waiter) waiter.ref = false;
-      const pending = frame;
-      frame = undefined;
-      try {
-        const result = native.procClose(0);
-        callback(error ?? (result < 0 ? readError(result) : undefined));
-      } finally {
-        pending?.release();
+        if (value) return void stream.push(value);
+        // Released first: the program can end also when a listener throws or leaves something in the buffer.
+        hasEnded = true;
+        disown();
+        stream.push(null);
+      } catch (error) {
+        if (value) askForMore();
+        internal.nextTick(() => { throw error; });
       }
     }
-    const stream = Object.assign(new Readable({ read, destroy, highWaterMark: 65536 }), {
-      fd: 0,
-      isTTY: native.isatty(0),
-      isRaw: false,
-      // Input that is no terminal has no such mode, and this changes nothing.
-      setRawMode(raw: boolean) {
-        if (!stream.isTTY) return stream;
-        const result = native.terminalSetRawMode(0, Boolean(raw));
-        if (result < 0) throw readError(result, "setRawMode");
-        stream.isRaw = Boolean(raw);
-        return stream;
+    function destroyLater() {
+      if (isDestroyed) return;
+      isDestroyed = true;
+      internal.nextTick(() => {
+        stream.destroy();
+        disown();
+      });
+    }
+    function listenOwning(event: string | symbol, listener: Listener) {
+      if (event === "readable") own();
+      return listen.call(stream, event, listener);
+    }
+
+    Object.assign(stream, {
+      fd: STDIN,
+      on: listenOwning,
+      addListener: listenOwning,
+      resume() {
+        own();
+        return flow.call(stream);
       },
-      ref() { referenced = true; updateReference(); return stream; },
-      unref() { referenced = false; updateReference(); return stream; },
+      read(size?: number) {
+        const chunk = take.call(stream, size);
+        // read(0) only looks, and a stream that pauses calls it too.
+        if (size !== 0 && !reader && !isDestroyed) own();
+        return chunk;
+      },
+      _read: askForMore,
     });
-    stream.on("pause", () => { paused = true; updateReference(); });
-    stream.on("resume", () => {
-      paused = false;
-      if (waiter && readAhead) restartRead(waiter);
-      updateReference();
-      internal.markIoDirty?.();
-    });
-    function restartRead(pending: BunWasm.IoWaiter) {
-      internal.removeIoWaiter(pending);
-      frame?.release();
-      waiter = undefined;
-      read();
+    if (isTTY || isPipeOrSocket()) {
+      Object.assign(stream, {
+        ref() {
+          isUnreferenced = false;
+          own();
+          return stream;
+        },
+        unref() {
+          isUnreferenced = true;
+          source.updateRef(false);
+          return stream;
+        },
+      });
     }
+    stream.on("resume", () => {
+      if (stream.isPaused()) return;
+      own();
+      stream._undestroy();
+      isDestroyed = false;
+    });
+    stream.on("pause", () => internal.nextTick(() => {
+      if (stream.readableFlowing) return;
+      stream._readableState.reading = false;
+      disown();
+    }));
+    stream.on("end", destroyLater);
+    stream.on("close", destroyLater);
     return stream;
   };
 })

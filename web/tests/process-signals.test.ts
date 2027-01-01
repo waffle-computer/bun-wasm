@@ -31,7 +31,7 @@ function fixture(kill: (pid: number, signal: number) => number = () => -71) {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [PID, 7], execPath: () => "/bin/bun", cwd: () => "/", isatty: () => false,
       writeStdout(...args: unknown[]) { writes.push(args); if (writeError) throw writeError; }, writeStderr() {},
-      tlsDispose() {}, closeAllDirs() {},
+      tlsDispose() {}, closeAllDirs() {}, restoreTerminal() {},
       exit(code: number): never { throw new GuestExit(code); },
       // A signal without a handler does its default action in the kernel; here that ends the guest.
       procKill(pid: number, signal: number) {

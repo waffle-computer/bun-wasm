@@ -40,6 +40,7 @@ declare namespace BunWasm {
   }
   type UrlPathBuffer = (path: unknown, options?: { windows?: boolean }) => Uint8Array;
   interface NativeErrors {
+    coded<T extends Error>(error: T, code: string): T & { code: string };
     maker(code: string): MakeErrorMessage | undefined;
     received(value: unknown): string;
     quoted(value: unknown): string;

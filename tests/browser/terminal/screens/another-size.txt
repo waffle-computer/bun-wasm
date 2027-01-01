@@ -1,0 +1,5 @@
+~/terminal $ bun size.ts; echo status $?
+Columns: 50 and typed
+columns 50 and typed
+status 0
+~/terminal $

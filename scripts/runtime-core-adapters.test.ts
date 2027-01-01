@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import ts from "typescript-api";
+import { runtimeModule } from "./runtime-module.ts";
 import { withoutPrimordials } from "./runtime-syntax";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -60,7 +61,7 @@ function withoutBuiltinLoaderDeltas(source: string) {
   expect(property.getText(file).replace(/\s/g, "")).toBe('processBindingConstants:{getfs(){returninternal.require("node_fs").fs.constants;},}');
   expect(source[property.end]).toBe(",");
   // Internal modules the runtime serves itself (scripts/bun-builtins.json runtimeProvided).
-  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:assert/utils":()=>{internal.require("assert");return{innerOk:internal.innerOk};},"internal:errors":fetchInternal("internal:errors"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
+  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:assert/utils":()=>{internal.require("assert");return{innerOk:internal.innerOk};},"internal:errors":fetchInternal("internal:errors"),"internal:fs/streams":()=>internal.require("terminal_streams"),"internal:repl/node-shims":fetchInternal("internal:repl/node-shims"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:util/inspect":fetchInternal("internal:util/inspect"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
   expect(providedMap.end).toBeLessThan(property.pos);
   const providedLookup = "      const provided = runtimeProvided[name];\n      if (provided) return provided();\n";
   expect(source.split(providedLookup)).toHaveLength(2);
@@ -125,9 +126,11 @@ const originalTokens = {
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
   // Re-pinned for errors from Bun's own table, native hooks by name, and the intrinsics of node:test, node:dns and node:cluster.
-  bun_builtins: "38e6b6ffa0b297767a9f63236c24216111cff6663fb19387256960ae3548afbc",
+  // Re-pinned for node:readline and node:tty: the terminal's functions, and the code in the text of an error. The
+  // methods of Promise come with the globals that bun_builtin_globals.ts keeps.
+  bun_builtins: "c71b66af7c592c9c00efa95b17e2b0d7affee051185b7fcddcd1787a435b53d7",
 };
-const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 6883 };
+const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 7651 };
 
 for (const [label, before, after] of [
   ["true names", "return this.#frame.name || null;", 'return this.#frame.name || "";'],
@@ -246,7 +249,7 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   const loader = factory({
     primordials: { Boolean },
     bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, SyntaxError, TypeError, URIError },
-    require: (name: string) => name === "bun_native_hooks" ? () => () => undefined : undefined,
+    require: (name: string) => ({ bun_native_errors: runtimeModule("bun_native_errors"), bun_native_hooks: () => () => undefined })[name],
     native: {
       bunBuiltinNames: () => ["selected", "node:fallback", "cycle"],
       bunBuiltinSource: (id: number) => id === 1 ? undefined : String(id),
@@ -270,6 +273,7 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   expect(hooks.privateName("key")).toBe(hooks.privateName("key"));
   expect(Object.keys(target)).toEqual([]);
   expect(hooks.makeErrorWithCode(0)).toMatchObject({ name: "URIError", code: "ERR_INVALID_URI" });
+  expect(String(hooks.makeErrorWithCode(0))).toBe("URIError [ERR_INVALID_URI]: URI malformed");
   expect(() => hooks.lazy(0)()).toThrow("not implemented");
   expect(() => loader.require("missing")).toThrow("module -1");
   expect(() => loader.require("cycle")).toThrow("circular initialization of cycle");

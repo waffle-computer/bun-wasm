@@ -80,6 +80,7 @@
     }
   },
   "ignoreBinaries": [
-    "build.mjs"
+    "build.mjs",
+    "rustfmt"
   ]
 }

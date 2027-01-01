@@ -69,41 +69,41 @@ test("a terminal says its size, and when that changes", () => {
 test("a stream that is no terminal has no size", () => {
   const { guest } = runtime(false);
   expect([guest.stdout.columns, guest.stdout.rows, guest.listenerCount("SIGWINCH")]).toEqual([undefined, undefined, 0]);
+  // As under Bun, a program that asks for these before it uses them learns here that there is no terminal.
+  for (const name of ["isTTY", "clearLine", "cursorTo", "moveCursor", "clearScreenDown", "getWindowSize"]) expect(name in guest.stdout).toBe(false);
 });
 
-for (const tty of [true, false]) {
-  test(`stdio cursor methods delegate bytes, callbacks and boolean results, tty=${tty}`, () => {
-    const { guest } = runtime(tty);
-    verifyDelegation(guest.stdout);
-    verifyDelegation(guest.stderr);
-  });
+test("stdio cursor methods delegate bytes, callbacks and boolean results", () => {
+  const { guest } = runtime(true);
+  verifyDelegation(guest.stdout);
+  verifyDelegation(guest.stderr);
+});
 
-  test(`zero movement defers callbacks without writing, tty=${tty}`, async () => {
-    const { guest } = runtime(tty);
-    await verifyNoop(guest.stdout);
-    await verifyNoop(guest.stderr);
-  });
+test("zero movement defers callbacks without writing", async () => {
+  const { guest } = runtime(true);
+  await verifyNoop(guest.stdout);
+  await verifyNoop(guest.stderr);
+});
 
-  test(`existing writers emit bytes with deferred success callbacks, tty=${tty}`, async () => {
-    const { guest, output, state } = runtime(tty);
-    expect(state.ttyReads).toBe(0);
-    const order: string[] = [];
-    for (const stream of [guest.stdout, guest.stderr]) {
-      expect(stream.isTTY).toBe(tty);
-      expect(stream).toBe(stream.fd === 1 ? guest.stdout : guest.stderr);
-      emitCursorBytes(stream, order);
-    }
-    expect(state.ttyReads).toBe(2);
-    expect(state.reads).toBe(0);
-    expect(order).toEqual([]);
-    await new Promise<void>(resolve => process.nextTick(resolve));
-    expect(order).toHaveLength(cursorCases.length * 2);
-    for (const fd of [1, 2]) {
-      expect(output.filter(([written]) => written === fd).map(([, chunk]) => chunk).join("")).toBe(cursorBytes);
-    }
-    expect(output.every(([, , flush]) => flush === true)).toBe(true);
-  });
-}
+test("existing writers emit bytes with deferred success callbacks", async () => {
+  const { guest, output, state } = runtime(true);
+  expect(state.ttyReads).toBe(0);
+  const order: string[] = [];
+  for (const stream of [guest.stdout, guest.stderr]) {
+    expect(stream.isTTY).toBe(true);
+    expect(stream).toBe(stream.fd === 1 ? guest.stdout : guest.stderr);
+    emitCursorBytes(stream, order);
+  }
+  expect(state.ttyReads).toBe(2);
+  expect(state.reads).toBe(0);
+  expect(order).toEqual([]);
+  await new Promise<void>(resolve => process.nextTick(resolve));
+  expect(order).toHaveLength(cursorCases.length * 2);
+  for (const fd of [1, 2]) {
+    expect(output.filter(([written]) => written === fd).map(([, chunk]) => chunk).join("")).toBe(cursorBytes);
+  }
+  expect(output.every(([, , flush]) => flush === true)).toBe(true);
+});
 
 function emitCursorBytes(stream: CursorWriter, order: string[]) {
   for (const entry of cursorCases) {
@@ -190,7 +190,7 @@ test("cursor declarations accept overloads without weakening existing process co
   writeFileSync(config, JSON.stringify({ extends: join(root, "crates/bunwasm-runtime/tsconfig.json"), include: [], files: [
     join(root, "crates/bunwasm-runtime/src/js/runtime.d.ts"), join(root, "crates/bunwasm-runtime/src/js/worker_protocol.d.ts"), probe,
   ] }));
-  writeFileSync(probe, `declare const s: BunWasm.ProcessWriter;
+  writeFileSync(probe, `declare const s: BunWasm.ProcessTerminalWriter;
     const callback: BunWasm.ProcessCursorCallback = error => { const raw: unknown = error; };
     const result: boolean = s.clearLine(0, callback);
     s.cursorTo(0); s.cursorTo(1, callback); s.cursorTo(1, 2, callback);

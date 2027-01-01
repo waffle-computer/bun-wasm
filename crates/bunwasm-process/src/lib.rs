@@ -4,7 +4,7 @@
 //! Signals that have a JavaScript handler, and SIGCHLD, are blocked and read from a `signalfd`.
 //! A wait can therefore watch them like any descriptor, and one that comes just before the wait
 //! still ends it.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::{CString, NulError};
 use std::io;
@@ -150,9 +150,21 @@ pub fn close(fd: i32) -> Result<(), Errno> {
 /// would wait.
 pub fn read(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
     // Other programs share the standard streams, so their flags stay as they are.
-    if fd <= libc::STDERR_FILENO && !is_ready(fd, libc::POLLIN)? {
+    if fd <= libc::STDERR_FILENO {
+        return read_when_ready(fd, room);
+    }
+    read_now(fd, room)
+}
+
+/// The same for a descriptor that waits by itself, such as a terminal that the program has opened.
+pub fn read_when_ready(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
+    if !is_ready(fd, libc::POLLIN)? {
         return Err(libc::EAGAIN);
     }
+    read_now(fd, room)
+}
+
+fn read_now(fd: i32, room: usize) -> Result<Vec<u8>, Errno> {
     let mut bytes = vec![0; room];
     // SAFETY: `bytes` is writable for its length.
     let count = unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), room) };
@@ -443,6 +455,7 @@ pub fn spawn(program: &Program<'_>) -> Result<i32, Errno> {
     actions.change_directory(&cwd)?;
     actions.give(program.descriptors)?;
     let attributes = Attributes::new(program.detached)?;
+    let terminal = terminal_for(program.descriptors);
     let mut pid = 0;
     // SAFETY: strings, lists and records that all outlive the call.
     succeeded(unsafe {
@@ -458,6 +471,7 @@ pub fn spawn(program: &Program<'_>) -> Result<i32, Errno> {
                 .map_or(std::ptr::null(), |path| path.as_ptr()),
         )
     })?;
+    note_child(pid, terminal);
     Ok(pid)
 }
 
@@ -541,10 +555,13 @@ fn wait_for(pid: i32, options: i32) -> Result<Option<Exit>, Errno> {
     if checked(unsafe { libc::waitpid(pid, &mut status, options) })? == 0 {
         return Ok(None);
     }
-    if libc::WIFSIGNALED(status) {
-        return Ok(Some(Exit::Signal(libc::WTERMSIG(status))));
-    }
-    Ok(Some(Exit::Code(libc::WEXITSTATUS(status))))
+    let exit = if libc::WIFSIGNALED(status) {
+        Exit::Signal(libc::WTERMSIG(status))
+    } else {
+        Exit::Code(libc::WEXITSTATUS(status))
+    };
+    restore_after(pid, exit);
+    Ok(Some(exit))
 }
 
 /// Whether [`collect`] has an answer for `pid`, also when that is an error.
@@ -837,36 +854,188 @@ pub fn poll(watched: &[Watch], timeout_ms: i32) -> Result<bool, Errno> {
 
 // ── the terminal ──────────────────────────────────────────────────────────
 
+const STANDARD: [i32; 3] = [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO];
+
+/// What has to go back to the terminal at the end, and whether anybody can have changed it.
+#[derive(Clone, Copy)]
+struct Terminal {
+    /// At the start of this program.
+    given: Option<libc::termios>,
+    /// Before the raw mode that this program has turned on, and where it did.
+    before_raw: Option<(i32, libc::termios)>,
+    /// Whether a raw mode was turned on through a standard descriptor.
+    was_raw: bool,
+    /// Whether a raw mode or a child can have left the terminal different.
+    was_touched: bool,
+}
+
+/// The settings of the terminal when child `pid` began.
+struct Child {
+    pid: i32,
+    terminal: libc::termios,
+}
+
 thread_local! {
-    /// The settings that the terminal had before its raw mode.
-    static COOKED: RefCell<Option<(i32, libc::termios)>> = const { RefCell::new(None) };
+    static TERMINAL: Cell<Terminal> = const {
+        Cell::new(Terminal { given: None, before_raw: None, was_raw: false, was_touched: false })
+    };
+    /// Those that have the terminal and are not collected yet.
+    static CHILDREN: RefCell<Vec<Child>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Two control characters that no terminal uses. Raw mode is signed here by the program that turned it on.
+const SIGNATURE: [usize; 2] = [17, 18];
+
+/// Bun puts the terminal back itself when one of these ends it. Here its parent does.
+const RESTORED_AFTER: [i32; 2] = [libc::SIGTERM, libc::SIGINT];
+
+fn sign(settings: &mut libc::termios, pid: i32) {
+    let [low, high, ..] = pid.to_le_bytes();
+    settings.c_cc[SIGNATURE[0]] = low;
+    settings.c_cc[SIGNATURE[1]] = high;
+}
+
+fn is_signed_by(settings: &libc::termios, pid: i32) -> bool {
+    let [low, high, ..] = pid.to_le_bytes();
+    SIGNATURE.map(|place| settings.c_cc[place]) == [low, high]
+}
+
+fn note_terminal(change: impl FnOnce(&mut Terminal)) {
+    let mut terminal = TERMINAL.get();
+    change(&mut terminal);
+    TERMINAL.set(terminal);
+}
+
+/// Whether `fd` is a terminal. A number that is no open descriptor is none.
+#[must_use]
+pub fn is_terminal(fd: i32) -> bool {
+    // SAFETY: takes any number, and refuses one that is no open descriptor with EBADF.
+    unsafe { libc::isatty(fd) == 1 }
+}
+
+/// Keeps the settings of the terminal for [`restore_terminal`]. The first of the standard descriptors that is a terminal
+/// answers, so a program at a terminal asks the kernel once.
+pub fn remember_terminal() {
+    let given = STANDARD
+        .into_iter()
+        .find_map(|fd| terminal_settings(fd).ok());
+    note_terminal(|terminal| terminal.given = given);
+}
+
+/// What the terminal has before a child with these descriptors begins. Nobody asks the kernel when this program has no
+/// terminal, or gives the child none of its own standard descriptors.
+fn terminal_for(descriptors: &[Source]) -> Option<libc::termios> {
+    TERMINAL.get().given?;
+    let mut inherited = descriptors.iter().take(STANDARD.len());
+    let settings = inherited.find_map(|source| match source {
+        Source::Descriptor(fd) if STANDARD.contains(fd) => terminal_settings(*fd).ok(),
+        _ => None,
+    })?;
+    // The raw mode of a child that is about to end is not what the next one begins with.
+    CHILDREN.with_borrow(|children| {
+        let owner = children
+            .iter()
+            .find(|child| is_signed_by(&settings, child.pid));
+        Some(owner.map_or(settings, |child| child.terminal))
+    })
+}
+
+fn note_child(pid: i32, terminal: Option<libc::termios>) {
+    note_terminal(|terminal| terminal.was_touched = true);
+    if let Some(terminal) = terminal {
+        CHILDREN.with_borrow_mut(|children| children.push(Child { pid, terminal }));
+    }
+}
+
+/// Puts back what the terminal had before child `pid`, if a signal ended the child in raw mode. What another program has
+/// changed stays, and so does what a child that ended by itself has left.
+fn restore_after(pid: i32, exit: Exit) {
+    let child = CHILDREN.with_borrow_mut(|children| {
+        let place = children.iter().position(|child| child.pid == pid)?;
+        Some(children.swap_remove(place))
+    });
+    let Some(child) = child else {
+        return;
+    };
+    if !matches!(exit, Exit::Signal(signal) if RESTORED_AFTER.contains(&signal)) {
+        return;
+    }
+    let is_raw = |fd: &i32| terminal_settings(*fd).is_ok_and(|now| is_signed_by(&now, pid));
+    if let Some(fd) = STANDARD.into_iter().find(is_raw) {
+        put_back(fd, &child.terminal).ok();
+    }
 }
 
 /// Turns the raw mode of the terminal at `fd` on, or puts back the settings from before.
 pub fn set_raw_mode(fd: i32, raw: bool) -> Result<(), Errno> {
+    let before = TERMINAL.get().before_raw;
     if !raw {
-        return restore_terminal();
+        let Some((first, settings)) = before else {
+            return Ok(());
+        };
+        note_terminal(|terminal| terminal.before_raw = None);
+        // The program may have closed the descriptor that turned it on.
+        return set_terminal(first, libc::TCSADRAIN, &settings)
+            .or_else(|_| set_terminal(fd, libc::TCSADRAIN, &settings));
     }
-    let mut settings = MaybeUninit::uninit();
-    // SAFETY: room for the settings, which are read only when the call has filled them.
-    let mut settings = unsafe {
-        checked(libc::tcgetattr(fd, settings.as_mut_ptr()))?;
-        settings.assume_init()
-    };
-    COOKED.with_borrow_mut(|cooked| cooked.get_or_insert((fd, settings)).0);
+    let mut settings = terminal_settings(fd)?;
+    note_terminal(|terminal| {
+        terminal.before_raw = before.or(Some((fd, settings)));
+        terminal.was_raw |= STANDARD.contains(&fd);
+        terminal.was_touched = true;
+    });
     // SAFETY: changes the initialized record.
     unsafe { libc::cfmakeraw(&mut settings) };
     // Unlike cfmakeraw, Node leaves output processing on, so "\n" still begins a line.
     settings.c_oflag |= libc::OPOST;
-    set_terminal(fd, &settings)
+    sign(&mut settings, id());
+    set_terminal(fd, libc::TCSADRAIN, &settings)
 }
 
-/// Does nothing unless the raw mode is on.
-pub fn restore_terminal() -> Result<(), Errno> {
-    let Some((fd, settings)) = COOKED.take() else {
-        return Ok(());
+/// For the end of the program: as Bun's `bun_restore_stdio`, but the kernel is asked only when this program or a child
+/// can have changed something, and the terminal is set only when something is different.
+pub fn restore_terminal() {
+    let terminal = TERMINAL.get();
+    note_terminal(|terminal| terminal.before_raw = None);
+    // In `bun x.ts | less` the settings are those of `less` by now. They stay unless this program had its own input raw.
+    let is_owner = terminal.was_raw || terminal.was_touched && is_terminal(libc::STDOUT_FILENO);
+    let (opened, before_raw) = terminal.before_raw.unzip();
+    let Some(settings) = terminal.given.filter(|_| is_owner).or(before_raw) else {
+        return;
     };
-    set_terminal(fd, &settings)
+    // The program may have closed some of them.
+    let mut ways = STANDARD.into_iter().chain(opened);
+    ways.any(|fd| put_back(fd, &settings).is_ok());
+}
+
+fn put_back(fd: i32, settings: &libc::termios) -> Result<(), Errno> {
+    let now = terminal_settings(fd)?;
+    if is_same(&now, settings) || !is_in_front(fd) {
+        return Ok(());
+    }
+    set_terminal(fd, libc::TCSANOW, settings)
+}
+
+/// A program in the background leaves the terminal to the one in front. Where no session has the terminal, nobody is in
+/// front.
+fn is_in_front(fd: i32) -> bool {
+    // SAFETY: take numbers and refuse wrong ones.
+    let (front, own) = unsafe { (libc::tcgetpgrp(fd), libc::getpgid(0)) };
+    front == own || front < 0
+}
+
+fn is_same(one: &libc::termios, other: &libc::termios) -> bool {
+    let flags = |of: &libc::termios| [of.c_iflag, of.c_oflag, of.c_cflag, of.c_lflag];
+    flags(one) == flags(other) && one.c_cc == other.c_cc
+}
+
+fn terminal_settings(fd: i32) -> Result<libc::termios, Errno> {
+    let mut settings = MaybeUninit::uninit();
+    // SAFETY: room for the settings, which are read only when the call has filled them.
+    unsafe {
+        checked(libc::tcgetattr(fd, settings.as_mut_ptr()))?;
+        Ok(settings.assume_init())
+    }
 }
 
 /// How many columns and rows the terminal at `fd` has.
@@ -880,9 +1049,9 @@ pub fn terminal_size(fd: i32) -> Result<(u16, u16), Errno> {
     Ok((size.ws_col, size.ws_row))
 }
 
-fn set_terminal(fd: i32, settings: &libc::termios) -> Result<(), Errno> {
+fn set_terminal(fd: i32, when: i32, settings: &libc::termios) -> Result<(), Errno> {
     // SAFETY: an initialized record.
-    checked(unsafe { libc::tcsetattr(fd, libc::TCSADRAIN, settings) })?;
+    checked(unsafe { libc::tcsetattr(fd, when, settings) })?;
     Ok(())
 }
 

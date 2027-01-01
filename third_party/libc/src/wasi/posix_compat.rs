@@ -258,6 +258,7 @@ s! {
 }
 extern "C" {
     pub fn tcgetattr(fd: c_int, termios: *mut termios) -> c_int;
+    pub fn tcgetpgrp(fd: c_int) -> crate::pid_t;
     pub fn tcsetattr(fd: c_int, action: c_int, termios: *const termios) -> c_int;
     pub fn cfmakeraw(termios: *mut termios);
 }

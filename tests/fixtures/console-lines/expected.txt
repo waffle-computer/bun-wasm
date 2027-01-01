@@ -1,0 +1,5 @@
+["one","","two\r","stop","--","left","half","last"]
+a timer
+line "half"
+line "last"
+line "left" 0

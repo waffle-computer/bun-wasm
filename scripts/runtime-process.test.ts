@@ -70,7 +70,7 @@ test("process setup schedules no lifecycle work and loads only its own modules",
 test("process lifecycle, stdio, environment, exit and signal controls hold", async () => {
   const result = await controls(emitted);
   expect(result.controls.length).toBeGreaterThan(0);
-  expect(result.shapes.stdout).toContain("clearLine");
+  expect(result.shapes.stdout).toContain("setDefaultEncoding");
 });
 
 test("stdout fixture pins the complete emitter capture-state key list", async () => {

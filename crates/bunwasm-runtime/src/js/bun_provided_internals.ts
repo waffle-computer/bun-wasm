@@ -3,8 +3,8 @@
 // error helpers so their classes match what user code sees. Adapted from Bun's
 // src/js/internal/webstreams_adapters.ts (ReadableFromWeb) and
 // src/js/internal/tls.ts (nodeClientTlsToNative); see
-// docs/bun-patches/bun-thirdparty-fetch-builtins.md and
-// docs/bun-patches/bun-fast-utf8-stream.md.
+// docs/bun-patches/bun-thirdparty-fetch-builtins.md,
+// docs/bun-patches/bun-fast-utf8-stream.md and docs/bun-patches/readline-input.md.
 (function (internal: BunWasm.Internal) {
   "use strict";
   type ReadableOptions = { objectMode?: boolean; highWaterMark?: number; encoding?: string; signal?: AbortSignal; responseBody?: boolean };
@@ -154,7 +154,32 @@
     addAbortSignal: unknown;
   };
 
+  const Shown = { Wide: /^\p{Emoji_Presentation}$/u, Nothing: /^[\p{Cc}\p{Cf}\p{Me}\p{Mn}\p{Emoji_Modifier}]$/u } as const;
+  const SOFT_HYPHEN = "\u00ad";
+  function columnsOf(character: string): number {
+    if (Shown.Wide.test(character) || Bun.stringWidth(character) === 2) return 2;
+    return character !== SOFT_HYPHEN && Shown.Nothing.test(character) ? 0 : 1;
+  }
+  /** `getStringWidth` in Bun's src/js/internal/util/inspect.js. As in Node, each code point counts, also in an emoji of several. */
+  function getStringWidth(text: string, removeControlChars = true): number {
+    const { stripVTControlCharacters } = internal.builtin("node:util") as { stripVTControlCharacters(text: string): string };
+    const shown = removeControlChars ? stripVTControlCharacters(text) : text;
+    return Array.from(shown.normalize("NFC"), columnsOf).reduce((width, columns) => width + columns, 0);
+  }
+
+  // What readline takes from Bun's shims for node:repl. A guest has no permission model.
+  const nodeShims = {
+    debuglog: (section: string) => (internal.builtin("node:util") as { debuglog(section: string): unknown }).debuglog(section),
+    isEnabled: () => false,
+    has: () => true,
+  };
+
   return {
+    "internal:repl/node-shims": nodeShims,
+    get "internal:util/inspect"() {
+      const { inspect } = internal.builtin("node:util") as { inspect: unknown };
+      return { inspect, getStringWidth };
+    },
     "internal:webstreams_adapters": { _ReadableFromWeb: ReadableFromWeb },
     "internal:tls": { nodeClientTlsToNative },
     "internal:errors": { aggregateTwoErrors },

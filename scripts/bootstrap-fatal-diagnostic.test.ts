@@ -27,6 +27,7 @@ function fixture() {
     writeStderr(text: string) { output.push(text); order.push("stderr"); },
     tlsDispose() { order.push("tls-dispose"); },
     closeAllDirs() { order.push("close-dirs"); },
+    restoreTerminal() {},
     exit(code: number) { order.push(`exit ${code}`); },
   };
   const inspector = inspectFactory({ primordials: { Boolean }, native });

@@ -1547,9 +1547,9 @@
   defineLazyGlobal("structuredClone", () => internal.require("structured_clone").structuredClone);
   for (const name of ["BuildError", "BuildMessage", "ResolveError", "ResolveMessage"]) defineLazyGlobal(name, () => internal.require("bun_messages")[name]);
   Object.assign(globalThis, {
-    alert(_message) { return internal.require("bun_dialogs").alert(...arguments); },
-    confirm(_message) { return internal.require("bun_dialogs").confirm(...arguments); },
-    prompt(_message) { return internal.require("bun_dialogs").prompt(...arguments); },
+    alert(_message) { return internal.require("web_prompts").alert(...arguments); },
+    confirm(_message) { return internal.require("web_prompts").confirm(...arguments); },
+    prompt(_message) { return internal.require("web_prompts").prompt(...arguments); },
   });
   defineLazyGlobal("HTMLRewriter", () => internal.require("html_rewriter").HTMLRewriter);
   internal.require("builtins");
