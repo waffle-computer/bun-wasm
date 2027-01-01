@@ -1,7 +1,7 @@
 ## V8 serialization adapter
 
 `crates/bunwasm-runtime/src/js/v8.ts` is an original adapter for the
-`node:v8` `serialize` and `deserialize` pair. No upstream code was copied.
+`serialize` and `deserialize` of `bun:jsc`, which Bun's own `node:v8` calls. No upstream code was copied.
 The behavior comparison is Bun's `src/js/node/v8.ts` at revision
 `9510e74152073d850a18758ca41114d8f214ffa6` and native Bun 1.4.4.
 
@@ -10,6 +10,10 @@ throws before Vitest can collect tests. The adapter encodes the existing worker
 graph as UTF-8 bytes in a Buffer. Its format marker identifies bun-wasm data.
 It does not read or produce V8 or JavaScriptCore wire bytes, negotiate formats,
 or fall back to a second serializer. Both fork processes use the same adapter.
+
+Reading accepts what Bun accepts: an ArrayBuffer, a SharedArrayBuffer, which is what `bun:jsc` writes by default,
+and views of either. Shared bytes are copied first, because some browsers decode no text from shared memory. No bytes
+read as `null`. `tests/fixtures/jsc-serialize` compares both modules with Bun on Linux.
 
 The graph preserves cycles, repeated object identity, undefined, NaN, negative
 zero, BigInt, Maps, Sets, typed arrays, and Error type and message. Serialization

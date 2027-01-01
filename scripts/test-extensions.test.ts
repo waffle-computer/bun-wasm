@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { types } from "node:util";
 import { runInNewContext, runInThisContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const runtime = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 const transpiler = new Bun.Transpiler({ loader: "ts" });
@@ -75,7 +76,7 @@ async function runFixture(name: string) {
     inspect: { bunInspect: Bun.inspect },
     // Plain reports, whatever FORCE_COLOR the harness runs under.
     pretty_output: { prettyFmt: output.prettyFmt, markup: output.markup, stdout: false, stderr: false },
-    util: factory("util.ts")({ primordials: { Boolean }, isPromise: types.isPromise, promiseThen: (value: Promise<unknown>, fulfilled: (value: unknown) => unknown, rejected?: (error: unknown) => unknown) => Promise.prototype.then.call(value, fulfilled, rejected) }),
+    util: factory("util.ts")({ primordials: { Boolean }, require: (name: string) => runtimeModule(name), isPromise: types.isPromise, promiseThen: (value: Promise<unknown>, fulfilled: (value: unknown) => unknown, rejected?: (error: unknown) => unknown) => Promise.prototype.then.call(value, fulfilled, rejected) }),
     test_matchers: support,
   };
   const extensions = factory("test_extensions.ts")({ primordials: { Boolean }, isPromise: types.isPromise, promiseThen: (value: Promise<unknown>, fulfilled: (value: unknown) => unknown, rejected?: (error: unknown) => unknown) => Promise.prototype.then.call(value, fulfilled, rejected), require: (name: keyof typeof modules) => modules[name] });

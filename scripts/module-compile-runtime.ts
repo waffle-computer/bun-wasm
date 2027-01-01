@@ -4,6 +4,7 @@ import { createRequire, isBuiltin } from "node:module";
 import * as path from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { createScriptEvaluation } from "../web/src/script-evaluation.ts";
+import { runtimeModule } from "./runtime-module.ts";
 
 type CompiledModule = {
   filename: string | null;
@@ -85,6 +86,7 @@ function productionRuntime(filename: string, compiledWrapper?: string, realHost 
       if (name === "bun") return () => ({});
       if (name === "path") return () => path;
       if (name === "node_fs") return () => ({ fs });
+      if (["node_module", "lazy_exports"].includes(name)) return (internal: object) => runtimeModule(name, internal);
       if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
       if (name === "source_prepare") {
         const preparedFactory = process.env.BUNWASM_SOURCE_PREPARE_FACTORY;

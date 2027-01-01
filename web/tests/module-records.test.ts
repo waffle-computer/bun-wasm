@@ -86,6 +86,31 @@ test("a CommonJS module's named exports are read when it evaluates, not when it 
   expect(seen).toEqual(["value", 2, true]);
 });
 
+test("a late name is read when the program first reads it, and once", async () => {
+  const reads: string[] = [];
+  const exports = { get early() { reads.push("early"); return 1; }, get late() { reads.push("late"); return 2; }, get other() { reads.push("other"); return 3; } };
+  let seen: unknown;
+  const { records } = host({
+    "/main.mjs": esm(["builtin"], function* (api) { api.l({}); yield; const lib = api.n[0]!; yield; reads.push("main"); seen = [lib.early, lib.late, lib.late]; }, [[0, "early"], [0, "late"]]),
+  }, {}, () => true, { handoff: () => ({ value: exports, default: exports, late: new Set(["late", "other"]) }) });
+  await records.importKey("/main.mjs");
+  expect(seen).toEqual([1, 2, 2]);
+  expect(reads).toEqual(["early", "main", "late"]);
+});
+
+test("importKey says when the module has run up to its first wait", async () => {
+  const order: string[] = [];
+  let go!: () => void;
+  const wait = new Promise<void>(resolve => { go = resolve; });
+  const main: ModuleRecord = { ...esm([], function* (api) { api.l({}); yield; yield; order.push("ran"); yield wait; order.push("after"); }), a: true };
+  const { records } = host({ "/main.mjs": main }, {});
+  const imported = records.importKey("/main.mjs", () => order.push("started"));
+  await until(() => order.includes("started"));
+  go();
+  await imported;
+  expect(order).toEqual(["ran", "started", "after"]);
+});
+
 test("a link error comes before any CommonJS export getter runs, and a retry reuses the required module", async () => {
   const reads: string[] = [];
   const bodies: string[] = [];

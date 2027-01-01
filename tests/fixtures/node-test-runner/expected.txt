@@ -1,0 +1,38 @@
+bun test vVERSION
+hi
+log before,be,sync,be,be,sub,async,be,be,be,be,be,be,be,be,be,be,sbe,a,be,sbe,be,sbe,be,be,be,be
+status 1
+(pass) sync
+(pass) async
+(pass) cb
+(skip) skip opt
+(todo) todo opt
+(skip) skip fn
+(todo) todo fn
+(skip) runtime skip
+(todo) runtime todo
+(pass) plan
+error: plan expected 2 assertions but received 1
+ code: "ERR_TEST_FAILURE"
+(fail) plan bad
+AssertionError: Expected values to be strictly equal:
+       code: "ERR_ASSERTION"
+(fail) fails
+error: 1 subtest failed
+       code: "ERR_TEST_FAILURE"
+error: inner
+(fail) sub fails
+error: test timed out after 20ms
+ code: "ERR_TEST_FAILURE"
+(fail) timeout
+(pass) suite > a
+(pass) suite > b
+(pass) suite > nested > c
+(pass) mock fn
+(pass) mock timers
+(pass) ctx
+(pass) snap
+ 11 pass
+ 3 skip
+ 3 todo
+ 4 fail

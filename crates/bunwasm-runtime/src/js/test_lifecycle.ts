@@ -1,5 +1,5 @@
 (function () {
-  type Completion = { ok: true } | { error: unknown };
+  type Completion = { ok: true; status?: string } | { error: unknown };
   type Callback = (...args: unknown[]) => unknown;
   type Finish = (result: Completion) => void;
 
@@ -7,6 +7,11 @@
     if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
     return typeof Reflect.get(value, "then") === "function";
   }
+
+  /** What ends the test of a done callback, for node:test, which skips a test that is running. */
+  const completions = new WeakMap<Function, Finish>();
+  /** Ends the test of `done` with this status. One that has already ended keeps its result. */
+  const mark = (done: Function, status: string) => completions.get(done)?.({ ok: true, status });
 
   const doneBody = function __bunwasm_runtime__doneBody(fn: Callback, args: readonly unknown[], finish: Finish) {
     let called = false;
@@ -21,6 +26,7 @@
       if (error !== undefined && error !== null) return finish({ error });
       if (bodyComplete) finish({ ok: true });
     };
+    completions.set(done, finish);
     const result = fn(...args.concat([done]));
     if (!thenable(result)) return complete();
     Promise.resolve(result).then(complete, error => finish({ error }));
@@ -86,5 +92,5 @@
     return { ...outcome, elapsed, label: attemptLabel(retry, repeat) };
   };
 
-  return { repeatOptions, attempts, body };
+  return { repeatOptions, attempts, body, mark };
 })

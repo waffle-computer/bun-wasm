@@ -8,9 +8,9 @@ The browser runs Bun's generated module factories. Public modules switch to thes
 
 The generator consumes `tmp_modules/modules_out`, immediately before Bun rewrites ordinary `__intrinsic__` identifiers to JSC's `@` syntax. TypeScript's JavaScript AST rewrites those identifiers into a factory-local `intrinsics` object. String literals and regular expressions keep their contents. The export marker becomes a return statement. Intrinsic property calls use captured Function and Reflect operations. Private property names become stable, per-runtime symbols.
 
-`scripts/bun-builtins.json` selects module roots. Their generated static dependency closure is embedded in `crates/bunwasm-runtime/generated/builtins/`. All other source stays out of the wasm. The full catalog records 211 registry entries, 198 JavaScript modules and 13 native modules, together with 236 generated native-hook IDs. Its revision is the last commit affecting src/js, codegen, the native-module list, or the error-code table. Each JavaScript entry also records its original source hash. It is review metadata and is not embedded in the wasm.
+`scripts/bun-builtins.json` selects module roots. Their generated static dependency closure is embedded in `crates/bunwasm-runtime/generated/builtins/`. All other source stays out of the wasm. The full catalog lists every registry entry and every generated native-hook ID. Its revision is the last commit affecting src/js, codegen, the native-module list, or the error-code table. Each JavaScript entry also records its original source hash. It is review metadata and is not embedded in the wasm.
 
-The Rust `bunBuiltinSource` data native returns one factory source. Its registry, source lookup, hook names, and error codes live in the native function table. The adapter compiles it with the existing `native.evalScript`, which uses the Worker's evaluator. It does not evaluate the factory body. `src/js/bun_builtins.ts` invokes that body on first require and caches its exported value by Bun's registry ID. Failed initializations can be retried. Circular initialization fails explicitly instead of recurring indefinitely. CJS require and ESM import share the existing builtin registry and its exports.
+The Rust `bunBuiltinSource` data native returns one factory source. Its registry, source lookup, hook names, and the table of errors live in the native function table. The adapter compiles it with the existing `native.evalScript`, which uses the Worker's evaluator. It does not evaluate the factory body. `src/js/bun_builtins.ts` invokes that body on first require and caches its exported value by Bun's registry ID. Failed initializations can be retried. Circular initialization fails explicitly instead of recurring indefinitely. CJS require and ESM import share the existing builtin registry and its exports.
 
 An unembedded public dependency delegates to the existing `internal.builtin` implementation. An internal dependency listed under `runtimeProvided` in `scripts/bun-builtins.json` resolves to the runtime's own implementation, mapped in `bun_builtins.ts`; `internal:streams/duplex` is the `node:stream` Duplex, and `internal:tls` and `internal:webstreams_adapters` come from `bun_provided_internals.ts`. Any other unembedded internal dependency fails explicitly. This is the module migration boundary, not support for mixed software versions. No new global variables or prototype properties implement intrinsics. Before application code runs, bootstrap stores the original intrinsic constructors and adapter primitives in a frozen runtime-owned table from `bun_builtin_globals.ts`. This realizes the runtime Buffer constructor during bootstrap. The lazy adapter receives those captured values instead of reading mutable globals. Its code and generated factories still load and compile only when a switched module first requires them.
 
@@ -31,8 +31,9 @@ The generated [catalog](../crates/bunwasm-runtime/generated/builtins/catalog.jso
 | getByIdDirectPrivate, putByIdDirectPrivate, private property accesses | Per-runtime Symbol keys | Symbols are discoverable by Reflect.ownKeys. Modules requiring engine-private secrecy remain blocked. |
 | internalModuleRegistry, getInternalField, createInternalModuleById | Per-runtime module cache and lazy loader | Initialization cycles report an unsupported operation. |
 | makeTypeError, throwTypeError, throwRangeError | ECMAScript error constructors | No native hook. |
-| makeErrorWithCode | Generated error-code table, URIError for ERR_INVALID_URI | Other error constructors explicitly fail until ported. |
-| lazy | Generated native-hook dispatch metadata | Function hooks return a callable that throws on invocation. Binding-object hooks throw immediately, except `createNodeFetchInternalBinding` and `createUndiciInternalBinding`, which return the web classes their C++ returns. |
+| makeErrorWithCode | Generated table of codes with class, name and text; `bun_native_errors.ts` for the messages that ErrorCode.cpp composes | A code whose text is an argument takes it from the caller. |
+| makeAbortError, toClass, arrayPush, putByValDirect, isMap, isSet, isRegExpObject, isTypedArrayView, getInternalField, putInternalField, asyncContext | JavaScript, and the runtime's own type checks and async context | asyncContext has the one field that Bun's modules read. |
+| lazy | `bun_native_hooks.ts`, by the name of the native symbol | A function that is not there returns a callable that throws on invocation. A binding object that is not there throws at once. |
 | requireMap | Explicit ERR_BUN_BUILTIN_UNSUPPORTED | Needs Bun's CommonJS cache protocol; it is distinct from the builtin registry. |
 | Any other intrinsic | Explicit ERR_BUN_BUILTIN_UNSUPPORTED | No fake successful result. |
 
@@ -46,24 +47,26 @@ No native hook is needed by `internal:freelist`, the initial loader probe. Engin
 | evalScript | Existing Engine and host script evaluator | Implemented. |
 | bunBuiltinNames | Generated upstream registry names | Implemented. |
 | bunBuiltinHookName | Generated JS2Native dispatch names | Implemented. |
-| bunBuiltinErrorCode | Bun's error-code ordering, including alternate constructors | Implemented. |
+| bunBuiltinError | Bun's table of errors, including alternate constructors | Implemented. |
 | isPromise, isProxy, isError | Existing Engine methods through engine_natives.rs | Implemented. |
-| Bun JS2Native IDs 0 through 235 | Generated names in catalog.json | Stubs. Function invocation or binding-object initialization throws ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
+| Bun JS2Native IDs | `bun_native_hooks.ts` has the validators and what the switched modules call ([record](bun-patches/bun-native-hooks.md)) | The others throw ERR_BUN_BUILTIN_UNSUPPORTED with the ID and upstream symbol. |
 
 The catalog is the complete hook inventory. The following groups block the next module switches.
 
 | Modules | Blocking hooks or behavior |
 | --- | --- |
-| events | Native validators 45 through 57, shared uncaught-exception hook 29, Node error constructors, EventTarget integration, async resource hooks. |
-| util, assert | Native comparison and assertion bindings, MIME bindings, validation and error construction. Local inspection already adapts Bun's inspector. |
+| events | EventTarget integration, async resource hooks. |
+| util, assert | Native comparison and assertion bindings. Local inspection already adapts Bun's inspector. |
 | path | createNodePathBinding in Path.cpp. Bun's JavaScript wrapper still needs that binding. The runtime now uses Bun's `bun_node_path` Rust algorithms with adapters for guest cwd and JavaScript arguments. |
 | url | Native URL and ICU bindings, parser and formatting hooks. |
 | string_decoder | Native module NodeStringDecoder, not a src/js JavaScript module at this revision. |
 | buffer | Native module NodeBuffer, with additional engine-specific allocation and encoding hooks. |
-| stream | Native stream transfer and sink bindings, async context, validators, buffer dependency. |
-| timers | Shared native hooks and timer semantics. Existing timer natives can back the eventual adapter. |
-| readline | Stream, terminal, native string-width and validator hooks. |
-| fs, net, http, child_process | Native filesystem and socket bindings, streams, and process facilities. WASI host restrictions still apply. |
+| stream | Native stream transfer and sink bindings, buffer dependency. |
+| readline | Stream and terminal hooks. |
+| http | The native `HTTPParser` and the socket fields of Bun's server. |
+| http2 | The native `H2FrameParser`. |
+| cluster | A listening socket that several processes share. |
+| fs, net, child_process | Native filesystem and socket bindings, streams, and process facilities. WASI host restrictions still apply. |
 
 ## Per-module status
 
@@ -73,18 +76,38 @@ The catalog is the complete hook inventory. The following groups block the next 
 | querystring | Bun's | Four focused upstream files pass in the browser, versus one before. |
 | punycode | Bun's | The focused upstream file passes in the browser, versus zero before. |
 | node-fetch, undici, isomorphic-fetch, @vercel/fetch | Bun's | Resolved ahead of `node_modules`, as in Bun. See [the record](bun-patches/bun-thirdparty-fetch-builtins.md). |
-| events | Blocked | Validators, Node errors, shared hooks, EventTarget and async resources. |
-| util | Blocked | Native comparison, validation and MIME helpers. |
-| assert | Blocked | Native assertion binding and Node errors. |
+| dns, dns/promises | Bun's | `Bun.dns` and the native resolver are ours. See [the record](bun-patches/dns-lookup-capability.md). |
+| test | Bun's | On the runner of `bun:test`. |
+| perf_hooks | Bun's | `performance` and the histogram are ours. See [the record](bun-patches/node-perf-hooks.md). |
+| v8 | Bun's | Its serializer is ours, through `bun:jsc`. |
+| diagnostics_channel, domain, timers, inspector/promises, wasi, stream/iter | Bun's | |
+| cluster | Bun's Worker class | The primary is ours, without workers. |
+| events | Blocked | EventTarget and async resources. |
+| util, assert | Ours | Native comparison and assertion binding. The parts that few programs use follow Bun's file ([record](bun-patches/node-util-exports.md)). |
 | path | Blocked | Path.cpp binding. |
 | url | Blocked | URL and ICU native bindings. |
 | string_decoder | Blocked | Native module, no engine-independent Bun JavaScript implementation. |
 | buffer | Blocked | Native module and allocation bindings. |
 | stream | Blocked | Native streams and dependencies. |
-| timers | Ours | Shared-hook and behavior comparison pending. |
 | readline | Blocked | Stream and terminal dependencies. |
+| http, http2 | Blocked | Their native parsers. |
+| sqlite | Ours | Bun's module is C++. See [the record](bun-patches/node-sqlite.md). |
 | console | Bun's constructor | The global singleton remains ours. ConsoleObject.ts is a global-object builtin, outside the module registry. |
 | Remaining public modules | Ours | Not switched by the loader mechanism. |
+
+## Names
+
+One name that is missing ends a whole program, since an import of it is a syntax error. `tests/fixtures/builtin-names`
+compares the exports of every built-in module, and the members of what they name, with two lists made from Bun 1.4.5 on
+Linux:
+
+```sh
+bun scripts/generate-builtin-names.ts
+```
+
+`exceptions.json` beside them holds what is missing here with its reason. An entry that is no longer needed fails the
+fixture as a missing name does, so the list only shrinks. What a browser can't do is exported too, and says so when it is
+called.
 
 ## Verification
 

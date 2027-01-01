@@ -7,6 +7,7 @@ import { isatty } from "node:tty";
 import { createContext, runInContext } from "node:vm";
 import type { Readable } from "node:stream";
 import { nativeTextDecoderCodec } from "./native-text-decoder.ts";
+import { builtinNatives } from "../runtime-module.ts";
 
 type ConsumedBlob = {
   readonly size: number;
@@ -120,6 +121,8 @@ export function sourceRuntime(scratch: string, options: {
   const bootstrap: (native: object) => Runtime = loadPolyfill("bootstrap");
   let tick: () => void;
   const runtime = bootstrap({
+    ...builtinNatives(),
+    evalBuiltin: (source: string, filename: string): unknown => runInContext(source, context, { filename }),
     modulePath: (name: string) => name,
     preparedSourceName: () => undefined, preparedColumns: new Map(),
     platformInfo: { version: "1.4.4", arch: "wasm32", os: "linux", revision: "a145d020" },

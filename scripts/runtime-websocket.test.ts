@@ -44,8 +44,8 @@ test("WebSocket rejects unsupported TLS options before native connection or head
 
 // Updated when close() without a code began sending no status, and when a malformed handshake header began failing the
 // handshake (docs/bun-patches/typed-websocket-byte-stream-adapter.md). Updated for the lint-only `void` on the error
-// handler's result.
-const originalHash = "c15c5762dca75de17f6ffb01c9d0dc467b1f4cef96ebf731c4bffc95e9db662e";
+// handler's result, and for `URL`, the old name of `url`.
+const originalHash = "9bd8f4e6732466e94edef3f25e415192d6c9ab81ef7a11b8867ede08edeb80bf";
 const sourcePath = join(root, "crates/bunwasm-runtime/src/js/websocket.ts");
 
 function emittedSource() {

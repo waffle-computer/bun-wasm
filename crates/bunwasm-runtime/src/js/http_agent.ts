@@ -1,4 +1,4 @@
-(function () {
+(function (internal: Pick<BunWasm.Internal, "require">) {
   interface Socket {
     destroyed: boolean;
     readable: boolean;
@@ -11,7 +11,10 @@
     setTimeout(ms: number): unknown;
     setKeepAlive(enable: boolean, delay: number): unknown;
   }
-  type Options = { keepAlive?: boolean; keepAliveMsecs?: number; maxFreeSockets?: number; timeout?: number };
+  type Options = {
+    keepAlive?: boolean; keepAliveMsecs?: number; maxFreeSockets?: number; timeout?: number; scheduling?: string; noDelay?: boolean; path?: null;
+    maxSockets?: number; maxTotalSockets?: number; agentKeepAliveTimeoutBuffer?: number; defaultPort?: number; protocol?: string; maxCachedSessions?: number;
+  };
   type Owned = { key: string; state: "active" | "draining" | "idle"; cleanup: () => void };
   class SocketPool {
     readonly sockets: Record<string, Socket[]> = Object.create(null);
@@ -102,5 +105,35 @@
     const tokens = (connection || "").toLowerCase().split(",").map(value => value.trim());
     return !tokens.includes("close") && (version === "1.1" || tokens.includes("keep-alive"));
   }
-  return { SocketPool, responseKeepsAlive };
+  const Default = { FreeSockets: 256, KeepAliveMs: 1000, CachedSessions: 100, HttpPort: 80, HttpsPort: 443 } as const;
+  const SCHEDULING = ["fifo", "lifo"];
+  const without = <Value>(entries: Record<string, Value>): Record<string, Value> => Object.assign(Object.create(null), entries);
+
+  /** What an agent shows of its options, with Bun's values for the ones not given (src/js/node/_http_agent.ts). */
+  function settings(given: Options | undefined, isSecure: boolean) {
+    const options: Options = without({ ...given });
+    options.scheduling ||= "lifo";
+    options.noDelay ??= true;
+    options.path = null;
+    const { validateNumber, validateOneOf } = internal.require("node_checks");
+    validateOneOf(options.scheduling, "scheduling", SCHEDULING);
+    if (options.maxTotalSockets !== undefined) validateNumber(options.maxTotalSockets, "maxTotalSockets", 1);
+    const buffer = options.agentKeepAliveTimeoutBuffer;
+    const isBuffer = typeof buffer === "number" && Number.isFinite(buffer) && buffer >= 0;
+    return {
+      options,
+      defaultPort: options.defaultPort || (isSecure ? Default.HttpsPort : Default.HttpPort),
+      protocol: options.protocol || (isSecure ? "https:" : "http:"),
+      requests: without({}),
+      keepAliveMsecs: options.keepAliveMsecs || Default.KeepAliveMs,
+      keepAlive: options.keepAlive || false,
+      maxSockets: options.maxSockets || Infinity,
+      maxFreeSockets: options.maxFreeSockets || Default.FreeSockets,
+      scheduling: options.scheduling,
+      maxTotalSockets: options.maxTotalSockets ?? Infinity,
+      agentKeepAliveTimeoutBuffer: isBuffer ? buffer : Default.KeepAliveMs,
+      ...(isSecure ? { maxCachedSessions: options.maxCachedSessions ?? Default.CachedSessions } : {}),
+    };
+  }
+  return { SocketPool, responseKeepsAlive, settings };
 })

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -22,7 +23,8 @@ interface UrlAdapter {
 const adapter: UrlAdapter = runInNewContext(readFileSync(output, "utf8"), { URL, URLSearchParams, TypeError })({
   primordials: { Boolean },
   native: { domainToUnicode(domain: string) { calls.push(domain); return "native result"; } },
-  web: { URLSearchParams },
+  web: { URL, URLSearchParams },
+  require: (name: string) => runtimeModule(name),
   describe: (input: unknown) => `type ${typeof input} (${String(input)})`,
 });
 

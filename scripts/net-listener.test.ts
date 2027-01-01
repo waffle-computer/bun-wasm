@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
+import { Stream, Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { netAddressSource } from "./net-address-source";
+import { runtimeInternal } from "./runtime-module";
 
 interface Waiter { ref: boolean; step(): boolean }
 interface Server {
@@ -139,7 +140,8 @@ function httpFixture(protocol: "http" | "tcp" = "http") {
     poll: load("poll.ts")(), io_pump: load("io_pump.ts")({ primordials: { Boolean }, native }),
     events: EventEmitter, buffer: { Buffer }, net_port: ports, net_address: addressModules.net_address, net_listener: factory({ primordials: { Boolean }, native, runInContext: frames.runInContext }),
     net_hostname: load("net_hostname.ts")({ primordials: { Boolean }, require: (name: keyof typeof addressModules) => addressModules[name] }),
-    http_common: load("http_common.ts")(), http_agent: load("http_agent.ts")(), websocket: { clientClass: () => undefined },
+    node_checks: runtimeInternal().require("node_checks"),
+    http_common: load("http_common.ts")(), http_agent: load("http_agent.ts")({ require: (name: keyof typeof modules): unknown => modules[name] }), websocket: { clientClass: () => undefined },
   };
   const internal = {
     primordials: { Boolean },
@@ -154,6 +156,7 @@ function httpFixture(protocol: "http" | "tcp" = "http") {
     node_net_server: load("node_net_server.ts")(internal),
     node_net: load("node_net.js")(internal),
   });
+  Object.assign(modules, { http_outgoing: load("http_outgoing.ts")({ ...internal, builtin: () => Stream }) });
   Object.assign(modules, { tls_transport: load("tls_transport.ts")(internal) });
   const transport = load("net.js")(internal);
   const { createServer } = protocol === "tcp" ? transport.nodeNet() : transport.nodeHttp("http:");

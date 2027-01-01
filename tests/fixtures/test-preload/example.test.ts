@@ -4,7 +4,7 @@ test.serial("preload runs before collection and hooks before tests", () => {
   expect(globalThis.preloadLoaded).toBe(true);
   expect(globalThis.preloadHookRan).toBe(true);
   expect(process.report.getReport().header).toMatchObject({ event: "JavaScript API", trigger: "GetReport" });
-  expect(Bun.unsafe.gcAggressionLevel).toBeUndefined();
+  expect(Bun.unsafe.gcAggressionLevel()).toBe(0);
 });
 describe.skipIf(true).concurrent("skipped parallel group", () => {
   test("body must not run", () => { throw new Error("skip was lost"); });

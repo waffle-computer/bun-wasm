@@ -14,6 +14,8 @@ declare namespace BunWasm {
   /** Builtins captured by bootstrap.js before user code can replace the globals. */
   interface Primordials {
     readonly Boolean: BooleanConstructor;
+    readonly FinalizationRegistry: FinalizationRegistryConstructor;
+    readonly objectEntries: typeof Object.entries;
   }
   interface Internal {
     readonly primordials: Primordials;
@@ -54,7 +56,7 @@ declare namespace BunWasm {
     resolveImport(specifier: string, referrer: string, mode: "inferred" | "text"): string;
     experimentalStreamIter?(): boolean;
     modulePath(name: string): string;
-    importModule(path: string): Promise<unknown>;
+    importModule(path: string, started?: () => void): Promise<unknown>;
     utf8Encode(value: string): Uint8Array<ArrayBuffer>;
     nodePath: {
       resolveWindows(cwd: Uint8Array, paths: Uint8Array[]): Uint8Array;
@@ -129,7 +131,6 @@ declare namespace BunWasm {
       isLatin1String(value: unknown): boolean;
       isUTF16String(value: unknown): boolean;
     };
-    require(name: "builtins"): { "bun:jsc": () => { callerSourceOrigin(): string | null } };
     require(name: "node_url"): { fileURLToPath(url: string | URL): string };
     readonly native: Native;
     readonly builtinFactories: Record<string, () => object>;
@@ -141,10 +142,12 @@ declare namespace BunWasm {
     /** Builtins whose `default` key is their default export: mock.module() results. */
     readonly esmShapedBuiltins: Set<string>;
     /** A builtin's exports and default export, for import. */
-    builtinImport(id: string): [unknown, unknown];
+    builtinImport(id: string): [exports: unknown, defaultExport: unknown, late?: ReadonlySet<string>];
     /** bun_test.js: a mock.module() key's exports for import. */
     mockImport?: (id: string) => unknown;
     readonly realTimers: import("./immediate_queue-types").ImmediateTimers;
+    /** What programs call as the globals of these names. Fake timers do not change them. */
+    readonly timers: { setInterval(callback: () => void, delay: number): { unref(): void }; clearInterval(handle: unknown): void };
     require(name: "net_address"): {
       isIP(value: string): 0 | 4 | 6;
       isIPv6(value: string): boolean;
@@ -312,7 +315,7 @@ declare namespace BunWasm {
       addAbortSignal: unknown;
     };
   }
-  interface Internal { web: Pick<typeof globalThis, "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
+  interface Internal { web: Pick<typeof globalThis, "AbortSignal" | "Blob" | "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent" | "TextDecoder" | "URL"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream; parseForm(bytes: Uint8Array, contentType: string, fail: (reason: string) => Error): FormData } }
   type HTMLHandlerKind = "element" | "comments" | "text" | "doctype" | "end" | "endTag";
   interface HTMLStepEvent { handler: number; kind: HTMLHandlerKind }
   interface HTMLStep { output: Uint8Array; event?: HTMLStepEvent }
@@ -334,7 +337,7 @@ declare namespace BunWasm {
 }
 
 declare namespace BunWasm {
-  type DataFormat = "JSON" | "JSONC" | "JSON5" | "TOML" | "YAML";
+  type DataFormat = "XML" | "XML-bytes" | "XML-nodes" | "XML-nodes-bytes" | "JSON" | "JSONC" | "JSON5" | "TOML" | "YAML";
   type TestCallback = () => unknown;
   type TestRegistrar = (name: string, callback?: TestCallback, timeout?: number) => unknown;
   type TestHook = (callback: TestCallback, timeout?: number) => unknown;
@@ -347,7 +350,8 @@ declare namespace BunWasm {
     require(name: "bun_test"): { exports: {
       test: TestRegistrar & Record<"skip" | "todo" | "only", TestRegistrar>;
       describe(name: string, callback: () => unknown): unknown;
-    } & Record<"beforeAll" | "afterAll" | "beforeEach" | "afterEach", TestHook> };
+    } & Record<"beforeAll" | "afterAll" | "beforeEach" | "afterEach", TestHook>;
+      nodeTest: { fileGeneration(): number; markResult(todo: boolean, done: Function): void } };
   }
   interface Native {
     /** Host of `http://<domain>/` as the URL crate parses it, or "" when it does not parse. */
@@ -428,7 +432,8 @@ declare namespace BunWasm {
     bunBuiltinNames(): string[];
     bunBuiltinSource(id: number): string | undefined;
     bunBuiltinHookName(id: number): string;
-    bunBuiltinErrorCode(id: number): string;
+    /** Code, constructor, name, and the message with `{}` for each argument (empty when it takes more). */
+    bunBuiltinError(id: number): [code: string, constructor: string, name: string, message: string] | undefined;
     evalScript(source: string, filename: string, firstLine?: number): (intrinsics: Record<string, unknown>) => unknown;
     evalBuiltin(source: string, filename: string, firstLine?: number): (intrinsics: Record<string, unknown>) => unknown;
     isPromise(value: unknown): boolean;
@@ -443,7 +448,7 @@ declare namespace BunWasm {
       Map: MapConstructor; Object: ObjectConstructor; Proxy: ProxyConstructor;
       RangeError: RangeErrorConstructor; Reflect: typeof Reflect; Set: SetConstructor;
       String: StringConstructor; Symbol: SymbolConstructor; TypeError: TypeErrorConstructor;
-      URIError: URIErrorConstructor;
+      SyntaxError: SyntaxErrorConstructor; URIError: URIErrorConstructor;
     };
     builtin(name: "node:fs"): ShellFs;
     builtin(name: "node:os" | "node:crypto" | "node:zlib"): { readonly constants: object };
@@ -530,6 +535,7 @@ declare namespace BunWasm {
     _refreshSize?(): void;
     write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean;
     end(chunk?: unknown, encoding?: unknown, callback?: unknown): ProcessWriter;
+    destroySoon(): ProcessWriter; readonly readable: boolean;
     cork(): void; uncork(): void; setDefaultEncoding(): ProcessWriter;
     clearLine(direction: number, callback?: ProcessCursorCallback): boolean;
     clearScreenDown(callback?: ProcessCursorCallback): boolean;
@@ -594,9 +600,11 @@ declare namespace BunWasm {
   }
   interface Internal {
     nextTick(callback: Function, ...args: unknown[]): void;
-    fakeTimers?: { elapsedNanoseconds: number; installIntl(intl: Pick<typeof Intl, "DateTimeFormat">): void };
+    fakeTimers?: { active: boolean; elapsedNanoseconds: number; timeOrigin?: number; installIntl(intl: Pick<typeof Intl, "DateTimeFormat">): void };
     emitExit(code: number): void;
     /** The uncaught exception handlers of bootstrap.js; true when one claimed the error. */
+    /** An uncaught exception: the program's handlers get it, or it is printed and counted. */
+    reportError(error: unknown): void;
     dispatchUncaught(error: unknown, isRejection: boolean): boolean;
     /**
      * Set just before the guest exits. Where native.exit unwinds with a throw (the browser
@@ -635,6 +643,9 @@ declare namespace BunWasm {
       cpuUsage(usage: { user: number; system: number }, previous: unknown): { user: number; system: number };
     };
     require(name: "uv_errors"): {
+      errorMap(): Map<number, [name: string, message: string]>;
+      /** The name of a negative errno, or what libuv says of one that it does not know. */
+      name(errno: unknown): string;
       binding(process: { pendingDeprecation?: boolean; emitWarning(message: string, type: string, code: string): void }): Record<string, unknown>;
       message(name: string): string | undefined;
     };

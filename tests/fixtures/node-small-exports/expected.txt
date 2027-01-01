@@ -1,0 +1,62 @@
+bm [ 54, "assert,assert/strict,async_hooks,buffer,child_process,cluster,console,constants,crypto,dgram,diagnostics_channel,dns,dns/promises,domain,events,fs,fs/promises,http,http2,https,inspector,inspector/promises,module,net,os,path,path/posix,path/win32,perf_hooks,process,punycode,querystring,readline,readline/promises,repl,stream,stream/consumers,stream/promises,stream/web,string_decoder,sys,timers,timers/promises,tls,trace_events,tty,url,util,util/types,v8,vm,wasi,worker_threads,zlib",
+  "false,object,", "true,undefined,", "true,function,writer"
+]
+wr [ 1, "Map(1) { 1 => { a: { b: [Object] } } }", "showHidden,depth,colors,customInspect,showProxy,maxArrayLength,maxStringLength,breakLength,compact,sorted,getters,numericSeparator" ]
+syn return 1 false
+syn let a=1 true
+syn function f(){ false
+syn `a false
+syn class A{} true
+syn a:1 true
+syn  true
+syn import 'x' false
+syn let x; let x; false
+syn { false
+syn /a false
+syn x = {a:1} true
+syn {a:1,b:2} true
+con record [ "true,function,record", undefined ]
+con recordEnd [ "true,function,recordEnd", undefined ]
+con screenshot [ "true,function,screenshot", undefined ]
+con takeHeapSnapshot [ "true,function,takeHeapSnapshot", 0 ]
+con context [ ",undefined,", undefined ]
+insp [ undefined, undefined, [ "console", "open", "close", "url", "waitForDebugger", "Session" ], 0 ]
+cons [ 253, true, false, false ]
+ah [ "AsyncLocalStorage,AsyncResource,asyncWrapProviders,createHook,executionAsyncId,executionAsyncResource,triggerAsyncId",
+  "true,object,", 0, false
+]
+ah true
+ah true
+ev [ "object", "true,function,EventEmitterAsyncResource" ]
+st [ "function", true ]
+url [ "true,function,URLPattern", "true,function,fileURLToPathBuffer", "URL,URLPattern,URLSearchParams,Url,domainToASCII,domainToUnicode,fileURLToPath,fileURLToPathBuffer,format,parse,pathToFileURL,resolve,resolveObject,urlToHttpOptions" ]
+http [ "true,function,WebSocket", "true,function,CloseEvent", "true,function,MessageEvent",
+  true, true
+]
+h2 [ "ClientHttp2Session,Http2ServerRequest,Http2ServerResponse,connect,constants,createSecureServer,createServer,getDefaultSettings,getPackedSettings,getUnpackedSettings,performServerHandshake,sensitiveHeaders",
+  "ClientHttp2Session"
+]
+os [
+  [ "UV_UDP_REUSEADDR", "dlopen", "errno", "signals", "priority" ], false, "true,string,",
+  "true,string,", "\n", "EOL,arch,availableParallelism,constants,cpus,devNull,endianness,freemem,getPriority,homedir,hostname,loadavg,machine,networkInterfaces,platform,release,setPriority,tmpdir,totalmem,type,uptime,userInfo,version"
+]
+dg [ "Socket,createSocket" ]
+tm active,clearImmediate,clearInterval,clearTimeout,enroll,promises,setImmediate,setInterval,setTimeout,unenroll
+fips number false
+prng function false
+rng function false
+getFips function false
+webcrypto object false
+constants object false
+randomUUIDv7 function false
+subtle object false
+0
+0 0
+{
+  mode: "cbc",
+  name: "aes-128-cbc",
+  nid: 419,
+  blockSize: 16,
+  ivLength: 16,
+  keyLength: 16,
+} 72 false

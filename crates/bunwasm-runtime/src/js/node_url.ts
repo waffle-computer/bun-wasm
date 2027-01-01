@@ -11,6 +11,8 @@
     return Object.assign(new TypeError(`The "${name}" argument must be ${expected}. Received ${internal.describe(value)}`), { code: "ERR_INVALID_ARG_TYPE" });
   }
 
+  /** The runtime's own class: a program may have put another in its place. */
+  const { URL } = internal.web;
   const hrefGetter = Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get;
 
   function isURL(value: unknown): value is URL {
@@ -71,6 +73,18 @@
       this.pathname = null;
       this.path = null;
       this.href = null;
+    }
+
+    parse(url: unknown, parseQueryString?: boolean, slashesDenoteHost?: boolean): Url {
+      copyFields(this, parse(url, parseQueryString, slashesDenoteHost));
+      return this;
+    }
+
+    /** Splits the host's port from it into the fields. */
+    parseHost() {
+      const [, host, port] = /^(.*?)(?::(\d*))?$/.exec(this.host ?? "") ?? [];
+      if (port) this.port = port;
+      if (host) this.hostname = host;
     }
 
     format() {
@@ -557,8 +571,8 @@
     return options;
   }
 
-  return {
-    URL,
+  const module = {
+    URL: globalThis.URL,
     URLSearchParams,
     Url,
     fileURLToPath,
@@ -570,5 +584,8 @@
     domainToASCII: (domain: unknown) => native.domainToASCII(String(domain)),
     domainToUnicode: (domain: unknown) => native.domainToUnicode(`${domain}`),
     urlToHttpOptions,
+    fileURLToPathBuffer: (path: unknown, options?: { windows?: boolean }) => internal.require("url_path_buffer")(path, options),
   };
+  // The browser's own class: every engine that runs a page has it.
+  return internal.require("lazy_exports")(module, ["URLPattern"], () => globalThis);
 })

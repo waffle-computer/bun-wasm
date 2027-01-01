@@ -1121,7 +1121,8 @@
       }
     }
 
-    class ServerResponse extends EventEmitter {
+    const { OutgoingMessage, asOutgoingMessage } = internal.require("http_outgoing");
+    class ServerResponse extends OutgoingMessage {
       constructor(conn, req, keepAlive, done) {
         super();
         this._conn = conn;
@@ -1129,21 +1130,15 @@
         this._keepAlive = keepAlive;
         this.shouldKeepAlive = keepAlive;
         this._done = done;
-        this._headers = new Map();
-        this._header = null;
-        this._trailers = [];
         this._headersFlushed = false;
         this._chunked = false;
         this._bodyless = req.method === "HEAD";
         this._completed = false;
         this.statusCode = 200;
         this.statusMessage = undefined;
-        this.headersSent = false;
-        this.finished = false;
         this.writableEnded = false;
         this.writableFinished = false;
         this.closed = false;
-        this.destroyed = false;
         this._writableLength = 0;
         this._pendingWrites = 0;
         this._needDrain = false;
@@ -1152,60 +1147,7 @@
         this.req = req;
       }
       get writableLength() { return this._writableLength; }
-      setHeader(name, value) {
-        if (this.headersSent) {
-          const error = new Error("Cannot set headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = validateHeaderName(name).toLowerCase();
-        validateHeaderValue(name, value);
-        this._headers.set(key, [String(name), value]);
-        return this;
-      }
-      getHeader(name) {
-        const hit = this._headers.get(String(name).toLowerCase());
-        return hit ? hit[1] : undefined;
-      }
-      getHeaders() {
-        const out = Object.create(null);
-        for (const [k, [, v]] of this._headers) out[k] = v;
-        return out;
-      }
-      getHeaderNames() {
-        return Object.keys(Object.fromEntries(this._headers));
-      }
-      getRawHeaderNames() {
-        return Object.keys(Object.fromEntries(this._headers)).map(key => this._headers.get(key)[0]);
-      }
-      hasHeader(name) {
-        return this._headers.has(String(name).toLowerCase());
-      }
-      removeHeader(name) {
-        if (this.headersSent) {
-          const error = new Error("Cannot remove headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = String(name).toLowerCase();
-        this._headers.delete(key);
-        if (key === "date") this.sendDate = false;
-      }
-      appendHeader(name, value) {
-        if (this.headersSent) {
-          const error = new Error("Cannot set headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = validateHeaderName(name).toLowerCase();
-        validateHeaderValue(name, value);
-        const hit = this._headers.get(key);
-        if (!hit) return this.setHeader(name, value);
-        const previous = Array.isArray(hit[1]) ? hit[1] : [hit[1]];
-        const next = Array.isArray(value) ? value : [value];
-        hit[1] = previous.concat(next);
-        return this;
-      }
+      get writableNeedDrain() { return this._needDrain; }
       _implicitHeader() {
         if (this.headersSent) return;
         this._implicitHead = true;
@@ -1292,19 +1234,12 @@
       setTimeout() {
         return this;
       }
-      addTrailers(headers) {
-        this._trailers = [];
-        const pairs = Array.isArray(headers) ? headers : Object.entries(headers);
-        for (const [name, value] of pairs) {
-          validateHeaderName(name);
-          validateHeaderValue(name, value);
-          for (const item of Array.isArray(value) ? value : [value]) this._trailers.push([name, String(item)]);
-        }
-        return this;
-      }
       writeContinue(callback) {
         this._conn.write(encoder.encode("HTTP/1.1 100 Continue\r\n\r\n"), callback);
       }
+      writeInformation(status, headers, callback) { return internal.require("http_information").writeInformation(this, status, headers, callback); }
+      writeEarlyHints(hints, callback) { internal.require("http_information").writeEarlyHints(this, hints, callback); }
+      writeProcessing(callback) { return internal.require("http_information").writeProcessing(this, callback); }
       _flushHeaders(streaming, finalLength = 0, send = true) {
         if (this._headersFlushed) return;
         if (this._headBytes) {
@@ -1490,6 +1425,11 @@
       [Symbol.asyncDispose]() {
         return disposeNodeServer(this, false);
       }
+      getConnections(callback) {
+        const count = this._connections.size;
+        internal.nextTick(() => callback(null, count));
+        return this;
+      }
       closeAllConnections() {
         for (const c of Array.from(this._connections)) c.destroy();
       }
@@ -1534,6 +1474,7 @@
         const host = options.hostname || options.host || "localhost";
         validateHeaderValue("Host", host);
         this.host = host;
+        this.protocol = options.protocol || protocol;
         if (!this.hasHeader("host") && options.setHost !== false && options.setDefaultHeaders !== false) {
           const defaultPort = protocol === "https:" || options.protocol === "https:" ? 443 : 80;
           const port = options.port || defaultPort;
@@ -1618,6 +1559,7 @@
         else this._touchTimeout();
         return this;
       }
+      clearTimeout(callback) { this.setTimeout(0, callback); }
       _clearTimeout() {
         if (this._timeoutTimer !== null) clearTimeout(this._timeoutTimer);
         this._timeoutTimer = null;
@@ -1929,6 +1871,8 @@
       }
     }
 
+    asOutgoingMessage(ClientRequest);
+
     function normalizeRequestArgs(input, options, callback) {
       if (typeof options === "function") {
         callback = options;
@@ -1955,26 +1899,28 @@
       return req;
     }
 
-    const STATUS_CODES = internal.builtinFactories["node:http"] ? undefined : undefined;
-    void STATUS_CODES;
     class Agent extends EventEmitter {
       constructor(options) {
         super();
-        this.options = options || {};
-        this.keepAlive = Boolean(this.options.keepAlive);
+        Object.assign(this, internal.require("http_agent").settings(options, protocol === "https:"));
         this._pool = new (internal.require("http_agent").SocketPool)(this.options);
         this.sockets = this._pool.sockets;
         this.freeSockets = this._pool.freeSockets;
       }
       get totalSocketCount() { return this._pool.size; }
-      getName(options) { if (options.socketPath !== undefined) return `unix:${options.socketPath}`; return `${options.host || "localhost"}:${options.port || 80}:${options.localAddress || ""}${options.family ? ":" + options.family : ""}`; }
+      getName(options = {}) {
+        const { plainName, secureName } = internal.require("http_agent_name");
+        return protocol === "https:" ? secureName(options) : plainName(options);
+      }
       destroy() { this._pool.destroy(); }
     }
+    Agent.defaultMaxSockets = Infinity;
     const globalAgent = new Agent({ keepAlive: true, timeout: 5000 });
     return {
       createServer: (options, handler) => new Server(options, handler),
       Server,
       IncomingMessage,
+      OutgoingMessage,
       ServerResponse,
       ClientRequest,
       request,

@@ -1,0 +1,10 @@
+util.aborted: undefined
+util.aborted, a signal of the program: throws ERR_INVALID_ARG_TYPE
+FormData.from: 1
+fetch.preconnect: undefined
+fetch.preconnect, no URL: throws ERR_INVALID_ARG_TYPE
+createRequire: function
+pathToFileURL: file:///a%20b
+performance.mark: 1
+DatabaseSync: 1
+readableStreamToFormData: 2

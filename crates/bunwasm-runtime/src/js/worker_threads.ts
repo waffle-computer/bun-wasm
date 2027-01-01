@@ -27,6 +27,7 @@
   let applyingEnv = false;
   let initialized = false;
   /** The first frame that a worker gets: `workerData`, the environment data and its port. */
+  const ThreadMessageKind = { Message: "thread-message", Result: "thread-result" } as const;
   const START = "start";
   /** Set while the shared objects of `workerData` are on their way. */
   let startup: ReturnType<typeof deferredInitialization> | null = null;
@@ -35,7 +36,8 @@
   const config = workerConfig(process.env.BUNWASM_WORKER_INIT);
   const controlFds = process.env.BUNWASM_WORKER_CONTROL;
   const route = config?.route || [];
-  const threadId = route.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0);
+  const threadIdOf = (path: Route) => path.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0);
+  const threadId = threadIdOf(route);
   const envGroup = config?.envGroup || "root";
   const routeKey = (path: Route) => JSON.stringify(path);
   const sameRoute = (first: Route, second: Route) => routeKey(first) === routeKey(second);
@@ -56,7 +58,7 @@
     const path = parseRoute(value.route);
     if (typeof value.envGroup !== "string" || !Array.isArray(value.argv) || !value.argv.every(arg => typeof arg === "string") || !Array.isArray(value.execArgv) || !value.execArgv.every(arg => typeof arg === "string")) throw new TypeError("Invalid worker initialization");
     return { route: path, envGroup: value.envGroup, argv: value.argv, execArgv: value.execArgv,
-      resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
+      name: typeof value.name === "string" ? value.name : "", resourceLimits: limits(value.resourceLimits), web: webOptions(value.web) };
   }
   function webOptions(value: unknown): BunWasm.WebWorkerOptions | null {
     if (value === undefined || value === null) return null;
@@ -173,6 +175,19 @@
     if (body.kind === "port-data") claim(carriedPorts(body.graph), endpoint.owner, false);
     down(endpoint.owner, body);
   }
+  const memberOf = (thread: unknown) => Array.from(members.values()).find(({ route: path }) => threadIdOf(path) === thread);
+  /** A message for a thread, or the answer that there is no such thread. */
+  function toThread(body: Record<string, unknown>) {
+    const member = memberOf(body.target);
+    if (!member) {
+      retire(body.graph);
+      rootCommand({ kind: ThreadMessageKind.Result, path: body.source, id: body.id });
+      return;
+    }
+    claim(carriedPorts(body.graph), member.route, false);
+    messaging().expectAnswer(body, member.route);
+    down(member.route, body);
+  }
   function rootCommand(body: Record<string, unknown>) {
     switch (body.kind) {
       case "claim": claim(body.ports as unknown[], parseRoute(body.owner), true); return;
@@ -209,16 +224,36 @@
         for (const member of members.values()) if (!sameRoute(member.route, source)) down(member.route, body);
         return;
       }
+      case ThreadMessageKind.Message: toThread(body); return;
+      case ThreadMessageKind.Result: messaging().answer(body); return;
       case "gone": {
         const path = parseRoute(body.path);
         for (const [key, member] of members) if (hasPrefix(member.route, path)) members.delete(key);
         for (const [id, endpoint] of owners) {
           if (hasPrefix(endpoint.owner || endpoint.origin, path)) closePort(id, endpoint);
         }
+        threadMessaging?.gone(path);
         return;
       }
       default: throw new Error("Unknown worker broker command");
     }
+  }
+  /** Until the code of the worker has run up to its first wait: its listeners come with it, so a thread's message is held until then. */
+  let held: BunWasm.ThreadMessage[] | undefined;
+  function releaseHeld() {
+    const messages = held;
+    held = undefined;
+    for (const body of messages ?? []) messaging().receive(body);
+  }
+  function trackLoading() {
+    held = [];
+    internal.entryStarted = () => { void Promise.resolve().then(releaseHeld); };
+    // Code that throws in its first turn has read nothing yet of what was sent before.
+    internal.entryFailed = () => { pump(); releaseHeld(); };
+  }
+  function threadMessage(body: BunWasm.ThreadMessage) {
+    if (held) held.push(body);
+    else messaging().receive(body);
   }
   function direct(body: Record<string, unknown>) {
     if (body.kind === "port-data" || body.kind === "port-close") {
@@ -238,6 +273,8 @@
       for (const channel of channels.get(body.name) || []) BroadcastChannel.receive(channel, strictCodec.decode(body.graph));
       return;
     }
+    if (body.kind === ThreadMessageKind.Message) { threadMessage(body); return; }
+    if (body.kind === ThreadMessageKind.Result) { messaging().settle(body); return; }
     if (typeof body.child === "number") { children.get(body.child)?.event(body); return; }
     throw new Error("Unknown worker delivery");
   }
@@ -660,6 +697,18 @@
   };
   const strictCodec = internal.require("worker_codec").create(codecHooks);
   const codec = internal.require("worker_codec").create({ ...codecHooks, copyShared: internal.sharedObjects?.copy });
+  let threadMessaging: BunWasm.ThreadMessaging | undefined;
+  const messaging = () => threadMessaging ??= internal.require("worker_messaging")({
+    Kind: ThreadMessageKind, threadId, threadIdOf, route, root, down, hasPrefix,
+    // Only the main thread knows them all.
+    isMissing: thread => route.length === 0 && !memberOf(thread),
+    encode(value, transferList) {
+      const plan = strictCodec.prepare(value, transfers(transferList), { asText: true });
+      plan.commit();
+      return plan.graph;
+    },
+    decode: graph => strictCodec.decode(graph),
+  });
   internal.isMessagePort = value => value instanceof MessagePort;
   internal.clonePorts = (value, options) => strictCodec.decode(strictCodec.encode(value, transfers(options)));
   internal.workerErrorData = encodeWorkerError;
@@ -737,6 +786,11 @@
     // `node` (whose operands are always files, so `run` would be a module name there).
     return { argv: ["--", path], name: path };
   }
+  function workerName(name: unknown) {
+    if (!name) return "";
+    internal.require("node_checks").validateString(name, "options.name");
+    return (name as string).trim();
+  }
   function webEntry(target: { argv: string[]; name: string }, web: BunWasm.WebWorkerOptions) {
     if (target.argv[0] === "--") return target;
     const preloads = web.preload.map(path => `await import(${JSON.stringify(path)});`).join("\n");
@@ -766,7 +820,7 @@
     readonly stderr: BunWasm.WorkerReadable;
     readonly stdin: BunWasm.WorkerWritable | null;
     readonly resourceLimits: BunWasm.WorkerLimits;
-    #id: number; #path: Route; #port: MessagePort; #channel: BunWasm.WorkerChannel;
+    #name: string; #id: number; #path: Route; #port: MessagePort; #channel: BunWasm.WorkerChannel;
     #child: BunWasm.WorkerChild; #code: number | null = null; #exited = false; #error = false; #graceful = false; #expectedMessages = 0;
     #finishing = false; #scheduled = false; #termination: Promise<number> | null = null; #drained: Promise<unknown>;
     constructor(filename: unknown, rawOptions?: unknown) {
@@ -778,10 +832,11 @@
       if (options.argv !== undefined && !Array.isArray(options.argv)) throw invalidArgument("argv");
       const argv = options.argv === undefined ? [] : Array.from(options.argv as unknown[], String);
       const exec = execArguments(options.execArgv);
+      this.#name = workerName(options.name);
       this.resourceLimits = limits(options.resourceLimits);
       this.#id = nextWorker++;
       this.#path = route.concat([this.#id]);
-      const id = this.#path.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0);
+      const id = threadIdOf(this.#path);
       if (!Number.isSafeInteger(id)) throw new RangeError("Worker thread identifier exhausted");
       const env: Record<string, string> = {};
       const sourceEnv = options.env === undefined || options.env === SHARE_ENV ? process.env : record(options.env);
@@ -794,7 +849,7 @@
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
       env.BUNWASM_WORKER_INIT = JSON.stringify({ route: this.#path, envGroup: group, argv: [process.execPath, target.name].concat(argv), execArgv: exec.argv,
-        resourceLimits: this.resourceLimits, web });
+        name: this.#name, resourceLimits: this.resourceLimits, web });
       let child: BunWasm.WorkerChild;
       try { child = internal.require("spawn").spawnWorker([process.execPath].concat(exec.conditions, target.argv, argv), {
         env, cwd: process.cwd(), stdin: options.stdin ? "pipe" : "ignore", stdout: "pipe", stderr: "pipe",
@@ -841,7 +896,18 @@
       this.#scheduled = true;
       internal.realTimers.setImmediate(() => { this.#scheduled = false; this.#pump(); });
     }
-    get threadId() { return this.#exited ? -1 : this.#path.reduce((parent, counter) => (parent + counter) * (parent + counter + 1) / 2 + counter + 1, 0); }
+    get threadId() { return this.#exited ? -1 : threadIdOf(this.#path); }
+    /** Another thread's use of time and memory, which a browser shows no one. */
+    #hidden(what: string): Promise<never> {
+      return Promise.reject(internal.require("unsupported").error(`Worker#${what}`, "a browser does not show what another thread uses"));
+    }
+    cpuUsage() { return this.#hidden("cpuUsage"); }
+    getHeapStatistics() { return this.#hidden("getHeapStatistics"); }
+    getHeapSnapshot() { return this.#hidden("getHeapSnapshot"); }
+    startCpuProfile() { return this.#hidden("startCpuProfile"); }
+    startHeapProfile() { return this.#hidden("startHeapProfile"); }
+    get performance() { return { eventLoopUtilization: () => ({ idle: 0, active: 0, utilization: 0 }) }; }
+    get threadName() { return this.#exited ? null : this.#name; }
     postMessage(value: unknown, transfer?: unknown) { if (!this.#exited) this.#port.postMessage(value, transfer); }
     ref() { this.#child.ref(); const actor = children.get(this.#id); if (actor) actor.ref = true; return this; }
     unref() { this.#child.unref(); const actor = children.get(this.#id); if (actor) actor.ref = false; return this; }
@@ -997,6 +1063,7 @@
     if (!Array.isArray(initial) || initial.length !== 3 || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
     exports.workerData = initial[0]; parentPort = initial[2]; exports.parentPort = parentPort;
     for (const pair of initial[1]) if (Array.isArray(pair) && pair.length === 2) environmentData.set(pair[0], pair[1]);
+    trackLoading();
     process.argv = config.argv; process.execArgv = config.execArgv;
     // Node has these debugger and profiler stubs only on the main thread, and so does Bun.
     for (const name of ["_debugEnd", "_debugProcess", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"]) delete (process as unknown as Record<string, unknown>)[name];
@@ -1028,7 +1095,8 @@
   }
   const initialState: { parentPort: MessagePort | null; workerData: unknown } = { parentPort, workerData: null };
   const exports = Object.assign(initialState, {
-    isMainThread: !config, threadId,
+    isMainThread: !config, threadId, threadName: config?.name ?? "", isInternalThread: false,
+    postMessageToThread: (...args: Parameters<BunWasm.ThreadMessaging["postMessageToThread"]>) => messaging().postMessageToThread(...args),
     resourceLimits: config?.resourceLimits || {}, SHARE_ENV, MessageChannel: PublicMessageChannel, MessagePort: PublicMessagePort, BroadcastChannel, Worker,
     markAsUntransferable, markAsUncloneable, isMarkedAsUntransferable, moveMessagePortToContext, receiveMessageOnPort, initialize,
     getEnvironmentData(key: unknown) { return environmentData.get(key); },

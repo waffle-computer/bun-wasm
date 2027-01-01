@@ -124,13 +124,13 @@
     counters.unhookedAwaitUsing += prepared.reduce((total, value) => total + value.unhookedAwaitUsing, 0);
     if (process.env?.BUN_WASM_PREPARE_TRACE !== "1") return;
     console.error("BUNWASM_PREPARE " + JSON.stringify({ version, realm, goal, mapPolicy: "c1", origin, name, bytes: size * 2,
-      edits: prepared.reduce((total, value) => total + value.edits.length / 3, 0), milliseconds: performance.now() - start,
+      edits: prepared.reduce((total, value) => total + value.edits.length / 3, 0), milliseconds: native.now() - start,
       cacheHit: hit, fallback: prepared.map(value => value.fallback) }));
   }
   function prepareText(source: string, goal: BunWasm.PrepareGoal, origin: string, name?: string): string {
     if (!hooks) return source;
     if (!hasWork(source)) { counters.skippedByAbsence++; register(sourceName(source, name), []); return source; }
-    const start = performance.now();
+    const start = native.now();
     const prepared = records(source, goal, () => [compact(JSON.parse(native.prepareSource(parseable(source), goal)))]);
     trace(origin, name, source.length, prepared.values, prepared.hit, start, goal);
     return apply(source, prepared.values[0], name);
@@ -145,7 +145,7 @@
   }
   function prepareFunctionArgs(args: string[], kind: BunWasm.FunctionKind, name?: string): string[] {
     if (!args.some(value => hooks ? hasWork(value) : value.includes("import"))) return constructorSource(args, name, []);
-    const start = performance.now();
+    const start = native.now();
     const goal = `function:${kind}:${args.map(value => value.length).join(",")}:${hooks ? "hooks" : "imports"}`;
     const prepared = records(args.join(""), goal, () => parseFunctionRecords(native.prepareFunction(args.map(parseable), kind, hooks)));
     trace(kind === "normal" ? "function" : `${kind}-function`, name, args.join("").length, prepared.values, prepared.hit, start, goal);
@@ -165,7 +165,7 @@
   }
   function prepareEvalArgument(source: unknown, origin: string): unknown {
     if (typeof source !== "string") return source;
-    const name = internal.require("builtins")["bun:jsc"]().callerSourceOrigin();
+    const name = internal.require("caller_origin")();
     return prepareText(source, "eval", origin, name ?? undefined);
   }
   function *prepareEvalSpread(iterable: Iterable<unknown>, origin: string): Generator<unknown> {

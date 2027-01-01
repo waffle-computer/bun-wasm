@@ -99,7 +99,7 @@ function contract(source: string) {
   const config = join(scratch, "tsconfig.json");
   writeFileSync(probe, source);
   writeFileSync(config, JSON.stringify({ extends: join(root, "crates/bunwasm-runtime/tsconfig.json"), include: [], files: [
-    join(root, "crates/bunwasm-runtime/src/js/runtime.d.ts"), join(root, "crates/bunwasm-runtime/src/js/worker_protocol.d.ts"), probe,
+    join(root, "crates/bunwasm-runtime/src/js/runtime.d.ts"), join(root, "crates/bunwasm-runtime/src/js/worker_protocol.d.ts"), join(root, "crates/bunwasm-runtime/src/js/node_exports.d.ts"), join(root, "crates/bunwasm-runtime/src/js/module_compile_cache_types.d.ts"), probe,
   ] }));
   return Bun.spawnSync([join(root, "web/node_modules/.bin/tsc"), "-p", config]);
 }

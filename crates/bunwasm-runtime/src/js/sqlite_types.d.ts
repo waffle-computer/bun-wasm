@@ -23,6 +23,7 @@ declare namespace BunWasm {
     run<Safe extends boolean>(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[] | undefined, safe: Safe): SQLiteChanges<Safe>;
     reset(handle: SQLiteStatementHandle): void;
     bind(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[]): void;
+    bind(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[]): void;
     paramNames(handle: SQLiteStatementHandle): (string | null)[];
     columns(handle: SQLiteStatementHandle): string[];
     columnTypes(handle: SQLiteStatementHandle): SQLiteColumnType[];
@@ -32,6 +33,21 @@ declare namespace BunWasm {
     isFinalized(handle: SQLiteStatementHandle): boolean;
     finalize(handle: SQLiteStatementHandle): void;
     release(handle: SQLiteStatementHandle): void;
+    configure(handle: SQLiteDatabaseHandle, setting: number, value: number): void;
+    busyTimeout(handle: SQLiteDatabaseHandle, milliseconds: number): void;
+    limit(handle: SQLiteDatabaseHandle, id: number, value: number): number;
+    errorText(code: number): string;
+    fileName(handle: SQLiteDatabaseHandle, schema: string): string | null;
+    script(handle: SQLiteDatabaseHandle, sql: string): void;
+    prepareNode(handle: SQLiteDatabaseHandle, sql: string, flags: number): SQLiteStatementHandle | 0;
+    nextRow(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[], first: boolean): SQLiteValue<true>[] | null;
+    runNode(handle: SQLiteStatementHandle, values: readonly SQLiteBinding[]): [changes: bigint, lastInsertRowid: bigint];
+    columnOrigins(handle: SQLiteStatementHandle): (string | null)[][];
+    image(handle: SQLiteDatabaseHandle, schema: string): Uint8Array;
+    replace(handle: SQLiteDatabaseHandle, schema: string, bytes: Uint8Array): void;
+    backupStart(handle: SQLiteDatabaseHandle, source: string, path: string, target: string): number;
+    backupStep(task: number, pages: number): [code: number, totalPages: number, remainingPages: number];
+    backupEnd(task: number): void;
   }
   interface Native { sqlite: SQLiteNative }
 }

@@ -42,5 +42,16 @@
   for (const [name, value] of Object.entries(methods)) {
     Object.defineProperty(Stream.prototype, name, { value, writable: true, enumerable: true, configurable: true });
   }
+
+  /**
+   * Bun's reader.readMany() takes every chunk that waits. The browser's stream doesn't say how many
+   * that is, and a read cannot be taken back, so an answer has one chunk.
+   */
+  async function readMany(this: ReadableStreamDefaultReader<unknown>) {
+    const { value, done } = await this.read();
+    return done ? { value: [], size: 0, done } : { value: [value], size: 1, done };
+  }
+  const Reader = globalThis.ReadableStreamDefaultReader;
+  Object.defineProperty(Reader.prototype, "readMany", { value: readMany, writable: true, enumerable: true, configurable: true });
   return { readableStreamToArray };
 })

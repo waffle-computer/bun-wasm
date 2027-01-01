@@ -1,0 +1,9 @@
+0 ffi:object assert:function async_hooks:object child_process:object cluster:object dgram:object diagnostics_channel:object dns:object domain:object events:function fs:object http:object http2:object https:object inspector:object net:object os:object path:object perf_hooks:object punycode:object querystring:object readline:object stream:function sys:object timers:object tls:object trace_events:object tty:object url:object util:object v8:object vm:object wasi:object sqlite:object worker_threads:object zlib:object constants:object string_decoder:object buffer:object jsc:object
+true b true true
+1
+5
+ 
+0 object
+ 
+0 object
+ 

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { types } from "node:util";
 import { createContext, runInContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const runtimeRoot = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
@@ -16,7 +17,7 @@ function runtime(isProxy = types.isProxy) {
     console: { log: (line: string) => lines.push(line) }, Bun: { version: "test", revision: "test" } });
   const evaluate = (source: string) => runInContext(transpiler.transformSync(source), context);
   const factory = (name: string) => evaluate(`(function(){return (${readFileSync(new URL(name, runtimeRoot), "utf8").replace(/;\s*$/, "")});})()`);
-  const modules: Record<string, unknown> = { path, inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" } };
+  const modules: Record<string, unknown> = { path, lazy_exports: runtimeModule("lazy_exports"), inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" } };
   let stderr = "";
   let load = (_file: string) => {};
   const internal = {

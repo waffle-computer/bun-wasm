@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
 import { netAddressSource } from "./net-address-source";
+import { runtimeInternal } from "./runtime-module";
 
 const hostRequire = createRequire(import.meta.url);
 
@@ -38,6 +39,7 @@ export function fixture() {
   let blocked = false;
   let reads = 0;
   let net: Networking;
+  let outgoing: unknown;
   let core: typeof import("node:stream");
   const context = {
     TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, URL, AbortController, AbortSignal, ReadableStream,
@@ -72,7 +74,7 @@ export function fixture() {
   const ports = load("net_port")();
   const modules: Record<string, unknown> = {
     events: EventEmitter, buffer: { Buffer }, websocket: { clientClass: () => undefined },
-    http_common: load("http_common")(), http_body: load("http_body")(), http_agent: load("http_agent")(), serve_status_text: load("serve_status_text")(),
+    http_common: load("http_common")(), http_body: load("http_body")(), http_agent: load("http_agent")({ require: (name: string) => modules[name] }), serve_status_text: load("serve_status_text")(),
     net_port: ports, net_address: load("net_address")({ require: () => ports }), node_net_socket_options: load("node_net_socket_options")(),
     fetch_body: load("fetch_body")(), compression_streams: { decode: (body: ReadableStream) => body },
     // Marks a network body for clone(); these tests do not clone.
@@ -103,6 +105,10 @@ export function fixture() {
   modules.net_path = load("net_path")(internal);
   modules.net_listener = load("net_listener")(internal);
   modules.http_server_response = load("http_server_response")(internal);
+  modules.node_checks = runtimeInternal().require("node_checks");
+  // Its class is one of the streams below.
+  Object.defineProperty(modules, "http_outgoing", { get: () => (outgoing ??= load("http_outgoing")(internal)) });
+  modules.http_agent_name = load("http_agent_name")(internal);
   modules.fetch_lifetime = load("fetch_lifetime")(internal);
   modules.node_net_onread = load("node_net_onread")(internal);
   core = load("node_stream_core", "js")(internal).Stream;

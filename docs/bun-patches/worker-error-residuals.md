@@ -3,8 +3,9 @@
 This records the five remaining source hunks from the worker-error correction.
 The bootstrap's missing-entry branch keeps the main-entry diagnostic and adds
 `MODULE_NOT_FOUND` when the existing worker error hook is present. The builtin
-registry and Rust resolver both recognize `trace_events`, whose factory throws
-`ERR_TRACE_EVENTS_UNAVAILABLE` because this host has no tracing agent.
+registry and Rust resolver both recognize `trace_events`, whose module
+(`node_trace_events.ts`) has Bun's names and throws `ERR_TRACE_EVENTS_UNAVAILABLE`
+when a program asks for a trace, because this host has no tracing agent.
 The process adapter rejects `execve` in workers. On the main thread it warns
 once and reports that replacing the process image is unavailable.
 

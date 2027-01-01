@@ -137,6 +137,8 @@ declare namespace BunWasm.Tls {
     createPrivateKey(options: { key: Uint8Array; passphrase: string | Uint8Array }): { export(options: { format: "pem"; type: "pkcs8" }): string | Uint8Array };
   }
   interface Internal {
+    require(name: "tls_certificates"): BunWasm.TlsCertificates;
+    require(name: "lazy_exports"): BunWasm.LazyExports;
     readonly primordials: BunWasm.Primordials;
     native: Native;
     nextTick(callback: () => void): void;

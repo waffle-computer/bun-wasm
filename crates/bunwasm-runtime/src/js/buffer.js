@@ -1213,9 +1213,19 @@
     }
   }
 
+  // Names that Bun has besides Node's, for the byte order of the processor.
+  for (const name of ["BigInt64", "BigUInt64", "Double", "Float", "Int16", "Int32"]) {
+    const read = `read${name}`;
+    defineMethods(proto, { [read](offset) { return this[`${read}LE`](offset); } });
+  }
+  for (const name of ["Double", "Float", "UInt16", "UInt32"]) {
+    const write = `write${name}`;
+    defineMethods(proto, { [write](value, offset) { return this[`${write}LE`](value, offset); } });
+  }
+
   // Lowercase `Uint` aliases (readUint8, writeBigUint64LE, ...).
   for (const key of Object.getOwnPropertyNames(proto)) {
-    if (!/^(read|write)(Big)?UInt/.test(key)) continue;
+    if (!/^(read|write)(Big)?UInt/.test(key) || key === "readBigUInt64") continue;
     defineMethods(proto, { [key.replace("UInt", "Uint")]: proto[key] });
   }
 

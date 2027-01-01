@@ -6,10 +6,10 @@
 
   const apply = Reflect.apply;
   // Runtime modules load lazily, after user code can replace globals. They take these captures.
-  const { Boolean } = globalThis;
+  const { Boolean, FinalizationRegistry } = globalThis;
 
   const uncurry = method => Function.prototype.call.bind(method);
-  const internal = { native, sharedObjects: native.sharedObjects, primordials: Object.freeze({ Boolean }),
+  const internal = { native, sharedObjects: native.sharedObjects, primordials: Object.freeze({ Boolean, FinalizationRegistry, objectEntries: Object.entries }),
     stringIsWellFormed: uncurry(String.prototype.isWellFormed),
     // node:path's POSIX operations run on these before user code can replace them.
     stringIntrinsics: { slice: uncurry(String.prototype.slice), indexOf: uncurry(String.prototype.indexOf),
@@ -758,7 +758,10 @@
     if (timerPhaseEnd !== null && runDueTimer()) return 0;
     // Immediates first: like Bun, setImmediate callbacks queued by the
     // main script run before even a due setTimeout(0).
-    if (immediateBatchRemaining === null) immediateBatchRemaining = immediates?.length || 0;
+    if (immediateBatchRemaining === null) {
+      immediateBatchRemaining = immediates?.length || 0;
+      if (immediateBatchRemaining > 0) internal.immediateBatches++;
+    }
     let batchThrew = false;
     while (immediateBatchRemaining > 0 && immediates && immediates.length > 0) {
       immediateBatchRemaining--;
@@ -801,6 +804,12 @@
     // Unref'd timers at the front don't keep us alive but still fire if a
     // ref'd one is pending later.
     return timerQueue.length ? Math.max(0.01, timerQueue[0]._when - now) : 1000;
+  };
+  internal.immediateBatches = 0;
+  internal.callbacksLeft = () => {
+    if (immediateBatchRemaining > 0) return true;
+    if (timerPhaseEnd === null) return false;
+    return immediates?.length > 0 || (timerQueue.length > 0 && timerQueue[0]._when <= timerPhaseEnd);
   };
   // The delay in ms until the next timer, with a reference or without, or -1 when there is none. A loop
   // that something else keeps alive waits for this one after runTimers has answered -1.
@@ -950,9 +959,12 @@
     return Object.prototype.hasOwnProperty.call(internal.builtinFactories, id) || id.startsWith("node:") || id === "bun" || id.startsWith("bun:");
   }
 
+  // The bare names belong to packages; the built-in ones are only `node:test` and `node:sqlite` (resolve.rs PREFIX_ONLY).
+  const prefixOnlyBuiltins = ["sqlite", "test"];
+  internal.prefixOnlyBuiltins = prefixOnlyBuiltins;
+
   function isRegisteredBuiltin(spec) {
-    // The bare name belongs to a package; the built-in one is only `node:test` (resolve.rs PREFIX_ONLY).
-    if (typeof spec !== "string" || spec === "test") return false;
+    if (typeof spec !== "string" || prefixOnlyBuiltins.includes(spec)) return false;
     const factories = internal.builtinFactories;
     if (Object.prototype.hasOwnProperty.call(factories, spec)) return true;
     return !spec.startsWith("node:") && Object.prototype.hasOwnProperty.call(factories, "node:" + spec);
@@ -1153,6 +1165,7 @@
       return internal.hotRun.run(path);
     }
     if (typeof path !== "string") return scripts.run(path);
+    if (stdin) internal.require("node_globals");
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
@@ -1163,12 +1176,18 @@
     }
     const format = native.moduleFormat(path);
     if (format === "html") return internal.require("html_server").start(path);
-    if (format === "esm") return internal.importModule(path);
+    if (format === "esm") return internal.importModule(path, internal.entryStarted);
     mainModule = new Module(path, null);
     mainModule.id = ".";
     moduleCache[path] = mainModule;
     evaluateModule(mainModule, path, format);
+    internal.entryStarted?.();
     return undefined;
+  };
+  internal.runEval = path => {
+    // They belong to the command line: the code of a worker doesn't have them.
+    if (!internal.workerError) internal.require("node_globals");
+    return internal.importModule(path, internal.entryStarted);
   };
   internal.getMainModule = () => mainModule;
 
@@ -1179,9 +1198,10 @@
     return internal.require("bun_test").run(args);
   };
   // Pending async mock.module() factories settle before a module graph links.
-  internal.importModule = (path) => {
+  // `started` hears when the module has run up to its first wait.
+  internal.importModule = (path, started) => {
     const ready = internal.mockImportReady?.(path);
-    return ready ? ready.then(() => native.importModule(path)) : native.importModule(path);
+    return ready ? ready.then(() => native.importModule(path, started)) : native.importModule(path, started);
   };
 
   // --- built-in modules -------------------------------------------------------
@@ -1207,13 +1227,17 @@
   const esmShapedBuiltins = new Set();
   internal.esmShapedBuiltins = esmShapedBuiltins;
 
-  // [exports, default] for importing a builtin. Builtins marked __esModule
+  // Names that load something at their first read (lazy_exports.ts). The host leaves them alone until the program reads one.
+  internal.lateExports = new WeakMap();
+
+  // [exports, default, late names] for importing a builtin. Builtins marked __esModule
   // name their own default export.
   internal.builtinImport = function builtinImport(id) {
     const shaped = esmShapedBuiltins.has(id);
     const exports = shaped ? internal.mockImport(id) : internal.builtin(id);
+    if (!shaped && id === "node:process") return [internal.require("process_extras").importView(exports), exports];
     const named = shaped || (exports !== null && typeof exports === "object" && exports.__esModule === true);
-    return [exports, named ? exports.default : exports];
+    return [exports, named ? exports.default : exports, internal.lateExports.get(exports)];
   };
 
   // --- uncaught errors --------------------------------------------------------
@@ -1498,7 +1522,12 @@
   // --- globals ----------------------------------------------------------------
 
   defineGlobal("global", globalThis);
-  defineGlobal("self", globalThis);
+  Object.defineProperty(globalThis, "self", {
+    get: () => globalThis,
+    set(value) { Object.defineProperty(globalThis, "self", { value, writable: true, enumerable: true, configurable: true }); },
+    enumerable: true,
+    configurable: true,
+  });
 
   internal.mainPath = native.mainPath();
   internal.require("web")(defineGlobal, defineLazyGlobal);
@@ -1516,6 +1545,12 @@
   defineGlobal("Bun", internal.require("bun"));
   defineLazyGlobal("Buffer", () => internal.require("buffer").Buffer);
   defineLazyGlobal("structuredClone", () => internal.require("structured_clone").structuredClone);
+  for (const name of ["BuildError", "BuildMessage", "ResolveError", "ResolveMessage"]) defineLazyGlobal(name, () => internal.require("bun_messages")[name]);
+  Object.assign(globalThis, {
+    alert(_message) { return internal.require("bun_dialogs").alert(...arguments); },
+    confirm(_message) { return internal.require("bun_dialogs").confirm(...arguments); },
+    prompt(_message) { return internal.require("bun_dialogs").prompt(...arguments); },
+  });
   defineLazyGlobal("HTMLRewriter", () => internal.require("html_rewriter").HTMLRewriter);
   internal.require("builtins");
   internal.bunBuiltinGlobals = internal.require("bun_builtin_globals");

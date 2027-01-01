@@ -329,6 +329,8 @@
       declare _conn: BunWasm.WebSocketConnection | undefined;
       declare _key: string | undefined;
       declare _head: Uint8Array | null;
+      /** An old name of `url`. */
+      get URL() { return this.url; }
       constructor(input: unknown, protocols: string | string[] | BunWasm.WebSocketClientOptions = []) {
         super();
         const url = new URL(String(input));

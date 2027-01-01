@@ -1,9 +1,8 @@
 // Bun internal modules that generated builtins (node-fetch, undici,
 // fast-utf8-stream) require, implemented over bun-wasm's own node:stream and
 // error helpers so their classes match what user code sees. Adapted from Bun's
-// src/js/internal/webstreams_adapters.ts (ReadableFromWeb),
-// src/js/internal/tls.ts (nodeClientTlsToNative), and
-// src/js/internal/validators.ts; see
+// src/js/internal/webstreams_adapters.ts (ReadableFromWeb) and
+// src/js/internal/tls.ts (nodeClientTlsToNative); see
 // docs/bun-patches/bun-thirdparty-fetch-builtins.md and
 // docs/bun-patches/bun-fast-utf8-stream.md.
 (function (internal: BunWasm.Internal) {
@@ -138,57 +137,13 @@
     return innerError || outerError;
   }
 
-  function inspectArg(value: unknown): string {
-    if (typeof value === "string") return `'${value}'`;
-    if (typeof value === "number" || typeof value === "boolean" || value === null || value === undefined) return String(value);
-    if (typeof value === "bigint") return `${value}n`;
-    return internal.describe(value);
-  }
-
-  function formatExpected(expected: unknown): string {
-    if (!Array.isArray(expected)) return String(expected);
-    if (expected.length === 1) return String(expected[0]);
-    if (expected.length === 2) return `${expected[0]} or ${expected[1]}`;
-    return `one of ${expected.slice(0, -1).join(", ")}, or ${expected[expected.length - 1]}`;
-  }
-
   function makeAbortError(message?: string, options?: ErrorOptions) {
     const err = new Error(message ?? "The operation was aborted", options);
     err.name = "AbortError";
     return Object.assign(err, { code: "ABORT_ERR" });
   }
 
-  function makeBuiltinError(code: string, variant: number, args: readonly unknown[]): Error | undefined {
-    if (code === "ERR_INVALID_ARG_TYPE") {
-      const [name, expected, actual] = args;
-      const kind = String(name).includes(".") ? "property" : "argument";
-      return Object.assign(new TypeError(`The "${name}" ${kind} must be ${formatExpected(expected)}. Received ${internal.describe(actual)}`), { code });
-    }
-    if (code === "ERR_INVALID_ARG_VALUE") {
-      const [name, value, reason = "is invalid"] = args;
-      const kind = String(name).includes(".") ? "property" : "argument";
-      const Ctor = variant === 1 ? RangeError : TypeError;
-      return Object.assign(new Ctor(`The ${kind} '${name}' ${reason}. Received ${inspectArg(value)}`), { code });
-    }
-    if (code === "ERR_OUT_OF_RANGE") {
-      const [name, range, received] = args;
-      return Object.assign(new RangeError(`The value of "${name}" is out of range. It must be ${range}. Received ${inspectArg(received)}`), { code });
-    }
-    if (code === "ERR_INVALID_RETURN_VALUE") {
-      const [input, name, value] = args;
-      return Object.assign(new TypeError(`Expected ${input} to be returned from the "${name}" function but got ${internal.describe(value)}.`), { code });
-    }
-    if (code === "ERR_INVALID_STATE") {
-      const Ctor = variant === 2 ? RangeError : variant === 1 ? TypeError : Error;
-      return Object.assign(new Ctor(`Invalid state: ${String(args[0] ?? "")}`), { code });
-    }
-    if (code === "ERR_OPERATION_FAILED") return Object.assign(new Error(`Operation failed: ${String(args[0] ?? "")}`), { code });
-    if (code === "ERR_STREAM_WRITE_AFTER_END") return Object.assign(new Error("write after end"), { code });
-    return undefined;
-  }
-
   type StreamCore = {
-    validators: Record<string, unknown>;
     eos: unknown;
     Stream: { destroy?: (stream: unknown, err?: unknown) => void };
   };
@@ -198,28 +153,16 @@
     Writable: unknown;
     addAbortSignal: unknown;
   };
-  let cachedValidators: Record<string, unknown> | undefined;
-  function streamValidators() {
-    return (cachedValidators ??= {
-      kValidateObjectNone: 0,
-      kValidateObjectAllowNullable: 1,
-      kValidateObjectAllowArray: 2,
-      kValidateObjectAllowFunction: 4,
-      ...streamCore().validators,
-    });
-  }
 
   return {
     "internal:webstreams_adapters": { _ReadableFromWeb: ReadableFromWeb },
     "internal:tls": { nodeClientTlsToNative },
     "internal:errors": { aggregateTwoErrors },
-    get "internal:validators"() { return streamValidators(); },
     get "internal:streams/readable"() { return nodeStream().Readable; },
     get "internal:streams/writable"() { return nodeStream().Writable; },
     get "internal:streams/end-of-stream"() { return streamCore().eos; },
     get "internal:streams/add-abort-signal"() { return { addAbortSignal: nodeStream().addAbortSignal }; },
     get "internal:streams/destroy"() { return { destroyer: streamCore().Stream.destroy }; },
     makeAbortError,
-    makeBuiltinError,
   } as Record<string, unknown>;
 })

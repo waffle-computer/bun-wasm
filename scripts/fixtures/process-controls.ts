@@ -239,7 +239,7 @@ export async function processControls(eventsFactory: (internal: object) => Funct
   }
   assert.equal(Object.getPrototypeOf(shape.guest), shape.events.prototype);
   assert.deepEqual(Object.getOwnPropertyDescriptor(shape.guest, "_exiting"), {
-    value: false, writable: true, enumerable: false, configurable: true,
+    value: false, writable: true, enumerable: true, configurable: true,
   });
   controls.push("lazy stdio getter descriptors, memoized stream identity, emitter prototypes, and own-key order");
   shapes.process = Reflect.ownKeys(shape.guest).map(String);

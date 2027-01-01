@@ -6,6 +6,8 @@ import { runInNewContext } from "node:vm";
 const path = new URL("../../crates/bunwasm-runtime/src/js/loop_scheduler.ts", import.meta.url);
 const source = new Bun.Transpiler({ loader: "ts", deadCodeElimination: false }).transformSync(readFileSync(path, "utf8"));
 const install = runInNewContext(source);
+/** Each callback is an iteration of its own. */
+const single = { callbacksLeft: () => false, immediateBatches: 0 };
 
 function scheduler() {
   const order: string[] = [];
@@ -14,6 +16,7 @@ function scheduler() {
   let handled = 0;
   let callbacks = 0;
   const internal = {
+    ...single,
     pumpSignals() {
       if (!pending) return false;
       pending = false;
@@ -67,6 +70,7 @@ test("a signal handler that resends from a microtask cannot starve callbacks or 
   let io = 0;
   const jobs: (() => void)[] = [];
   const internal = {
+    ...single,
     pumpSignals() {
       if (!pending) return false;
       pending = false;
@@ -94,6 +98,7 @@ test("an I/O yield does not grant a second signal-driven deferral before callbac
   let callbacks = 0;
   let signals = 0;
   const internal = {
+    ...single,
     pumpSignals() { if (!pending) return false; pending = false; signals++; return true; },
     pumpIo() { return true; },
     runTimers() { callbacks++; return 0; },
@@ -108,6 +113,30 @@ test("an I/O yield does not grant a second signal-driven deferral before callbac
   expect(callbacks).toBe(2);
   expect(signals).toBe(1);
   expect(pending).toBe(true);
+});
+
+test("the I/O of an iteration has a turn of its own, also after a callback that threw", () => {
+  const order: string[] = [];
+  const work = [() => { order.push("callback"); }, () => { order.push("throws"); throw new Error("callback"); }, () => { order.push("callback"); }];
+  const internal = {
+    callbacksLeft: () => false,
+    immediateBatches: 0,
+    pumpSignals: () => false,
+    pumpIo() { order.push("io"); return true; },
+    runTimers() { work.shift()?.(); return work.length > 0 ? 0 : -1; },
+  };
+  install(internal);
+  /** As the host calls: the microtasks run between two turns. */
+  function turn() {
+    order.push("turn");
+    try {
+      return internal.runTimers();
+    } catch {
+      return 0;
+    }
+  }
+  while (turn() === 0);
+  expect(order).toEqual(["turn", "callback", "turn", "io", "turn", "throws", "turn", "io", "turn", "callback"]);
 });
 
 for (const executable of [process.execPath, "node"]) {
@@ -130,6 +159,7 @@ test("signal delivery preserves the pending I/O turn between callback turns", ()
   const f = scheduler();
   // Install around a callback that reports another ready turn.
   const internal = {
+    ...single,
     pumpSignals: f.internal.pumpSignals,
     pumpIo: f.internal.pumpIo,
     runTimers() { f.order.push("callback"); return 0; },
@@ -141,4 +171,21 @@ test("signal delivery preserves the pending I/O turn between callback turns", ()
   f.drainJobs();
   internal.runTimers();
   expect(f.order).toEqual(["callback", "sleep-done 1000 0", "sigusr1-handled", "handler-job", "io", "callback"]);
+});
+
+test("I/O waits for the callbacks of the iteration, but not for a second batch of immediates", () => {
+  const order: string[] = [];
+  const left = [true, true, false, true, true, true];
+  const internal = {
+    pumpSignals: () => false,
+    pumpIo() { order.push("io"); return false; },
+    runTimers() { order.push("callback"); return 0; },
+    callbacksLeft: () => left.shift() ?? false,
+    immediateBatches: 1,
+  };
+  install(internal);
+  for (let turn = 0; turn < 4; turn++) internal.runTimers();
+  internal.immediateBatches += 2;
+  for (let turn = 0; turn < 2; turn++) internal.runTimers();
+  expect(order).toEqual(["callback", "callback", "callback", "io", "callback", "callback", "io", "callback"]);
 });

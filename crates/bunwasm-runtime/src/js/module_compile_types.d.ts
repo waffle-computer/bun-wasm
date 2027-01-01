@@ -5,6 +5,7 @@ declare namespace BunWasm {
     native: { evalScript(source: string, filename: string, firstLine?: number): CommonJSWrapper };
   }
   interface Internal {
+    require(name: "function"): { NativeFunction: FunctionConstructor };
     require(name: "module_compile"): (content: string, filename: string) => CommonJSWrapper;
   }
 }

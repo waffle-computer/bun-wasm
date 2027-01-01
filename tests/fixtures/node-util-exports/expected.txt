@@ -1,0 +1,60 @@
+aborted,function,aborted,2,true
+MIMEType,function,MIMEType,1,true
+MIMEParams,function,MIMEParams,0,true
+getSystemErrorName,function,getSystemErrorName,1,true
+getSystemErrorMap,function,getSystemErrorMap,0,true
+getSystemErrorMessage,function,getSystemErrorMessage,1,true
+getCallSites,function,getCallSites,0,true
+convertProcessSignalToExitCode,function,convertProcessSignalToExitCode,1,true
+setTraceSigInt,function,setTraceSigInt,1,true
+name -2 ENOENT
+message -2 no such file or directory
+name -9999 Unknown system error -9999
+message -9999 Unknown system error -9999
+name 0 throws RangeError ERR_OUT_OF_RANGE The value of "err" is out of range. It must be a negative integer. Received 0
+message 0 throws RangeError ERR_OUT_OF_RANGE The value of "err" is out of range. It must be a negative integer. Received 0
+name 1.5 throws RangeError ERR_OUT_OF_RANGE The value of "err" is out of range. It must be a negative integer. Received 1.5
+message 1.5 throws RangeError ERR_OUT_OF_RANGE The value of "err" is out of range. It must be a negative integer. Received 1.5
+name x throws TypeError ERR_INVALID_ARG_TYPE The "err" argument must be of type number. Received type string ('x')
+message x throws TypeError ERR_INVALID_ARG_TYPE The "err" argument must be of type number. Received type string ('x')
+name -4095 EOF
+message -4095 end of file
+map -1,EPERM,operation not permitted|-2,ENOENT,no such file or directory|-3,ESRCH,no such process|-4,EINTR,interrupted system call|-5,EIO,i/o error|-6,ENXIO,no such device or address|-7,E2BIG,argument list too long|-8,ENOEXEC,exec format error|-9,EBADF,bad file descriptor|-11,EAGAIN,resource temporarily unavailable|-12,ENOMEM,not enough memory|-13,EACCES,permission denied|-14,EFAULT,bad address in system call argument|-16,EBUSY,resource busy or locked|-17,EEXIST,file already exists|-18,EXDEV,cross-device link not permitted|-19,ENODEV,no such device|-20,ENOTDIR,not a directory|-21,EISDIR,illegal operation on a directory|-22,EINVAL,invalid argument|-23,ENFILE,file table overflow|-24,EMFILE,too many open files|-25,ENOTTY,inappropriate ioctl for device|-26,ETXTBSY,text file is busy|-27,EFBIG,file too large|-28,ENOSPC,no space left on device|-29,ESPIPE,invalid seek|-30,EROFS,read-only file system|-31,EMLINK,too many links|-32,EPIPE,broken pipe|-34,ERANGE,result too large|-36,ENAMETOOLONG,name too long|-38,ENOSYS,function not implemented|-39,ENOTEMPTY,directory not empty|-40,ELOOP,too many symbolic links encountered|-49,EUNATCH,protocol driver not attached|-61,ENODATA,no data available|-64,ENONET,machine is not on the network|-71,EPROTO,protocol error|-75,EOVERFLOW,value too large for defined data type|-84,EILSEQ,illegal byte sequence|-88,ENOTSOCK,socket operation on non-socket|-89,EDESTADDRREQ,destination address required|-90,EMSGSIZE,message too long|-91,EPROTOTYPE,protocol wrong type for socket|-92,ENOPROTOOPT,protocol not available|-93,EPROTONOSUPPORT,protocol not supported|-94,ESOCKTNOSUPPORT,socket type not supported|-95,ENOTSUP,operation not supported on socket|-97,EAFNOSUPPORT,address family not supported|-98,EADDRINUSE,address already in use|-99,EADDRNOTAVAIL,address not available|-100,ENETDOWN,network is down|-101,ENETUNREACH,network is unreachable|-103,ECONNABORTED,software caused connection abort|-104,ECONNRESET,connection reset by peer|-105,ENOBUFS,no buffer space available|-106,EISCONN,socket is already connected|-107,ENOTCONN,socket is not connected|-108,ESHUTDOWN,cannot send after transport endpoint shutdown|-110,ETIMEDOUT,connection timed out|-111,ECONNREFUSED,connection refused|-112,EHOSTDOWN,host is down|-113,EHOSTUNREACH,host is unreachable|-114,EALREADY,connection already in progress|-121,EREMOTEIO,remote I/O error|-125,ECANCELED,operation canceled|-3000,EAI_ADDRFAMILY,address family not supported|-3001,EAI_AGAIN,temporary failure|-3002,EAI_BADFLAGS,bad ai_flags value|-3003,EAI_CANCELED,request canceled|-3004,EAI_FAIL,permanent failure|-3005,EAI_FAMILY,ai_family not supported|-3006,EAI_MEMORY,out of memory|-3007,EAI_NODATA,no address|-3008,EAI_NONAME,unknown node or service|-3009,EAI_OVERFLOW,argument buffer overflow|-3010,EAI_SERVICE,service not available for socket type|-3011,EAI_SOCKTYPE,socket type not supported|-3013,EAI_BADHINTS,invalid value for hints|-3014,EAI_PROTOCOL,resolved protocol is unknown|-4028,EFTYPE,inappropriate file type or format|-4080,ECHARSET,invalid Unicode character|-4094,UNKNOWN,unknown error|-4095,EOF,end of file
+map fresh false
+exit [ 143, 137 ]
+exit bad throws TypeError ERR_INVALID_ARG_VALUE The argument 'signalCode' must be one of: 'SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGIOT', 'SIGBUS', 'SIGFPE', 'SIGKILL', 'SIGUSR1', 'SIGSEGV', 'SIGUSR2', 'SIGPIPE', 'SIGALRM', 'SIGTERM', 'SIGCHLD', 'SIGSTKFLT', 'SIGCONT', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGURG', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF', 'SIGWINCH', 'SIGIO', 'SIGPOLL', 'SIGPWR', 'SIGSYS'. Received 'NOPE'
+exit bad throws TypeError ERR_INVALID_ARG_VALUE The argument 'signalCode' must be one of: 'SIGHUP', 'SIGINT', 'SIGQUIT', 'SIGILL', 'SIGTRAP', 'SIGABRT', 'SIGIOT', 'SIGBUS', 'SIGFPE', 'SIGKILL', 'SIGUSR1', 'SIGSEGV', 'SIGUSR2', 'SIGPIPE', 'SIGALRM', 'SIGTERM', 'SIGCHLD', 'SIGSTKFLT', 'SIGCONT', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGURG', 'SIGXCPU', 'SIGXFSZ', 'SIGVTALRM', 'SIGPROF', 'SIGWINCH', 'SIGIO', 'SIGPOLL', 'SIGPWR', 'SIGSYS'. Received 9
+trace undefined
+trace throws TypeError ERR_INVALID_ARG_TYPE The "enable" argument must be of type boolean. Received type number (1)
+"text/html; charset=UTF-8; q=\"a;\\\"b\"" text/html;charset=UTF-8;q="a;\"b" | text | html | text/html | [["charset","UTF-8"],["q","a;\"b"]] | "text/html;charset=UTF-8;q=\"a;\\\"b\""
+" Text/PLAIN ;x=1;x=2;y=;z" text/plain;x=1 | text | plain | text/plain | [["x","1"]] | "text/plain;x=1"
+"text" throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a type in "text" is invalid
+"te xt/html" throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a type in "te xt/html" is invalid at 2
+"text/" throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a subtype in "text/" is invalid
+"text/ht ml" throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a subtype in "text/ht ml" is invalid at 2
+"/x" throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a type in "/x" is invalid
+"a/b;c=\"open;d=1" a/b;c="open;d=1" | a | b | a/b | [["c","open;d=1"]] | "a/b;c=\"open;d=1\""
+"a/b; =v;n=v v ;m=\"\"" a/b;n="v v";m="" | a | b | a/b | [["n","v v"],["m",""]] | "a/b;n=\"v v\";m=\"\""
+mime set [ "q/w;k=\"v w\\\"\\\\\"", "v w\"\\", null, true, [ "k" ], [ "v w\"\\" ], "q/w" ]
+mime set bad throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a type in "q w" is invalid at 1
+mime set bad throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a parameter name in "a b" is invalid at 1
+mime set bad throws TypeError ERR_INVALID_MIME_SYNTAX The MIME syntax for a parameter value in "" is invalid at 0
+tag [object MIMEParams]
+sites [ 2, "functionName,scriptId,scriptName,lineNumber,columnNumber,column", true,
+  true, "string"
+]
+sites 1 true
+sites [0] throws RangeError ERR_OUT_OF_RANGE The value of "frameCount" is out of range. It must be >= 1 && <= 200. Received 0
+sites [201] throws RangeError ERR_OUT_OF_RANGE The value of "frameCount" is out of range. It must be >= 1 && <= 200. Received 201
+sites ["a"] throws TypeError ERR_INVALID_ARG_TYPE The "frameCount" argument must be of type number. Received type string ('a')
+sites [1,2] throws TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (2)
+sites [1,{"sourceMap":1}] throws TypeError ERR_INVALID_ARG_TYPE The "options.sourceMap" property must be of type boolean. Received type number (1)
+sites [1.5] throws RangeError ERR_OUT_OF_RANGE The value of "frameCount" is out of range. It must be an integer. Received 1.5
+false
+aborted undefined
+true
+undefined
+aborted bad throws TypeError ERR_INVALID_ARG_TYPE The "signal" argument must be of type AbortSignal. Received type number (1)
+aborted bad throws TypeError ERR_INVALID_ARG_TYPE The "resource" argument must be of type object. Received type number (1)
+aborted bad throws TypeError ERR_INVALID_ARG_TYPE The "signal" argument must be of type AbortSignal. Received an instance of Object
+aborted bad throws TypeError ERR_INVALID_ARG_TYPE The "resource" argument must be of type object. Received null

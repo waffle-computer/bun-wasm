@@ -19,8 +19,8 @@ assert.equal(getBuiltinModule("os"), os);
 assert.equal(getBuiltinModule("node:process"), process);
 assert.equal(getBuiltinModule("module"), module);
 assert.equal(getBuiltinModule("bun"), Bun);
-// Loading a name with an underscore can print a deprecation, and `trace_events` throws where nothing can trace.
-const named = module.builtinModules.filter(name => !name.startsWith("_") && name !== "trace_events");
+// Loading a name with an underscore can print a deprecation.
+const named = module.builtinModules.filter(name => !name.startsWith("_"));
 assert.deepEqual(named.filter(name => !given(name)), []);
 
 for (const name of ["test", "node:nope", "node:fs/", "FS", "", "./index.mjs", "node:sea", "constructor", "internal/util"]) {

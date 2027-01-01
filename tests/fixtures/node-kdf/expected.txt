@@ -1,0 +1,26 @@
+rfc 1 77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906
+rfc 2 fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640
+defaults 7023bdcb3afd7348461c06cd81fd38eb
+long names f3834fea7b98a010
+no bytes 
+cost throws RangeError ERR_CRYPTO_INVALID_SCRYPT_PARAMS Invalid scrypt params: error:06000085:public key routines:OPENSSL_internal:INVALID_PARAMETERS
+memory throws RangeError ERR_CRYPTO_INVALID_SCRYPT_PARAMS Invalid scrypt params: error:06000084:public key routines:OPENSSL_internal:MEMORY_LIMIT_EXCEEDED
+more memory 7be7bcca7726bec2
+length throws RangeError ERR_OUT_OF_RANGE The value of "keylen" is out of range. It must be >= 0 && <= 2147483647. Received -1
+password throws TypeError ERR_INVALID_ARG_TYPE The "password" argument must be of type string, ArrayBuffer, Buffer, TypedArray, or DataView. Received type number (5)
+salt throws TypeError ERR_INVALID_ARG_TYPE The "salt" argument must be of type string, ArrayBuffer, Buffer, TypedArray, or DataView. Received undefined
+both names throws TypeError ERR_INCOMPATIBLE_OPTION_PAIR Option "N" cannot be used in combination with option "cost"
+callback throws TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received undefined
+argon2d 78cca13cea690934a315a9c6187109c93335c7cae6e0f705f46b28b800512eb2
+argon2i 0c4b65ab2a0c45a3bee5c49ff63776ddf3849ac14db79aa3150e41e3965abc1b
+argon2id 8ba3fa702bd2c08fc6a7830ede5f30be3a1751ed492f31cd7d76a0a480725b5a
+secret 1ffffc4c8db954ec49a6bd4aa0baa332a71208843fa6e5f4501056144c5aa614
+lanes b240ebb69d25c7a9e33001030613d65d
+type throws TypeError ERR_INVALID_ARG_VALUE The argument 'algorithm' must be one of: 'argon2d', 'argon2i', 'argon2id'. Received 'argon2'
+nonce throws RangeError ERR_OUT_OF_RANGE The value of "parameters.nonce.byteLength" is out of range. It must be >= 8 && <= 4294967295. Received 5
+tag throws RangeError ERR_OUT_OF_RANGE The value of "parameters.tagLength" is out of range. It must be >= 4 && <= 4294967295. Received 3
+passes throws RangeError ERR_OUT_OF_RANGE The value of "parameters.passes" is out of range. It must be >= 1 && <= 4294967295. Received 0
+little memory throws RangeError ERR_OUT_OF_RANGE The value of "parameters.memory" is out of range. It must be >= 8 && <= 4294967295. Received 7
+message throws TypeError ERR_INVALID_ARG_TYPE The "parameters.message" property must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received undefined
+later 7afa4775aa564b10
+argon2 later d3498303c424ca53

@@ -1,0 +1,8 @@
+exits at its start: ERR_WORKER_MESSAGING_FAILED
+listens and exits: ERR_WORKER_MESSAGING_FAILED
+has nothing to do: ERR_WORKER_MESSAGING_FAILED
+is terminated while it is busy: ERR_WORKER_MESSAGING_FAILED
+is terminated at once: ERR_WORKER_MESSAGING_FAILED
+has no file: ERR_WORKER_MESSAGING_FAILED
+ends with its parent: ERR_WORKER_MESSAGING_FAILED
+ends while another worker waits: ERR_WORKER_MESSAGING_FAILED

@@ -1,0 +1,36 @@
+[ "parsevwec2", "stringifyvwec3" ] undefined [object Object]
+xml <a/> {"a":""}
+xml <a>1</a> {"a":"1"}
+xml <a x='1'><b>2</b><b>3</b>t</a> {"a":{"@x":"1","b":["2","3"],"#text":"t"}}
+xml <?xml version='1.0'?><!--c--><r><![CDATA[<x>]]>&amp;&#65;</r> {"r":"<x>&A"}
+xml <a><b></a> ! SyntaxError undefined XML Parse error: Expected closing tag </b> but found </a>
+xml  ! SyntaxError undefined XML Parse error: XML document must have a root element
+xml text ! SyntaxError undefined XML Parse error: Expected the root element but found 'text'
+xml <a><b/><c> </c></a> {"a":{"b":"","c":" "}}
+xml <n:a xmlns:n='u'/> {"n:a":{"@xmlns:n":"u"}}
+xmlbuf {"a":"é"}
+xmlpo {"a":{"@x":"1","b":"","#text":"t"}}
+xmlund ! TypeError ERR_INVALID_ARG_TYPE input must be a string, ArrayBuffer, ArrayBufferView or Blob
+xmlblob {"a":"1"}
+xs0 undefined "<a>1</a>"
+xs0 2 "<a>1</a>"
+xs1 undefined "<a><b>1</b><b>2</b><c/></a>"
+xs1 2 "<a>\n  <b>1</b>\n  <b>2</b>\n  <c/>\n</a>"
+xs2 undefined "<a x=\"1\">t&lt;&amp;</a>"
+xs2 2 "<a x=\"1\">t&lt;&amp;</a>"
+xs3 undefined ! Error undefined XML.stringify: the root element 'a' cannot be an array (an XML document has exactly one root element)
+xs3 2 ! Error undefined XML.stringify: the root element 'a' cannot be an array (an XML document has exactly one root element)
+xs4 undefined ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs4 2 ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs5 undefined ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs5 2 ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs6 undefined ! Error undefined XML.stringify: the top-level object must have one key naming the root element
+xs6 2 ! Error undefined XML.stringify: the top-level object must have one key naming the root element
+xs7 undefined ! Error undefined XML.stringify: an XML document has exactly one root element, but the top-level object has more than one key
+xs7 2 ! Error undefined XML.stringify: an XML document has exactly one root element, but the top-level object has more than one key
+xs8 undefined ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs8 2 ! Error undefined XML.stringify expects an object: a { name, attributes, children } node or an object with a single root element key
+xs9 undefined "<a>1970-01-01T00:00:00.000Z</a>"
+xs9 2 "<a>1970-01-01T00:00:00.000Z</a>"
+xs10 undefined "<a>true</a>"
+xs10 2 "<a>true</a>"

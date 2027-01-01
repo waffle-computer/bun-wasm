@@ -1,8 +1,11 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
-  const { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, TypeError, URIError } = internal.bunBuiltinGlobals;
+  const { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, SyntaxError, TypeError, URIError } = internal.bunBuiltinGlobals;
   const native = internal.native;
   const names = native.bunBuiltinNames();
+  type ErrorRow = [code: string, constructor: string, name: string, template: string];
+  // `$cpp` and `$rust` hooks are values; the others are functions, which may be missing until they are called.
+  const isFunctionHook = (symbol: string) => symbol.startsWith("js2native_wrap_") || symbol.includes("js2native_bindgen_");
   const cache = new Map<number, unknown>();
   const loading = new Set<number>();
   const privateNames = new Map<string, symbol>();
@@ -18,6 +21,8 @@
     return error;
   }
 
+  const kind = (value: unknown, check: BunWasm.KindCheck) => (internal.require("util").types as unknown as Record<BunWasm.KindCheck, (value: unknown) => boolean>)[check](value);
+
   function privateName(name: string) {
     if (!privateNames.has(name)) privateNames.set(name, Symbol(name));
     return privateNames.get(name)!;
@@ -27,6 +32,10 @@
   // in scripts/bun-builtins.json so the generator does not bundle Bun's copy.
   const fetchInternal = (name: string) => () => internal.require("bun_provided_internals")[name];
   const runtimeProvided: Record<string, () => unknown> = {
+    "internal:assert/utils": () => {
+      internal.require("assert");
+      return { innerOk: internal.innerOk };
+    },
     "internal:errors": fetchInternal("internal:errors"),
     "internal:streams/add-abort-signal": fetchInternal("internal:streams/add-abort-signal"),
     "internal:streams/destroy": fetchInternal("internal:streams/destroy"),
@@ -35,7 +44,6 @@
     "internal:streams/readable": fetchInternal("internal:streams/readable"),
     "internal:streams/writable": fetchInternal("internal:streams/writable"),
     "internal:tls": fetchInternal("internal:tls"),
-    "internal:validators": fetchInternal("internal:validators"),
     "internal:webstreams_adapters": fetchInternal("internal:webstreams_adapters"),
   };
 
@@ -73,6 +81,35 @@
     }
   }
 
+  const constructors: Record<string, ErrorConstructor> = { Error, TypeError, RangeError, URIError, SyntaxError };
+
+  /** Bun's error of a row in the generated table, with the message that ErrorCode.cpp makes for it. */
+  function makeRow(row: ErrorRow | undefined, args: readonly unknown[]): Error {
+    if (!row) throw unsupported("error constructor");
+    const [code, constructor, name, template] = row;
+    const make = (message: string, fields?: object) => {
+      const error = new constructors[constructor](message);
+      if (name !== constructor) defineProperty(error, "name", { value: name, writable: true, configurable: true });
+      return Object.assign(error, { code }, fields);
+    };
+    let next = 0;
+    if (template !== "") return make(template.replaceAll("{}", () => String(args[next++])));
+    const special = internal.require("bun_native_errors").maker(code);
+    if (special) return special(args, make);
+    return make(args[0] === undefined ? "" : String(args[0]));
+  }
+
+  const makeError = (code: string, constructor: string, ...args: unknown[]) => makeRow([code, constructor, constructor, ""], args);
+  let nativeHook: ((symbol: string) => unknown) | undefined;
+  function findHook(symbol: string): unknown {
+    if (Object.hasOwn(bindingHooks, symbol)) return bindingHooks[symbol]();
+    nativeHook ??= internal.require("bun_native_hooks")(makeError);
+    return nativeHook(symbol);
+  }
+
+  /** `$asyncContext`, whose one internal field is the context that the engine carries. */
+  const asyncContext = { get: () => native.getAsyncContext(), set: (_field: number, context: unknown) => native.setAsyncContext(context) };
+
   const hooks: Record<PropertyKey, unknown> = {
     undefined,
     processBindingConstants: {
@@ -87,6 +124,23 @@
     isArray: Array.isArray,
     isPromise: native.isPromise,
     isProxy: native.isProxy,
+    isMap: (value: unknown) => kind(value, "isMap"),
+    isSet: (value: unknown) => kind(value, "isSet"),
+    isRegExpObject: (value: unknown) => kind(value, "isRegExp"),
+    isTypedArrayView: (value: unknown) => kind(value, "isTypedArray"),
+    arrayPush: (array: unknown[], value: unknown) => array.push(value),
+    putByValDirect(object: object, key: PropertyKey, value: unknown) {
+      defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true });
+    },
+    /** Makes a function into a class, as ZigGlobalObject.cpp's jsFunctionToClass. */
+    toClass(target: Function, name: string, base?: Function | null) {
+      const prototype = Object.create(base ? base.prototype : Object.prototype);
+      defineProperty(prototype, "constructor", { value: target, writable: true, configurable: true });
+      Object.setPrototypeOf(target, base ?? Function.prototype);
+      // A function's `prototype` is not configurable, so only its value can change.
+      defineProperty(target, "prototype", { value: prototype });
+      defineProperty(target, "name", { value: name, writable: true, configurable: true });
+    },
     isError: native.isError,
     newArrayWithSize: (length: number) => new Array(length),
     getByIdDirect: (object: object, key: PropertyKey) => Object.getOwnPropertyDescriptor(object, key)?.value,
@@ -106,13 +160,16 @@
       return (...args: unknown[]) => apply(bind, fn, args);
     },
     internalModuleRegistry: cache,
-    getInternalField: (registry: Map<number, unknown>, id: number) => registry.get(id),
+    asyncContext,
+    getInternalField: (target: { get(field: number): unknown }, field: number) => target.get(field),
+    putInternalField: (target: { set(field: number, value: unknown): unknown }, field: number, value: unknown) => void target.set(field, value),
     createInternalModuleById: requireBuiltin,
     lazy(id: number) {
       const symbol = native.bunBuiltinHookName(id);
+      const found = findHook(symbol);
+      if (found !== undefined) return found;
       const message = `native hook ${id} (${symbol})`;
-      if (Object.hasOwn(bindingHooks, symbol)) return bindingHooks[symbol]();
-      if (!symbol.startsWith("js2native_wrap_")) throw unsupported(message);
+      if (!isFunctionHook(symbol)) throw unsupported(message);
       return function () { throw unsupported(message); };
     },
     makeTypeError: (message: string) => new TypeError(message),
@@ -121,15 +178,7 @@
     makeAbortError(message?: string, options?: ErrorOptions) {
       return (internal.require("bun_provided_internals").makeAbortError as (m?: string, o?: ErrorOptions) => Error)(message, options);
     },
-    makeErrorWithCode(id: number, ...args: unknown[]) {
-      const code = native.bunBuiltinErrorCode(id);
-      if (code === "ERR_INVALID_URI") return Object.assign(new URIError("URI malformed"), { code });
-      const variant = (id > 0 && native.bunBuiltinErrorCode(id - 1) === code ? 1 : 0) + (id > 1 && native.bunBuiltinErrorCode(id - 2) === code ? 1 : 0);
-      const make = internal.require("bun_provided_internals").makeBuiltinError as ((code: string, variant: number, args: unknown[]) => Error | undefined) | undefined;
-      const error = make?.(code, variant, args);
-      if (error) return error;
-      throw unsupported(`error constructor ${code}`);
-    },
+    makeErrorWithCode: (id: number, ...args: unknown[]) => makeRow(native.bunBuiltinError(id), args),
   };
   Object.assign(hooks, internal.bunBuiltinGlobals);
   const intrinsics = new Proxy(hooks, {
@@ -138,5 +187,5 @@
       throw unsupported(`intrinsic $${String(name)}`);
     },
   });
-  return { require: requireBuiltin };
+  return { require: requireBuiltin, error: makeError };
 })

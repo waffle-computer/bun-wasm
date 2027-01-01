@@ -30,7 +30,7 @@ interface API {
 
 // The runner keeps its current test, invocation and file token in closure slots. Tests read
 // them through an accessor added only here; a renamed anchor fails loudly instead of silently.
-const runnerReturn = "return { exports, run };";
+const runnerReturn = "return { exports, run, nodeTest };";
 function exposeOrigin(source: string): string {
   if (source.split(runnerReturn).length !== 2) throw new Error(`bun_test.js must contain exactly one \`${runnerReturn}\``);
   return source.replace(runnerReturn,

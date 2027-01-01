@@ -108,7 +108,7 @@ test("native import hooks ignore lexical globalThis bindings", async () => {
     calls.push([from, specifier, options]);
     return Promise.resolve(specifier);
   };
-  factory({ defineGlobal() {}, require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => null }) }) });
+  factory({ defineGlobal() {}, require: () => () => null });
   const result = vm.runInContext(`
     const globalThis = {};
     (function(globalThis) {

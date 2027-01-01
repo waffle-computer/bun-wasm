@@ -9,7 +9,7 @@
   Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
     value: (meta: object, path: string) => global.__bunwasm_meta(meta, path),
   });
-  const callerSourceOrigin = internal.require("builtins")["bun:jsc"]().callerSourceOrigin;
+  const callerSourceOrigin = internal.require("caller_origin");
 
   function prepareArguments(args: readonly unknown[], kind: BunWasm.FunctionKind): string[] {
     const strings = Array.from(args, value => `${value}`);
@@ -31,9 +31,11 @@
     return wrapped;
   }
 
-  internal.defineGlobal("Function", constructor(Function, "normal"));
+  const NativeFunction = Function;
+  internal.defineGlobal("Function", constructor(NativeFunction, "normal"));
   constructor(Object.getPrototypeOf(async function () {}).constructor, "async");
   constructor(Object.getPrototypeOf(function* () {}).constructor, "generator");
   constructor(Object.getPrototypeOf(async function* () {}).constructor, "async-generator");
-  return {};
+  /** The constructor of the engine: it takes a body as it is. */
+  return { NativeFunction };
 })

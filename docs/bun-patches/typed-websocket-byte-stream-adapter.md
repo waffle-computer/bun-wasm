@@ -85,6 +85,8 @@ only adapts the JavaScript WebSocket API to the existing byte connection.
 
 A handshake response whose header block is complete but holds a field name or value that `Headers` rejects fails with `Invalid WebSocket handshake` and close code 1002, the same as any other invalid response. Before, the `Headers.append` throw escaped the data callback and left the socket in `CONNECTING`. `scripts/runtime-websocket.test.ts` pins the new syntax hash.
 
+`URL` is an old name of `url`, which Bun's class has (`src/jsc/bindings/webcore/JSWebSocket.cpp`). The hash includes it.
+
 For the repository's lint rules, the server error handler's result is discarded with an explicit `void`; a rejection from an async handler stays unhandled, as a synchronous throw does. It does not change behavior.
 
 ## The events' classes

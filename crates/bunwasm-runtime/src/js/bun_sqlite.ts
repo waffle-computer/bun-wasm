@@ -343,8 +343,15 @@
     return typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer;
   }
 
-  function unsupported(what: string) {
-    return new Error(`${what} is not supported in bun.wasm (SQLite is compiled in and WASI has no dlopen)`);
+  const NO_CALLBACKS = "SQLite cannot call JavaScript here";
+
+  function unsupported(what: string, why = "SQLite is compiled in and WASI has no dlopen") {
+    return new Error(`${what} is not supported in bun.wasm (${why})`);
+  }
+
+  /** Taking a hook away is no work, as there is none. */
+  function refuseHook(name: string, hook: unknown) {
+    if (hook !== null && hook !== undefined) throw unsupported(`Database.${name}`, NO_CALLBACKS);
   }
 
   const cachedCount: unique symbol = Symbol.for("Bun.Database.cache.count");
@@ -416,6 +423,21 @@
     static open(filename?: unknown, options?: DatabaseOptions | number | null) {
       return new Database(filename, options);
     }
+
+    function(name: string) {
+      throw unsupported(`Database.function (${name})`, NO_CALLBACKS);
+    }
+
+    aggregate(name: string) {
+      throw unsupported(`Database.aggregate (${name})`, NO_CALLBACKS);
+    }
+
+    get onInsert() { return null; }
+    set onInsert(hook: unknown) { refuseHook("onInsert", hook); }
+    get onUpdate() { return null; }
+    set onUpdate(hook: unknown) { refuseHook("onUpdate", hook); }
+    get onDelete() { return null; }
+    set onDelete(hook: unknown) { refuseHook("onDelete", hook); }
 
     loadExtension() {
       throw new Error("This build of sqlite3 does not support dynamic extension loading");

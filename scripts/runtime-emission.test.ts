@@ -483,14 +483,14 @@ test("converted Function adapter preserves construction and module origins", asy
     primordials: { Boolean },
     native: {
       ...createScriptEvaluation(source => runInContext(source, context), () => null),
-      prepareVersion: 6,
+      prepareVersion: 6, now: () => performance.now(),
       prepareFunction: (strings: string[]) => JSON.stringify(strings.map(source => ({
         version: 6, alreadyPrepared: false, edits: source.includes("import") ? [source.indexOf("import"), 6, 16] : [],
         columns: [], fallback: null, spreadEval: 0, unhookedAwaitUsing: 0,
       }))),
     },
     mainPath: "/entry.ts",
-    require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => "/entry.ts" }) }),
+    require: () => () => "/entry.ts",
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   };
   runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/source_prepare.ts")), context)(internal);
@@ -512,7 +512,7 @@ test("prepared spread eval preserves concurrent context and iterable semantics",
   });
   const evaluated = "(async () => { await 0; return globalThis.__bunwasmSpreadFrame(); })()";
   const native = {
-    engine: "host", contextHooks: true, prepareVersion: 6,
+    engine: "host", contextHooks: true, prepareVersion: 6, now: () => performance.now(),
     preparedColumns: new Map(),
     prepareSource(source: string) {
       const values = source.indexOf("values");
@@ -528,7 +528,7 @@ test("prepared spread eval preserves concurrent context and iterable semantics",
     primordials: { Boolean },
     native,
     mainPath: "/spread.ts",
-    require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => "/spread.ts" }) }),
+    require: () => () => "/spread.ts",
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   };
   const install = runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/source_prepare.ts")), context);

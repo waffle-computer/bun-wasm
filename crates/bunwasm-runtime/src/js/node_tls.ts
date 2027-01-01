@@ -63,13 +63,21 @@
     const value = options[name];
     if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_MATERIAL)) throw failure("ERR_OUT_OF_RANGE", `TLS ${name} must be between 0 and ${MAX_MATERIAL}`, RangeError);
   }
+  /** Only a program that called setDefaultCACertificates() has these. */
+  let defaultCertificates: () => readonly string[] | undefined = () => undefined;
+  function setDefaultCACertificates(certs: unknown): void {
+    const certificates = internal.require("tls_certificates");
+    certificates.setDefaultCACertificates(certs);
+    defaultCertificates = certificates.chosen;
+  }
   function snapshot(options: Options): Snapshot {
     const minVersion = version(options.minVersion, "TLSv1.2");
     const maxVersion = version(options.maxVersion, "TLSv1.3");
     if (minVersion === "TLSv1.3" && maxVersion === "TLSv1.2") throw failure("ERR_TLS_INVALID_PROTOCOL_VERSION", "TLS minimum version exceeds maximum version");
     const material: Context = { minVersion, maxVersion };
-    if (options.ca !== undefined) {
-      const list: unknown[] = Array.isArray(options.ca) ? options.ca : [options.ca];
+    const ca = options.ca ?? defaultCertificates();
+    if (ca !== undefined) {
+      const list: unknown[] = Array.isArray(ca) ? ca : [ca];
       if (list.length > 1024) throw failure("ERR_TLS_LIMIT", "TLS CA list exceeds 1024 entries");
       let size = 0;
       material.ca = list.map(value => {
@@ -109,13 +117,14 @@
       finally { internal.native.tlsRelease("context", context.id); }
     } finally { material.key?.fill(0); }
   }
+  function SecureContext(options?: unknown) { return createSecureContext(options); }
   function createSecureContext(input?: unknown): BunWasm.Tls.SecureContext {
     const options = record(input);
     validateOptions(options);
     const config = snapshot(options);
     validateContext(config);
     const context = Object.freeze({});
-    const result = Object.freeze({ context });
+    const result = Object.freeze(Object.assign(Object.create(SecureContext.prototype), { context, servername: options.servername })) as BunWasm.Tls.SecureContext;
     contexts.set(result, config);
     return result;
   }
@@ -314,6 +323,16 @@
     getFinished(): never { return notSupported(); }
     getPeerFinished(): never { return notSupported(); }
     enableTrace(): never { return notSupported(); }
+    // TLS 1.3 has no renegotiation, and BoringSSL starts none.
+    disableRenegotiation() {}
+    /** No session is kept, so none is taken up again. */
+    isSessionReused() { return false; }
+    getCertificate(): never { return notSupported(); }
+    getEphemeralKeyInfo(): never { return notSupported(); }
+    getSharedSigalgs(): never { return notSupported(); }
+    getX509Certificate(): never { return notSupported(); }
+    setKeyCert(): never { return notSupported(); }
+    setMaxSendFragment(): never { return notSupported(); }
   }
   function code(value: Error): string {
     if ("code" in value && typeof value.code === "string") return value.code;
@@ -329,8 +348,13 @@
     TLSSocket, connect, createConnection: connect, createSecureContext,
     checkServerIdentity: identity.checkServerIdentity,
     createServer: notSupported, Server: class Server { constructor() { notSupported(); } },
+    SecureContext, setDefaultCACertificates,
+    CLIENT_RENEG_LIMIT: 3, CLIENT_RENEG_WINDOW: 600,
+    DEFAULT_CIPHERS: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA",
     DEFAULT_MIN_VERSION: "TLSv1.2", DEFAULT_MAX_VERSION: "TLSv1.3", DEFAULT_ECDH_CURVE: "auto",
   };
-  Object.defineProperty(module, "rootCertificates", { get: notSupported });
-  return module;
+  Object.defineProperty(module, "rootCertificates", { get: () => internal.require("tls_certificates").roots(), enumerable: true });
+  const lazyExports = internal.require("lazy_exports");
+  lazyExports.readLate(module, ["rootCertificates"]);
+  return lazyExports(module, ["getCACertificates", "getCiphers", "convertALPNProtocols", "parseCertString"], () => internal.require("tls_certificates"));
 })

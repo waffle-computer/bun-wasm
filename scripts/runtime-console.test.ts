@@ -19,7 +19,8 @@ const originals: Record<string, string> = {
   // Re-pinned for per-stream colours, console.error's red line, table headers and console.assert
   // printing only its arguments (docs/bun-patches/terminal-colors.md).
   // Re-pinned for console.write asking for the error of its write (docs/bun-patches/standard-output-errors.md).
-  console: "1bbabd7c0416d592fe72f78cd35e92291fcf7d5639f0a03294e970dd15708e0f",
+  // Re-pinned for record, recordEnd, screenshot and takeHeapSnapshot.
+  console: "1c7c12b6803103359f3449eab3dcaacc66cbb16e22534f112f464ba0b01fa16d",
   console_constructor: "d70e5d7de10633d8dc36e2a623d3f6253c9bcc7f785db581152bcf345beebbbf",
 };
 

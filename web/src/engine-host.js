@@ -668,8 +668,8 @@ class EngineHost {
       compileEsmAsCjs(path) {
         return host.evalAt(host.native.hostEsmAsCjs(path), path);
       },
-      importModule(spec) {
-        return host.importKey(spec);
+      importModule(spec, started) {
+        return host.importKey(spec, started);
       },
       loadPolyfill(name) {
         return host.evalPolyfill(name);
@@ -780,17 +780,19 @@ class EngineHost {
     return `${base}#${nativeEncodeURIComponent(key)}`;
   }
 
-  importKey(key) {
-    return this.track(this.importReady(key));
+  importKey(key, started) {
+    return this.track(this.importReady(key, started));
   }
 
   /** Builds module `key` and its static dependencies, waits until the store has them, imports it. */
-  async importReady(key) {
-    if (this.records) return this.records.importKey(key);
+  async importReady(key, started) {
+    if (this.records) return this.records.importKey(key, started);
     const url = this.ensureModule(key);
     for (const write of this.storing.splice(0)) this.watchWrite(write);
     if (this.writing.size > 0) await Promise.all(this.writing);
-    return import(url);
+    const imported = import(url);
+    if (started) void imported.then(started, started); // The store tells nothing of a module that waits.
+    return imported;
   }
 
   watchWrite(write) {
@@ -844,8 +846,8 @@ class EngineHost {
   /** A non-ES module's exports, run (or reused) through require's cache, and its default. */
   handoff(key, format) {
     if (format === "builtin") {
-      const [value, def] = this.internal.builtinImport(key);
-      return { value, default: def };
+      const [value, def, late] = this.internal.builtinImport(key);
+      return { value, default: def, late };
     }
     const [value, def] = this.internal.importNonEsm(key, format);
     return { value, default: def };
@@ -1181,7 +1183,7 @@ class EngineHost {
     this.enterRoot();
     const { entry, internal } = this;
     const run = () => {
-      if (entry.kind === "eval") return this.importKey(entry.main);
+      if (entry.kind === "eval") return internal.runEval(entry.main);
       if (entry.kind === "test") return internal.runTests(entry.args);
       return internal.runMain(entry.main);
     };
@@ -1189,6 +1191,7 @@ class EngineHost {
     try {
       started = this.ticks ? this.ticks.runTask(run) : run();
     } catch (err) {
+      internal.entryFailed?.();
       this.uncaught(err);
       return;
     }
@@ -1197,7 +1200,7 @@ class EngineHost {
       internal.entryPending = true;
       this.track(started).then(
         () => this.entrySettled(),
-        (err) => { this.uncaught(err); this.entrySettled(); },
+        (err) => { internal.entryFailed?.(); this.uncaught(err); this.entrySettled(); },
       );
     }
   }
@@ -1302,14 +1305,13 @@ class EngineHost {
       return this.schedule(0);
     }
     if (this.testComplete) return this.finish();
-    this.internal.ioPumped = false;
     let next = step(() => this.guard(() => this.internal.runTimers(), 0));
     if (this.exited) return;
     const io = this.guard(() => this.internal.ioPending(), 0);
     const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;
-    // A waiter without a reference doesn't keep the loop alive, but is served while something does.
-    const pumpsIo = isAlive && !(next === 0 && this.internal.ioPumped);
-    if (pumpsIo && step(() => this.guard(() => this.internal.pumpIo(next !== 0), true)) && next !== 0) next = 0;
+    // A waiter without a reference doesn't keep the loop alive, but is served while something does. While
+    // callbacks are ready, loop_scheduler.ts gives I/O its turn.
+    if (isAlive && next !== 0 && step(() => this.guard(() => this.internal.pumpIo(true), true))) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
     if (this.exited) return;
     // Bun's is_event_loop_alive: an error an 'unhandledRejection' listener threw and no handler

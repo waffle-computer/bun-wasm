@@ -45,6 +45,7 @@ mod network_natives;
 mod node_cipher;
 mod node_dh;
 mod node_digest;
+mod node_kdf;
 mod node_path;
 mod node_rsa;
 mod parse_env;

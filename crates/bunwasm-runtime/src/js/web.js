@@ -1,5 +1,5 @@
 // Web platform globals: encoding, URL, events, abort, Blob, fetch types,
-// performance, crypto, atob/btoa. Returns an installer.
+// crypto, atob/btoa. Returns an installer.
 (function (internal) {
   "use strict";
   const { Boolean } = internal.primordials;
@@ -119,6 +119,13 @@
     return list;
   }
 
+  /** The values by name, as Bun writes them in JSON: an array for a name that comes more than once. */
+  function groupPairs(pairs) {
+    const grouped = new Map();
+    for (const [name, value] of pairs) grouped.set(name, grouped.has(name) ? [grouped.get(name), value].flat() : value);
+    return Object.fromEntries(grouped);
+  }
+
   class URLSearchParams {
     #list = [];
     #url = null;
@@ -201,6 +208,9 @@
     }
     [Symbol.iterator]() {
       return this.entries();
+    }
+    toJSON() {
+      return groupPairs(this.#list);
     }
     toString() {
       return this.#list.map(([k, v]) => formEncode(k) + "=" + formEncode(v)).join("&");
@@ -478,7 +488,9 @@
       this.#cancelable = Boolean(cancelable);
     }
   }
-  Object.assign(Event, { NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 });
+  for (const [name, value] of Object.entries({ NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 })) {
+    for (const owner of [Event, Event.prototype]) Object.defineProperty(owner, name, { value, enumerable: true });
+  }
 
   class CustomEvent extends Event {
     #detail;
@@ -488,6 +500,10 @@
     }
     get detail() {
       return this.#detail;
+    }
+    initCustomEvent(type, bubbles = false, cancelable = false, detail = null) {
+      this.initEvent(type, bubbles, cancelable);
+      this.#detail = detail;
     }
   }
 
@@ -519,6 +535,10 @@
       this.lastEventId = init.lastEventId || "";
       this.source = init.source || null;
       this.ports = init.ports || [];
+    }
+    initMessageEvent(type, bubbles = false, cancelable = false, data = null, origin = "", lastEventId = "", source = null, ports = []) {
+      this.initEvent(type, bubbles, cancelable);
+      Object.assign(this, { data, origin: String(origin), lastEventId: String(lastEventId), source, ports });
     }
   }
 
@@ -883,6 +903,9 @@
     return new TextDecoder().decode(bytes);
   }
 
+  // Bun's largest time, which it gives for a Blob that no file is behind.
+  const NO_MODIFICATION_TIME = 2 ** 52 - 1;
+
   class Blob {
     #bytes;
     #type;
@@ -980,6 +1003,29 @@
     }
     stream() {
       return internal.makeByteStream(this._bytes(), this.type);
+    }
+    // A Bun.file() has these of its own; of a Blob in memory they say that it is no file.
+    async exists() {
+      return true;
+    }
+    stat() {}
+    delete() {
+      throw internal.require("web_extras").readOnlyBlob();
+    }
+    unlink() {
+      throw internal.require("web_extras").readOnlyBlob();
+    }
+    write(_data, _options) {
+      throw internal.require("web_extras").readOnlyBlob();
+    }
+    writer(_options) {
+      throw internal.require("web_extras").readOnlyBlob();
+    }
+    image() {
+      throw internal.require("unsupported").error("Blob.image", "Bun's image codecs are not part of this build");
+    }
+    get lastModified() {
+      return NO_MODIFICATION_TIME;
     }
     get [Symbol.toStringTag]() {
       return "Blob";
@@ -1483,6 +1529,8 @@
     #headers;
     #signal;
     #redirect;
+    #cache;
+    #mode;
     constructor(input, init = {}) {
       // Bun takes a Response as init: its headers, and a copy of its body (the Response keeps its
       // own), whatever the method.
@@ -1496,6 +1544,8 @@
       this.#headers = new Headers(init.headers || (source && source.headers));
       this.#signal = init.signal || (source && source.signal) || new AbortController().signal;
       this.#redirect = init.redirect || (source && source.redirect) || "follow";
+      this.#cache = init.cache || (source && source.cache) || "default";
+      this.#mode = init.mode || (source && source.mode) || "cors";
       defineInternalBody(this);
       const replacementBody = init.body;
       // Like Bun, a GET or HEAD Request may carry a body; fetch() refuses to send it.
@@ -1525,6 +1575,28 @@
     }
     get redirect() {
       return this.#redirect;
+    }
+    get cache() {
+      return this.#cache;
+    }
+    get mode() {
+      return this.#mode;
+    }
+    // Bun knows these of a browser's Request by name, and keeps none of them.
+    get credentials() {
+      return "include";
+    }
+    get destination() {
+      return "";
+    }
+    get integrity() {
+      return "";
+    }
+    get referrer() {
+      return "";
+    }
+    get referrerPolicy() {
+      return "";
     }
     clone() {
       const body = bodyStreams.clone(this);
@@ -1570,6 +1642,8 @@
     return name === "http" || name === "https" || name === "s3" ? url : null;
   }
 
+  Object.defineProperty(fetch, "preconnect", { value: function preconnect(_url) { internal.require("bun_extras").preconnect(...arguments); }, enumerable: true });
+
   function fetchObjectUrl(url) {
     const blob = internal.require("object_urls").resolveObjectURL(url);
     if (!blob) throw Object.assign(new TypeError(`Failed to resolve ${url}`), { code: "ERR_INVALID_ARG_VALUE" });
@@ -1599,88 +1673,6 @@
     const ext = dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "";
     return MIME[ext] || "application/octet-stream";
   };
-
-  // --- performance ------------------------------------------------------------
-
-  const timeOrigin = native.timeOrigin();
-  const perfEntries = [];
-
-  class PerformanceEntry {
-    constructor(name, entryType, startTime, duration, detail) {
-      this.name = name;
-      this.entryType = entryType;
-      this.startTime = startTime;
-      this.duration = duration;
-      this.detail = detail === undefined ? null : detail;
-    }
-    toJSON() {
-      return { name: this.name, entryType: this.entryType, startTime: this.startTime, duration: this.duration, detail: this.detail };
-    }
-  }
-
-  const performanceNow = () => internal.fakeTimers?.active ? internal.fakeTimers.elapsedNanoseconds / 1e6 : native.now();
-
-  function markTime(name) {
-    if (name === undefined) return performanceNow();
-    if (typeof name === "number") return name;
-    const mark = perfEntries.findLast((e) => e.entryType === "mark" && e.name === name);
-    if (!mark) throw new DOMException(`The mark '${name}' does not exist.`, "SyntaxError");
-    return mark.startTime;
-  }
-
-  const performance = {
-    now: performanceNow,
-    get timeOrigin() { return internal.fakeTimers?.timeOrigin ?? timeOrigin; },
-    mark(name, options = {}) {
-      const entry = new PerformanceEntry(String(name), "mark", options.startTime ?? performanceNow(), 0, options.detail);
-      perfEntries.push(entry);
-      return entry;
-    },
-    measure(name, start, end) {
-      const opts = start !== null && typeof start === "object" ? start : null;
-      const startTime = markTime(opts ? opts.start : start) || 0;
-      const endTime = markTime(opts ? opts.end : end);
-      const entry = new PerformanceEntry(String(name), "measure", startTime, endTime - startTime, opts && opts.detail);
-      perfEntries.push(entry);
-      return entry;
-    },
-    getEntries: () => perfEntries.slice(),
-    getEntriesByName: (name, type) => perfEntries.filter((e) => e.name === name && (!type || e.entryType === type)),
-    getEntriesByType: (type) => perfEntries.filter((e) => e.entryType === type),
-    clearMarks(name) {
-      removeEntries("mark", name);
-    },
-    clearMeasures(name) {
-      removeEntries("measure", name);
-    },
-    clearResourceTimings() {
-      if (this !== performance) {
-        throw Object.assign(new TypeError("Can only call Performance.clearResourceTimings on instances of Performance"), { code: "ERR_INVALID_THIS" });
-      }
-      removeEntries("resource");
-    },
-    setResourceTimingBufferSize(maxSize) {
-      if (this !== performance) {
-        throw Object.assign(new TypeError("Can only call Performance.setResourceTimingBufferSize on instances of Performance"), { code: "ERR_INVALID_THIS" });
-      }
-      if (arguments.length < 1) {
-        throw Object.assign(new TypeError("Not enough arguments"), { code: "ERR_MISSING_ARGS" });
-      }
-      return void (maxSize >>> 0);
-    },
-    // Bun's jsPerformancePrototypeFunction_markResourceTiming keeps nothing either, and may be called without a receiver.
-    markResourceTiming() {},
-    toJSON: () => ({ timeOrigin: performance.timeOrigin }),
-    eventLoopUtilization: () => ({ idle: 0, active: 0, utilization: 0 }),
-    timerify: (fn) => fn,
-  };
-
-  function removeEntries(type, name) {
-    for (let i = perfEntries.length - 1; i >= 0; i--) {
-      const e = perfEntries[i];
-      if (e.entryType === type && (name === undefined || e.name === name)) perfEntries.splice(i, 1);
-    }
-  }
 
   // --- crypto -----------------------------------------------------------------
 
@@ -1716,6 +1708,12 @@
 
   class FormData {
     #entries = [];
+    static from(input) {
+      return internal.require("web_extras").formDataFrom(input, arguments[1]);
+    }
+    toJSON() {
+      return groupPairs(this.#entries);
+    }
     append(name, value, filename) {
       this.#entries.push([String(name), toFormValue(value, filename)]);
     }
@@ -1796,18 +1794,22 @@
 
   internal.require("web_brand")({ AbortController, AbortSignal, Event, EventTarget, CustomEvent, ErrorEvent, MessageEvent, CloseEvent });
 
-  internal.web = { Blob, File, Headers, Request, Response, URL, URLSearchParams, Event, ErrorEvent, MessageEvent, CloseEvent, EventTarget, DOMException, AbortController, AbortSignal, TextEncoder, TextDecoder, ReadableStream, performance, crypto, fetch };
+  internal.web = { Blob, File, Headers, Request, Response, URL, URLSearchParams, Event, ErrorEvent, MessageEvent, CloseEvent, EventTarget, DOMException, AbortController, AbortSignal, TextEncoder, TextDecoder, ReadableStream, crypto, fetch };
+  internal.web.parseForm = (bytes, contentType, fail) => formBody().api.parse(bytes, formBody().api.encoding(contentType), formBody().deps, fail);
 
   return function install(defineGlobal, defineLazyGlobal) {
     const globals = {
       DOMException, TextEncoder, TextDecoder, btoa, atob, URL, URLSearchParams, Event, CustomEvent,
       ErrorEvent, MessageEvent, CloseEvent, EventTarget, AbortController, AbortSignal, Blob, File, Headers,
-      Request, Response, fetch, ReadableStream, performance, crypto, FormData, navigator,
+      Request, Response, fetch, ReadableStream, crypto, FormData, navigator,
     };
     Object.assign(globals, streamWeb);
     for (const name of Object.keys(globals)) defineGlobal(name, globals[name]);
     for (const name of ["MessageChannel", "MessagePort", "BroadcastChannel"]) {
       defineLazyGlobal(name, () => internal.require("worker_threads")[name]);
+    }
+    for (const name of ["performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver", "PerformanceObserverEntryList", "PerformanceResourceTiming", "PerformanceServerTiming", "PerformanceTiming"]) {
+      defineLazyGlobal(name, () => internal.require("performance")[name]);
     }
     defineLazyGlobal("Worker", () => internal.require("web_worker").Worker);
     const objectURLs = internal.require("object_urls");

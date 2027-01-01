@@ -32,7 +32,8 @@ for (const [name, hash] of Object.entries(originals)) {
 
 // Re-pinned for the statement loops replacing rows.forEach and the query-cache forEach.
 // Re-pinned for the explicit no-op typeof cases that make the binding switch exhaustive.
-const originalSQLite = "c22cb3df06d197531f18f398f8a849b2bc3e0705d565e22e3f0076133bc7eaeb";
+// Re-pinned for Database#function, #aggregate and the onInsert, onUpdate and onDelete hooks.
+const originalSQLite = "6da22e8fa4fc085d68d94f9b1363d814cdc211b42123fb1746d9ecbed8ba7937";
 
 function sqliteSource() {
   const output = join(scratch, "sqlite-delta.js");
