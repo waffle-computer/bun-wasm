@@ -94,9 +94,11 @@ intentionally leave an import promise pending. This does not change ordinary
 loader tracking. See [same-realm hot runs](server-hot-run.md).
 
 Inline programs share one registration pass. Bun's parser leaves the body
-unwrapped so the generator can run it directly. The record binds references to
-`module` and `exports` to the same main module as `require.main` and supplies its
-exports as the CommonJS receiver. The parser [rejects a top-level return](0045-inline-return.md)
+unwrapped so the generator can run it directly. For CommonJS, the generator takes
+`module` and `exports` as parameters and receives `module.exports` as `this`.
+Bun's parser tells us which `var` declarations share those parameters and which
+declarations shadow them. An entry with an export or top-level await gets
+neither parameter. The parser [rejects a top-level return](0045-inline-return.md)
 before the body enters the generator.
 
 For `bun -p`, the registration pass keeps the value of the last expression in a fresh

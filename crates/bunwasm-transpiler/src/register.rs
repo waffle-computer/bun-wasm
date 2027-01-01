@@ -64,9 +64,8 @@ pub struct Module {
     default_function: Option<String>,
     has_tla: bool,
     completion: Option<String>,
-    inline_commonjs: bool,
-    bind_module: bool,
-    bind_exports: bool,
+    /// The parameter list after the record API, only for an inline CommonJS body.
+    commonjs_parameters: Option<String>,
     /// `import * as ns` bindings and their import records, so `export { ns }`
     /// re-exports the namespace.
     star_imports: Vec<(Ref, u32)>,
@@ -359,6 +358,27 @@ fn alias_to_namespace(
         }));
 }
 
+/// A CommonJS parameter and a `var` share a binding, even if the injected
+/// `import.meta` made Bun's parser give them separate symbols. Leave other
+/// declarations their names and use a fresh parameter in that position.
+fn commonjs_parameters(ast: &js_ast::Ast<'_>, names: &mut Names<'_>) -> String {
+    let mut parameter = |name: &str| {
+        let shadows = ast
+            .module_scope
+            .members
+            .get(name.as_bytes())
+            .is_some_and(|member| {
+                ast.symbols[member.ref_.inner_index() as usize].kind
+                    != js_ast::symbol::Kind::Hoisted
+            });
+        if shadows {
+            return names.fresh("__bunwasm_unused");
+        }
+        name.to_owned()
+    };
+    format!(",{},{}", parameter("module"), parameter("exports"))
+}
+
 /// Rewrite the module's top-level statements in place (see the module docs). `source` is
 /// the text the module was parsed from.
 pub fn prepare(
@@ -371,11 +391,10 @@ pub fn prepare(
     let mut names = Names::new(ast, source);
     let mut module = Module {
         has_tla: ast.top_level_await_keyword.len > 0,
-        inline_commonjs: inline
+        commonjs_parameters: (inline
             && ast.export_keyword.len == 0
-            && ast.top_level_await_keyword.len == 0,
-        bind_module: inline && ast.uses_module_ref,
-        bind_exports: inline && ast.uses_exports_ref,
+            && ast.top_level_await_keyword.len == 0)
+            .then(|| commonjs_parameters(ast, &mut names)),
         names: RecordNames {
             api: names.fresh("__bunwasm_m"),
             arguments: names.fresh("__bunwasm_arguments"),
@@ -844,8 +863,9 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         .default_function
         .as_ref()
         .map_or_else(String::new, |local| format!("{local}={local}();"));
+    let parameters = module.commonjs_parameters.as_deref().unwrap_or_default();
     let mut header = format!(
-        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},{}f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
+        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},{}f:{{__bunwasm_cjs__:function*({api}{parameters}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
         if as_module { "export default " } else { "" },
         requests.join(","),
         imports.join(","),
@@ -853,19 +873,13 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         stars.join(","),
         exports.join(","),
         module.has_tla,
-        if module.inline_commonjs {
+        if module.commonjs_parameters.is_some() {
             "c:true,"
         } else {
             ""
         },
         getters.join(","),
     );
-    if module.bind_module {
-        header.push_str(&format!("let module={api}.meta.require.main;"));
-    }
-    if module.bind_exports {
-        header.push_str(&format!("let exports={api}.meta.require.main.exports;"));
-    }
     const END: &str = "\n}}.__bunwasm_cjs__})";
     let footer = if let Some(name) = &module.completion {
         header.push_str(&format!("let {name};"));

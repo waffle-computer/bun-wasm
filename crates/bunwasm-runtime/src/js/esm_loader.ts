@@ -378,8 +378,12 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   }
 
   function start(mod: Mod): void {
-    const receiver = hasOwn(mod.record, "c") && mod.record.c ? (mod.api.meta as { require: { main: { exports: unknown } } }).require.main.exports : undefined;
-    mod.body = apply(mod.record.f, receiver, [mod.api]);
+    if (hasOwn(mod.record, "c") && mod.record.c) {
+      const { main } = (mod.api.meta as { require: { main: { exports: unknown } } }).require;
+      mod.body = apply(mod.record.f, main.exports, [mod.api, main, main.exports]);
+    } else {
+      mod.body = apply(mod.record.f, undefined, [mod.api]);
+    }
     generatorNext(mod.body!);
   }
 

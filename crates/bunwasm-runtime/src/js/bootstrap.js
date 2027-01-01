@@ -1152,6 +1152,8 @@
   };
 
   internal.runMain = function __bunwasm_runtime__runMain(requested) {
+    // Web workers wrap runMain to await their preloads outside the entry's source.
+    if (native.evalEntry) return internal.importModule(requested);
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
     const path = stdin ? requested : scripts.resolve(requested);

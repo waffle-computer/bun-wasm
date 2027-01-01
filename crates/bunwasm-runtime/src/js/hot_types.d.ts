@@ -11,7 +11,7 @@ declare namespace BunWasm {
     a: boolean;
     /** Inline CommonJS entry with module.exports as its receiver. */
     c?: boolean;
-    f: (api: RegistrationApi) => RecordBody;
+    f: (api: RegistrationApi, module?: object, exports?: unknown) => RecordBody;
   };
   type RegistrationApi = {
     l(getters: Record<string, Getter>): void;

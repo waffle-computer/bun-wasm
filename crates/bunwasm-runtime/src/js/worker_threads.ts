@@ -758,8 +758,7 @@
       source = dataSource(source);
     }
     internal.workerEntryUrl = argv[1] === EVAL_ENTRY ? "blob:" + internal.randomUUID() : argv[1];
-    const preloads = web?.preload.map(path => `await import(${JSON.stringify(path)});`).join("") ?? "";
-    native.installWorkerSource(source, web ? preloads + "import.meta.__bunwasm_workerEntry?.(); " : "", file, mime);
+    native.installWorkerSource(source, web ? "import.meta.__bunwasm_workerEntry?.(); " : "", file, mime);
   }
   type ExecOption = { kind: "require"; value: string } | { kind: "flag"; value: string };
   const workerFlags = ["--no-warnings", "--no-deprecation", "--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--pending-deprecation", "--expose-gc", "--experimental-strip-types"];

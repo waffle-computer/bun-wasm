@@ -376,7 +376,7 @@ fn read_stdin() -> std::io::Result<Vec<u8>> {
 impl State {
     /// An ES module that exports the registration record for the prepared source.
     pub fn module_record(&self, name: &str, code: &str) -> Result<String, NativeError> {
-        // Preloads stay in the mapped prologue so the user's first line is still line 1.
+        // Keep the worker startup hook in the mapped prologue so the first line stays line 1.
         let entry = self.eval_entry.borrow();
         let entry = entry.as_ref().filter(|_| name == *self.main.borrow());
         let extra = entry.map_or("", |entry| entry.prologue.as_str());
