@@ -120,6 +120,8 @@ fn preloads_and_folder() {
     assert_eq!(of(&["run", "--cwd", "s", "entry.ts", "--cwd", "t"]), (nothing(), Some("s".into()), vec!["--cwd".into(), "t".into()]));
     assert_eq!(of(&["--preload=a", "test", "-r", "b", "--cwd", "s"]), (vec!["a".into(), "b".into()], Some("s".into()), nothing()));
     assert_eq!(of(&["-e", "1", "--title", "--cwd", "s"]), (nothing(), None, vec!["s".into()]));
+    assert_eq!(of(&["--cwd=", "entry.ts"]), (nothing(), None, nothing()));
+    assert_eq!(of(&["--cwd", "s", "--cwd", "", "entry.ts"]), (nothing(), None, nothing()));
 }
 fn main() {
     short_options();

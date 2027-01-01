@@ -72,6 +72,15 @@ refused
   --watch --cwd s a.ts
   nothing: quiet, running
   ends: SIGKILL
+an empty --cwd
+  --cwd= a.ts
+  ends: 0
+  run --cwd  a.ts
+  ends: 0
+  --cwd=s --cwd= a.ts
+  ends: 0
+  -e console.log("stays", process.cwd().includes("watch-run-", process.cwd().lastIndexOf("/")), process.execArgv.slice(-2).join("|")) --cwd 
+  ends: 0
 preloads
   --import ./m.ts -r ./c.cjs a.ts
   ends: 0

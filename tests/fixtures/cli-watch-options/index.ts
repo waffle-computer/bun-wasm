@@ -67,6 +67,15 @@ await runCases({
     await runsOnce(lab, ["-e", code, "--cwd", "nowhere"], `ENOENT: No such file or directory: Could not change directory to "nowhere" (chdir)\n`);
     await isWatched(lab, ["--watch", "--cwd", "s", "a.ts"], "in s --watch,--cwd,s\n");
   },
+  async "an empty --cwd"(lab) {
+    const code = `console.log("stays", process.cwd().includes("watch-run-", process.cwd().lastIndexOf("/")), process.execArgv.slice(-2).join("|"))`;
+    lab.put("a.ts", code);
+    lab.put("s/a.ts", `console.log("in s")`);
+    await runsOnce(lab, ["--cwd=", "a.ts"], "stays true --cwd=\n");
+    await runsOnce(lab, ["run", "--cwd", "", "a.ts"], "stays true --cwd|\n");
+    await runsOnce(lab, ["--cwd=s", "--cwd=", "a.ts"], "stays true --cwd=s|--cwd=\n");
+    await runsOnce(lab, ["-e", code, "--cwd", ""], "stays true --cwd|\n");
+  },
   async "preloads"(lab) {
     lab.put("a.ts", `console.log("then", globalThis.loaded.join(), import.meta.main)`);
     lab.put("c.cjs", `(globalThis.loaded ??= []).push("c"); console.log("c", require.main === module)`);

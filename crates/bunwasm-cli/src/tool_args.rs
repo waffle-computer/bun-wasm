@@ -496,11 +496,13 @@ pub fn preloads(given: &[Given]) -> Vec<String> {
         .collect()
 }
 
-/// The folder to run in. The last `--cwd` counts, and starts from where the process is.
+/// The folder to run in. The last `--cwd` counts, and starts from where the process is. An empty one
+/// stays there.
 #[allow(dead_code)]
 pub fn folder<'a>(given: &[Given<'a>]) -> Option<&'a str> {
     let cwd = given.iter().rfind(|(name, _)| *name == CWD);
     cwd.and_then(|(_, value)| *value)
+        .filter(|folder| !folder.is_empty())
 }
 
 fn is_tool(word: &str) -> bool {
