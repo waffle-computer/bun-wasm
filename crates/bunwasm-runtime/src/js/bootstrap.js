@@ -337,6 +337,7 @@
     // encodeURI leaves a few characters that URL paths must escape.
     return "file://" + encodeURI(path).replace(/[?#]/g, encodeURIComponent);
   }
+  const isDataUrl = name => name.startsWith("data:");
   internal.dirname = dirname;
   internal.basename = basename;
   internal.pathToFileHref = pathToFileHref;
@@ -994,7 +995,7 @@
   // nested require (docs/stack-limits.md).
   function moduleWrapper(mod, path, kind) {
     if (kind === "json") {
-      mod.exports = JSON.parse(native.readFileUtf8(path));
+      mod.exports = JSON.parse(native.moduleText(path));
       return undefined;
     }
     if (kind === "html") {
@@ -1002,7 +1003,7 @@
       return undefined;
     }
     if (kind === "text") {
-      mod.exports = native.readFileUtf8(path);
+      mod.exports = native.moduleText(path);
       return undefined;
     }
     if (kind !== "esm") return native.compileCjs(path);
@@ -1110,13 +1111,15 @@
 
   internal.initImportMeta = function initImportMeta(meta, path, isMain) {
     path = native.modulePath(path);
+    // As in Bun, a module from an address says that it is a file of the root folder.
+    const file = isDataUrl(path) ? "/" + path : path;
     defineHidden(meta, {
-      url: pathToFileHref(path),
-      dir: dirname(path),
-      dirname: dirname(path),
-      path,
-      filename: path,
-      file: basename(path),
+      url: pathToFileHref(file),
+      dir: dirname(file),
+      dirname: dirname(file),
+      path: file,
+      filename: file,
+      file: basename(file),
       main: isMain,
       require: makeRequire(path, undefined),
       requireNamespace(spec) {
@@ -1149,8 +1152,9 @@
 
   internal.preloadPath = (name) => {
     try {
-      return native.resolve(name, native.cwd() + "/", false);
+      return native.resolveImport(name, native.cwd() + "/", "inferred");
     } catch {
+      if (isDataUrl(name)) throw plainError(`InvalidDataURL resolving preload ${JSON.stringify(name)}`);
       throw plainError(`preload not found ${JSON.stringify(name)}`);
     }
   };

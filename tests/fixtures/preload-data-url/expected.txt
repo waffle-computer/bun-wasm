@@ -1,0 +1,13 @@
+bun: prog a package/ true 0
+node: prog a package/ 0
+one argument: prog 1 0
+percent-encoded: prog 2 0
+required: prog / 0
+preloaded code: 3 0
+with a dot: prog undefined 0
+with a dot, bun: prog undefined true 0
+register: prog undefined true 0
+no comma:  | error: InvalidDataURL resolving preload "data:text/javascript" 1
+bad base64:  | error: Base64DecodeError decoding data "data:text/javascript;base64,@@" 1
+syntax:  | error: Unexpected end of file 1
+throws:  | error: 1 1

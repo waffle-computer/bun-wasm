@@ -560,7 +560,7 @@ class EngineHost {
       const generated = native.preparedSourceName(file);
       if (generated !== undefined) return generated;
       const fragment = file.indexOf("#");
-      const path = this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
+      const path = this.paths.get(file) ?? this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
       if (path) return path;
       if (evalFrame) return file;
       return isHostAddress(file) ? `bun-wasm:host` : file;
@@ -728,12 +728,19 @@ class EngineHost {
   }
 
   // V8 ignores a sourceURL with white space or a quote in it, and Firefox cuts it there and at a NUL.
-  // Such a name gets an address that displayName turns back.
+  // And a `data:` URL is how this host itself loads code. Such a name gets an address that displayName turns back.
   scriptAddress(filename) {
-    if (!/[\s"'\0]/.test(filename)) return filename;
+    if (!/^data:|[\s"'\0]/.test(filename)) return filename;
     const address = `bunwasm:file:${nativeEncodeURIComponent(filename)}`;
-    nativeMapSet(this.paths, address, filename);
+    this.nameAddress(address, filename);
     return address;
+  }
+
+  // The name of a module from a `data:` URL looks like an address of this host. A stack that is formatted twice
+  // asks for it by that name again.
+  nameAddress(address, filename) {
+    nativeMapSet(this.paths, address, filename);
+    if (nativeStringSlice(filename, 0, 5) === "data:") nativeMapSet(this.paths, filename, filename);
   }
 
   /**
@@ -780,7 +787,7 @@ class EngineHost {
     const base = this.o.moduleUrls === "blob" && nativeCreateObjectURL
       ? nativeCreateObjectURL(new NativeBlob([source], { type: "text/javascript" }))
       : `data:text/javascript;charset=utf-8,${escapeParentheses(nativeEncodeURIComponent(source))}`;
-    nativeMapSet(this.paths, base, key);
+    this.nameAddress(base, key);
     return `${base}#${nativeEncodeURIComponent(key)}`;
   }
 

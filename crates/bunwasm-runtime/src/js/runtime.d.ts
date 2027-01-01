@@ -1,6 +1,7 @@
 declare namespace BunWasm {
   type FunctionKind = "normal" | "async" | "generator" | "async-generator";
   type PrepareGoal = "script" | "eval" | "wrapper";
+  type ImportMode = "inferred" | "js" | "jsx" | "ts" | "tsx" | "json" | "jsonc" | "json5" | "toml" | "yaml" | "text" | "file";
   interface PreparedSource {
     version: number;
     alreadyPrepared: boolean;
@@ -51,7 +52,7 @@ declare namespace BunWasm {
     prepareSource(source: string, goal: PrepareGoal): string;
     prepareFunction(args: readonly string[], kind: FunctionKind, hooks: boolean): string;
     resolve(specifier: string, referrer: string, require: boolean): string;
-    resolveImport(specifier: string, referrer: string, mode: "inferred" | "text"): string;
+    resolveImport(specifier: string, referrer: string, mode: BunWasm.ImportMode): string;
     experimentalStreamIter?(): boolean;
     modulePath(name: string): string;
     importModule(path: string): Promise<unknown>;

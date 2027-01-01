@@ -18,6 +18,7 @@ use bun_resolver::options::{
 };
 use bun_resolver::package_json::ConditionsMap;
 
+use crate::data_url;
 use crate::realpath::realpath;
 
 /// Remembered require() targets; the cache starts over when it reaches this many.
@@ -591,12 +592,14 @@ impl Resolver {
         if spec.starts_with("bun:") {
             return Err(format!("Cannot find module '{spec}' from '{from}'"));
         }
-        if spec.starts_with("data:") && !spec[5..].contains(',') {
-            return Err(format!(
-                "Cannot resolve invalid data URL '{spec}' from '{from}'"
-            ));
+        if data_url::is_data_url(spec) {
+            return if data_url::is_valid(spec) {
+                Ok(Resolved::File(spec.to_owned()))
+            } else {
+                Err(data_url::invalid(spec, from))
+            };
         }
-        let from_dir = normalize(directory_of(from));
+        let from_dir = importing_directory(from);
         if kind == Kind::Import {
             return self.resolve_in(spec, from, &from_dir, kind);
         }
@@ -740,6 +743,17 @@ enum MockTarget {
 
 /// The directory a specifier is relative to: `from` itself when it ends in `/` (the entry
 /// point or eval code), otherwise the file's directory.
+/// Where the imports of `from` start. A `data:` URL has no folder: its imports start at the
+/// program's current one, as in Bun.
+fn importing_directory(from: &str) -> String {
+    if data_url::is_data_url(from)
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        return normalize(&cwd.to_string_lossy());
+    }
+    normalize(directory_of(from))
+}
+
 fn directory_of(from: &str) -> &str {
     let dir = if from.ends_with('/') {
         from.trim_end_matches('/')

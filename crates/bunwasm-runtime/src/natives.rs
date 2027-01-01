@@ -1509,11 +1509,8 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     let st = state.clone();
     t.add("resolveImport", move |a| {
         use crate::import_requests::{ImportMode, ImportRequest};
-        let mode = match a.str(2)? {
-            "inferred" => ImportMode::Inferred,
-            "text" => ImportMode::Text,
-            _ => return Err(NativeError::type_error("Invalid import mode")),
-        };
+        let mode = ImportMode::named(a.str(2)?)
+            .ok_or_else(|| NativeError::type_error("Invalid import mode"))?;
         let name = st.resolve_import(
             ImportRequest {
                 specifier: a.str(0)?,
@@ -1525,6 +1522,12 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     });
     let st = state.clone();
     t.add("modulePath", move |a| Ok(st.module_path(a.str(0)?).into()));
+    t.add("dataUrlText", |a| crate::data_url::worker_text(a.str(0)?));
+    let st = state.clone();
+    t.add("moduleText", move |a| {
+        let bytes = crate::data_url::read_module(&st.module_path(a.str(0)?))?;
+        Ok(String::from_utf8_lossy(&bytes).as_ref().into())
+    });
     let st = state.clone();
     t.add("workerSource", move |a| {
         let path = a.str(1)?;

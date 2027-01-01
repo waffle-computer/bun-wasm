@@ -193,7 +193,7 @@ pub fn resolve_error(
 /// A transpiler failure, reported like Bun's build errors: the offending
 /// source line, a caret, `error: message` and the location. The transpiler
 /// formats each error as `file:line:col: message`.
-fn build_error(report: &str, source: &str) -> NativeError {
+pub(crate) fn build_error(report: &str, source: &str) -> NativeError {
     let (message, text) = formatted_report(report, source, "error");
     NativeError::error(message)
         .prop("name", "BuildError")
@@ -240,12 +240,14 @@ fn formatted_report(report: &str, source: &str, label: &str) -> (String, String)
 
 /// Split `file:line:col: message`.
 fn parse_location(entry: &str) -> Option<(&str, usize, usize, &str)> {
-    let (location, message) = entry.split_once(": ")?;
-    let mut parts = location.rsplitn(3, ':');
-    let col = parts.next()?.parse().ok()?;
-    let line = parts.next()?.parse().ok()?;
-    let file = parts.next()?;
-    Some((file, line, col, message))
+    // A file's name can hold the separator too, as the address of a `data:` module does.
+    entry.match_indices(": ").find_map(|(at, separator)| {
+        let mut parts = entry[..at].rsplitn(3, ':');
+        let col = parts.next()?.parse().ok()?;
+        let line = parts.next()?.parse().ok()?;
+        let file = parts.next()?;
+        Some((file, line, col, &entry[at + separator.len()..]))
+    })
 }
 
 /// Lines that start an ES module statement. Crude, but the real transpiler
@@ -367,6 +369,14 @@ pub(crate) fn esm_prologue(source: &str) -> String {
     prologue
 }
 
+/// How a module is read without an import attribute.
+pub(crate) fn module_loader(path: &str) -> SourceLoader {
+    if crate::data_url::is_data_url(path) {
+        return crate::data_url::loader(path);
+    }
+    SourceLoader::from_path(path)
+}
+
 fn read_stdin() -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes)?;
@@ -437,9 +447,13 @@ impl State {
 
     fn read_source(&self, path: &str) -> Result<(Rc<str>, Format), NativeError> {
         self.watch_module(path);
-        if let Some(code) = self.load_text_module(path)? {
+        let typed = self.typed_module(path);
+        if let Some(module) = &typed
+            && let Some(code) = module.text_source()?
+        {
             return Ok((Rc::from(code), Format::Esm));
         }
+        let file = typed.as_ref().map_or(path, |module| &module.path);
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
         let cacheable =
             !oxc_memory::depends_on_binary(path) && !rolldown_memory::depends_on_binary(path);
@@ -447,9 +461,9 @@ impl State {
             return Ok(hit.clone());
         }
         let input = if stdin {
-            read_stdin()
+            read_stdin().map_err(|error| crate::natives::io_error(error, "open", Some(path)))
         } else {
-            std::fs::read(path)
+            crate::data_url::read_module(file)
         };
         let raw = match input {
             Ok(raw) => raw,
@@ -458,7 +472,7 @@ impl State {
                 let cached = cacheable
                     .then(|| self.sources.borrow().get(path).cloned())
                     .flatten();
-                return cached.ok_or_else(|| crate::natives::io_error(e, "open", Some(path)));
+                return cached.ok_or(e);
             }
         };
         self.revalidate(path, &raw);
@@ -467,14 +481,14 @@ impl State {
         }
         let raw = String::from_utf8(raw)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        let loader = if stdin {
-            SourceLoader::Ts
-        } else {
-            SourceLoader::from_path(path)
+        let loader = match &typed {
+            Some(module) => module.loader,
+            None if stdin => SourceLoader::Ts,
+            None => module_loader(file),
         };
         let (code, format) = match loader {
             SourceLoader::Json => (raw, Format::Json),
-            SourceLoader::Text if path.ends_with(".html") => (raw, Format::Html),
+            SourceLoader::Text if file.ends_with(".html") => (raw, Format::Html),
             SourceLoader::Text => (raw, Format::Text),
             SourceLoader::Jsonc => {
                 let value = if raw.trim().is_empty() {
@@ -489,8 +503,8 @@ impl State {
                 (source, Format::Cjs)
             }
             _ => {
-                let out = self.prepare_javascript(&raw, path, loader)?;
-                let format = self.detect_format(path, &out.code, out.module_kind);
+                let out = self.prepare_javascript(&raw, file, loader)?;
+                let format = self.detect_format(file, &out.code, out.module_kind);
                 self.source_imports
                     .borrow_mut()
                     .insert(path.to_owned(), out.imports.into());
@@ -563,6 +577,9 @@ impl State {
             None if has_esm_syntax(code) || has_top_level_await(code) => return Format::Esm,
             _ => {}
         }
+        if crate::data_url::is_data_url(path) {
+            return Format::Esm;
+        }
         // `"type": "module"` makes even syntax-free files ESM.
         match self.resolver.package_type_is_module(path) {
             Some(true) => Format::Esm,
@@ -616,7 +633,7 @@ impl State {
         {
             return Some(text.clone());
         }
-        let raw = std::fs::read(path).ok()?;
+        let raw = crate::data_url::read_module(&self.module_path(path)).ok()?;
         if self.source_digests.borrow().get(path) != Some(&self.source_digest(&raw)) {
             return None;
         }
@@ -645,7 +662,7 @@ impl State {
     /// recorded as the file's [`PositionMap::converted`] map (when the file is
     /// also imported as a real ES module, that copy's positions win).
     pub fn esm_as_cjs(&self, path: &str) -> Result<crate::transpiler::Transpiled, NativeError> {
-        if let Ok(raw) = std::fs::read(path) {
+        if let Ok(raw) = crate::data_url::read_module(path) {
             self.revalidate(path, &raw);
         }
         if let Some(hit) = self.cjs_sources.borrow().get(path) {

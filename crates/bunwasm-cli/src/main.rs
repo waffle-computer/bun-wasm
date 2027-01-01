@@ -94,8 +94,15 @@ mod bun_transpiler {
             Loader::Yaml => Yaml,
             Loader::Json5 => Json5,
             Loader::Jsonc => Jsonc,
-            Loader::Text => Text,
+            // The runtime makes the module for an address by itself.
+            Loader::Text | Loader::File => Text,
         }
+    }
+
+    /// What an import attribute asks for. Of the types that only the bundler has, the runtime knows none.
+    fn requested_mode(loader: &str) -> bunwasm_runtime::import_requests::ImportMode {
+        use bunwasm_runtime::import_requests::ImportMode;
+        ImportMode::named(loader).unwrap_or(ImportMode::Inferred)
     }
 
     fn preserve_source(source: &str, loader: BunLoader) -> bool {
@@ -119,6 +126,77 @@ mod bun_transpiler {
                 ParsedKind::Esm => ModuleKind::Esm,
             }),
         }
+    }
+
+    /// Bun's bundler on the one file, every import external: `bun build
+    /// --format=cjs --target=bun --external '*' --sourcemap=inline`.
+    /// Imports become `require()` calls read through live getters. No
+    /// outdir: with one, the bundler writes the files itself. `entry` is what it
+    /// reads for the module `path`.
+    fn entry_to_cjs(entry: &str, path: &str, source: &str) -> Result<Transpiled, String> {
+        use bunwasm_build::{BuildArgs, Format, SourceMap, Target};
+        let meta = bunwasm_transpiler::commonjs_metadata_name(source);
+        let args = BuildArgs {
+            entry_points: vec![entry.to_owned()],
+            // Without one, the bundler opens the folder of the entry. An address has none.
+            root: (entry != path).then(|| ".".to_owned()),
+            target: Some(Target::Bun),
+            format: Format::Cjs,
+            external: vec!["*".to_owned()],
+            define: vec![("import.meta".to_owned(), meta.clone())],
+            sourcemap: SourceMap::Inline,
+            write: false,
+            ..BuildArgs::default()
+        };
+        let bundle = || bunwasm_build::build(&args);
+        let namespace = || bunwasm_transpiler::with_require_esm_namespace(&meta, bundle);
+        let compile = || bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
+        let out = bunwasm_transpiler::with_await_hooks(true, compile)
+            .map_err(|log| log.trim_end().to_owned())?;
+        let code = out
+            .stdout
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+        if code.is_empty() {
+            return Err(format!("bun build produced no output for {path}"));
+        }
+        // Named like the runtime's own CommonJS wrapper, so a frame of the module's top
+        // level prints as a bare location (bootstrap.js `formatCallSite`).
+        let code = code.replacen(
+            "(function(exports, require, module, __filename, __dirname) {",
+            &format!(
+                "(function __bunwasm_cjs__(exports, require, module, __filename, __dirname, {meta}) {{"
+            ),
+            1,
+        );
+        const MARK: &str = "\n//# sourceMappingURL=data:application/json;base64,";
+        let (code, mappings) = match code.rfind(MARK) {
+            Some(at) => {
+                let map = base64_decode(code[at + MARK.len()..].trim_end());
+                (
+                    code[..at].to_owned(),
+                    map.and_then(|json| json_string_field(&json, "mappings")),
+                )
+            }
+            None => (code, None),
+        };
+        Ok(Transpiled {
+            code,
+            mappings,
+            ..Default::default()
+        })
+    }
+
+    /// The bundler takes what an address holds for plain JavaScript, whatever its end says. So what it
+    /// can't read is TypeScript or JSX, and it gets that without them.
+    fn address_to_cjs(url: &str) -> Result<Transpiled, String> {
+        use bunwasm_runtime::data_url;
+        let source = data_url::text(url)?;
+        let convert = |code: &str| entry_to_cjs(&data_url::javascript(code), url, code);
+        convert(&source).or_else(|_| {
+            let code = bunwasm_transpiler::transpile(&source, url, BunLoader::Tsx)?;
+            convert(&code)
+        })
     }
 
     /// Bun's real parser and printer (crates/bunwasm-transpiler).
@@ -229,7 +307,7 @@ mod bun_transpiler {
             loader: Loader,
             intern: &mut bunwasm_runtime::import_requests::InternImport<'_>,
         ) -> Result<Transpiled, RecordError> {
-            use bunwasm_runtime::import_requests::{ImportMode, ImportRequest};
+            use bunwasm_runtime::import_requests::ImportRequest;
             let loader = compiler_loader(loader);
             let out = bunwasm_transpiler::with_await_hooks(true, || {
                 bunwasm_transpiler::prepare_module(
@@ -238,10 +316,10 @@ mod bun_transpiler {
                     loader,
                     preserve_source(source, loader),
                     false,
-                    &mut |specifier| {
+                    &mut |specifier, loader| {
                         intern(ImportRequest {
                             specifier,
-                            mode: ImportMode::Text,
+                            mode: requested_mode(loader),
                         })
                         .as_str()
                         .to_owned()
@@ -276,61 +354,14 @@ mod bun_transpiler {
             bunwasm_transpiler::module_imports(source, path).map(runtime_imports)
         }
 
-        /// Bun's bundler on the one file, every import external: `bun build
-        /// --format=cjs --target=bun --external '*' --sourcemap=inline`.
-        /// Imports become `require()` calls read through live getters. No
-        /// outdir: with one, the bundler writes the files itself.
+        /// An ES module as CommonJS, by Bun's bundler.
         fn esm_to_cjs(&self, path: &str) -> Result<Transpiled, String> {
-            use bunwasm_build::{BuildArgs, Format, SourceMap, Target};
-            let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-            let meta = bunwasm_transpiler::commonjs_metadata_name(&source);
-            let args = BuildArgs {
-                entry_points: vec![path.to_owned()],
-                target: Some(Target::Bun),
-                format: Format::Cjs,
-                external: vec!["*".to_owned()],
-                define: vec![("import.meta".to_owned(), meta.clone())],
-                sourcemap: SourceMap::Inline,
-                write: false,
-                ..BuildArgs::default()
-            };
-            let bundle = || bunwasm_build::build(&args);
-            let namespace = || bunwasm_transpiler::with_require_esm_namespace(&meta, bundle);
-            let compile = || bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
-            let out = bunwasm_transpiler::with_await_hooks(true, compile)
-                .map_err(|log| log.trim_end().to_owned())?;
-            let code = out
-                .stdout
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
-            if code.is_empty() {
-                return Err(format!("bun build produced no output for {path}"));
+            use bunwasm_runtime::data_url;
+            if data_url::is_data_url(path) {
+                return address_to_cjs(path);
             }
-            // Named like the runtime's own CommonJS wrapper, so a frame of the module's top
-            // level prints as a bare location (bootstrap.js `formatCallSite`).
-            let code = code.replacen(
-                "(function(exports, require, module, __filename, __dirname) {",
-                &format!(
-                    "(function __bunwasm_cjs__(exports, require, module, __filename, __dirname, {meta}) {{"
-                ),
-                1,
-            );
-            const MARK: &str = "\n//# sourceMappingURL=data:application/json;base64,";
-            let (code, mappings) = match code.rfind(MARK) {
-                Some(at) => {
-                    let map = base64_decode(code[at + MARK.len()..].trim_end());
-                    (
-                        code[..at].to_owned(),
-                        map.and_then(|json| json_string_field(&json, "mappings")),
-                    )
-                }
-                None => (code, None),
-            };
-            Ok(Transpiled {
-                code,
-                mappings,
-                ..Default::default()
-            })
+            let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+            entry_to_cjs(path, path, &source)
         }
 
         fn build(

@@ -24,13 +24,21 @@ pub enum Loader {
     Json5,
     Jsonc,
     Text,
+    /// The name of the module is its default export.
+    File,
 }
 
 impl Loader {
     /// Loader for a path, by extension. Unknown extensions load as JS, like Bun.
     pub fn from_path(path: &str) -> Loader {
-        let ext = path.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
-        match ext {
+        path.rsplit_once('.')
+            .and_then(|(_, extension)| Loader::from_extension(extension))
+            .unwrap_or(Loader::Js)
+    }
+
+    pub fn from_extension(extension: &str) -> Option<Loader> {
+        Some(match extension {
+            "js" | "mjs" | "cjs" => Loader::Js,
             "jsx" => Loader::Jsx,
             "ts" | "mts" | "cts" => Loader::Ts,
             "tsx" => Loader::Tsx,
@@ -40,14 +48,25 @@ impl Loader {
             "yaml" | "yml" => Loader::Yaml,
             "toml" => Loader::Toml,
             "txt" | "md" | "html" | "css" | "svg" => Loader::Text,
-            _ => Loader::Js,
-        }
+            _ => return None,
+        })
     }
-}
 
-impl fmt::Display for Loader {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
+    /// The loader that an import attribute (`type`) names.
+    pub fn named(name: &str) -> Option<Loader> {
+        use Loader::{File, Js, Json, Json5, Jsonc, Jsx, Text, Toml, Ts, Tsx, Yaml};
+        [Js, Jsx, Ts, Tsx, Json, Toml, Yaml, Json5, Jsonc, Text, File]
+            .into_iter()
+            .find(|loader| loader.name() == name)
+    }
+
+    /// Whether the text is a program, and not data.
+    pub fn is_code(self) -> bool {
+        matches!(self, Loader::Js | Loader::Jsx | Loader::Ts | Loader::Tsx)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
             Loader::Js => "js",
             Loader::Jsx => "jsx",
             Loader::Ts => "ts",
@@ -58,8 +77,14 @@ impl fmt::Display for Loader {
             Loader::Json5 => "json5",
             Loader::Jsonc => "jsonc",
             Loader::Text => "text",
-        };
-        f.write_str(name)
+            Loader::File => "file",
+        }
+    }
+}
+
+impl fmt::Display for Loader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
     }
 }
 

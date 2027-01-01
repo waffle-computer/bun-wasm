@@ -8,6 +8,11 @@
   const then = Promise.prototype.then;
   const resolved = Promise.resolve.bind(Promise);
 
+  // The names of `Loader` (transpiler.rs). The resolver decides where one counts.
+  const types: Partial<Record<string, BunWasm.ImportMode>> = Object.assign(Object.create(null), {
+    js: "js", jsx: "jsx", ts: "ts", tsx: "tsx", json: "json", jsonc: "jsonc", json5: "json5", toml: "toml", yaml: "yaml", text: "text", file: "file",
+  });
+
   function object(value: unknown): value is object {
     return value !== null && (typeof value === "object" || typeof value === "function");
   }
@@ -30,7 +35,7 @@
       const key = entries[index][0];
       const value = entries[index][1];
       if (typeof value !== "string") throw new NativeTypeError("Import attribute values must be strings");
-      if (key === "type" && value === "text") selected = "text";
+      if (key === "type") selected = types[value] ?? "inferred";
     }
     return selected;
   }

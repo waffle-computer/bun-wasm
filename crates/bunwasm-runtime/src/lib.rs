@@ -28,6 +28,7 @@ mod crypto_ec;
 mod crypto_pqc;
 mod csrf;
 pub(crate) mod data;
+pub mod data_url;
 mod directory;
 mod encoding;
 pub mod engine_host;

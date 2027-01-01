@@ -718,9 +718,7 @@
     }
     if (filename instanceof URL) {
       if (filename.protocol === "data:") {
-        const comma = filename.pathname.indexOf(",");
-        const source = filename.pathname.slice(0, comma).endsWith(";base64") ? new TextDecoder().decode(native.base64Decode(filename.pathname.slice(comma + 1))) : decodeURIComponent(filename.pathname.slice(comma + 1));
-        return { argv: ["-e", source, "--"], name: filename.href };
+        return { argv: ["-e", dataSource(filename.href), "--"], name: filename.href };
       }
       filename = internal.require("node_url").fileURLToPath(filename);
     }
@@ -734,6 +732,11 @@
     // `--` marks a file operand for both executables a process can be started as: `bun`, and
     // `node` (whose operands are always files, so `run` would be a module name there).
     return { argv: ["--", path], name: path };
+  }
+  /** What the address holds. What is wrong with it reaches the program as an error of the worker. */
+  function dataSource(href: string) {
+    try { return native.dataUrlText(href); }
+    catch (error) { return `throw ${(error as Error).name}(${JSON.stringify((error as Error).message)});`; }
   }
   function webEntry(target: { argv: string[]; name: string }, web: BunWasm.WebWorkerOptions) {
     if (target.argv[0] === "--") return target;

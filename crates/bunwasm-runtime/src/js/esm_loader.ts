@@ -763,6 +763,12 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     return native.track === undefined ? operation : native.track(operation);
   }
 
+  function resolveRequest(requests: BunWasm.ImportRequests, text: string, referrer: string, mode: BunWasm.ImportMode): string {
+    if (native.resolveImport) return native.resolveImport(text, referrer, mode);
+    if (mode !== "inferred") return requests.resolve(text, referrer, mode);
+    return native.resolve(text, referrer);
+  }
+
   // `import()` inside a module: loads in a later job, like a host fetch, once the
   // host has readied the module's graph.
   function dynamicImport(specifier: unknown, referrer: string, options?: unknown): Promise<object> {
@@ -773,7 +779,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       let name: string;
       let ready: Promise<unknown>;
       try {
-        name = native.resolveImport ? native.resolveImport(text, referrer, mode) : mode === "text" ? requests.resolve(text, referrer, mode) : native.resolve(text, referrer);
+        name = resolveRequest(requests, text, referrer, mode);
         ready = native.prepare === undefined ? resolvePromise() : native.prepare(name);
         // An async mock.module() factory settles before its module loads (bun_test.js).
         const mocked = (globalThis as { __bunwasm_mockImportReady?: (name: string) => Promise<void> | undefined }).__bunwasm_mockImportReady?.(name);

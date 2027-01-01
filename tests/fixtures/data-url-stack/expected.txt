@@ -1,0 +1,3 @@
+at fail (data:text/javascript;base64,ZXhwb3J0IGNvbnN0IGZhaWwgPSAoKSA9PiB7CiAgcmV0dXJuIG5ldyBFcnJvcignaGVyZScpLnN0YWNrOwp9:2:14)
+at fail (data:text/javascript;base64,ZXhwb3J0cy5mYWlsID0gZnVuY3Rpb24gZmFpbCgpIHsKICByZXR1cm4gbmV3IEVycm9yKCdoZXJlJykuc3RhY2s7Cn0=:2:14)
+at fail (data:text/javascript,export function fail(a, b) { return new Error('#1?')['stack'] }:1:41)

@@ -131,6 +131,7 @@ declare namespace BunWasm {
     utf8Decode(bytes: Uint8Array): string;
     base64Encode(bytes: Uint8Array, url: boolean): string;
     base64Decode(value: string): Uint8Array<ArrayBuffer>;
+    dataUrlText(url: string): string;
     transferArrayBuffers(buffers: ArrayBuffer[]): void;
     isWasmMemoryBuffer?(value: unknown): boolean;
   }

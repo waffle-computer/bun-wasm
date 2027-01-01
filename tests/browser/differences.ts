@@ -21,6 +21,7 @@ const WEBKIT: readonly Difference[] = [
       "bun-probe-tsx",
       "callsite-frames",
       "console-colors",
+      "data-url-stack",
       "error-stack-header",
       "error-stack-reload",
       "errors-rejection",

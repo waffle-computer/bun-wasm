@@ -15,9 +15,7 @@ fn identity_part(value: &str) -> String {
 
 impl State {
     pub(crate) fn hot_digest(&self, path: &str) -> Result<String, NativeError> {
-        let bytes = std::fs::read(path)
-            .map_err(|error| crate::natives::io_error(error, "open", Some(path)))?;
-        Ok(digest(&bytes))
+        Ok(digest(&crate::data_url::read_module(path)?))
     }
 
     pub(crate) fn prepare_hot(&self, generation: u32, name: &str) -> Result<Val, NativeError> {
@@ -31,8 +29,7 @@ impl State {
                 .into());
         }
         let path = self.module_path(name);
-        let bytes = std::fs::read(&path)
-            .map_err(|error| crate::natives::io_error(error, "open", Some(&path)))?;
+        let bytes = crate::data_url::read_module(&path)?;
         let digest = digest(&bytes);
         let original = String::from_utf8_lossy(&bytes);
         let identity = format!(
@@ -40,16 +37,22 @@ impl State {
             identity_part(&path),
             identity_part(name)
         );
-        let loader = Loader::from_path(&path);
-        if name != path
-            || loader == Loader::Json
-            || loader == Loader::Text && !path.ends_with(".html")
-        {
-            let kind = if name != path || loader == Loader::Text {
-                "text"
-            } else {
-                "json"
-            };
+        let loader = self
+            .typed_module(name)
+            .map_or_else(|| modules::module_loader(&path), |module| module.loader);
+        let original = if loader == Loader::File {
+            path.clone().into()
+        } else {
+            original
+        };
+        let is_page = name == path && path.ends_with(".html");
+        let kind = match loader {
+            Loader::Json => Some("json"),
+            Loader::Text if is_page => None,
+            Loader::Text | Loader::File => Some("text"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
             return Ok(Record::new()
                 .set("kind", kind)
                 .set("path", path)
@@ -58,7 +61,7 @@ impl State {
                 .set("text", original.as_ref())
                 .into());
         }
-        let (code, format, map) = self.hot_source(&path, &original).map_err(|error| {
+        let (code, format, map) = self.hot_source(&path, &original, loader).map_err(|error| {
             error
                 .prop("__bunwasmHotPath", path.clone())
                 .prop("__bunwasmHotDigest", digest.clone())
@@ -100,13 +103,14 @@ impl State {
         &self,
         path: &str,
         raw: &str,
+        loader: Loader,
     ) -> Result<(String, Format, Option<String>), NativeError> {
         if path.ends_with(".html") {
             return Err(NativeError::type_error(
                 "--hot does not support HTMLBundle entries; import HTML with type: 'text'",
             ));
         }
-        let out = self.prepare_javascript(raw, path, Loader::from_path(path))?;
+        let out = self.prepare_javascript(raw, path, loader)?;
         let format = self.detect_format(path, &out.code, out.module_kind);
         Ok((modules::strip_shebang(&out.code), format, out.mappings))
     }

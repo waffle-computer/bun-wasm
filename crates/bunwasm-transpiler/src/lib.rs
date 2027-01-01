@@ -744,25 +744,32 @@ pub fn transpile_with_source_map(
     Ok(out)
 }
 
-/// The runtime owns request identity; the compiler owns this callback boundary.
-pub type InternTextRequest<'a> = dyn FnMut(&str) -> String + 'a;
+/// The runtime owns request identity; the compiler owns this callback boundary. It gets the specifier and
+/// the name of the loader.
+pub type InternTypedRequest<'a> = dyn FnMut(&str, &str) -> String + 'a;
 
 struct Preparation<'a> {
-    intern: &'a mut InternTextRequest<'a>,
+    intern: &'a mut InternTypedRequest<'a>,
     redirect_dynamic: bool,
 }
 
-fn lower_text_requests(
+/// The imports whose `type` attribute the runtime acts on. A `data:` URL can be anything; a file is what
+/// its name says, unless it is asked for as text.
+fn lower_typed_requests(
     ast: &mut bun_ast::Ast<'_>,
     arena: &'static Arena,
-    intern: &mut InternTextRequest<'_>,
+    intern: &mut InternTypedRequest<'_>,
 ) -> bool {
     let mut changed = false;
     for record in ast.import_records.as_mut_slice() {
-        if record.kind != bun_ast::ImportKind::Stmt || record.loader != Some(BunLoader::Text) {
+        let Some(loader) = record.loader else {
+            continue;
+        };
+        let acts = loader == BunLoader::Text || record.path.text.starts_with(b"data:");
+        if record.kind != bun_ast::ImportKind::Stmt || !acts {
             continue;
         }
-        let token = intern(&String::from_utf8_lossy(record.path.text));
+        let token = intern(&String::from_utf8_lossy(record.path.text), loader.into());
         record.path.text = arena.alloc_slice_copy(token.as_bytes());
         record.loader = None;
         changed = true;
@@ -777,7 +784,7 @@ pub fn prepare_module(
     loader: Loader,
     preserve_source: bool,
     redirect_dynamic: bool,
-    intern: &mut InternTextRequest<'_>,
+    intern: &mut InternTypedRequest<'_>,
 ) -> Result<Transpiled, Failure> {
     let mut collector = ChunkCollector::default();
     let (out, imports) = bun_js_printer::with_bunwasm_imports(|| {
@@ -1248,7 +1255,7 @@ fn run_with_scan(
         });
     }
     let lowered = preparation.as_mut().is_some_and(|prepare| {
-        lower_text_requests(&mut parsed.ast, arena_ref, prepare.intern)
+        lower_typed_requests(&mut parsed.ast, arena_ref, prepare.intern)
             | (prepare.redirect_dynamic && !dynamic.is_empty())
     });
     if preserve_source && !lowered {

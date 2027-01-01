@@ -2,7 +2,7 @@ use super::*;
 
 fn prepare(source: &str, path: &str) -> (Transpiled, Vec<String>) {
     let mut requests = Vec::new();
-    let output = prepare_module(source, path, Loader::Js, true, true, &mut |specifier| {
+    let output = prepare_module(source, path, Loader::Js, true, true, &mut |specifier, _| {
         requests.push(specifier.to_owned());
         "bunwasm:request:0".to_owned()
     })
@@ -31,6 +31,15 @@ fn runtime_static_text_requests_include_direct_reexports() {
             .unwrap();
         assert!(out.code[span.start..span.end].contains("bunwasm:request:0"));
     }
+}
+
+#[test]
+fn a_type_other_than_text_counts_for_data_urls_only() {
+    let _guard = PARSER_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let source = "import a from 'data:,{}' with { type: 'json' }; import b from './b.json' with { type: 'json' }; console.log(a, b);";
+    let (out, requests) = prepare(source, "importer.mjs");
+    assert_eq!(requests, ["data:,{}"]);
+    assert!(out.code.contains("./b.json"), "{}", out.code);
 }
 
 #[test]
@@ -69,7 +78,7 @@ fn runtime_lowering_keeps_default_requests_and_static_grammar_errors() {
     assert!(record.code.contains("bunwasm:request:0"));
     let bad = "import page from './page.html' with { type: 1 };";
     assert!(
-        prepare_module(bad, "invalid.mjs", Loader::Js, true, true, &mut |_| {
+        prepare_module(bad, "invalid.mjs", Loader::Js, true, true, &mut |_, _| {
             "unused".to_owned()
         })
         .is_err()
@@ -96,7 +105,7 @@ fn runtime_preparation_preserves_deferred_constant_writes() {
 fn runtime_preparation_keeps_syntax_failures_classified() {
     let _guard = PARSER_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     for source in ["export const = ;", "export {}; arguments = 1;"] {
-        let error = prepare_module(source, "bad.mjs", Loader::Js, true, false, &mut |_| {
+        let error = prepare_module(source, "bad.mjs", Loader::Js, true, false, &mut |_, _| {
             panic!("invalid source must not issue a request")
         })
         .err()

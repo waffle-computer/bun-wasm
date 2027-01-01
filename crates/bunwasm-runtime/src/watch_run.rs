@@ -206,6 +206,9 @@ impl State {
             return;
         };
         let file = self.module_path(name);
+        if crate::data_url::is_data_url(&file) {
+            return;
+        }
         let is_entry = *self.main.borrow() == file;
         // Without `type: "text"`, which gives a module a name of its own, it is a page. The development
         // server brings an edited one to the browser by itself.
