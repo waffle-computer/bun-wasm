@@ -24,7 +24,7 @@
   let nextWorker = 0;
   let applyingEnv = false;
   let initialized = false;
-  /** The first frame that a worker gets: `workerData`, the environment data and its port. */
+  /** The first frame carries workerData, the environment data, the port and any inline entry. */
   const START = "start";
   /** Set while the shared objects of `workerData` are on their way. */
   let startup: ReturnType<typeof deferredInitialization> | null = null;
@@ -711,22 +711,28 @@
     }
     return result;
   }
+  const DATA_ENTRY = "[worker data]";
+  const EVAL_ENTRY = "[worker eval]";
+  // Only the empty virtual module goes through exec. User arguments follow the delimiter.
+  const evalArgs = ["-e", "", "--"];
   function entry(filename: unknown, options: Record<string, unknown>) {
     if (options.eval) {
       if (typeof filename !== "string") throw Object.assign(new TypeError("options.eval must be false when filename is not a string"), { code: "ERR_INVALID_ARG_VALUE" });
-      return { argv: ["-e", filename], name: "[worker eval]" };
+      const name = typeof options._blobUrl === "string" ? options._blobUrl : EVAL_ENTRY;
+      return { argv: evalArgs, name, source: filename };
     }
     if (filename instanceof URL) {
       if (filename.protocol === "data:") {
-        const comma = filename.pathname.indexOf(",");
-        const source = filename.pathname.slice(0, comma).endsWith(";base64") ? new TextDecoder().decode(native.base64Decode(filename.pathname.slice(comma + 1))) : decodeURIComponent(filename.pathname.slice(comma + 1));
-        return { argv: ["-e", source], name: filename.href };
+        // The URL is also argv[1]. Send it once and decode it in the child.
+        return { argv: evalArgs, name: DATA_ENTRY, source: filename.href };
       }
       filename = internal.require("node_url").fileURLToPath(filename);
     }
     if (typeof filename !== "string") throw invalidArgument("filename");
     if (!/^(\/|\.\.?\/)/.test(filename)) {
-      const hint = filename.startsWith("file:") ? " Wrap file:// URLs with `new URL`." : filename.startsWith("data:") ? " Wrap data: URLs with `new URL`." : "";
+      let hint = "";
+      if (filename.startsWith("file:")) hint = " Wrap file:// URLs with `new URL`.";
+      if (filename.startsWith("data:")) hint = " Wrap data: URLs with `new URL`.";
       throw Object.assign(new TypeError("Worker filename must be absolute or begin with './' or '../'." + hint), { code: "ERR_WORKER_PATH" });
     }
     const path = internal.require("path").resolve(process.cwd(), filename);
@@ -735,10 +741,21 @@
     // `node` (whose operands are always files, so `run` would be a module name there).
     return { argv: ["--", path], name: path };
   }
-  function webEntry(target: { argv: string[]; name: string }, web: BunWasm.WebWorkerOptions) {
-    if (target.argv[0] === "--") return target;
-    const preloads = web.preload.map(path => `await import(${JSON.stringify(path)});`).join("\n");
-    return { argv: ["-e", preloads + "\n;import.meta.__bunwasm_workerEntry?.();\n" + target.argv[1]], name: target.name };
+  function dataSource(href: string) {
+    const { pathname } = new URL(href);
+    const comma = pathname.indexOf(",");
+    const encoded = pathname.slice(comma + 1);
+    if (pathname.slice(0, comma).endsWith(";base64")) return new TextDecoder().decode(native.base64Decode(encoded));
+    return decodeURIComponent(encoded);
+  }
+  function installEntry(argv: string[], source: string, web: BunWasm.WebWorkerOptions | null) {
+    if (argv[1] === DATA_ENTRY) {
+      argv[1] = source;
+      source = dataSource(source);
+    }
+    internal.workerEntryUrl = argv[1] === EVAL_ENTRY ? "blob:" + internal.randomUUID() : argv[1];
+    const preloads = web?.preload.map(path => `await import(${JSON.stringify(path)});`).join("") ?? "";
+    native.installWorkerSource(source, web ? preloads + "import.meta.__bunwasm_workerEntry?.(); " : "");
   }
   type ExecOption = { kind: "require"; value: string } | { kind: "flag"; value: string };
   const workerFlags = ["--no-warnings", "--no-deprecation", "--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--pending-deprecation", "--expose-gc", "--experimental-strip-types"];
@@ -770,9 +787,8 @@
     constructor(filename: unknown, rawOptions?: unknown) {
       super();
       const options = rawOptions == null ? {} : record(rawOptions);
-      const requested = entry(filename, options);
+      const target = entry(filename, options);
       const web = webOptions(options._web);
-      const target = web ? webEntry(requested, web) : requested;
       if (options.argv !== undefined && !Array.isArray(options.argv)) throw invalidArgument("argv");
       const argv = options.argv === undefined ? [] : Array.from(options.argv as unknown[], String);
       const exec = execArguments(options.execArgv);
@@ -787,7 +803,9 @@
       const [publicPort, childPort] = portOps.pair();
       this.#port = publicPort;
       let transferPlan: ReturnType<BunWasm.WorkerCodec["prepare"]>;
-      try { transferPlan = codec.prepare([options.workerData, Array.from(environmentData), childPort], transfers(options.transferList).concat([childPort]), { asText: true }); }
+      const initial = [options.workerData, Array.from(environmentData), childPort];
+      if (target.source !== undefined) initial.push(target.source);
+      try { transferPlan = codec.prepare(initial, transfers(options.transferList).concat([childPort]), { asText: true }); }
       catch (error) { publicPort.close(); childPort.close(); throw error; }
       const graph = transferPlan.graph;
       const group = options.env === SHARE_ENV ? envGroup : routeKey(this.#path);
@@ -916,8 +934,10 @@
   function encodeWorkerError(reported: unknown): BunWasm.WorkerErrorData {
     let error = isBuildError(reported) ? new SyntaxError(reported.message) : reported;
     let graph: Graph;
-    try { graph = strictCodec.encode(error, undefined, { asText: true }); }
-    catch {
+    try {
+      if (error instanceof Error) internal.mapUncaughtStack?.(error);
+      graph = strictCodec.encode(error, undefined, { asText: true });
+    } catch {
       error = Object.assign(new Error("Cannot serialize worker error"), { code: "ERR_WORKER_UNSERIALIZABLE_ERROR" });
       graph = strictCodec.encode(error);
     }
@@ -992,10 +1012,11 @@
     if (!config || !parentChannel) throw new Error("Missing worker initialization");
     if (start.kind !== START) throw new Error("The first frame of a worker has no data for its start");
     const initial = codec.decode(start.body?.graph);
-    if (!Array.isArray(initial) || initial.length !== 3 || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
+    if (!Array.isArray(initial) || !(initial.length === 3 || initial.length === 4 && typeof initial[3] === "string") || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
     exports.workerData = initial[0]; parentPort = initial[2]; exports.parentPort = parentPort;
     for (const pair of initial[1]) if (Array.isArray(pair) && pair.length === 2) environmentData.set(pair[0], pair[1]);
     process.argv = config.argv; process.execArgv = config.execArgv;
+    if (initial.length === 4) installEntry(config.argv, initial[3], config.web);
     // Node has these debugger and profiler stubs only on the main thread, and so does Bun.
     for (const name of ["_debugEnd", "_debugProcess", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"]) delete (process as unknown as Record<string, unknown>)[name];
     if (config.web) internal.require("bun").isMainThread = false;

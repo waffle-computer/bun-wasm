@@ -174,7 +174,7 @@ pub(crate) fn init(entry: Entry, state: Rc<State>, main_path: String) -> i32 {
     let entry = match &entry {
         Entry::File(_) => Record::new().set("kind", "file").set("main", main_path),
         Entry::Eval(code) => {
-            modules::eval_entry(&state, code);
+            modules::eval_entry(&state, code, "");
             Record::new().set("kind", "eval").set("main", main_path)
         }
         Entry::Test(args) => Record::new()

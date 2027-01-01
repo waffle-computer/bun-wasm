@@ -13,7 +13,8 @@
   function transferList(value: unknown): unknown[] {
     if (value == null) return [];
     if (typeof value !== "object" && typeof value !== "function") throw new TypeError("Type error");
-    const sequence = Symbol.iterator in value ? value : "transfer" in value ? value.transfer : [];
+    let sequence: unknown = value;
+    if (!(Symbol.iterator in value)) sequence = "transfer" in value ? value.transfer : [];
     if (sequence === null || (typeof sequence !== "object" && typeof sequence !== "function") || !(Symbol.iterator in sequence)) {
       throw new TypeError("Value is not a sequence");
     }
@@ -73,9 +74,7 @@
     if (specifier.startsWith("blob:")) {
       const blob = internal.require("object_urls").resolveObjectURL(specifier);
       if (!blob) return entryFailure(`ModuleNotFound resolving "${specifier}" (entry point)`);
-      const path = blob instanceof File ? blob.name : /typescript/.test(blob.type) ? "worker.ts" : "worker.js";
-      try { return { filename: internal.native.workerSource(new TextDecoder().decode(blob._bytes()), path), eval: true }; }
-      catch (error) { return { filename: `throw new SyntaxError(${JSON.stringify(error instanceof Error ? error.message : String(error))});`, eval: true }; }
+      return { filename: new TextDecoder().decode(blob._bytes()), eval: true, blobUrl: specifier };
     }
     const path = filePath(specifier);
     const resolved = resolveEntry(path);
@@ -107,7 +106,7 @@
         env: "env" in options ? options.env : undefined,
         execArgv: "execArgv" in options ? options.execArgv : undefined,
         workerData: "data" in options ? options.data : undefined,
-        eval: entry.eval, _web: { name, preload },
+        eval: entry.eval, _blobUrl: "blobUrl" in entry ? entry.blobUrl : undefined, _web: { name, preload },
       });
       this.threadId = this.#worker.threadId;
       this.#worker.on("online", () => { if (this.#phase === "running") this.dispatchEvent(new Event("open")); });

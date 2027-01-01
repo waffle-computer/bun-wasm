@@ -116,8 +116,8 @@ pub(crate) struct State {
     main: RefCell<String>,
     /// The entry point as given on the command line (for error messages).
     main_arg: RefCell<String>,
-    /// Virtual source passed directly to the registration parser.
-    eval_loader: Cell<Option<Loader>>,
+    /// A virtual TSX entry may start with web worker preloads.
+    eval_prologue: RefCell<Option<String>>,
     /// Transpiled sources by path, with their module format.
     sources: RefCell<HashMap<String, (Rc<str>, modules::Format)>>,
     /// Content digest of each file the caches above and below were built from.
@@ -170,7 +170,7 @@ impl State {
             transpiler,
             main: RefCell::new(String::new()),
             main_arg: RefCell::new(String::new()),
-            eval_loader: Cell::new(None),
+            eval_prologue: RefCell::new(None),
             sources: RefCell::new(HashMap::new()),
             source_digests: RefCell::new(HashMap::new()),
             fresh_source: RefCell::new(None),

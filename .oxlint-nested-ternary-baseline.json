@@ -145,18 +145,11 @@
       "571ed363d4072dc5",
       "dcbda2c2c1f88825"
     ],
-    "crates/bunwasm-runtime/src/js/web_worker.ts": [
-      "6f8e004a24c626ad",
-      "ff965c820bb47679"
-    ],
     "crates/bunwasm-runtime/src/js/websocket.ts": [
       "2888da2968b2a271",
       "3c965eee5260f7bb",
       "4b8c9e583dc6af36",
       "970235024828db25"
-    ],
-    "crates/bunwasm-runtime/src/js/worker_threads.ts": [
-      "d9787cf26a46b78e"
     ],
     "crates/bunwasm-runtime/src/js/x509.ts": [
       "18d5705d544268d1"

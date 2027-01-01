@@ -1511,12 +1511,9 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     let st = state.clone();
     t.add("modulePath", move |a| Ok(st.module_path(a.str(0)?).into()));
     let st = state.clone();
-    t.add("workerSource", move |a| {
-        let path = a.str(1)?;
-        st.transpiler
-            .transpile(a.str(0)?, path, crate::transpiler::Loader::from_path(path))
-            .map(Val::from)
-            .map_err(NativeError::syntax_error)
+    t.add("installWorkerSource", move |a| {
+        modules::eval_entry(&st, a.str(0)?, a.str(1)?);
+        ok()
     });
     let st = state.clone();
     t.add("hotPrepare", move |a| {

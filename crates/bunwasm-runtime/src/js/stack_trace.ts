@@ -123,6 +123,12 @@
     internal.require("host_call_sites");
   } else {
     replaceStackAccessor(Object.getOwnPropertyDescriptor(Error.prototype, "stack"));
+    // WebKit stores its own text on the error. Map native module frames while
+    // the worker that knows their source URLs and positions is still alive.
+    if (!internal.formatsEveryStack) internal.mapUncaughtStack = error => {
+      const raw = Object.getOwnPropertyDescriptor(error, "stack")?.value;
+      if (typeof raw === "string" && raw.includes("@blob:")) store(error, defaultText(error, raw));
+    };
     internal.defineHidden(Error, {
       captureStackTrace: function captureStackTrace(target: { stack?: unknown }, constructorOpt?: unknown) {
         validateCaptureTarget(target);

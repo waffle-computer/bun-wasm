@@ -93,6 +93,7 @@
   }
 
   function formatPosition(file, line, col) {
+    if (internal.workerEntryUrl && file === internal.mainPath) file = internal.workerEntryUrl;
     if (typeof line !== "number") return file;
     if (typeof col !== "number") return `${file}:${line}`;
     return `${file}:${line}:${col}`;

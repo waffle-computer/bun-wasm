@@ -376,13 +376,15 @@ fn read_stdin() -> std::io::Result<Vec<u8>> {
 impl State {
     /// An ES module that exports the registration record for the prepared source.
     pub fn module_record(&self, name: &str, code: &str) -> Result<String, NativeError> {
-        let source = esm_source(self, name, code);
-        // Files have already been transpiled. Bun parses the virtual entry as TSX.
-        let loader = self
-            .eval_loader
-            .get()
-            .filter(|_| name == *self.main.borrow())
-            .unwrap_or(SourceLoader::Js);
+        // Preloads stay in the mapped prologue so the user's first line is still line 1.
+        let prologue = self.eval_prologue.borrow();
+        let extra = prologue.as_deref().filter(|_| name == *self.main.borrow());
+        let source = esm_source_with(self, name, code, extra.unwrap_or_default());
+        let loader = if extra.is_some() {
+            SourceLoader::Tsx
+        } else {
+            SourceLoader::Js
+        };
         let out = self
             .transpiler
             .register_module(&source, name, loader)
@@ -448,7 +450,7 @@ impl State {
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
         let cacheable =
             !oxc_memory::depends_on_binary(path) && !rolldown_memory::depends_on_binary(path);
-        if (stdin || self.eval_loader.get().is_some() && path == *self.main.borrow())
+        if (stdin || self.eval_prologue.borrow().is_some() && path == *self.main.borrow())
             && let Some(hit) = self.sources.borrow().get(path)
         {
             return Ok(hit.clone());
@@ -769,14 +771,7 @@ pub fn polyfill_source(name: &str) -> Option<&'static str> {
     POLYFILLS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
-/// ESM source for a module file: the prologue (recorded for stack-position
-/// fixups) plus the code.
-pub fn esm_source(state: &State, name: &str, code: &str) -> String {
-    esm_source_with(state, name, code, "")
-}
-
-/// [`esm_source`] with `extra` code put first on line 1 (the host engine's
-/// `import.meta` set-up).
+/// Prefix a module with the host or worker setup and record its position shift.
 pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> String {
     let entry = !state.main_arg.borrow().is_empty() && name == state.main.borrow().as_str();
     let worker = if entry {
@@ -791,8 +786,8 @@ pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> St
 }
 
 /// Replace the source of the virtual entry before the host imports it.
-pub fn eval_entry(state: &State, code: &str) {
-    state.eval_loader.set(Some(SourceLoader::Tsx));
+pub fn eval_entry(state: &State, code: &str, prologue: &str) {
+    state.eval_prologue.replace(Some(prologue.to_owned()));
     state
         .sources
         .borrow_mut()
@@ -904,7 +899,7 @@ mod tests {
         let source = "console.log(require('fs'), import.meta.url);";
         assert_eq!(
             state.module_record("/m.mjs", source).unwrap(),
-            esm_source(&state, "/m.mjs", source)
+            esm_source_with(&state, "/m.mjs", source, "")
         );
         assert!(state.positions.borrow()["/m.mjs"].record.is_some());
     }
@@ -1072,7 +1067,7 @@ mod tests {
         let name = dir.join("[eval]").to_string_lossy().into_owned();
         std::fs::write(&name, "throw 1").unwrap();
         state.main.replace(name.clone());
-        eval_entry(&state, "console.log(1)");
+        eval_entry(&state, "console.log(1)", "");
         assert_eq!(&*state.load_source(&name).unwrap().0, "console.log(1)");
         std::fs::remove_dir_all(&dir).unwrap();
     }

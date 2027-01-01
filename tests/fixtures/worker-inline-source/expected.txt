@@ -1,0 +1,17 @@
+uncaught worker error
+eval 102400
+eval 204800
+eval 5242880
+eval syntax error
+data 102400
+data 204800
+data 5242880
+data syntax error
+web data 102400
+web data 204800
+web data 5242880
+web data syntax error
+web blob 102400
+web blob 204800
+web blob 5242880
+web blob syntax error
