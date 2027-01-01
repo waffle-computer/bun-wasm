@@ -912,7 +912,13 @@ fn install_statements(t: &mut Table, reg: &Shared) {
         unsafe { ffi::sqlite3_reset(stmt) };
         let found = step(stmt)?;
         let types = (0..count)
-            .map(|i| Val::from(if found { type_name(unsafe { ffi::sqlite3_column_type(stmt, i) }) } else { "NULL" }))
+            .map(|i| {
+                Val::from(if found {
+                    type_name(unsafe { ffi::sqlite3_column_type(stmt, i) })
+                } else {
+                    "NULL"
+                })
+            })
             .collect();
         unsafe { ffi::sqlite3_reset(stmt) };
         Ok(Val::Array(types))
