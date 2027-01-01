@@ -899,20 +899,26 @@ fn install_statements(t: &mut Table, reg: &Shared) {
         ))
     });
     let r = reg.clone();
-    t.add("sqlite.columnTypes", move |a| {
+    t.add("sqlite.readOnly", move |a| {
         let stmt = r.borrow().live_stmt(handle(&a, 0)?)?;
         // SAFETY: `stmt` is live.
-        if unsafe { ffi::sqlite3_stmt_readonly(stmt) } == 0 {
-            return Err(throw_error(
-                "columnTypes is not available for non-read-only statements (INSERT, UPDATE, DELETE, etc.)",
-            ));
-        }
-        // Types of the first row: safe to step a read-only statement.
+        Ok((unsafe { ffi::sqlite3_stmt_readonly(stmt) } != 0).into())
+    });
+    let r = reg.clone();
+    // Types of the first row. This steps the statement, so the caller passes only a read-only one.
+    t.add("sqlite.columnTypes", move |a| {
+        let stmt = r.borrow().live_stmt(handle(&a, 0)?)?;
         let count = unsafe { ffi::sqlite3_column_count(stmt) };
         unsafe { ffi::sqlite3_reset(stmt) };
         let found = step(stmt)?;
         let types = (0..count)
-            .map(|i| Val::from(if found { type_name(unsafe { ffi::sqlite3_column_type(stmt, i) }) } else { "NULL" }))
+            .map(|i| {
+                Val::from(if found {
+                    type_name(unsafe { ffi::sqlite3_column_type(stmt, i) })
+                } else {
+                    "NULL"
+                })
+            })
             .collect();
         unsafe { ffi::sqlite3_reset(stmt) };
         Ok(Val::Array(types))

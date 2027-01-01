@@ -111,17 +111,13 @@
 
   // A JS value as something native.sqlite binds: null, boolean, number,
   // bigint, string or Uint8Array.
-  function bindable(value: unknown, safeIntegers: boolean): BunWasm.SQLiteBinding {
+  function bindable(value: unknown): BunWasm.SQLiteBinding {
     if (value === undefined || value === null) return null;
     switch (typeof value) {
       case "boolean":
       case "number":
       case "string":
-        return value;
       case "bigint":
-        if (safeIntegers && BigInt.asIntN(64, value) !== value) {
-          throw new RangeError(`BigInt value '${value}' is out of range`);
-        }
         return value;
       case "function":
       case "object":
@@ -130,71 +126,81 @@
         break;
     }
     if (value instanceof Uint8Array) return value;
-    if (isTypedArray(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    throw new TypeError("Binding expected string, TypedArray, boolean, number, bigint or null");
-  }
-
-  function missing(name: string | number) {
-    return new Error(`Missing parameter "${name}"`);
-  }
-
-  // Parameter names after the prefix ($, :, @, ?) in strict mode.
-  function keyOf(name: string, strict: boolean) {
-    return strict ? name.slice(1) : name;
-  }
-
-  const isNumber = (key: string) => /^[0-9]+$/.test(key);
-
-  // Strict mode with `?NNN` parameters: keys are 1-based positions.
-  function hasNumberedNames(names: (string | null)[], strict: boolean) {
-    return strict && names.some((name) => name !== null && isNumber(name.slice(1)));
-  }
-
-  function numberedKey(name: string | null, i: number) {
-    if (name === null) return i;
-    const key = name.slice(1);
-    return isNumber(key) ? Number(key) - 1 : key;
-  }
-
-  // Positional values for an object of named (or indexed) parameters.
-  // Missing keys bind NULL, or throw in strict mode.
-  function objectValues(target: Record<string | number, unknown>, names: (string | null)[], strict: boolean, safeIntegers: boolean) {
-    const numbered = hasNumberedNames(names, strict);
-    const onlyIndexed = names.every((name) => name === null);
-    return Array.from(names, (name, i) => {
-      if (numbered) {
-        const key = numberedKey(name, i);
-        if (hasOwn(target, key)) return bindable(target[key], safeIntegers);
-        throw missing(name === null ? `?${i + 1}` : name);
-      }
-      const key = name === null ? i : keyOf(name, strict);
-      if (hasOwn(target, key)) return bindable(target[key], safeIntegers);
-      if (!strict) return null;
-      throw missing(onlyIndexed ? i + 1 : key);
-    });
-  }
-
-  // Positional values for `bindings` (an array or an object of named
-  // parameters) given the statement's parameter names (null for `?`).
-  function toValues(bindings: unknown, names: (string | null)[], strict: boolean, safeIntegers: boolean) {
-    if (!isArray(bindings)) {
-      if (bindings === null || typeof bindings !== "object") throw new Error("Expected array");
-      return objectValues(bindings as Record<string | number, unknown>, names, strict, safeIntegers);
+    if (!isTypedArray(value) && !isAnyArrayBuffer(value)) {
+      throw new TypeError("Binding expected string, TypedArray, boolean, number, bigint or null");
     }
-    if (bindings.length === 0) return [];
-    if (bindings.length !== names.length) {
-      throw new Error(`SQLite query expected ${names.length} values, received ${bindings.length}`);
-    }
-    return Array.from(bindings, (value) => bindable(value, safeIntegers));
+    const buffer = isTypedArray(value) ? value.buffer : value;
+    // A detached buffer binds as an empty blob. Its views throw when read.
+    if (buffer.byteLength === 0) return new Uint8Array(0);
+    return isTypedArray(value) ? new Uint8Array(buffer, value.byteOffset, value.byteLength) : new Uint8Array(buffer);
   }
 
-  // Bun's calling convention: `(a, b)` and `([a, b])` bind positionally,
-  // `({ $a })` by name. Returns the bindings value, or undefined for none.
-  function bindingsOf(args: unknown[]) {
-    if (args.length === 0) return undefined;
-    const arg0 = args[0];
-    if (!isArray(arg0) && (!arg0 || typeof arg0 !== "object" || isTypedArray(arg0))) return args;
-    return arg0;
+  // `copy` keeps the bytes as they are now, for when reading the next value can run a getter.
+  function append(values: BunWasm.SQLiteBinding[], value: unknown, safeIntegers: boolean, copy: boolean) {
+    if (safeIntegers && typeof value === "bigint" && BigInt.asIntN(64, value) !== value) {
+      // Only this failure also drops the values before it, as in Bun.
+      values.length = 0;
+      throw new RangeError(`BigInt value '${value}' is out of range`);
+    }
+    const bound = bindable(value);
+    const copied = copy && bound instanceof Uint8Array && bound.byteLength > 0;
+    values.push(copied ? new Uint8Array(bound) : bound);
+  }
+
+  // A parameter's key without its prefix ($, :, @). `?` and `?NNN` go by position.
+  function bareKey(name: string | null, i: number) {
+    return name === null || name.startsWith("?") ? i : name.slice(1);
+  }
+
+  // Bun names a missing parameter without its prefix, unless the statement also has numbered ones.
+  function missing(names: readonly (string | null)[], i: number) {
+    const name = names[i];
+    if (name === null) return new Error(`Missing parameter "?${i + 1}"`);
+    const numbered = names.some((other) => other !== null && /^(?:\?|.(?:0|[1-9][0-9]*)$)/.test(other));
+    return new Error(`Missing parameter "${numbered ? name : name.slice(1)}"`);
+  }
+
+  // The parameter's value: strict mode tries the bare key first, otherwise the
+  // exact name wins. Missing keys bind NULL, or throw in strict mode.
+  function namedValue(target: Record<string | number, unknown>, names: readonly (string | null)[], i: number, strict: boolean) {
+    const bare = bareKey(names[i], i);
+    const exact = names[i] ?? bare;
+    const first = strict ? bare : exact;
+    const second = strict ? exact : bare;
+    if (hasOwn(target, first)) return target[first];
+    if (hasOwn(target, second)) return target[second];
+    if (strict) throw missing(names, i);
+    return null;
+  }
+
+  // Objects that are a value (one that cannot be bound unless it holds bytes),
+  // not named parameters.
+  const valueTags = new Set(
+    ["Date", "RegExp", "Error", "Number", "String", "Boolean", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "Promise", "ArrayBuffer", "SharedArrayBuffer",
+      "URL", "URLSearchParams", "Blob", "File", "FormData", "Headers", "Request", "Response"].map((name) => `[object ${name}]`),
+  );
+
+  function holdsNamedParameters(value: unknown): value is Record<string | number, unknown> {
+    if (value === null || typeof value !== "object" || isTypedArray(value)) return false;
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) return true;
+    return !valueTags.has(Object.prototype.toString.call(value));
+  }
+
+  // Adds a call's values to `values` in parameter order. Bun's calling convention: `(a, b)` and `([a, b])` bind
+  // positionally, `({ $a })` by name. After a failure `values` holds what Bun would have bound until then.
+  function readBindings(values: BunWasm.SQLiteBinding[], args: readonly unknown[], names: readonly (string | null)[], strict: boolean, safeIntegers: boolean) {
+    const first = args[0];
+    const listed = isArray(first);
+    if (!listed && holdsNamedParameters(first)) {
+      for (let i = 0; i < names.length; i++) append(values, namedValue(first, names, i, strict), safeIntegers, i + 1 < names.length);
+      return;
+    }
+    const list = listed ? first : args;
+    const count = list.length;
+    if (count === 0) return;
+    if (count !== names.length) throw new Error(`SQLite query expected ${names.length} values, received ${count}`);
+    for (let i = 0; i < count; i++) append(values, list[i], safeIntegers, listed && i + 1 < count);
   }
 
   // --- Statement -------------------------------------------------------------
@@ -208,6 +214,9 @@
     #strict: boolean;
     #safeIntegers: boolean;
     #proto: object | null = null;
+    // Counts what took the statement's one cursor, so that an iterator notices. Raise it only right before a native
+    // call that resets the statement: a replaced iterator leaves the reset, and with it the commit, to that call.
+    #runs = 0;
 
     // `params` (from `db.prepare(sql, params)`) are bound right away.
     constructor(id: BunWasm.SQLiteStatementHandle, db: Database, internalFlags: number, params?: unknown) {
@@ -218,16 +227,30 @@
       this.#safeIntegers = (internalFlags & kSafeIntegersFlag) !== 0;
       statementCleanup.register(this, id);
       if (params === undefined || params === null) return;
-      if (typeof params !== "object") throw new TypeError("Expected bindings to be an object or array");
-      sql.bind(id, toValues(params, this.#names, this.#strict, this.#safeIntegers));
+      // Bun drops a single value that doesn't fit: `texts.map(db.prepare, db)` passes the index.
+      if (this.#names.length !== 1 && !isArray(params) && !holdsNamedParameters(params)) return;
+      sql.bind(id, this.#read([params]));
+    }
+
+    #read(args: readonly unknown[]) {
+      const values: BunWasm.SQLiteBinding[] = [];
+      try {
+        readBindings(values, args, this.#names, this.#strict, this.#safeIntegers);
+      } catch (error) {
+        // The next call without arguments must not reuse what an earlier call bound.
+        this.#runs++;
+        sql.bind(this.#id, values);
+        throw error;
+      }
+      return values;
     }
 
     // Values to bind for a call's arguments, or undefined to keep the
-    // previous bindings.
-    #values(args: unknown[]) {
-      const bindings = bindingsOf(args);
-      if (bindings === undefined) return undefined;
-      return toValues(bindings, this.#names, this.#strict, this.#safeIntegers);
+    // previous bindings. Without parameters Bun ignores the arguments.
+    #values(args: readonly unknown[]) {
+      const values = args.length === 0 || this.#names.length === 0 ? undefined : this.#read(args);
+      this.#runs++;
+      return values;
     }
 
     #shape<Row extends BunWasm.SQLiteRow | null>(row: Row): Row {
@@ -260,12 +283,16 @@
 
     *iterate(...args: unknown[]) {
       const values = this.#values(args);
+      const run = this.#runs;
       try {
         for (let row = sql.next(this.#id, values, true, this.#safeIntegers); row !== null; row = sql.next(this.#id, undefined, false, this.#safeIntegers)) {
           yield this.#shape(row);
+          if (this.#runs !== run) {
+            throw new Error("This iterator was invalidated: its statement was run again. Use db.prepare() to get a statement with a cursor of its own.");
+          }
         }
       } finally {
-        sql.reset(this.#id);
+        if (this.#runs === run) sql.reset(this.#id);
       }
     }
 
@@ -311,6 +338,10 @@
     }
 
     get columnTypes() {
+      if (!sql.readOnly(this.#id)) {
+        throw new Error("columnTypes is not available for non-read-only statements (INSERT, UPDATE, DELETE, etc.)");
+      }
+      this.#runs++;
       return sql.columnTypes(this.#id);
     }
 
@@ -462,17 +493,11 @@
     run(query: unknown, ...params: unknown[]) {
       const strict = (this.#internalFlags & kStrictFlag) !== 0;
       const safeIntegers = (this.#internalFlags & kSafeIntegersFlag) !== 0;
-      const bindings = bindingsOf(params);
-      if (bindings !== undefined && (bindings === null || typeof bindings !== "object")) {
-        throw new TypeError("Expected bindings to be an object or array");
-      }
       const text = String(query);
       // Bind to the first statement's parameters (by their names).
-      let values: BunWasm.SQLiteBinding[] | null = null;
-      if (bindings !== undefined) {
-        const names = sql.firstParamNames(this.#handle, text);
-        if (names !== null) values = toValues(bindings, names, strict, safeIntegers);
-      }
+      const names = params.length > 0 ? sql.firstParamNames(this.#handle, text) : null;
+      const values: BunWasm.SQLiteBinding[] | null = names === null ? null : [];
+      if (names !== null && values !== null) readBindings(values, params, names, strict, safeIntegers);
       const [changes, lastInsertRowid] = sql.exec(this.#handle, text, values, safeIntegers);
       return { changes, lastInsertRowid };
     }
