@@ -11,7 +11,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::io::{self, BufWriter, Write};
+use std::fs::File;
+use std::io::{self, Write};
+use std::mem::ManuallyDrop;
+use std::os::fd::FromRawFd;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -135,7 +138,6 @@ pub(crate) struct State {
     last_original: RefCell<Option<(String, Rc<str>)>>,
     /// Cached line spans and UTF-16 column checkpoints for stack-frame lookups.
     source_columns: RefCell<source_column::SourceIndexCache>,
-    stdout: RefCell<BufWriter<io::Stdout>>,
     /// Set when `process.nextTick` queued work.
     tick_pending: Cell<bool>,
     fds: RefCell<natives::FdTable>,
@@ -177,7 +179,6 @@ impl State {
             source_generation: Cell::new(0),
             last_original: RefCell::new(None),
             source_columns: RefCell::new(source_column::SourceIndexCache::default()),
-            stdout: RefCell::new(BufWriter::with_capacity(16 * 1024, io::stdout())),
             tick_pending: Cell::new(false),
             fds: RefCell::new(natives::FdTable::default()),
             directories: Rc::new(RefCell::new(directory::Directories::default())),
@@ -202,24 +203,6 @@ impl State {
             .unwrap_or_else(|| "/".to_owned())
     }
 
-    pub(crate) fn write_stdout(&self, bytes: &[u8]) -> io::Result<()> {
-        self.stdout.borrow_mut().write_all(bytes)
-    }
-
-    pub(crate) fn write_stderr(&self, bytes: &[u8]) -> io::Result<()> {
-        // Keep stdout and stderr ordered relative to each other.
-        self.flush();
-        io::stderr().write_all(bytes)
-    }
-
-    pub(crate) fn flush_stdout(&self) -> io::Result<()> {
-        self.stdout.borrow_mut().flush()
-    }
-
-    pub(crate) fn flush(&self) {
-        let _ = self.flush_stdout();
-    }
-
     pub(crate) fn dispose_tls(&self) {
         self.tls.borrow_mut().dispose();
     }
@@ -227,10 +210,25 @@ impl State {
     pub(crate) fn exit(&self, code: i32) -> ! {
         self.dispose_tls();
         self.directories.borrow_mut().close_all();
-        self.flush();
         bunwasm_process::restore_terminal().ok();
         std::process::exit(code)
     }
+}
+
+/// Writes at once, as Bun does. `io::stdout()` keeps what follows the last line break, and a signal
+/// can end this process at any moment.
+pub(crate) fn write_stdout(bytes: &[u8]) -> io::Result<()> {
+    // SAFETY: the descriptor stays open, because this file is never dropped.
+    let stdout = ManuallyDrop::new(unsafe { File::from_raw_fd(libc::STDOUT_FILENO) });
+    match (&*stdout).write_all(bytes) {
+        // As `io::stdout()` does for a program that has none.
+        Err(error) if error.raw_os_error() == Some(libc::EBADF) => Ok(()),
+        result => result,
+    }
+}
+
+pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
+    io::stderr().write_all(bytes)
 }
 
 pub fn run(options: Options) -> i32 {

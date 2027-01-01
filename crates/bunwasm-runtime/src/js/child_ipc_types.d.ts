@@ -1,5 +1,8 @@
 declare namespace BunWasm {
   interface IpcDescriptors { input: number; output: number }
+  type IpcSerialization = "json" | "advanced";
+  /** Both ends write messages as the parent has asked for. */
+  interface IpcEnds extends IpcDescriptors { serialization: IpcSerialization }
   interface ChildIpc {
     readonly connected: boolean;
     send(message: unknown, handle?: unknown, options?: unknown, callback?: unknown): boolean;
@@ -11,9 +14,16 @@ declare namespace BunWasm {
     end(error?: Error): void;
     ref(): ChildIpc;
     unref(): ChildIpc;
+    /** Whether the child itself keeps its parent alive, which the channel does too until it is told otherwise. */
+    followChild(referenced: boolean): void;
   }
   interface Internal {
-    require(name: "child_ipc"): { open(target: NodeEmitter, descriptors: IpcDescriptors, childSide?: boolean): ChildIpc; initialize(): void };
+    require(name: "child_ipc"): {
+      open(target: NodeEmitter, ends: IpcEnds, childSide?: boolean): ChildIpc;
+      initialize(): void;
+      bunSerialization(value: unknown): IpcSerialization;
+      nodeSerialization(value: unknown): IpcSerialization;
+    };
     nextTick(callback: () => unknown): void;
     concatBytes(chunks: Uint8Array[]): Uint8Array;
   }

@@ -20,6 +20,7 @@ function workerFixture(native: { resolve(): string; stat(): { mode: number } }) 
   const factory = runInNewContext(source, { EventTarget, Event, MessageEvent, ErrorEvent, CloseEvent, URL, Blob, File, DOMException, setImmediate });
   const implementation = factory({
     primordials: { Boolean },
+    web: { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent },
     require(name: string) {
       if (name === "worker_threads") return { Worker: ThreadWorker };
       if (name === "process") return { cwd: () => "/app", emit() {} };

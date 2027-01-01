@@ -1,6 +1,7 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent } = internal.web;
   const threads = internal.require("worker_threads");
   const process = internal.require("process");
   type Phase = "running" | "terminating" | "closed";

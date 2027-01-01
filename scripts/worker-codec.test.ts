@@ -26,6 +26,7 @@ function codec() {
   });
   const implementation = factory({
     primordials: { Boolean },
+    web: { DOMException, EventTarget },
     native: {
       base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
       base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),
@@ -58,7 +59,7 @@ test("process.env keeps object cloning when its tag says Promise, Error, or BigI
 
 test("ordinary proxies remain uncloneable", () => {
   const { implementation, ordinaryProxy } = codec();
-  expect(() => implementation.encode(ordinaryProxy)).toThrow("The object cannot be cloned");
+  expect(() => implementation.encode(ordinaryProxy)).toThrow("The object can not be cloned.");
 });
 
 test("error fields match Bun structuredClone after JSON graph serialization", () => {

@@ -140,8 +140,9 @@
     profile() {},
     profileEnd() {},
     timeStamp() {},
+    // The only one here that tells of an error, as in Bun.
     write(...args: unknown[]) {
-      for (const a of args) native.writeStdout(typeof a === "string" ? a : internal.toUint8(a));
+      for (const a of args) native.writeStdout(typeof a === "string" ? a : internal.toUint8(a), true);
     },
   };
 

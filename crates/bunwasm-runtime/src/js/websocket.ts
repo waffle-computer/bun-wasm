@@ -3,6 +3,7 @@
 (function (internal: BunWasm.WebSocketInternal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent } = internal.web;
   const { Buffer } = internal.require("buffer");
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });

@@ -11,6 +11,9 @@ use crate::natives::{Table, write_once_natives};
 const DEFAULT_READ_BYTES: f64 = 65536.0;
 const MAX_READ_BYTES: f64 = 16.0 * 1024.0 * 1024.0;
 
+/// What a shell says of a process that SIGABRT has ended.
+const ABORT_STATUS: i32 = 128 + libc::SIGABRT;
+
 fn refused(errno: Errno) -> Val {
     (-errno).into()
 }
@@ -158,12 +161,7 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
         Ok(process::umask(mask).into())
     });
     t.add("procCanRun", |a| Ok(process::can_run(a.str(0)?).into()));
-    let st = state.clone();
-    t.add("procSpawn", move |a| {
-        // What this process has printed comes before what its child prints.
-        st.flush();
-        spawn(a)
-    });
+    t.add("procSpawn", spawn);
     t.add("procPipe", pipe);
     t.add("procAdopt", |a| done(process::adopt(a.i32(0)?)));
     t.add("procClose", |a| done(process::close(a.i32(0)?)));
@@ -172,6 +170,11 @@ pub fn install(t: &mut Table, state: &Rc<State>) {
     write_once_natives(t, write);
     t.add("procWait", wait);
     t.add("procKill", |a| done(process::kill(a.i32(0)?, a.i32(1)?)));
+    let st = state.clone();
+    t.add("abort", move |_| {
+        let _ = process::abort();
+        st.exit(ABORT_STATUS)
+    });
     t.add("procPoll", |a| {
         let watched = watches(a.bytes(0)?)?;
         number(process::poll(&watched, a.i32(1)?).map(i32::from))

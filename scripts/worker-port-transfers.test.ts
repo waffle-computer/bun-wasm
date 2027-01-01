@@ -122,7 +122,7 @@ for (const [end, when] of [["this", "closes"], ["this", "has closed"], ["the oth
   if (when === "has closed") await until(isOver, pair.pump);
   port1.postMessage({ plain, port: inner.port2 }, [plain, inner.port2]);
   expect(plain.byteLength).toBe(0);
-  expect(() => port1.postMessage(() => {})).toThrow("cannot be cloned");
+  expect(() => port1.postMessage(() => {})).toThrow("can not be cloned");
   await until(isClosed, pair.pump);
   await expectNothingLeft(pair);
 });

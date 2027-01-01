@@ -40,8 +40,7 @@ change before writing that sidecar; browser acceptance and publication can consu
 implementation. Its open-file table stores real descriptors, allowing inherited fd3/fd4 resources
 to use the same read/write/fstat/ftruncate namespace and preserving shared open-file cursors. Empty
 reads and writes validate descriptors, negative closes return EBADF, interrupted writes retry, and later failures return committed partial
-progress. Direct writes flush both output streams first because inherited descriptors can alias
-stdout or stderr. Native inherited fstat preserves the libc mode, including pipes and devices.
+progress. Native inherited fstat preserves the libc mode, including pipes and devices.
 On WASI, preview1 has no FIFO tag. After the ordinary fstat capability check, the original
 adapter consults `runtime_proc.fd_kind` and restores FIFO bits only for an explicit pipe kind.
 UNKNOWN remains unknown rather than becoming a pipe. Device, socket and filesystem modes

@@ -1297,7 +1297,6 @@ class EngineHost {
     // native `await` chains) after V8's microtask queue has emptied and ahead of the next
     // timer or immediate.
     if (this.ticks?.drainBeforeTurn()) {
-      this.flush();
       if (this.exited) return;
       this.idleWait = false;
       return this.schedule(0);
@@ -1312,7 +1311,6 @@ class EngineHost {
     const pumpsIo = isAlive && !(next === 0 && this.internal.ioPumped);
     if (pumpsIo && step(() => this.guard(() => this.internal.pumpIo(next !== 0), true)) && next !== 0) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
-    this.flush();
     if (this.exited) return;
     // Bun's is_event_loop_alive: an error an 'unhandledRejection' listener threw and no handler
     // claimed stops the loop, without 'beforeExit' (bootstrap.js loopStopped).
@@ -1370,14 +1368,6 @@ class EngineHost {
     return undefined;
   }
 
-  flush() {
-    try {
-      this.native.flushOutput();
-    } catch {
-      // the wasm is gone
-    }
-  }
-
   /** Run `fn`; uncaught errors go to process.on("uncaughtException") or end the run. */
   guard(fn, fallback) {
     try {
@@ -1431,8 +1421,6 @@ class EngineHost {
       try { this.native?.tlsDispose(); }
       catch (error) { recordCleanupError(error); }
       try { this.native?.closeAllDirs(); }
-      catch (error) { recordCleanupError(error); }
-      try { this.flush(); }
       catch (error) { recordCleanupError(error); }
       if (this.timer !== null) nativeClearTimeout(this.timer);
       this.newsListener?.stop();

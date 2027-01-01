@@ -55,7 +55,7 @@ function hostContext(native: boolean): Context {
     const FIRST_WATCH = 40;
     const state = { reads: [], closed: [], writable: false, fd: 10, exited: false, accepted: [8], input: [] };
     const native = Object.assign(host.valueNatives(), kernel.native, {
-      now: () => Date.now(), flushOutput() {}, wake() {},
+      now: () => Date.now(), wake() {},
       platformInfo: { version: "control" }, domainToASCII: value => value,
       isatty: () => false, cwd: () => "/work", stat: () => ({ mode: 0o040755 }), fstat: () => ({ mode: 0o010000 }),
       procRead: fd => {

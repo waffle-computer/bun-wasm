@@ -110,6 +110,7 @@ declare namespace BunWasm {
     runMicrotasks(): void;
     isExecutionUnwind?(error: unknown): boolean;
     exit(code?: number): never;
+    abort(): never;
   }
 
   type GlobScanOptions = Parameters<Native["globScan"]> extends [pattern: string, ...options: infer Options] ? Options : never;
@@ -189,7 +190,7 @@ declare namespace BunWasm {
   interface Internal {
     require(name: "events"): { new(options?: { captureRejections?: boolean }): NodeEmitter; call(target: object): void; prototype: NodeEmitter };
     require(name: "v8"): { serialize(value: unknown): BufferBytes; deserialize(value: unknown): unknown };
-    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown };
+    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown; readonly uncloneableTags: ReadonlySet<string> };
     /** The ports and broadcast channels that keep the loop alive. A set, so that taking and
      * dropping a reference are each one operation that does nothing when repeated. */
     messagePortRefs: Set<object>;
@@ -311,7 +312,7 @@ declare namespace BunWasm {
       addAbortSignal: unknown;
     };
   }
-  interface Internal { web: { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
+  interface Internal { web: Pick<typeof globalThis, "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
   type HTMLHandlerKind = "element" | "comments" | "text" | "doctype" | "end" | "endTag";
   interface HTMLStepEvent { handler: number; kind: HTMLHandlerKind }
   interface HTMLStep { output: Uint8Array; event?: HTMLStepEvent }
@@ -586,8 +587,8 @@ declare namespace BunWasm {
     chdir(path: string): void;
     nanoseconds(): number;
     isatty(fd: number): boolean;
-    writeStdout(bytes: string | Uint8Array, flush?: boolean): void;
-    writeStderr(bytes: string | Uint8Array, flush?: boolean): void;
+    writeStdout(bytes: string | Uint8Array, throws?: boolean): void;
+    writeStderr(bytes: string | Uint8Array, throws?: boolean): void;
     readStdin(): Uint8Array;
     memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   }

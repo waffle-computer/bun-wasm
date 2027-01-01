@@ -13,7 +13,10 @@ or fall back to a second serializer. Both fork processes use the same adapter.
 
 The graph preserves cycles, repeated object identity, undefined, NaN, negative
 zero, BigInt, Maps, Sets, typed arrays, and Error type and message. Serialization
-does not transfer or detach ArrayBuffers. MessagePorts remain unsupported and
+does not transfer or detach ArrayBuffers. `value_codec.ts` holds the codec with its hooks. Advanced messages of
+[child processes](child-process-ipc.md) use the same one. The memory of a process means nothing to another, so a
+SharedArrayBuffer becomes an ArrayBuffer with the same bytes, as in Bun, and a Buffer over one stays a Buffer. A DOMException keeps its class and name.
+Objects that only have state inside, like `URL`, `Headers` and iterators, throw as in Bun. MessagePorts remain unsupported and
 throw rather than becoming empty objects. Deserialization rejects invalid UTF-8, validates the marker and graph, and
 respects a byte view's offset and length.
 
@@ -55,7 +58,7 @@ controls alone do not establish either result.
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| `v8.ts` and `builtins.js` node:v8 entry | Host feature | Original byte serializer using the worker graph. |
+| `v8.ts`, `value_codec.ts` and `builtins.js` node:v8 entry | Host feature | Original byte serializer using the worker graph. |
 | `worker_codec.ts` Buffer and validation helpers, `worker_protocol.d.ts` tuple and optional hook | Host feature | Original opt-in Buffer alias preservation and graph validation without changing default worker encoding. |
 | `runtime.d.ts` | Host feature | Typed Buffer identity and serializer module contracts. |
 
