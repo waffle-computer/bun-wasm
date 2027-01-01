@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,18 +100,29 @@ function expectedStatus(mode: string, signal: "SIGINT" | "SIGTERM" | undefined) 
   if (mode === "failed-browser") return 137;
   return mode === "quick-launcher" ? 7 : 124;
 }
+/** One run under a deadline. A run that was not up in time says nothing about teardown and keeps only the tool's stderr. */
+export type Attempt<T> = { up: true; value: T } | { up: false; stderr: string };
 /**
- * Runs a command under a deadline that must find it up. Startup has no bound on a busy machine, and a
- * command that dies while it starts says nothing about its teardown. `attempt` resolves to undefined
- * for such a run, and the next one gets a longer deadline.
+ * Runs a command under a deadline that must find it up. Startup has no bound on a busy machine, so a
+ * run that was not up in time is repeated with a longer deadline.
  */
-export async function onceStarted<T>(seconds: number, attempt: (seconds: number) => Promise<T | undefined>): Promise<T> {
+export async function onceStarted<T>(seconds: number, attempt: (seconds: number) => Promise<Attempt<T>>): Promise<T> {
   const last = seconds * 16;
+  let stderr = "";
   for (let deadline = seconds; deadline <= last; deadline *= 4) {
     const result = await attempt(deadline);
-    if (result !== undefined) return result;
+    if (result.up) return result.value;
+    stderr = result.stderr;
   }
-  throw new Error(`the command was not up within ${last}s`);
+  throw new Error(`Not up within ${last}s. The last run printed:\n${stderr}`);
+}
+/**
+ * Whether a process was certainly up when the deadline passed. The tool starts its clock after `spawned`,
+ * so its deadline is never earlier than this bound. A process that starts later can miss SIGTERM (see
+ * `ProcessOwner.drain`). Times are wall-clock milliseconds, and no start time means it never came up.
+ */
+export function upInTime(started: number | undefined, spawned: number, seconds: number): boolean {
+  return started !== undefined && started < spawned + seconds * 1000;
 }
 type Mode = "launcher" | "browser" | "quick-launcher" | "failed-browser";
 /** What the fixture writes once it handles SIGTERM. */
@@ -120,8 +131,7 @@ export async function ownedScenario(mode: Mode, runtime: "node" | "bun" = "node"
   if (signal || mode === "failed-browser" || mode === "quick-launcher") { await scenario(mode, runtime, signal, env); return; }
   await onceStarted(mode === "browser" ? 3 : 1, seconds => scenario(mode, runtime, undefined, env, { seconds, started: STARTED[mode] }));
 }
-/** Resolves to undefined when the deadline came before the fixture had started. */
-async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | "SIGTERM" | undefined, env: NodeJS.ProcessEnv, deadline?: { seconds: number; started: string }): Promise<true | undefined> {
+async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | "SIGTERM" | undefined, env: NodeJS.ProcessEnv, deadline?: { seconds: number; started: string }): Promise<Attempt<true>> {
   const scratch = await mkdtemp(join(existsSync("/work/tmp") ? "/work/tmp" : tmpdir(), "bw-dl-"));
   const controlDirectory = join(scratch, "control");
   const owned = new Map<number, Identity>(), controls = new Map<number, Identity>();
@@ -143,7 +153,7 @@ async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | 
     remember(control.pid, controls);
     timer = setInterval(() => { capture(scratch, owned); capture(controlDirectory, controls); }, 25);
     if (browser) await ready(controlDirectory);
-    const began = performance.now();
+    const began = performance.now(), spawned = Date.now();
     const child = Bun.spawn([runtime, wrapper, String(deadline?.seconds ?? 30), "node", fixture, mode, scratch], {
       stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
     });
@@ -156,9 +166,9 @@ async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | 
     expect(code).toBe(expectedStatus(mode, signal));
     expect(deadline ? stderr.includes("command deadline exceeded") : stderr === "").toBe(true);
     expect(processIdentity(control.pid)?.live).toBe(true);
-    if (deadline && !existsSync(join(scratch, deadline.started))) {
+    if (deadline && !upInTime(statSync(join(scratch, deadline.started), { throwIfNoEntry: false })?.mtimeMs, spawned, deadline.seconds)) {
       expect(live(owned)).toEqual([]);
-      return undefined;
+      return { up: false, stderr };
     }
     if (browser) expect(processIdentity(Number(readFileSync(join(controlDirectory, "browser.pid"), "utf8")))?.live).toBe(true);
     if (mode === "launcher") {
@@ -170,7 +180,7 @@ async function scenario(mode: Mode, runtime: "node" | "bun", signal: "SIGINT" | 
     const remaining = live(owned);
     console.info(JSON.stringify({ mode, runtime, signal, code, elapsedMs: performance.now() - began, remaining, scratch, unrelated: live(controls) }));
     expect(remaining).toEqual([]);
-    return true;
+    return { up: true, value: true };
   } finally {
     await cleanup();
     process.off("SIGTERM", interrupted);

@@ -82,6 +82,8 @@ export class ProcessOwner {
   /**
    * TERM every owned process, wait for the grace period, then KILL until the
    * deadline. Returns the processes still alive: empty means drain is proven.
+   * A process that starts after the TERM snapshot gets no TERM, only the KILL:
+   * it cannot be told apart from a helper that a teardown started itself.
    */
   async drain(times: DrainTimes): Promise<ProcessIdentity[]> {
     this.capture();
