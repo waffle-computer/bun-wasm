@@ -1309,13 +1309,16 @@ fn close_descriptor(state: &State, args: Args<'_>) -> NativeResult {
 
 mod descriptor_read;
 
-fn read_descriptor(args: Args<'_>) -> NativeResult {
+fn read_descriptor(state: &State, args: Args<'_>) -> NativeResult {
     let fd = args.i32(0)?;
     let length = args.num(1)? as usize;
     let position = args
         .opt_num(2)
         .filter(|p| *p >= 0.0)
         .map(|p| p as libc::off_t);
+    if position.is_none() {
+        state.show_before_read(fd);
+    }
     // Positional reads must not advance the shared open-file cursor.
     descriptor_read::read(fd, length, position)
         .map(Val::Bytes)
@@ -1335,7 +1338,8 @@ fn install_fds(t: &mut Table, state: &Rc<State>) {
     });
     let st = state.clone();
     t.add("close", move |a| close_descriptor(&st, a));
-    t.add("read", read_descriptor);
+    let st = state.clone();
+    t.add("read", move |a| read_descriptor(&st, a));
     t.add("seek", |a| {
         let result = unsafe { libc::lseek(a.i32(0)?, a.num(1)? as libc::off_t, libc::SEEK_SET) };
         if result < 0 {

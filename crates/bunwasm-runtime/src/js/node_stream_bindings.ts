@@ -3,6 +3,7 @@
   require(name: "buffer"): { Buffer: BunWasm.BufferConstructor };
   builtin(name: "node:util/types"): { isAnyArrayBuffer(value: unknown): boolean };
   builtin(name: "node:zlib"): { constants: object };
+  bunBuiltinGlobals: BunWasm.Internal["bunBuiltinGlobals"];
 }) {
   "use strict";
   type WebStreamConstructor = { readonly prototype: object };
@@ -126,7 +127,7 @@
         ArrayPrototypeFilter: <T>(array: T[], callback: (value: T, index: number, array: T[]) => unknown) => array.filter(callback),
         ObjectKeys: Object.keys,
         PromisePrototypeThen: <T, TResult1 = T, TResult2 = never>(promise: Promise<T>, resolve?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null, reject?: PromiseRejection<TResult2> | null) => promise.then(resolve, reject),
-        PromiseResolve: Promise.resolve.bind(Promise),
+        PromiseResolve: internal.bunBuiltinGlobals.promiseResolve,
         PromiseWithResolvers<T>() {
           let resolve!: (value: T | PromiseLike<T>) => void;
           let reject!: (reason?: unknown) => void;

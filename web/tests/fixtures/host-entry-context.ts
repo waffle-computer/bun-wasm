@@ -130,7 +130,7 @@ function hookHost(withoutRoot: boolean) {
   runInContext(`${engineHostSource()}
     if (withoutRoot) EngineHost.prototype.enterRoot = function () {};
     const host = new EngineHost({ instance: { exports: {} }, news }, exited);
-    const native = Object.assign(host.valueNatives(), { flushOutput() {}, tlsDispose() {}, closeAllDirs() {} });
+    const native = Object.assign(host.valueNatives(), { flushOutput() {}, tlsDispose() {}, closeAllDirs() {}, restoreTerminal() {} });
     host.native = native;
     const run = (name) => { const fn = loop[name]; loop[name] = null; if (fn) fn(); };
     const internal = {

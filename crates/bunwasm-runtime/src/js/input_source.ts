@@ -3,9 +3,10 @@
 // says whose turn it is. See docs/bun-patches/process-stdin-identity.md.
 (function (internal: BunWasm.Internal) {
   "use strict";
+  type Bytes = Uint8Array<ArrayBuffer>;
   const STDIN = 0;
   const { apply } = Reflect;
-  const { CHUNK_BYTES, readiness, takeInput } = internal.require("live_input");
+  const { CHUNK_BYTES, FileKind, kindOf, readiness, takeInput } = internal.require("live_input");
   const { ReadableStream } = internal.require("streams");
   const { getReader } = ReadableStream.prototype;
 
@@ -19,10 +20,22 @@
     }
   }
 
+  /** As in Bun, a file is read from its start, wherever its cursor is, and the cursor stays there. */
+  function readerOf(fd: number): () => Bytes | null | undefined {
+    if (kindOf(fd) !== FileKind.Regular) return () => takeFrom(fd);
+    let position = 0;
+    return () => {
+      const chunk = internal.native.read(fd, CHUNK_BYTES, position) as Bytes;
+      position += chunk.length;
+      return chunk.length > 0 ? chunk : null;
+    };
+  }
+
   function open(fd: number): BunWasm.InputSource {
     const subscription = readiness(fd);
+    const takeNext = readerOf(fd);
     // Bun's source reads on while somebody has the stream, whether or not a read asks for it. So it also finds the end.
-    const ahead: Uint8Array<ArrayBuffer>[] = [];
+    const ahead: Bytes[] = [];
     let aheadBytes = 0;
     let isReferenced = true;
     let hasEnded = false;
@@ -52,7 +65,7 @@
     }
     function step() {
       if (aheadBytes >= CHUNK_BYTES) return false;
-      const chunk = takeFrom(fd);
+      const chunk = takeNext();
       if (chunk === undefined) return false;
       if (chunk === null) hasEnded = true;
       else {

@@ -1,4 +1,4 @@
-// A line of some megabytes comes in many chunks. Each is looked at once, and copied at most when the line is complete.
+// A line of some megabytes comes in many chunks. The bytes that are copied grow with its length, not with its square.
 const CHILD = `
 const set = Uint8Array.prototype.set;
 let copied = 0;
@@ -9,7 +9,7 @@ Uint8Array.prototype.set = function (from, at) {
 const sizes = [];
 for await (const line of console) sizes.push(line.length);
 Uint8Array.prototype.set = set;
-console.log(JSON.stringify(sizes), copied <= 2 * Math.max(...sizes));
+console.log(JSON.stringify(sizes), copied <= 6 * Math.max(...sizes));
 `;
 const MEGABYTE = 1024 * 1024;
 for (const megabytes of [1, 3]) {

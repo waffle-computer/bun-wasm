@@ -25,7 +25,7 @@ function fixture(runMain: () => unknown) {
     isExecutionUnwind: (error: unknown) => error instanceof ProgramIsOver };
   const host = new EngineHost(options, done.resolve, done.reject);
   host.entry = { kind: "script", main: "/app/build" };
-  host.native = { tlsDispose() { cleanup.push("tls"); }, closeAllDirs() { cleanup.push("dirs"); }, flushOutput() { cleanup.push("flush"); } };
+  host.native = { tlsDispose() { cleanup.push("tls"); }, closeAllDirs() { cleanup.push("dirs"); }, flushOutput() { cleanup.push("flush"); }, restoreTerminal() { cleanup.push("terminal"); } };
   host.internal = { runMain, handleUncaught(error: unknown) { errors.push(error); return false; }, workerStartup: { cancel() { cleanup.push("startup"); } } };
   host.disposeNativeStreams = context.installNativeStreamState();
   const result = done.promise.then(code => ({ code }), error => ({ error }));
@@ -41,7 +41,7 @@ for (const mode of ["sync", "async"] as const) {
     expect("error" in result && result.error).toBe(control);
     expect(f.errors).toEqual([]);
     expect(f.exits).toEqual([]);
-    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush"]);
+    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush", "terminal"]);
     expect(f.host.exited).toBe(true);
     f.host.uncaught(new Error("late"));
     f.host.pump();
@@ -66,7 +66,7 @@ for (const code of [0, 2, 143]) {
     expect(await f.result).toEqual({ code });
     expect(f.errors).toEqual([]);
     expect(f.exits).toEqual([code]);
-    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush"]);
+    expect(f.cleanup).toEqual(["startup", "streams", "tls", "dirs", "flush", "terminal"]);
     f.host.exit(1);
     expect(f.exits).toEqual([code]);
   });
@@ -106,7 +106,7 @@ test("failed unwind cleanup reports both errors without manufacturing an ordinar
   if (!("error" in result)) throw new Error("Expected cleanup rejection");
   expect(result.error).toMatchObject({ errors: [control, cleanupError] });
   expect(f.exits).toEqual([]);
-  expect(f.cleanup).toEqual(["startup", "tls", "dirs", "flush"]);
+  expect(f.cleanup).toEqual(["startup", "tls", "dirs", "flush", "terminal"]);
 });
 
 function bootstrapTimerHarness() {
@@ -278,7 +278,7 @@ function tickHostHarness(extraContext: Record<string, unknown> = {}) {
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
+  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {}, restoreTerminal() {} };
   const baseInternal = {
     pumpSignals: () => false,
     untilNextTimer: () => -1,
@@ -512,7 +512,7 @@ test("native.gc() schedules one unref'd post-turn collection and cancels it on e
     done.resolve,
     done.reject,
   );
-  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {} };
+  host.native = { tlsDispose() {}, closeAllDirs() {}, flushOutput() {}, restoreTerminal() {} };
   const natives = host.valueNatives(() => undefined);
 
   natives.gc();

@@ -93,11 +93,8 @@
   /** Whether the target is the whole input of a terminal, a pipe or a socket. */
   function isLiveInput(target: Target, start: number, end: number | undefined): boolean {
     if (target !== STDIN || start !== 0 || end !== undefined) return false;
-    try {
-      return (native.fstat(STDIN).mode & FILE_KIND) !== REGULAR_FILE;
-    } catch {
-      return true;
-    }
+    const { FileKind, kindOf } = internal.require("live_input");
+    return kindOf(STDIN) !== FileKind.Regular;
   }
 
   function stream(target: Target, start: number, end: number | undefined) {

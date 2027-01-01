@@ -23,7 +23,7 @@ nothing. Programs that ask questions, such as `create-vite`, stopped at the firs
 
 - Bun's code reaches `then` and `Promise.resolve` by JavaScriptCore's private names. No other engine has those, so
   the loader takes the engine's two functions before the program runs. A program can replace `Promise.prototype.then`
-  or `Promise.resolve` and readline still works.
+  or `Promise.resolve` and readline still works. `node:stream` takes `Promise.resolve` from there as well.
 - `$toClass` is `jsFunctionToClass` of `ZigGlobalObject.cpp`: it gives a function the prototype chain and the name
   that a class has.
 - `createBunTTYFunctions` has `isatty`, the size and the raw mode. Bun keeps the settings of the terminal in each

@@ -10,6 +10,7 @@ Bun ([prompts](web-prompts.md)).
 | `crates/bunwasm-runtime/src/js/process_stdin.ts` | Port | `getStdinStream` of Bun's `src/js/builtins/ProcessObjectInternals.ts`: when the stream takes the input, when it gives it up, `ref`, `unref`, and what `end` and `close` do. |
 | `crates/bunwasm-runtime/src/js/input_source.ts` | Host feature | The stream behind `Bun.stdin.stream()`. Bun has it in native code (`FileReader`), which reads on another thread. |
 | `crates/bunwasm-runtime/src/js/live_input.ts` | Host feature | One read of a descriptor that waits while timers and servers go on. |
+| `show_before_read` in `crates/bunwasm-runtime/src/lib.rs` | Host feature | Output of `console.log` is held for the end of the turn. A read that stops the program, such as `fs.readSync(0)`, shows it first. |
 
 Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`.
 
@@ -22,6 +23,7 @@ Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`.
 - The input keeps the program alive while somebody holds the stream, unless `unref` was the last word.
 - While somebody holds the stream, up to 64 KiB are read ahead. So the end of a pipe is found without a read, as in Bun.
 - `destroy` ends the stream and leaves descriptor 0 open. No stream of `node:fs` closes descriptor 0 either.
+- A redirected file is read by position, from its start, wherever its cursor is. The cursor stays where it was.
 - `ref` and `unref` exist for a terminal, a pipe and a socket, `setRawMode` for a terminal. On a file there are none.
 - Bun opens `/dev/null` at its start in place of a closed descriptor 0. A closed standard input is empty here too.
 - On a terminal the stream is a [`tty.ReadStream`](readline-input.md), otherwise an `fs.ReadStream`.

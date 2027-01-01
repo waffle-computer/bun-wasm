@@ -1,9 +1,8 @@
 // The builtin modules take the methods of Promise from the engine, whatever a program puts in their place.
-import { PassThrough } from "node:stream";
-
 const { resolve } = Promise;
 Promise.resolve = undefined as never;
 const { createInterface } = require("node:readline") as typeof import("node:readline");
+const { PassThrough } = require("node:stream") as typeof import("node:stream");
 Promise.resolve = resolve;
 console.log(typeof createInterface);
 

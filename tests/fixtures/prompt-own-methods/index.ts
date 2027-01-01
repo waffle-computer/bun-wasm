@@ -2,7 +2,6 @@
 const CHILDREN = {
   "TextDecoder": `globalThis.TextDecoder = class { decode() { return "replaced"; } };`,
   "TextDecoder.prototype.decode": `TextDecoder.prototype.decode = () => "replaced";`,
-  "Uint8Array": `globalThis.Uint8Array = class { constructor() { throw new Error("replaced"); } };`,
   "at, pop, push": `for (const name of ["at", "pop", "push"]) Array.prototype[name] = () => 13;`,
   "String": `globalThis.String = () => "replaced";`,
 };

@@ -448,6 +448,7 @@ declare namespace BunWasm {
       RangeError: RangeErrorConstructor; Reflect: typeof Reflect; Set: SetConstructor;
       String: StringConstructor; Symbol: SymbolConstructor; TypeError: TypeErrorConstructor;
       Uint8Array: Uint8ArrayConstructor; URIError: URIErrorConstructor;
+      promiseResolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
     };
     builtin(name: "node:fs"): ShellFs;
     builtin(name: "node:os" | "node:crypto" | "node:zlib"): { readonly constants: object };
@@ -631,6 +632,8 @@ declare namespace BunWasm {
     listenerChanged?: (target: object, name?: string | symbol) => void;
     require(name: "live_input"): {
       readonly CHUNK_BYTES: number;
+      readonly FileKind: { readonly Pipe: number; readonly Regular: number; readonly Socket: number };
+      kindOf(fd: number): number | undefined;
       readError(result: number, syscall?: string): Error & { errno?: number };
       takeInput(fd: number): Uint8Array<ArrayBuffer> | null | undefined;
       readiness(fd: number): Uint8Array;

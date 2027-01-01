@@ -7,15 +7,11 @@
   type Listener = (...args: unknown[]) => void;
   const { native } = internal;
   const STDIN = 0;
-  const FileKind = { Mask: 0o170000, Pipe: 0o010000, Socket: 0o140000 } as const;
+  const { FileKind, kindOf } = internal.require("live_input");
 
   function isPipeOrSocket(): boolean {
-    try {
-      const kind = native.fstat(STDIN).mode & FileKind.Mask;
-      return kind === FileKind.Pipe || kind === FileKind.Socket;
-    } catch {
-      return false;
-    }
+    const kind = kindOf(STDIN);
+    return kind === FileKind.Pipe || kind === FileKind.Socket;
   }
   function openStream(isTTY: boolean): BunWasm.ProcessReader {
     if (isTTY) return new (internal.builtin("node:tty").ReadStream)(STDIN);

@@ -2,10 +2,9 @@
 const READER = `${import.meta.dir}/reader.ts`;
 const source = await Bun.file(READER).text();
 const ways = Array.from(source.matchAll(/"((?:alive|over|next|given): [^"]+)"/g), match => match[1]!);
-const starts = (name: string, stdin: "pipe" | Bun.BunFile) => Bun.spawn([process.execPath, READER, name], { stdin, stdout: "pipe", stderr: "inherit" });
 
 async function onPipe(name: string): Promise<string> {
-  const child = starts(name, "pipe") as Bun.Subprocess<"pipe", "pipe", "inherit">;
+  const child = Bun.spawn([process.execPath, READER, name], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   if (name.startsWith("given")) {
     child.stdin.write("a\nb");
     await child.stdin.end();
@@ -25,9 +24,10 @@ async function onPipe(name: string): Promise<string> {
   if (!isSent) await child.stdin.end();
   return `${name}: ${printed.trim().replaceAll("\n", ", ")} (${status})`;
 }
+/** A shell gives the descriptor itself. */
 async function onFile(name: string): Promise<string> {
   await Bun.write("input", "a\nb");
-  const child = starts(name, Bun.file("input"));
+  const child = Bun.spawn(["bash", "-c", 'exec "$0" "$@" < input', process.execPath, READER, name], { stdout: "pipe", stderr: "inherit" });
   return `file, ${name}: ${(await child.stdout.text()).trim().replaceAll("\n", ", ")} (${await child.exited})`;
 }
 

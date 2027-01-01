@@ -125,6 +125,11 @@ const ways: Readonly<Record<string, () => unknown>> = {
     reader.releaseLock();
     say(`then ${JSON.stringify(await Array.fromAsync(console))}`);
   },
+  async "given: after another read"() {
+    fs.readSync(0, new Uint8Array(2));
+    say(JSON.stringify(await Array.fromAsync(console)));
+    readRest();
+  },
   "given: destroy leaves it open"() {
     stdin.once("close", readRest);
     stdin.destroy();

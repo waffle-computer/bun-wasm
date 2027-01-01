@@ -216,6 +216,14 @@ impl State {
         self.stdout.borrow_mut().flush()
     }
 
+    /// A question that `console.log` has asked is on the screen before the program waits for the answer.
+    pub(crate) fn show_before_read(&self, fd: i32) {
+        let is_waiting = !self.stdout.borrow().buffer().is_empty();
+        if is_waiting && (fd == libc::STDIN_FILENO || bunwasm_process::is_terminal(fd)) {
+            self.flush();
+        }
+    }
+
     pub(crate) fn flush(&self) {
         let _ = self.flush_stdout();
     }

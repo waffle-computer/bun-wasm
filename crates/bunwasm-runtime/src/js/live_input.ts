@@ -5,12 +5,24 @@
   const CHUNK_BYTES = 64 * 1024;
   /** What `procRead` answers instead of waiting: EAGAIN of WASI. */
   const WOULD_WAIT = -6;
+  /** Of `st_mode`. */
+  const KIND_MASK = 0o170000;
+  const FileKind = { Pipe: 0o010000, Regular: 0o100000, Socket: 0o140000 } as const;
   const readErrors: Record<number, readonly [string, number | undefined]> = {
     2: ["EACCES", -13], 4: ["EADDRNOTAVAIL", -99], 8: ["EBADF", -9], 21: ["EFAULT", -14], 27: ["EINTR", -4],
     28: ["EINVAL", -22], 29: ["EIO", -5], 31: ["EISDIR", -21], 48: ["ENOMEM", -12],
     52: ["ENOSYS", -38], 58: ["ENOTSUP", -95], 59: ["ENOTTY", -25], 61: ["EOVERFLOW", -75],
     63: ["EPERM", -1], 64: ["EPIPE", -32], 76: ["ENOTCAPABLE", undefined],
   };
+
+  /** `undefined` for a descriptor that is closed. */
+  function kindOf(fd: number): number | undefined {
+    try {
+      return native.fstat(fd).mode & KIND_MASK;
+    } catch {
+      return undefined;
+    }
+  }
 
   function readError(result: number, syscall = "read") {
     const [code, errno] = readErrors[-result] || [`E${-result}`, undefined];
@@ -45,5 +57,5 @@
     internal.markIoDirty?.();
     return () => internal.removeIoWaiter(waiter);
   }
-  return { CHUNK_BYTES, readError, takeInput, readiness, waitForInput };
+  return { CHUNK_BYTES, FileKind, kindOf, readError, takeInput, readiness, waitForInput };
 })
