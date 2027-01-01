@@ -24,7 +24,7 @@ const executable: string | null = module.which("bun");
 module.spawnWorker(["bun"], {}, 7);
 `);
     writeFileSync(config, JSON.stringify({ compilerOptions: {
-      target: "ES2022", module: "ESNext", strict: true, skipLibCheck: true, noEmit: true, types: [],
+      target: "ES2022", module: "ESNext", strict: true, skipLibCheck: true, noEmit: true, allowImportingTsExtensions: true, types: [],
     }, files: [join(declarations, "runtime.d.ts")].concat(order.map(name => join(declarations, name)), [probe]) }));
     const result = Bun.spawnSync([join(root, "web/node_modules/.bin/tsc"), "-p", config]);
     expect(result.stdout.toString() + result.stderr.toString()).toBe("");

@@ -2,13 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import * as hostStreams from "node:stream/web";
 import { createContext, runInContext } from "node:vm";
 import { netAddressSource } from "../net-address-source";
+import { realmReadableStream } from "./realm-readable-stream.ts";
 import { nativeTextDecoderCodec } from "./native-text-decoder";
 
 // The real bootstrap.js in a VM realm, loading the real polyfill factories through a
 // test native binding.
 
 export function bootstrapFixture() {
-  const realm = createContext({ ...hostStreams });
+  const realm = createContext({ ...hostStreams, ReadableStream: realmReadableStream() });
   const loaded: string[] = [];
   const native = {
     engine: "host",

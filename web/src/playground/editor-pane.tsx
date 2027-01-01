@@ -2,23 +2,10 @@ import { on, ref, type Handle } from "@remix-run/component";
 import type { EditorView } from "@codemirror/view";
 import { HOME } from "../examples";
 import type { Editor } from "../editor";
+import { isGenerated, orderFiles } from "./files";
 import type { Playground } from "./playground";
 
 type Props = { playground: Playground };
-
-const BINARY = /\.(sqlite3?|db|wasm|png|jpe?g|gif|webp|ico|woff2?|ttf|zip|gz|br)$/i;
-const GENERATED = /^(dist|out|build|node_modules)\//;
-
-/**
- * Tab order: the active demo's file first, then sources alphabetically, then generated output
- * (dist/ and similar) last. Binary files are left out unless one is open.
- */
-export function orderFiles(files: readonly string[], first: string | undefined, open: string): string[] {
-  const relative = (path: string) => path.slice(HOME.length + 1);
-  const shown = files.filter(path => path === open || !BINARY.test(path));
-  const rank = (path: string) => (path === first ? 0 : GENERATED.test(relative(path)) ? 2 : 1);
-  return shown.toSorted((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-}
 
 export function EditorPane(handle: Handle<Props>) {
   const newFile = on<HTMLButtonElement>("click", () => {
@@ -79,7 +66,7 @@ function Tabs(handle: Handle<{ editor?: Editor; files: readonly string[]; report
         {editor ? files.map((path) => (
           <button
             key={path} class="tab" type="button" role="tab" aria-selected={path === editor.path} title={path}
-            data-generated={GENERATED.test(path.slice(HOME.length + 1)) ? "" : undefined}
+            data-generated={isGenerated(path) ? "" : undefined}
             mix={on("click", () => void editor.open(path).catch(report))}
           >
             {label(editor, path)}

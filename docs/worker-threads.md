@@ -174,8 +174,10 @@ peer's retained queue, synchronous draining, later delivery, and explicit closur
 The worker-execution fixture checks isolated globals, cyclic data, buffer and port
 transfers, queued messages, metadata, environment data, stdio, preload flags,
 errors, explicit exit, termination of an infinite loop and a message flood,
-nested workers, and references. 
-The `worker-review` cases also run directly on Node. They check unhandled errors
+nested workers, and references.
+
+The `worker-review` fixture starts a fresh Bun process for each case so that
+exit and exception handlers belong to one case. It checks unhandled errors
 and throwing lifecycle listeners, two-million-byte messages during explicit exit
 and exit listeners, atomic transfer rejection and constructor cleanup, termination
 after unref without another reference, drained stdout and stderr above 64 MiB,

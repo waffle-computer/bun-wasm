@@ -121,8 +121,8 @@ function defineStackWithNullPrototype(fields: PropertyDescriptor): { stack?: unk
 
 const originalTokens = {
   // Re-pinned for Firefox's stack accessor and InternalError, the program's stack limit, and
-  // a formatter that is read from its data descriptor.
-  stack_trace: "aa68b7f2f1c4ebd5c1d74ea597d80294d3266f1b2d86ce4b936133f70208ef55",
+  // a formatter read from its data descriptor. WebKit maps uncaught blob frames before the worker exits.
+  stack_trace: "2af5b72a78e14f00413f5ba8d10f250a5ec634855d83bddbc6f91e54b6e4a26d",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
   // Re-pinned for errors from Bun's own table, native hooks by name, and the intrinsics of node:test, node:dns and node:cluster.

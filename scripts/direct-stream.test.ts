@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { bootstrapFixture } from "./fixtures/whole-bootstrap";
 import { constructNativeReadable } from "../web/src/native-direct-stream";
 
 const DirectReadable = new Proxy(ReadableStream, {
@@ -16,6 +17,13 @@ async function collect(stream: ReadableStream<Uint8Array>): Promise<string> {
     parts.push(...value);
   }
 }
+
+test("bootstrapping a guest keeps each stream constructor in its own realm", () => {
+  const guest = bootstrapFixture();
+  expect(guest.evaluate("new ReadableStream().constructor === ReadableStream")).toBe(true);
+  expect(guest.evaluate("ReadableStream")).not.toBe(ReadableStream);
+  expect(new ReadableStream().constructor).toBe(ReadableStream);
+});
 
 test("a React-shaped synchronous producer writes, flushes and ends", async () => {
   const written: unknown[] = [];

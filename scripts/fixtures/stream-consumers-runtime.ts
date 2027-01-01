@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { createContext, runInContext } from "node:vm";
 import type { Readable } from "node:stream";
+import { realmReadableStream } from "./realm-readable-stream.ts";
 import { nativeTextDecoderCodec } from "./native-text-decoder.ts";
 import { builtinNatives } from "../runtime-module.ts";
 
@@ -106,7 +107,7 @@ export function sourceRuntime(scratch: string, options: {
   prepareSourceRuntime(scratch);
   const emitted = new Map<string, string>();
   installNativeStreamState();
-  const context = createContext({ ...webStreams, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, ReadableStream, WritableStream, TransformStream, TextEncoderStream, TextDecoderStream, URL });
+  const context = createContext({ ...webStreams, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, ReadableStream: realmReadableStream(), WritableStream, TransformStream, TextEncoderStream, TextDecoderStream, URL });
   function loadPolyfill(name: string) {
     const source = emittedPolyfills.get(name) ?? readFileSync(join(polyfillDirectory, `${name}.js`), "utf8");
     emitted.set(name, source);
