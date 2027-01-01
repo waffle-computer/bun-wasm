@@ -58,6 +58,9 @@ type LimitedBody = {
 /**
  * Read only enough of a response to identify its encoding, then continue streaming it while
  * enforcing a compressed-size ceiling. The body itself is never buffered in full.
+ *
+ * Nothing here calls `releaseLock()`: in Safari 26.6 to 27.2 the page hangs for good if the garbage collector starts during that
+ * call (https://bugs.webkit.org/show_bug.cgi?id=330031), and nobody reads these streams after us.
  */
 async function openLimitedBody(response: Response, limit: number): Promise<LimitedBody> {
   if (!response.body) throw new BunWasmAssetError("Guest response has no body");
@@ -70,15 +73,12 @@ async function openLimitedBody(response: Response, limit: number): Promise<Limit
     const result = await reader.read();
     if (result.done) {
       finished = true;
-      reader.releaseLock();
       return null;
     }
     compressedBytes += result.value.byteLength;
     if (compressedBytes > limit) {
-      try { await reader.cancel(); } finally {
-        finished = true;
-        reader.releaseLock();
-      }
+      finished = true;
+      await reader.cancel().catch(() => {});
       throw new BunWasmAssetError(`Guest response exceeds the compressed size limit of ${limit} bytes`);
     }
     return new Uint8Array(result.value);
@@ -118,33 +118,21 @@ async function openLimitedBody(response: Response, limit: number): Promise<Limit
           else controller.enqueue(chunk);
         } catch (error) {
           if (!finished) {
-            try { await reader.cancel(error); } catch { /* preserve the read failure */ }
-            finally {
-              finished = true;
-              reader.releaseLock();
-            }
+            finished = true;
+            await reader.cancel(error).catch(() => undefined); // The read failure is the one to tell.
           }
           controller.error(error);
         }
       },
       async cancel(reason) {
         if (finished) return;
-        try { await reader.cancel(reason); }
-        finally {
-          finished = true;
-          reader.releaseLock();
-        }
+        finished = true;
+        await reader.cancel(reason);
       },
     });
     return { stream, prefix };
   } catch (error) {
-    if (!finished) {
-      try { await reader.cancel(error); }
-      finally {
-        finished = true;
-        reader.releaseLock();
-      }
-    }
+    if (!finished) await reader.cancel(error);
     throw error;
   }
 }
@@ -153,20 +141,16 @@ async function readLimited(stream: ReadableStream<Uint8Array<ArrayBuffer>>, limi
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      if (result.value.byteLength === 0) continue;
-      length += result.value.byteLength;
-      if (length > limit) {
-        await reader.cancel().catch(() => {});
-        throw new BunWasmAssetError(`Guest byte count exceeds the declared size of ${limit} bytes`);
-      }
-      chunks.push(new Uint8Array(result.value));
+  while (true) {
+    const result = await reader.read();
+    if (result.done) break;
+    if (result.value.byteLength === 0) continue;
+    length += result.value.byteLength;
+    if (length > limit) {
+      await reader.cancel().catch(() => {});
+      throw new BunWasmAssetError(`Guest byte count exceeds the declared size of ${limit} bytes`);
     }
-  } finally {
-    reader.releaseLock();
+    chunks.push(new Uint8Array(result.value));
   }
   const bytes = new Uint8Array(length);
   let offset = 0;

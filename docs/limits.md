@@ -51,6 +51,8 @@ Next.js in development can lose request data in the browser engine. If a layout 
 
 The browser gates, including CI, run in Chromium, Firefox and WebKit through Playwright. WebKit through Playwright is not Safari, which no automatic check covers.
 
+Safari 26.6 to 27.2 can hang the whole page when a program calls `releaseLock()` on a stream reader, or ends a `for await` loop over a stream. The browser waits for itself if its garbage collector starts during that call. It is rare, and [repaired in WebKit](https://bugs.webkit.org/show_bug.cgi?id=330031) since November 2026. Bun's loader never calls `releaseLock()` itself.
+
 | Requirement | Reason |
 | --- | --- |
 | Cross-origin isolation | The kernel and its Workers share memory |
