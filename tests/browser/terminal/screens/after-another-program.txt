@@ -24,4 +24,14 @@ raw
 next 4:
 line 4 
 "line 4\n"
+~/terminal $ bun starts.ts 'with SIGTERM' | cat; bun next.ts 5
+ended SIGTERM
+next 5:
+line 5 
+"line 5\n"
+~/terminal $ bun starts.ts 'with SIGINT' | cat; bun next.ts 6
+ended SIGINT
+next 6:
+line 6 
+"line 6\n"
 ~/terminal $

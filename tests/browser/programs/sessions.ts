@@ -189,6 +189,24 @@ async function questions(session: Session): Promise<void> {
     session.expect(`its screen after ${name}`, true, (await desk.shows("has typed")).trim());
   }
 }
+/** A program in raw mode is saved with a mistake. Then Ctrl+C is for `tsx`, which waits for the next change. */
+async function tsx(session: Session): Promise<void> {
+  const { desk } = session;
+  const next = 'console.log("version 2");\nthrow new Error("a mistake");\n';
+  await session.use("watch", "bunx tsx watch src/app.ts", async () => {
+    await desk.shows("version 1");
+    // It doesn't say when it begins to watch, so the file is saved until it has seen that.
+    const save = () => void desk.write(`${session.folder}/src/app.ts`, next);
+    const saving = setInterval(save, 1000);
+    await desk.shows("a mistake").finally(() => clearInterval(saving));
+    await desk.type(INTERRUPT);
+  });
+  await session.use("the shell after it", 'clear; read -p "shell? " answer; echo "has $answer"', async () => {
+    await desk.shows("shell?");
+    await desk.type(`typedx${RUBOUT}${ENTER}`);
+  });
+  session.expect("its screen", true, (await desk.shows("has typed")).trim());
+}
 
 export interface Program {
   readonly use: (session: Session) => Promise<void>;
@@ -207,5 +225,6 @@ export const sessions: Readonly<Record<string, Program>> = {
   drizzle: { use: drizzle },
   gemini: { use: gemini },
   questions: { use: questions },
+  tsx: { use: tsx },
   "create-vite": { use: createVite, hasProject: false },
 };

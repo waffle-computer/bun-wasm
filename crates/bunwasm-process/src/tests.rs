@@ -478,3 +478,134 @@ fn a_program_in_the_background_leaves_the_terminal_to_the_one_in_front() {
         assert!(shows_typing());
     });
 }
+
+/// A child that turns raw mode on, if `is_raw`, and is then ended by `signal`, or ends by itself.
+#[cfg(target_os = "linux")]
+fn child_at_the_terminal(is_raw: bool, signal: Option<i32>) -> Exit {
+    let terminal = terminal_for(&STREAMS);
+    // SAFETY: the child ends without the handlers of this process.
+    let pid = unsafe { libc::fork() };
+    if pid == 0 {
+        if is_raw {
+            set_raw_mode(0, true).expect("a terminal");
+        }
+        if let Some(signal) = signal {
+            kill(id(), signal).expect("a signal");
+        }
+        // SAFETY: as above.
+        unsafe { libc::_exit(0) };
+    }
+    note_child(pid, terminal);
+    wait(pid).expect("a child")
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_raw_child_that_a_signal_ends_gives_the_terminal_back() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        // As in `runner | cat`.
+        let (_output, next) = pipe(Keep::Read).expect("a pipe");
+        // SAFETY: both are open.
+        assert_eq!(unsafe { libc::dup2(next, 1) }, 1);
+        for signal in RESTORED_AFTER {
+            let exit = child_at_the_terminal(true, Some(signal));
+            assert_eq!(exit, Exit::Signal(signal));
+            assert!(shows_typing());
+        }
+        assert!(CHILDREN.with_borrow(Vec::is_empty));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_that_ends_by_itself_leaves_the_terminal_as_it_made_it() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        assert_eq!(child_at_the_terminal(true, None), Exit::Code(0));
+        assert!(!shows_typing());
+    });
+}
+
+/// The pager is a program of ours too, and has turned its raw mode on while the child ran.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_child_without_raw_mode_leaves_that_of_a_pager() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        let terminal = terminal_for(&STREAMS);
+        let child = shell("read line", &STREAMS).expect("a shell");
+        note_child(child, terminal);
+        set_raw_mode(0, true).expect("a terminal");
+        kill(child, libc::SIGTERM).expect("a child");
+        assert_eq!(wait(child), Ok(Exit::Signal(libc::SIGTERM)));
+        assert!(!shows_typing());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_raw_parent_stays_raw_after_a_killed_child() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        set_raw_mode(0, true).expect("a terminal");
+        child_at_the_terminal(true, Some(libc::SIGTERM));
+        let now = terminal_settings(0).expect("a terminal");
+        assert!(!shows_typing() && is_signed_by(&now, id()));
+        set_raw_mode(0, false).expect("a terminal");
+        assert!(shows_typing());
+    });
+}
+
+/// As a tool that starts the new version of a program before the old one is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_next_child_does_not_begin_with_the_raw_mode_of_the_last_one() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        let first = terminal_for(&STREAMS).expect("a terminal");
+        note_child(id(), Some(first));
+        set_raw_mode(0, true).expect("a terminal");
+        let second = terminal_for(&STREAMS).expect("a terminal");
+        assert!(is_same(&first, &second));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_parent_in_the_background_leaves_the_terminal_after_a_killed_child() {
+    alone(|| {
+        at_a_terminal();
+        remember_terminal();
+        // SAFETY: the child ends without the handlers of this process.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // A program in the background can change the settings when it ignores SIGTTOU.
+            set_disposition(libc::SIGTTOU, Disposition::Ignore).expect("ignored");
+            // SAFETY: a group of its own, which isn't the one in front.
+            let moved = unsafe { libc::setpgid(0, 0) };
+            child_at_the_terminal(true, Some(libc::SIGTERM));
+            let code = moved + i32::from(shows_typing());
+            // SAFETY: as above.
+            unsafe { libc::_exit(code) };
+        }
+        assert_eq!(end_of(pid), Exit::Code(0));
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_with_pipes_has_no_terminal_to_ask_about() {
+    alone(|| {
+        at_a_terminal();
+        assert!(terminal_for(&STREAMS).is_none());
+        remember_terminal();
+        assert!(terminal_for(&STREAMS).is_some());
+        assert!(terminal_for(&[Source::Nothing, Source::Descriptor(5), Source::Nothing]).is_none());
+    });
+}

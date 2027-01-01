@@ -1,0 +1,13 @@
+~/terminal $ bun starts.ts 'with SIGTERM' asks
+ended SIGTERM
+again? yes 
+got "yes"
+~/terminal $ bun starts.ts 'with SIGTERM' waits
+ended SIGTERM
+waiting
+^C
+~/terminal $ bun produces.ts | bun pages.ts
+child ended SIGTERM
+key?
+"k"
+~/terminal $

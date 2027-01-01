@@ -115,13 +115,28 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
   },
   /** Here the program that ends has not turned the raw mode on itself, or another one had before it. */
   async "after another program"(desk) {
-    const lines = ["bun starts.ts 'with SIGTERM'", "bun starts.ts 'with SIGKILL'", "bun starts.ts 'after a time'", "bun stays.ts 300 | bun stays.ts 1200", "bun stays.ts 1200 | bun stays.ts 300"];
+    const lines = ["bun starts.ts 'with SIGTERM'", "bun starts.ts 'with SIGKILL'", "bun starts.ts 'after a time'", "bun stays.ts 300 | bun stays.ts 1200", "bun stays.ts 1200 | bun stays.ts 300", "bun starts.ts 'with SIGTERM' | cat", "bun starts.ts 'with SIGINT' | cat"];
     for (const [index, line] of lines.entries()) {
       const left = desk.submit(`${line}; bun next.ts ${index}`);
       await desk.shows(`next ${index}:`);
       await desk.paste(`line ${index}x${Key.Rubout}\n`);
       await left;
     }
+  },
+  /** The program that had the raw mode on is gone, and the one that started it goes on. */
+  async "a killed child"(desk) {
+    const asks = desk.submit("bun starts.ts 'with SIGTERM' asks");
+    await desk.shows("again?");
+    await desk.paste(`yesx${Key.Rubout}\n`);
+    await asks;
+    const waits = desk.submit("bun starts.ts 'with SIGTERM' waits");
+    await desk.shows("waiting");
+    await desk.type(Key.Interrupt);
+    await waits;
+    const pages = desk.submit("bun produces.ts | bun pages.ts");
+    await desk.shows("key?");
+    await desk.type("k");
+    await pages;
   },
   async writers(desk) {
     await desk.submit("bun writers.ts");
