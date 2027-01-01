@@ -1,7 +1,7 @@
 import { test, expect, setDefaultTimeout } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ownedScenario } from "./fixtures/deadline-scenario";
+import { onceStarted, ownedScenario, upInTime } from "./fixtures/deadline-scenario";
 import { tmpdir } from "node:os";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -61,12 +61,18 @@ import { writeFileSync } from "node:fs";
 if (process.argv[2] !== "descendant") {
   writeFileSync(process.argv[2], String(process.pid));
   spawn(process.execPath, [import.meta.filename, "descendant"], { stdio: "inherit" });
-}
+} else console.log("descendant up " + Date.now());
 setInterval(() => {}, 1000);
 `);
-    const result = await run("1", [fixture, pidPath]);
-    expect(result.code).toBe(124);
-    expect(result.stderr).toContain("command deadline exceeded after 1s");
+    const result = await onceStarted(1, async (seconds) => {
+      const spawned = Date.now();
+      const value = await run(String(seconds), [fixture, pidPath]);
+      expect(value.code, value.stderr).toBe(124);
+      const started = /^descendant up (\d+)$/m.exec(value.stdout)?.[1];
+      if (!upInTime(started === undefined ? undefined : Number(started), spawned, seconds)) return { up: false, stderr: value.stderr };
+      return { up: true, value };
+    });
+    expect(result.stderr).toContain("command deadline exceeded after ");
     expect(result.stderr).toContain("owned process group");
     expect(result.stderr).toContain("deadline-fixture.ts descendant");
     const pid = Number(await readFile(pidPath, "utf8"));
@@ -82,21 +88,35 @@ setInterval(() => {}, 1000);
 });
 
 test("command deadline lets teardown finish before forced termination", async () => {
-  const result = await run("0.2", ["-e", `process.on("SIGTERM", () => { console.log("teardown complete"); process.exit(0); }); setInterval(() => {}, 1000);`]);
-  expect(result.code).toBe(124);
-  expect(result.stdout).toBe("teardown complete\n");
+  const result = await onceStarted(0.2, async (seconds) => {
+    const value = await run(String(seconds), ["-e", `process.on("SIGTERM", () => { console.log("teardown complete"); process.exit(0); }); setInterval(() => {}, 1000); console.log("up");`]);
+    expect(value.code, value.stderr).toBe(124);
+    // The command itself is known before it runs, so it gets SIGTERM however late it comes up.
+    if (!value.stdout.startsWith("up\n")) return { up: false, stderr: value.stderr };
+    return { up: true, value };
+  });
+  expect(result.stdout).toBe("up\nteardown complete\n");
 });
 
-test("command deadline honors descendant grace after its launcher exits and preserves unrelated processes", () => ownedScenario("launcher"), 12000);
+test("command deadline honors descendant grace after its launcher exits and preserves unrelated processes", () => ownedScenario("launcher"));
 
-test("ordinary launcher exit removes reparented detached descendants", () => ownedScenario("quick-launcher"), 12000);
+test("ordinary launcher exit removes reparented detached descendants", () => ownedScenario("quick-launcher"));
 
-test("Bun command deadline preserves descendant grace after launcher exit", () => ownedScenario("launcher", "bun"), 12000);
+test("Bun command deadline preserves descendant grace after launcher exit", () => ownedScenario("launcher", "bun"));
 
-test("Bun ordinary launcher exit removes reparented detached descendants", () => ownedScenario("quick-launcher", "bun"), 12000);
+test("Bun ordinary launcher exit removes reparented detached descendants", () => ownedScenario("quick-launcher", "bun"));
 
 for (const runtime of ["node", "bun"] as const) {
   test(`${runtime} deadline grace does not depend on worker browser import startup`, () => ownedScenario("launcher", runtime, undefined, {
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${new URL("./fixtures/deadline-worker-import-control.ts", import.meta.url).href}`].filter(Boolean).join(" "),
-  }), 12000);
+  }));
+}
+
+// What a busy machine does to the scenarios above. A slow worker is still loading when the deadline passes.
+// A slow launcher starts its worker after the tool has sent SIGTERM.
+for (const slow of ["worker", "launcher"]) {
+  test(`deadline grace is not judged when the ${slow} starts too slowly`, () => ownedScenario("launcher", "node", undefined, {
+    DEADLINE_SLOW: slow,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${new URL("./fixtures/deadline-slow-start.ts", import.meta.url).href}`].filter(Boolean).join(" "),
+  }));
 }

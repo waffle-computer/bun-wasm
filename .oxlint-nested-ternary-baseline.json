@@ -285,9 +285,6 @@
     "scripts/fetch-lifetime.test.ts": [
       "73b72aa5190b7734"
     ],
-    "scripts/fixtures/deadline-scenario.ts": [
-      "8a76a4b7d1bfaf7e"
-    ],
     "scripts/fixtures/jsc-json-bench.ts": [
       "4ef5dd3ab0a78a8e",
       "a21abd8cd2012334"
