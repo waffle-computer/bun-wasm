@@ -26,6 +26,7 @@ console.log("values:", db.query("select id, name from people order by id").value
 console.log("raw:", db.query("select count(*), 1.5, 'hi', '', null, x'ff' from people").raw());
 console.log("all none:", db.query("select * from people where 0").all());
 console.log("insert all/values/get:", db.query("insert into people (name) values ('x')").all(), db.query("insert into people (name) values ('y')").values(), db.query("delete from people where name in ('x', 'y')").get());
+for (const sql of ["insert into people (name) values ('z')", "delete from people where name = 'z'", "pragma user_version = 1"]) console.log("no columns:", sql, db.query(sql).values(), db.query(sql).raw());
 console.log("returning:", db.query("insert into people (name, age) values ('Z', 1) returning id, name").get());
 
 const names = [];
