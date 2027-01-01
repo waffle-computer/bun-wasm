@@ -112,6 +112,25 @@ test("an ordinary async entry finishes successfully through the idle loop", asyn
   expect(f.errors).toEqual([]);
 });
 
+for (const cleanupFails of [false, true]) {
+  test(`a program that comes to its end tells the kernel and lets go${cleanupFails ? ", also when its cleanup fails" : ""}`, async () => {
+    const control = new ProgramIsOver("exited");
+    const ends: number[] = [];
+    const f = fixture(() => undefined);
+    Object.assign(f.options, { onEnd(code: number) { ends.push(code); throw control; } });
+    f.host.internal.emitBeforeExit = () => false;
+    f.host.internal.beforeExit = () => 4;
+    if (cleanupFails) f.host.native.tlsDispose = () => { throw new Error("cleanup failed"); };
+    f.host.idleWait = true;
+    f.host.finish();
+    const result = await f.result;
+    expect("error" in result && result.error).toBe(control);
+    expect([ends, f.exits, f.errors]).toEqual([[4], [], []]);
+    f.host.exit(1);
+    expect([ends, f.exits]).toEqual([[4], []]);
+  });
+}
+
 test("failed unwind cleanup reports both errors without manufacturing an ordinary exit", async () => {
   const control = new ProgramIsOver("process image replaced");
   const cleanupError = new Error("stream cleanup failed");

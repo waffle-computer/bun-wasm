@@ -434,6 +434,7 @@ class ExitSignal {
  *   a module store: named URLs the host's module loader serves from what was
  *   put (a service worker, Node's module hooks). Needed for import cycles.
  * @param {(code: number) => void} [o.onExit]  called once when the program ends
+ * @param {(code: number) => void} [o.onEnd]  called in place of `onExit` when the program has come to its end by itself
  * @param {(error: unknown) => boolean} [o.isExecutionUnwind] executor-owned native control to reject to its bootstrap
  * @param {Int32Array} [o.news]  the word that the kernel moves when a child ends, a signal comes or a
  *   descriptor changes that this process has looked at; an idle loop waits on it
@@ -1405,7 +1406,8 @@ class EngineHost {
     if (this.internal.watchRun) return this.standBy(seenNews, stopped);
     this.beforeExitRan = false;
     const code = this.guard(() => this.internal.beforeExit(), 1);
-    this.exit(typeof code === "number" ? code : 0);
+    const status = typeof code === "number" ? code : 0;
+    this.exit(status, { code: status, atEnd: true });
     return undefined;
   }
 
@@ -1453,6 +1455,12 @@ class EngineHost {
     }
   }
 
+  /** At the end of a program nothing of it is on the stack. Anywhere else `onExit` has to keep the rest from running. */
+  tellEnd({ code, atEnd }) {
+    if (atEnd && this.o.onEnd) this.o.onEnd(code);
+    else this.o.onExit?.(code);
+  }
+
   exit(code, result = { code }) {
     if (this.exited) return;
     this.exited = true;
@@ -1485,8 +1493,13 @@ class EngineHost {
         nativeClearTimeout(this.postGcTimer);
         this.postGcTimer = null;
       }
-      try { "code" in result && this.o.onExit?.(result.code); }
-      catch (error) { recordCleanupError(error); }
+      try { if ("code" in result) this.tellEnd(result); }
+      catch (error) {
+        const isOver = result.atEnd && this.o.isExecutionUnwind?.(error);
+        if (!isOver) recordCleanupError(error);
+        // Whoever waits for the program learns that it is over, and nobody can read of a cleanup any more.
+        if (isOver) [result, cleanupError] = [{ error }, undefined];
+      }
       try {
         const failed = "error" in result;
         const value = failed && cleanupError ? new AggregateError([result.error, cleanupError], "Engine cleanup failed during unwind") : failed ? result.error : result.code;

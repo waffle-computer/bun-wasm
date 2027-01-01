@@ -38,6 +38,8 @@ export interface EngineHostOptions {
   };
   /** Called exactly once when the program ends (process.exit, uncaught error, empty event loop). */
   onExit?(code: number): void;
+  /** In place of `onExit` when the program has come to its end by itself, so that nothing of it is on the stack. */
+  onEnd?(code: number): void;
 }
 
 /** Resolves after ordinary exit; rejects with executor-owned native control after cleanup. */

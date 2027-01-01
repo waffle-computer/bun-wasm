@@ -32,17 +32,25 @@ function hasScripts({ exports }: WebAssembly.Instance): boolean {
   return typeof isReady === "function" && isReady() === HAS_SCRIPTS;
 }
 
-/**
- * Ends the process and never returns. The kernel ends this Worker, and until then it stands still: no
- * `finally`, callback or microtask of a script runs after `process.exit()`. `settle` sends what has to be sent.
- */
-function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait, settle: () => void): (code: number) => never {
+/** Ends the process, and throws that it is over. `settle` sends what has to be sent. */
+function endWith(lane: Lane, settle: () => void): (code: number) => void {
   return code => {
     settle();
+    lane.call(EXIT, code);
+  };
+}
+
+/**
+ * Ends the process in the middle of a script and never returns. The kernel ends this Worker, and until then it
+ * stands still: no `finally`, callback or microtask of a script runs after `process.exit()`. In Chromium such a
+ * Worker keeps its memory for two more seconds, so a program that has come to its end uses `endWith` and lets go.
+ */
+function exitWith(lane: Lane, stand: Int32Array, wait: typeof Atomics.wait, end: (code: number) => void): (code: number) => never {
+  return code => {
     try {
-      lane.call(EXIT, code);
-    } catch {
-      // Says that the process is over.
+      end(code);
+    } catch (error) {
+      if (!lane.isOver(error)) throw error;
     }
     for (;;) wait(stand, 0, 0);
   };
@@ -57,12 +65,14 @@ export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapte
       if (!hasScripts(instance)) return 0;
       const sharedObjects = lane.port && openObjectPort(lane.port);
       if (sharedObjects) replaceConstructor(sharedObjects.stock);
+      const end = endWith(lane, () => sharedObjects?.settle());
       return startEngineHost({
         instance,
         news: lane.news,
         moduleUrls: "blob",
         isExecutionUnwind: error => lane.isOver(error),
-        onExit: exitWith(lane, stand, wait, () => sharedObjects?.settle()),
+        onExit: exitWith(lane, stand, wait, end),
+        onEnd: end,
         sharedObjects,
       });
     },

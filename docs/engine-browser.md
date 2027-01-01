@@ -54,7 +54,7 @@ An error result is `{kind, message, name, props}`, which `nativeError()` turns b
 ### Startup
 
 1. `wasi.start(instance)` runs Rust `main` up to `bunwasm_ready() === 1`.
-2. `startEngineHost({instance, moduleUrls, fetch, onExit})`:
+2. `startEngineHost({instance, moduleUrls, fetch, onExit, onEnd})`:
    1. `describe()` builds the `native` object: data natives become JS functions over `bunwasm_call`, and the value natives are added.
    2. It evaluates `bootstrap.js` with indirect eval, which installs the polyfill globals (`process`, `Bun`, timers, web APIs, `require`).
    3. It installs the module hooks, the native-fetch adapter and the rejection watchers, runs the entry, and starts the loop.
@@ -68,8 +68,8 @@ The host engine owns the microtask queue and the worker's task loop, so the runt
 - **`pump()`** is one macrotask. It runs due timers and immediates through `internal.runTimers()` and schedules the next turn: a `MessageChannel` post when something is due now, a native `setTimeout` for the next deadline. That includes a timer without a reference, which doesn't keep the loop alive but comes due while something else does. Microtasks run natively between turns. A page reports a turn's unhandled rejections in a task of its own right after that turn, so the message is sent a second time before the next turn begins.
 - **Waking the loop:** the polyfill's timer insertion and `setImmediate` call `native.wake(ms)`, so a timer created while the loop is waiting re-arms it. This covers timers from a `then` callback or under top-level await (fixture `tla-timers`).
 - **`track(promise)`** counts host async work: native fetch and dynamic imports. The program isn't idle while that count is non-zero.
-- **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onExit(code)`.
-- **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards.
+- **Idle:** with no timers and nothing tracked, the loop waits one more macrotask, because Chromium reports unhandled rejections in a later task. It then emits `beforeExit` (which may schedule more work), runs `exit` handlers, flushes, and calls `onEnd(code)`. That ends the process in the kernel and lets go, so the page can end the Worker at once and Chromium gives its memory back.
+- **`process.exit()`** never returns. It runs the `exit` handlers, flushes and calls `onExit`, which ends the process in the kernel and then waits until the kernel has ended the Worker. So no `finally`, callback or microtask of the program runs afterwards. In Chromium such a Worker keeps its memory for two more seconds.
 - **`process.nextTick`:** the tick queue is drained by a native microtask. Bun runs ticks before promise jobs that were queued earlier, but the host's job queue can't be reordered. Instead, `Promise.prototype.then` is wrapped, and each callback drains pending ticks before it runs. `queueMicrotask` goes through `then`, so the fixtures' orderings match Bun. The same wrapper restores the AsyncLocalStorage context the callback was registered in.
 - **Uncaught errors and rejections** go to the polyfill's `handleUncaught`/`handleRejection`, so `process.on("uncaughtException")` and Bun's error printing behave as in the Worker. They come in from the worker's `error`/`unhandledrejection` events.
 
