@@ -288,7 +288,7 @@
       publish(topic, data) { return publish(String(topic), data, handlers().publishToSelf ? null : socket); },
       publishText(topic, data) { return socket.publish(topic, String(data)); },
       publishBinary(topic, data) { return socket.publish(topic, payload(data)); },
-      cork(callback) { callback(); },
+      cork(callback) { return callback.call(socket, socket); },
       getBufferedAmount() { return peer.bufferedAmount; },
     };
     const message = peer.hooks.message;
@@ -325,6 +325,7 @@
       declare _sendQueue: BunWasm.WebSocketSendItem[];
       declare _sending: boolean;
       declare _pendingBytes: number;
+      declare _pendingClose: BunWasm.WebSocketCloseRequest | null;
       declare _conn: BunWasm.WebSocketConnection | undefined;
       declare _key: string | undefined;
       declare _head: Uint8Array | null;
@@ -349,6 +350,7 @@
         this._sendQueue = [];
         this._sending = false;
         this._pendingBytes = 0;
+        this._pendingClose = null;
         const headers = new Headers(options.headers);
         const handle = internal.native.hostConnect(url.hostname.replace(/^\[|\]$/g, ""), Number(url.port || 80));
         if (handle < 0) {
@@ -397,11 +399,18 @@
         const initial = this._head.slice(end + 4);
         this._head = null;
         this._peer = new Peer(present(this._conn), true, {
-          message: (data) => event(this, "message", { data: this._binary(data), origin: new URL(this.url).origin }),
+          message: (data) => {
+            // The peer stays open while close() waits for queued sends, but the socket is already closing.
+            if (this._state === 1) event(this, "message", { data: this._binary(data), origin: new URL(this.url).origin });
+          },
           error: (err) => event(this, "error", { error: err, message: err.message }),
           ping: (data) => event(this, "ping", { data: this._binary(data) }),
           pong: (data) => event(this, "pong", { data: this._binary(data) }),
           close: ({ code, reason, clean }) => {
+            this._sendQueue = [];
+            this._pendingBytes = 0;
+            // _fail() has already reported the end.
+            if (this._state === 3) return;
             this._state = 2;
             setTimeout(() => { this._state = 3; event(this, "close", { code, reason, wasClean: clean }); }, 0);
           },
@@ -431,26 +440,32 @@
         if (this.readyState >= 2) { this._discardedBytes += size; return; }
         if (!this._sending && !(bytes instanceof Blob)) { present(this._peer).sendFrame(opcode, bytes); return; }
         this._pendingBytes += size;
-        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : bytes.slice(), size, opcode });
+        this._sendQueue.push({ bytes: bytes instanceof Blob ? bytes : new Uint8Array(bytes), size, opcode });
         if (!this._sending) void this._flushSends();
       }
       _sendQueued(item: BunWasm.WebSocketSendItem, bytes: Uint8Array) {
+        this._sendQueue.shift();
         this._pendingBytes -= item.size;
-        if (this.readyState === 1) present(this._peer).sendFrame(item.opcode, bytes);
+        // close() leaves the peer open until everything accepted before it is sent.
+        const peer = present(this._peer);
+        if (peer.state === 1) peer.sendFrame(item.opcode, bytes);
       }
       async _flushSends() {
         this._sending = true;
         try {
           while (this._sendQueue.length) {
-            const item = present(this._sendQueue.shift());
+            const item = present(this._sendQueue[0]);
             const bytes = item.bytes instanceof Blob ? new Uint8Array(await item.bytes.arrayBuffer()) : item.bytes;
+            // The connection ended during the read, and the queue with it.
+            if (this._sendQueue[0] !== item) return;
             this._sendQueued(item, bytes);
           }
-        } catch (err) { this._fail(err); }
+          if (this._pendingClose) present(this._peer).close(this._pendingClose.code, this._pendingClose.reason);
+        } catch (err) { if (this._peer?.state === 1) this._fail(err); }
         finally { this._sending = false; }
       }
       _abort() {
-        if (this._state >= 2) return;
+        if (this._state === 3) return;
         this._state = 2;
         if (this._peer) { setTimeout(() => present(this._peer).terminate(), 0); return; }
         if (this._conn) { this._conn.onClose = null; this._conn.destroy(); }
@@ -458,13 +473,16 @@
       }
       close(code?: number, reason = "") {
         if (code !== undefined && !validCode(code)) throw new DOMException(`Invalid WebSocket close code. Received ${code}`, "InvalidAccessError");
-        const size = encoder.encode(String(reason)).length;
+        const text = String(reason);
+        const size = encoder.encode(text).length;
         if (size > 123) throw new SyntaxError(`WebSocket close reason exceeds 123 UTF-8 bytes. Received ${size} bytes`);
         if (!this._peer) { this._abort(); return; }
         if (this._state >= 2) return;
         this._state = 2;
         // close() with no code sends no status, as browsers and Bun do; a reason alone needs 1000.
-        this._peer.close(code ?? (size ? 1000 : null), reason);
+        const request = { code: code ?? (size ? 1000 : null), reason: text };
+        if (this._sending) { this._pendingClose = request; return; }
+        this._peer.close(request.code, request.reason);
       }
       terminate() { this._abort(); }
     };
