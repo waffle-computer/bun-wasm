@@ -68,6 +68,7 @@ test("stdin main bypasses package aliases and files while ordinary runtime comma
   const internal = {
     require: () => scripts,
     runMain: (_path: string): unknown => undefined,
+    afterPreloads: (start: () => unknown) => start(),
     // bootstrap's importModule with no mocks registered: the native import.
     importModule: (path: string): unknown => native.importModule(path),
   };

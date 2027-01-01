@@ -29,7 +29,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
     const controls = `
       fn args(values: &[&str]) -> Vec<String> { values.iter().map(|value| value.to_string()).collect() }
       fn main() {
-        assert!(matches!(parse(args(&["test", "./sample.test.ts"]), "bun"), Command::Run(Entry::Test(values), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if values == args(&["./sample.test.ts"])));
+        assert!(matches!(parse(args(&["test", "./sample.test.ts"]), "bun"), Command::Run(Entry::Test(values), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if values == args(&["--", "./sample.test.ts"])));
         assert!(matches!(parse(args(&["-e", "console.log(42)", "tail"]), "node"), Command::Run(Entry::Eval(code), values, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "console.log(42)" && values == args(&["tail"])));
         assert!(matches!(parse(args(&["-p", "21 * 2"]), "nodejs"), Command::Run(Entry::Eval(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code.contains("21 * 2") && code.contains("console.log")));
         for name in ["test", "build", "run", "help", "alias", "app.js"] {
