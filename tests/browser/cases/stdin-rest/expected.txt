@@ -1,0 +1,33 @@
+reader of a file: 0
+reader of a pipe: 0
+reader of a pipe that stays open: 0
+two reads of a file: 0
+two reads of a pipe: 0
+two reads of a pipe that stays open: 0
+loop over a stream of a file: 0
+loop over a stream of a pipe: 0
+loop over a stream of a pipe that stays open: 0
+loop over console of a file: 0
+loop over console of a pipe: 0
+loop over console of a pipe that stays open: 0
+no read of a file: 0
+no read of a pipe: 0
+no read of a pipe that stays open: 0
+readable of a file: 0
+readable of a pipe: 0
+readable of a pipe that stays open: 0
+header of a file: 0
+header of a pipe: 0
+header of a pipe that stays open: 0
+ref of a file: 0
+ref of a pipe: 0
+ref of a pipe that stays open: 0
+pause of a file: 0
+pause of a pipe: 0
+pause of a pipe that stays open: 0
+loop of a file: 0
+loop of a pipe: 0
+loop of a pipe that stays open: 0
+interface of a file: 0
+interface of a pipe: 0
+interface of a pipe that stays open: 0

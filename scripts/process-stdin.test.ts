@@ -89,6 +89,8 @@ test("a stream that nobody takes from reads one chunk ahead of its buffer and no
   f.stdin.on("readable", () => {});
   for (let turn = 0; turn < 10; turn++) await f.pump();
   expect(f.reads()).toBeLessThanOrEqual(3);
+  // It has stopped, so nothing would ever wake it. A program that wants no more can end.
+  expect([f.isHeld(), f.stream.locked]).toEqual([false, true]);
   let size = 0;
   f.stdin.removeAllListeners("readable");
   f.stdin.on("data", data => { size += data.length; }).resume();
@@ -109,6 +111,45 @@ test("a paused stream leaves the input alone, and what it had read ahead is ther
   f.stdin.on("data", data => { text += String(data); }).resume();
   for (let turn = 0; turn < 5; turn++) await f.pump();
   expect(text).toBe("secondthird");
+});
+
+test("a reader that has enough doesn't hold the program, and one that waits does", async () => {
+  const f = fixture();
+  const chunk = new Uint8Array(CHUNK_BYTES);
+  f.answers.push(chunk, chunk, chunk);
+  const reader = f.stream.getReader();
+  expect(f.isHeld()).toBe(true);
+  await Promise.all([reader.read(), f.pump()]);
+  await f.pump();
+  expect([f.reads(), f.isHeld()]).toEqual([2, false]);
+  await reader.read();
+  expect(f.isHeld()).toBe(true);
+});
+
+test("what comes while nobody has the stream is left for others, whoever had it last", async () => {
+  const f = fixture();
+  const quietly = async () => {
+    f.answers.push("for a child");
+    await f.pump();
+    await f.pump();
+    expect([f.reads(), f.isHeld(), f.answers.length]).toEqual([1, false, 1]);
+    f.answers.pop();
+  };
+  f.answers.push("one\n");
+  const line = f.lines({})[Symbol.asyncIterator]();
+  const first = line.next();
+  await f.pump();
+  expect(await first).toEqual({ value: "one", done: false });
+  await line.return(undefined);
+  await quietly();
+  const reader = f.stream.getReader();
+  const waits = reader.read().catch((error: Error) => error.name);
+  await f.pump();
+  reader.releaseLock();
+  expect(await waits).toBe("TypeError");
+  await quietly();
+  f.stdin.pause();
+  await quietly();
 });
 
 // In Bun such a reader waits forever.

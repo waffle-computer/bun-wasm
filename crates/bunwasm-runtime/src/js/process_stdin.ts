@@ -35,14 +35,12 @@
       if (hasEnded) return;
       reader ??= source.stream.getReader();
       source.updateRef(!isUnreferenced);
-      source.start();
       if (!wantsRead) return;
       wantsRead = false;
       readNext(reader);
     }
     function disown() {
       if (!reader) return;
-      source.stop();
       const released = reader;
       // The read that waits is refused, and knows by this that nothing is wrong.
       reader = undefined;

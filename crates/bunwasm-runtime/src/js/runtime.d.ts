@@ -562,8 +562,6 @@ declare namespace BunWasm {
   /** What reads a descriptor for everybody who has the stream (input_source.ts). */
   interface InputSource {
     readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>;
-    start(): void;
-    stop(): void;
     updateRef(isReferenced: boolean): void;
   }
   interface ProcessReader extends NodeReadable {

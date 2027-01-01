@@ -22,6 +22,10 @@ Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`.
   lost: a child with the same input, the shell, or another reader gets what comes next.
 - The input keeps the program alive while somebody holds the stream, unless `unref` was the last word.
 - While somebody holds the stream, up to 64 KiB are read ahead. So the end of a pipe is found without a read, as in Bun.
+  When that much waits and nobody takes it, no more is read, and the input doesn't keep the program alive any longer. So a
+  program that needs only the beginning of a long input ends. Bun reads further ahead before it stops, so it can wait
+  for the end of an input that is a little longer.
+- While nobody holds the stream nothing is read, whoever had it last. What comes then is for a child, the shell or a prompt.
 - `destroy` ends the stream and leaves descriptor 0 open. No stream of `node:fs` closes descriptor 0 either.
 - A redirected file is read by position, from its start, wherever its cursor is. The cursor stays where it was.
 - `ref` and `unref` exist for a terminal, a pipe and a socket, `setRawMode` for a terminal. On a file there are none.
@@ -30,12 +34,13 @@ Upstream revision: Bun `a7733435cf40429e3b35c36072769df2052b80f1`.
 - A read keeps the async context in which it started ([resource frames](0008-await-context-hooks.md)). Its data and the
   end run there.
 
-One difference is on purpose. When `process.stdin` was paused, a later reader of `Bun.stdin` never gets data in Bun
-1.4.5. Here it gets what comes.
+Two differences are on purpose. Bun reads on after a reader or a `console` loop has let go, until `process.stdin` is
+paused, and a child doesn't get what was read. Here it does. And when `process.stdin` was paused, a later reader of
+`Bun.stdin` never gets data in Bun 1.4.5. Here it gets what comes.
 
 ## Tests
 
-The fixtures `stdin-owner`, `process-stdin` and `readline-own-promise` and the cases `stdin-paused` and `stdin-closed`
+The fixtures `stdin-owner`, `process-stdin` and `readline-own-promise` and the cases `stdin-paused`, `stdin-rest` and `stdin-closed`
 print the same with Bun 1.4.5 on Linux. `scripts/process-stdin.test.ts` runs the modules with a scripted descriptor: demand,
 pause, `ref` and `unref`, a second reader, and what is left after `destroy`.
 

@@ -35,6 +35,7 @@
     const subscription = readiness(fd);
     const takeNext = readerOf(fd);
     // Bun's source reads on while somebody has the stream, whether or not a read asks for it. So it also finds the end.
+    // Once this much waits it stops, and then it is no reason to keep the program alive either.
     const ahead: Bytes[] = [];
     let aheadBytes = 0;
     let isReferenced = true;
@@ -63,8 +64,10 @@
       else return;
       finishPull();
     }
+    /** What comes while nobody has the stream is for a child, the shell or a prompt. */
+    const isReading = () => stream.locked && aheadBytes < CHUNK_BYTES;
     function step() {
-      if (aheadBytes >= CHUNK_BYTES) return false;
+      if (!isReading()) return false;
       const chunk = takeNext();
       if (chunk === undefined) return false;
       if (chunk === null) hasEnded = true;
@@ -72,7 +75,7 @@
         ahead.push(chunk);
         aheadBytes += chunk.length;
       }
-      if (hasEnded) stop();
+      if (hasEnded) leave();
       serve();
       return hasEnded || "progress";
     }
@@ -88,12 +91,11 @@
         step,
         fail,
         // The only reason why input keeps the program alive.
-        get ref() { return isReferenced && stream.locked; },
-        subscriptions: () => aheadBytes < CHUNK_BYTES ? subscription : internal.require("poll").nothing,
+        get ref() { return isReferenced && isReading(); },
+        subscriptions: () => isReading() ? subscription : internal.require("poll").nothing,
       });
-      internal.markIoDirty?.();
     }
-    function stop() {
+    function leave() {
       if (waiter) internal.removeIoWaiter(waiter);
       waiter = undefined;
     }
@@ -112,7 +114,7 @@
       cancel() {
         hasEnded = true;
         ahead.length = aheadBytes = 0;
-        stop();
+        leave();
         finishPull();
       },
     }, { highWaterMark: 0 });
@@ -122,20 +124,12 @@
         const reader = apply(getReader, this, [options]);
         isReferenced = true;
         start();
+        internal.markIoDirty?.();
         return reader;
       },
       writable: true, configurable: true,
     });
-    return {
-      stream,
-      start,
-      /** Takes the waiting read back. What was read before stays for the next reader. */
-      stop() {
-        stop();
-        finishPull();
-      },
-      updateRef(value: boolean) { isReferenced = value; },
-    };
+    return { stream, updateRef(value: boolean) { isReferenced = value; } };
   }
 
   let standard: BunWasm.InputSource | undefined;

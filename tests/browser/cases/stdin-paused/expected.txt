@@ -3,3 +3,7 @@ then: two
 Name? answer: Ann
 for cat
 cat: 0
+took first
+child has "next\n"
+child has "next\n"
+child has "next\n"
