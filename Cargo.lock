@@ -1877,6 +1877,7 @@ dependencies = [
  "bun_bundler",
  "bun_core",
  "bun_dotenv",
+ "bun_http_types",
  "bun_ini",
  "bun_js_parser",
  "bun_js_printer",

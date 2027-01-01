@@ -309,7 +309,7 @@ declare namespace BunWasm {
   }
   interface Native {
     resolve(specifier: string, from: string, require: boolean): string;
-    installWorkerSource(source: string, prologue: string): void;
+    installWorkerSource(source: string, prologue: string, filename?: string, mime?: string): void;
   }
   interface Internal {
     require(name: "web_worker"): { initialize(port: WebParentPort, options: WebWorkerOptions, webMessageEvent: (event: MessageEvent) => MessageEvent, forward: WebParentForwarder): void };

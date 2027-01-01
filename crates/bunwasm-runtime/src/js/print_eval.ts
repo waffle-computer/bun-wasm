@@ -1,4 +1,4 @@
-(function (internal: BunWasm.Internal & { emitBeforeExit(): boolean }) {
+(function (internal: BunWasm.Internal & { printEvalResult?: () => void }) {
   "use strict";
   function print(value: unknown) {
     const text = typeof value === "string" ? value : internal.require("inspect").bunInspect(value);
@@ -7,20 +7,18 @@
   // Other work may settle the entry promise or change an object it refers to.
   // A pending promise alone doesn't keep Bun alive.
   return (result: unknown) => {
-    const beforeExit = internal.emitBeforeExit;
     let value = result;
     function rejected(reason: unknown): never {
-      internal.emitBeforeExit = beforeExit;
+      delete internal.printEvalResult;
       print(reason);
       throw reason;
     }
     if (internal.native.isPromise(result)) {
       void internal.promiseThen(result as Promise<unknown>, resolved => { value = resolved; }, rejected);
     }
-    internal.emitBeforeExit = () => {
-      internal.emitBeforeExit = beforeExit;
+    internal.printEvalResult = () => {
+      delete internal.printEvalResult;
       print(value);
-      return beforeExit();
     };
   };
 })

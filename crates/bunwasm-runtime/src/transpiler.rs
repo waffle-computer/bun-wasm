@@ -11,6 +11,14 @@
 
 use std::fmt;
 
+/// The virtual entry is parsed just once, with its original File name or Blob type.
+#[derive(Default)]
+pub struct EvalEntry {
+    pub prologue: String,
+    pub filename: Option<String>,
+    pub mime: Option<String>,
+}
+
 /// How a source file should be parsed. Picked from the file extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Loader {
@@ -186,7 +194,7 @@ pub trait Transpiler {
         &self,
         _source: &str,
         path: &str,
-        _loader: Loader,
+        _entry: Option<&EvalEntry>,
         _print: bool,
     ) -> Result<Transpiled, RecordError> {
         Err(RecordError::Other(format!(

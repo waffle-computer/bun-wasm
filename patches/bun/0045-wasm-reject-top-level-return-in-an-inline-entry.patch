@@ -1,0 +1,31 @@
+From 056a3fd13ba954169d205177794fe32cb80e5643 Mon Sep 17 00:00:00 2001
+From: Shaul Lavochkin <shaul9191@gmail.com>
+Date: Fri, 1 Jan 2027 11:33:02 +0200
+Subject: [PATCH 45/45] wasm: reject top-level return in an inline entry
+
+Co-Authored-By: GPT-6.3-Astra <noreply@openai.com>
+---
+ src/js_parser/visit/visit_stmt.rs | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/js_parser/visit/visit_stmt.rs b/src/js_parser/visit/visit_stmt.rs
+index 0ca8ea95..b86a2126 100644
+--- a/src/js_parser/visit/visit_stmt.rs
++++ b/src/js_parser/visit/visit_stmt.rs
+@@ -1701,6 +1701,16 @@ impl<'a, const TYPESCRIPT: bool, const SCAN_ONLY: bool> P<'a, TYPESCRIPT, SCAN_O
+     ) -> Result<(), Error> {
+         // Forbid top-level return inside modules with ECMAScript-style exports
+         if p.fn_or_arrow_data_visit.is_outside_fn_or_arrow {
++            // A virtual entry is registered in a generator, but a return in
++            // its source is still outside a function.
++            if crate::bunwasm_register_parse() && !p.options.features.commonjs_at_runtime {
++                p.log().add_range_error(
++                    Some(p.source),
++                    bun_ast::Range { loc: stmt.loc, len: 6 },
++                    b"Return statements are only valid inside functions.",
++                );
++                return Ok(());
++            }
+             let where_ = if p.esm_export_keyword.len > 0 {
+                 p.esm_export_keyword
+             } else if p.top_level_await_keyword.len > 0 {

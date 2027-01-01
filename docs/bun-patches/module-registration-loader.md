@@ -93,10 +93,16 @@ The hot controller omits settle-only host tracking because cancellation may
 intentionally leave an import promise pending. This does not change ordinary
 loader tracking. See [same-realm hot runs](server-hot-run.md).
 
+Inline programs share one registration pass. Bun's parser leaves the body
+unwrapped so the generator can run it directly. The record binds references to
+`module` and `exports` to the same main module as `require.main` and supplies its
+exports as the CommonJS receiver. The parser [rejects a top-level return](0045-inline-return.md)
+before the body enters the generator.
+
 For `bun -p`, the registration pass keeps the value of the last expression in a fresh
 local. Bun's parser still sees a TSX module, so imports, top-level await and relative
 `require` work as they do with `-e`. The original adapter in `print_eval.ts` prints that
-value when the event loop drains. It observes promises without keeping the loop alive
+value when the event loop drains or an uncaught error ends the process. It observes promises without keeping the loop alive
 and uses Bun's inspector for non-string values. The control is Bun's
 `src/cli/run_command.rs` at `a7733435cf40429e3b35c36072769df2052b80f1`.
 Bun gets the completion from JavaScriptCore. The browser's module API only returns

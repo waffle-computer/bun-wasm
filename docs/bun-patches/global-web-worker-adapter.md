@@ -17,9 +17,12 @@ web events while Node listeners and synchronous receives still return the data. 
 entry points. `web/src/worker-main.ts` (loaded by the `web/src/worker.ts` entry) captures the physical browser worker sender
 before the guest installs its own `postMessage`. After the Waffle layout split,
 the Bun worker passes captured host messaging and event methods into the generic
-bootstrap, so guest globals cannot replace the physical worker transport. The original `workerSource`
-data native calls Bun's Rust transpiler for blob entries, including TypeScript
-File names. The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
+bootstrap, so guest globals cannot replace the physical worker transport. The first worker message carries the inline source, the File name if present
+and the Blob MIME type. The original `installWorkerSource` adapter registers that
+source in the child. The loader follows Bun's `src/runtime/webcore/Blob.rs` at
+`a7733435cf40429e3b35c36072769df2052b80f1`. A File uses its extension.
+For a Blob, Bun's `src/http_types/MimeType.rs` and `src/bundler/options.rs`
+select the loader. Unspecified types default to TSX. The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
 
 The original adapter in `crates/bunwasm-runtime/src/modules.rs` marks entry-body
 startup through an import-meta hook.

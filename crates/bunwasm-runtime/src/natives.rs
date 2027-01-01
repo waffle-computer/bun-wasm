@@ -1512,7 +1512,12 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
     t.add("modulePath", move |a| Ok(st.module_path(a.str(0)?).into()));
     let st = state.clone();
     t.add("installWorkerSource", move |a| {
-        modules::eval_entry(&st, a.str(0)?, a.str(1)?);
+        let entry = crate::transpiler::EvalEntry {
+            prologue: a.str(1)?.to_owned(),
+            filename: a.opt_str(2).map(str::to_owned),
+            mime: a.opt_str(3).map(str::to_owned),
+        };
+        modules::eval_entry(&st, a.str(0)?, entry);
         ok()
     });
     let st = state.clone();

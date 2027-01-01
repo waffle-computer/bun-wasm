@@ -718,13 +718,14 @@
   function entry(filename: unknown, options: Record<string, unknown>) {
     if (options.eval) {
       if (typeof filename !== "string") throw Object.assign(new TypeError("options.eval must be false when filename is not a string"), { code: "ERR_INVALID_ARG_VALUE" });
-      const name = typeof options._blobUrl === "string" ? options._blobUrl : EVAL_ENTRY;
-      return { argv: evalArgs, name, source: filename };
+      const blob = options._blob ? record(options._blob) : undefined;
+      const name = blob && typeof blob.url === "string" ? blob.url : EVAL_ENTRY;
+      return { argv: evalArgs, name, source: { code: filename, file: blob?.file, mime: blob?.mime } };
     }
     if (filename instanceof URL) {
       if (filename.protocol === "data:") {
         // The URL is also argv[1]. Send it once and decode it in the child.
-        return { argv: evalArgs, name: DATA_ENTRY, source: filename.href };
+        return { argv: evalArgs, name: DATA_ENTRY, source: { code: filename.href } };
       }
       filename = internal.require("node_url").fileURLToPath(filename);
     }
@@ -748,14 +749,17 @@
     if (pathname.slice(0, comma).endsWith(";base64")) return new TextDecoder().decode(native.base64Decode(encoded));
     return decodeURIComponent(encoded);
   }
-  function installEntry(argv: string[], source: string, web: BunWasm.WebWorkerOptions | null) {
+  function installEntry(argv: string[], entry: unknown, web: BunWasm.WebWorkerOptions | null) {
+    const { code, file, mime } = record(entry);
+    if (typeof code !== "string" || file !== undefined && typeof file !== "string" || mime !== undefined && typeof mime !== "string") throw new Error("Invalid inline worker source");
+    let source = code;
     if (argv[1] === DATA_ENTRY) {
       argv[1] = source;
       source = dataSource(source);
     }
     internal.workerEntryUrl = argv[1] === EVAL_ENTRY ? "blob:" + internal.randomUUID() : argv[1];
     const preloads = web?.preload.map(path => `await import(${JSON.stringify(path)});`).join("") ?? "";
-    native.installWorkerSource(source, web ? preloads + "import.meta.__bunwasm_workerEntry?.(); " : "");
+    native.installWorkerSource(source, web ? preloads + "import.meta.__bunwasm_workerEntry?.(); " : "", file, mime);
   }
   type ExecOption = { kind: "require"; value: string } | { kind: "flag"; value: string };
   const workerFlags = ["--no-warnings", "--no-deprecation", "--throw-deprecation", "--trace-deprecation", "--trace-warnings", "--pending-deprecation", "--expose-gc", "--experimental-strip-types"];
@@ -1012,7 +1016,7 @@
     if (!config || !parentChannel) throw new Error("Missing worker initialization");
     if (start.kind !== START) throw new Error("The first frame of a worker has no data for its start");
     const initial = codec.decode(start.body?.graph);
-    if (!Array.isArray(initial) || !(initial.length === 3 || initial.length === 4 && typeof initial[3] === "string") || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
+    if (!Array.isArray(initial) || !(initial.length === 3 || initial.length === 4) || !(initial[2] instanceof MessagePort) || !Array.isArray(initial[1])) throw new Error("Invalid worker initial data");
     exports.workerData = initial[0]; parentPort = initial[2]; exports.parentPort = parentPort;
     for (const pair of initial[1]) if (Array.isArray(pair) && pair.length === 2) environmentData.set(pair[0], pair[1]);
     process.argv = config.argv; process.execArgv = config.execArgv;

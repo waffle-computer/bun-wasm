@@ -417,6 +417,29 @@ impl Loader {
         }
     }
 
+    /// File names take precedence over MIME types, as in WebCore Blob::get_loader.
+    pub fn inline(filename: Option<&str>, mime: Option<&str>) -> Self {
+        use bun_bundler::options::LoaderExt as _;
+        use bun_http_types::MimeType::{self, MimeType as Mime};
+        if let Some(name) = filename {
+            return Self::from_path(name).unwrap_or(Self::Tsx);
+        }
+        let Some(mime) = mime else { return Self::Tsx };
+        let bytes = mime.as_bytes();
+        let kind =
+            MimeType::by_name_static(bytes).unwrap_or_else(|| Mime::init(bytes, false, None));
+        match BunLoader::from_mime_type(kind) {
+            BunLoader::Js => Self::Js,
+            BunLoader::Jsx => Self::Jsx,
+            BunLoader::Ts => Self::Ts,
+            BunLoader::Text => Self::Text,
+            BunLoader::Json => Self::Json,
+            BunLoader::Jsonc => Self::Jsonc,
+            BunLoader::Json5 => Self::Json5,
+            _ => Self::Tsx,
+        }
+    }
+
     /// Bun's own extension table (`.mts`, `.cjs`, `.jsonc`, ...).
     pub fn from_path(path: &str) -> Option<Loader> {
         let ext = path.rsplit_once('.').map(|(_, e)| e)?;
@@ -997,6 +1020,7 @@ enum Pass {
     Register,
     /// A registration record as an ES module (see [`register_module()`]).
     RegisterModule {
+        inline: bool,
         print: bool,
     },
 }
@@ -1027,10 +1051,14 @@ pub fn register(source: &str, path: &str, loader: Loader) -> Result<Transpiled, 
 pub fn register_module(
     source: &str,
     path: &str,
-    loader: Loader,
+    entry: Option<Loader>,
     print: bool,
 ) -> Result<Transpiled, Failure> {
-    register_with(source, path, loader, Pass::RegisterModule { print })
+    let pass = Pass::RegisterModule {
+        inline: entry.is_some(),
+        print,
+    };
+    register_with(source, path, entry.unwrap_or(Loader::Js), pass)
 }
 
 fn register_with(
@@ -1185,6 +1213,7 @@ fn run_with_scan(
     let code: &'static [u8] = arena_ref.alloc_slice_copy(source.as_bytes());
     let src: &'static bun_ast::Source =
         arena_ref.alloc(bun_ast::Source::init_path_string(path_static, code));
+    let inline = matches!(pass, Pass::RegisterModule { inline: true, .. });
     let decorator_config = runtime_decorator_config(state, path, loader);
     let decorator_config = state.tsconfig.as_deref().or(decorator_config);
     let parse_options = ParseOptions {
@@ -1213,7 +1242,9 @@ fn run_with_scan(
         set_breakpoint_on_first_line: false,
         remove_cjs_module_wrapper: false,
         dont_bundle_twice: false,
-        allow_commonjs: !state.public_api,
+        // A registration record already wraps inline code. A second CommonJS
+        // wrapper would become an unevaluated expression inside the generator.
+        allow_commonjs: !state.public_api && !inline,
         module_type: Default::default(),
         runtime_transpiler_cache: None,
         keep_json_and_toml_as_one_statement: false,
@@ -1289,9 +1320,9 @@ fn run_with_scan(
             "new.target expression is not allowed here",
         )));
     }
-    let print_result = matches!(pass, Pass::RegisterModule { print: true });
-    let registered =
-        registering.then(|| register::prepare(&mut parsed.ast, arena_ref, source, print_result));
+    let print_result = matches!(pass, Pass::RegisterModule { print: true, .. });
+    let registered = registering
+        .then(|| register::prepare(&mut parsed.ast, arena_ref, source, inline, print_result));
     let mut printer = bun_js_printer::BufferPrinter::init(bun_js_printer::BufferWriter::init());
     let format = if state.public_api {
         bun_bundler::transpiler::PrintFormat::EsmAscii

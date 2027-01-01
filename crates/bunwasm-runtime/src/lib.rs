@@ -119,7 +119,7 @@ pub(crate) struct State {
     /// The entry point as given on the command line (for error messages).
     main_arg: RefCell<String>,
     /// A virtual TSX entry may start with web worker preloads.
-    eval_prologue: RefCell<Option<String>>,
+    eval_entry: RefCell<Option<transpiler::EvalEntry>>,
     print_eval: bool,
     /// Transpiled sources by path, with their module format.
     sources: RefCell<HashMap<String, (Rc<str>, modules::Format)>>,
@@ -173,7 +173,7 @@ impl State {
             transpiler,
             main: RefCell::new(String::new()),
             main_arg: RefCell::new(String::new()),
-            eval_prologue: RefCell::new(None),
+            eval_entry: RefCell::new(None),
             print_eval: false,
             sources: RefCell::new(HashMap::new()),
             source_digests: RefCell::new(HashMap::new()),

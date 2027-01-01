@@ -377,9 +377,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     for (let i = 0; i < fresh.length; i++) fresh[i]!.status = "linked";
   }
 
-  // The body runs as a strict function called without a receiver: module code's `this`.
   function start(mod: Mod): void {
-    mod.body = apply(mod.record.f, undefined, [mod.api]);
+    const receiver = hasOwn(mod.record, "c") && mod.record.c ? (mod.api.meta as { require: { main: { exports: unknown } } }).require.main.exports : undefined;
+    mod.body = apply(mod.record.f, receiver, [mod.api]);
     generatorNext(mod.body!);
   }
 

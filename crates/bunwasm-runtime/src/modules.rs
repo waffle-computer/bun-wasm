@@ -377,17 +377,13 @@ impl State {
     /// An ES module that exports the registration record for the prepared source.
     pub fn module_record(&self, name: &str, code: &str) -> Result<String, NativeError> {
         // Preloads stay in the mapped prologue so the user's first line is still line 1.
-        let prologue = self.eval_prologue.borrow();
-        let extra = prologue.as_deref().filter(|_| name == *self.main.borrow());
-        let source = esm_source_with(self, name, code, extra.unwrap_or_default());
-        let loader = if extra.is_some() {
-            SourceLoader::Tsx
-        } else {
-            SourceLoader::Js
-        };
+        let entry = self.eval_entry.borrow();
+        let entry = entry.as_ref().filter(|_| name == *self.main.borrow());
+        let extra = entry.map_or("", |entry| entry.prologue.as_str());
+        let source = esm_source_with(self, name, code, extra);
         let out = self
             .transpiler
-            .register_module(&source, name, loader, self.print_eval && extra.is_some())
+            .register_module(&source, name, entry, self.print_eval && entry.is_some())
             .map_err(|error| module_compile_error(error, &source))?;
         self.positions
             .borrow_mut()
@@ -450,7 +446,7 @@ impl State {
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
         let cacheable =
             !oxc_memory::depends_on_binary(path) && !rolldown_memory::depends_on_binary(path);
-        if (stdin || self.eval_prologue.borrow().is_some() && path == *self.main.borrow())
+        if (stdin || self.eval_entry.borrow().is_some() && path == *self.main.borrow())
             && let Some(hit) = self.sources.borrow().get(path)
         {
             return Ok(hit.clone());
@@ -786,8 +782,8 @@ pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> St
 }
 
 /// Replace the source of the virtual entry before the host imports it.
-pub fn eval_entry(state: &State, code: &str, prologue: &str) {
-    state.eval_prologue.replace(Some(prologue.to_owned()));
+pub fn eval_entry(state: &State, code: &str, entry: crate::transpiler::EvalEntry) {
+    state.eval_entry.replace(Some(entry));
     state
         .sources
         .borrow_mut()
@@ -883,7 +879,7 @@ mod tests {
             &self,
             source: &str,
             _: &str,
-            _: SourceLoader,
+            _: Option<&crate::transpiler::EvalEntry>,
             _: bool,
         ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
@@ -1068,7 +1064,7 @@ mod tests {
         let name = dir.join("[eval]").to_string_lossy().into_owned();
         std::fs::write(&name, "throw 1").unwrap();
         state.main.replace(name.clone());
-        eval_entry(&state, "console.log(1)", "");
+        eval_entry(&state, "console.log(1)", Default::default());
         assert_eq!(&*state.load_source(&name).unwrap().0, "console.log(1)");
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 const kinds = ["eval", "data", "web data", "web blob"] as const;
 type Kind = typeof kinds[number];
 
-async function run(kind: Kind, source: string) {
-  const blob = kind === "web blob" ? URL.createObjectURL(new Blob([source])) : undefined;
+async function run(kind: Kind, source: string, object = kind === "web blob" ? new Blob([source]) : undefined) {
+  const blob = object && URL.createObjectURL(object);
   const url = () => new URL("data:text/javascript," + encodeURIComponent(source));
   let message: unknown;
   try {
@@ -25,6 +25,12 @@ async function run(kind: Kind, source: string) {
     if (blob) URL.revokeObjectURL(blob);
   }
 }
+
+console.log("strict", await run("eval", '"use strict"; require("worker_threads").parentPort.postMessage(require.main === module)'));
+console.log("exports", await run("web blob", 'exports.a = 7; postMessage(module.exports.a)'));
+console.log("File TS", await run("web blob", "", new File(["const f = <T>(x: T): T => x; postMessage(f(3))"], "a.ts")));
+console.log("Blob TS", await run("web blob", "", new Blob(["postMessage(<any>3)"], { type: "application/typescript" })));
+console.log("File JS", await run("web blob", "", new File(["let a = 5, b = 2, c = 1; postMessage(a < b > (c))"], "a.js", { type: "application/typescript" })));
 
 const thrown = await run("eval", "/*" + "x".repeat(200 * 1024) + "*/\n\nfunction fail() { throw new Error('oops'); }\nfail();");
 assert.match(String(thrown), /blob:.*:3:\d+/);

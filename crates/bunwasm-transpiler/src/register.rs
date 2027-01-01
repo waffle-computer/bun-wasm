@@ -64,6 +64,9 @@ pub struct Module {
     default_function: Option<String>,
     has_tla: bool,
     completion: Option<String>,
+    inline_commonjs: bool,
+    bind_module: bool,
+    bind_exports: bool,
     /// `import * as ns` bindings and their import records, so `export { ns }`
     /// re-exports the namespace.
     star_imports: Vec<(Ref, u32)>,
@@ -358,10 +361,21 @@ fn alias_to_namespace(
 
 /// Rewrite the module's top-level statements in place (see the module docs). `source` is
 /// the text the module was parsed from.
-pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str, print: bool) -> Module {
+pub fn prepare(
+    ast: &mut js_ast::Ast<'_>,
+    arena: &Arena,
+    source: &str,
+    inline: bool,
+    print: bool,
+) -> Module {
     let mut names = Names::new(ast, source);
     let mut module = Module {
         has_tla: ast.top_level_await_keyword.len > 0,
+        inline_commonjs: inline
+            && ast.export_keyword.len == 0
+            && ast.top_level_await_keyword.len == 0,
+        bind_module: inline && ast.uses_module_ref,
+        bind_exports: inline && ast.uses_exports_ref,
         names: RecordNames {
             api: names.fresh("__bunwasm_m"),
             arguments: names.fresh("__bunwasm_arguments"),
@@ -823,7 +837,7 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         .as_ref()
         .map_or_else(String::new, |local| format!("{local}={local}();"));
     let mut header = format!(
-        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
+        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},{}f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
         if as_module { "export default " } else { "" },
         requests.join(","),
         imports.join(","),
@@ -831,8 +845,19 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         stars.join(","),
         exports.join(","),
         module.has_tla,
+        if module.inline_commonjs {
+            "c:true,"
+        } else {
+            ""
+        },
         getters.join(","),
     );
+    if module.bind_module {
+        header.push_str(&format!("let module={api}.meta.require.main;"));
+    }
+    if module.bind_exports {
+        header.push_str(&format!("let exports={api}.meta.require.main.exports;"));
+    }
     const END: &str = "\n}}.__bunwasm_cjs__})";
     let footer = if let Some(name) = &module.completion {
         header.push_str(&format!("let {name};"));
@@ -893,7 +918,7 @@ mod tests {
     fn module_records_default_export_the_record_and_map_through_the_prefix() {
         let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let source = "export const n = 1;\nthrow new Error('mapped');\n";
-        let record = crate::register_module(source, "/mapped.mjs", Loader::Js, false).unwrap();
+        let record = crate::register_module(source, "/mapped.mjs", None, false).unwrap();
         assert!(
             record.code.starts_with("export default ({r:[]"),
             "{}",

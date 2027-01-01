@@ -74,7 +74,9 @@
     if (specifier.startsWith("blob:")) {
       const blob = internal.require("object_urls").resolveObjectURL(specifier);
       if (!blob) return entryFailure(`ModuleNotFound resolving "${specifier}" (entry point)`);
-      return { filename: new TextDecoder().decode(blob._bytes()), eval: true, blobUrl: specifier };
+      const file = blob instanceof File ? blob.name : undefined;
+      const entry = { url: specifier, file, mime: blob.type };
+      return { filename: new TextDecoder().decode(blob._bytes()), eval: true, entry };
     }
     const path = filePath(specifier);
     const resolved = resolveEntry(path);
@@ -106,7 +108,7 @@
         env: "env" in options ? options.env : undefined,
         execArgv: "execArgv" in options ? options.execArgv : undefined,
         workerData: "data" in options ? options.data : undefined,
-        eval: entry.eval, _blobUrl: "blobUrl" in entry ? entry.blobUrl : undefined, _web: { name, preload },
+        eval: entry.eval, _blob: "entry" in entry ? entry.entry : undefined, _web: { name, preload },
       });
       this.threadId = this.#worker.threadId;
       this.#worker.on("online", () => { if (this.#phase === "running") this.dispatchEvent(new Event("open")); });

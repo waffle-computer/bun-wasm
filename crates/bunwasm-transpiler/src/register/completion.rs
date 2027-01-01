@@ -3,7 +3,7 @@
 //! Never descend into another function or change the evaluation order of the expression.
 
 use bun_alloc::Arena;
-use bun_ast::{Ast, E, Expr, Ref, Stmt, StmtData, StmtOrExpr};
+use bun_ast::{Ast, E, Expr, Loc, Ref, S, Stmt, StmtData, StmtOrExpr};
 
 pub(super) fn capture(ast: &mut Ast<'_>, arena: &Arena, result: Ref) {
     let mut pass = Completion { arena, result };
@@ -24,10 +24,36 @@ impl Completion<'_> {
         statements.iter_mut().rev().any(|stmt| self.statement(stmt))
     }
 
+    // A break or continue before the last expression must not return the
+    // previous iteration's value.
+    fn iteration(&mut self, body: &mut Stmt) {
+        self.statement(body);
+        let target = Expr::init_identifier(self.result, Loc::EMPTY);
+        let clear = Stmt::assign(target, Expr::init(E::Undefined {}, Loc::EMPTY));
+        let stmts = self.arena.alloc_slice_copy(&[clear, *body]).into();
+        *body = Stmt::alloc(
+            S::Block {
+                stmts,
+                ..Default::default()
+            },
+            Loc::EMPTY,
+        );
+    }
+
     fn statement(&mut self, stmt: &mut Stmt) -> bool {
-        let target = Expr::init_identifier(self.result, stmt.loc);
+        // Keep the first source mapping on the original expression. The printer
+        // drops a second mapping for the same location.
+        let target = Expr::init_identifier(self.result, Loc::EMPTY);
         match stmt.data {
-            StmtData::SExpr(expr) => *stmt = Stmt::assign(target, expr.value),
+            StmtData::SExpr(expr) => {
+                // A direct assignment would name an anonymous function or class.
+                let mut value = expr.value;
+                if value.is_anonymous_named() {
+                    value = Expr::init(E::Number::new(0.0), Loc::EMPTY).join_with_comma(value);
+                }
+                *stmt = Stmt::assign(target, value);
+            }
+            StmtData::SThrow(_) => {}
             StmtData::SDirective(dir) => {
                 let value =
                     Expr::allocate(self.arena, E::String::init(dir.value.slice()), stmt.loc);
@@ -41,11 +67,11 @@ impl Completion<'_> {
                     self.statement(no);
                 }
             }
-            StmtData::SFor(mut body) => return self.statement(&mut body.body),
-            StmtData::SForOf(mut body) => return self.statement(&mut body.body),
-            StmtData::SForIn(mut body) => return self.statement(&mut body.body),
-            StmtData::SWhile(mut body) => return self.statement(&mut body.body),
-            StmtData::SDoWhile(mut body) => return self.statement(&mut body.body),
+            StmtData::SFor(mut body) => self.iteration(&mut body.body),
+            StmtData::SForOf(mut body) => self.iteration(&mut body.body),
+            StmtData::SForIn(mut body) => self.iteration(&mut body.body),
+            StmtData::SWhile(mut body) => self.iteration(&mut body.body),
+            StmtData::SDoWhile(mut body) => self.iteration(&mut body.body),
             StmtData::STry(mut block) => {
                 self.list(block.body.slice_mut());
                 if let Some(catch) = &mut block.catch {

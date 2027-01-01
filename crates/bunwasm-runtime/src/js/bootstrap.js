@@ -1075,6 +1075,12 @@
 
   function makeRequire(fromPath, mod) {
     const parent = mod || new Module(fromPath, undefined);
+    if (!mainModule && native.evalEntry && fromPath === internal.mainPath) {
+      mainModule = parent;
+      mainModule.id = ".";
+      mainModule.loaded = true;
+      moduleCache[fromPath] = mainModule;
+    }
     const require = requireFunction(parent);
     require.resolve = function resolve(spec, options) {
       const resolved = mockedTarget(resolveFrom(spec, parent, options));
@@ -1308,6 +1314,7 @@
 
   // Plain messages like `Module not found "x"` print without a stack.
   function printFatal(err) {
+    internal.printEvalResult?.();
     if (err && err.name === "ResolveMessage" && Array.isArray(err.notes)) {
       native.writeStderr(`${internal.require("resolve_message").format(err)}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
       return;
@@ -1462,6 +1469,7 @@
   // enterWith() left by the entry module or a callback does not reach them.
   const outsideContext = (fn) => internal.runInContext(undefined, fn, undefined, []);
   internal.emitBeforeExit = function emitBeforeExit() {
+    internal.printEvalResult?.();
     if (listenerCount("beforeExit") === 0) return false;
     const process = globalThis.process;
     try {

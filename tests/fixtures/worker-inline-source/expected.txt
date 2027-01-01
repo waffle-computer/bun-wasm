@@ -1,3 +1,8 @@
+strict true
+exports 7
+File TS 3
+Blob TS 3
+File JS false
 uncaught worker error
 eval 102400
 eval 204800

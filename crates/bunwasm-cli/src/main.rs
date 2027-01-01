@@ -262,14 +262,13 @@ mod bun_transpiler {
             &self,
             source: &str,
             path: &str,
-            loader: Loader,
+            entry: Option<&bunwasm_runtime::transpiler::EvalEntry>,
             print: bool,
         ) -> Result<Transpiled, RecordError> {
+            let loader = entry
+                .map(|entry| BunLoader::inline(entry.filename.as_deref(), entry.mime.as_deref()));
             record(bunwasm_transpiler::register_module(
-                source,
-                path,
-                compiler_loader(loader),
-                print,
+                source, path, loader, print,
             ))
         }
 

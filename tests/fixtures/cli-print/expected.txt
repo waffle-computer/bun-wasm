@@ -25,5 +25,25 @@ a:5
 plain string
 last
 undefined
+5
+ran
+undefined
+7
+object
+true
+{
+  a: 1,
+}
+true
+[Function]
+[class (anonymous)]
+undefined
+undefined
 b:6
+ran true object
+3 x
+-p top-level return rejected
+-e top-level return rejected
+1 5
+1 5
 rejected

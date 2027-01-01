@@ -177,7 +177,8 @@ pub(crate) fn init(entry: Entry, state: Rc<State>, main_path: String) -> i32 {
             if state.print_eval {
                 table.constants.push(("printEval", Val::Bool(true)));
             }
-            modules::eval_entry(&state, code, "");
+            table.constants.push(("evalEntry", Val::Bool(true)));
+            modules::eval_entry(&state, code, Default::default());
             Record::new().set("kind", "eval").set("main", main_path)
         }
         Entry::Test(args) => Record::new()
