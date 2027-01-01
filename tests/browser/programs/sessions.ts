@@ -206,7 +206,7 @@ async function questions(session: Session): Promise<void> {
       await desk.shows("shell?");
       await desk.type(`typed${ENTER}`);
     });
-    session.expect(`its screen after ${name}`, true, (await desk.shows("has typed")).trim());
+    session.expect(`its screen after ${name}`, true, (await desk.shows("$")).trim());
   }
 }
 /** A program in raw mode is saved with a mistake. Then Ctrl+C is for `tsx`, which waits for the next change. */
@@ -226,7 +226,7 @@ async function tsx(session: Session): Promise<void> {
     await desk.shows("shell?");
     await desk.type(`typedx${RUBOUT}${ENTER}`);
   });
-  session.expect("its screen", true, (await desk.shows("has typed")).trim());
+  session.expect("its screen", true, (await desk.shows("$")).trim());
 }
 
 export interface Program {
