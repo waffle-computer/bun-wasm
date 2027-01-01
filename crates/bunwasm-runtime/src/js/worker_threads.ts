@@ -502,8 +502,8 @@
       catch { /* the pass over every port below tries again */ }
     }
     // Pipes first: whatever was posted before a broadcast that is read here is then in its lane.
-    // The other way round, a message can name a broadcast that is still in the pipe. It waits for
-    // the next pump's read, and no longer: the root may be blocked.
+    // The other way round, a message can name a broadcast that is still in the pipe. Each such
+    // broadcast holds it for one more read and no longer: the root may be blocked.
     let progress = unsettled;
     let failed: { error: unknown } | null = null;
     try { progress = parentChannel?.pump(incoming) || progress; }
@@ -963,6 +963,7 @@
     static #receive(port: MessagePort) {
       const state = port.#state;
       if (!state) return undefined;
+      if (!state.queue.length) MessagePort.#acceptHeld(port, state);
       if (!state.queue.length) {
         if (!port.#attachmentWait) return undefined;
         // The head frame cannot decode in this synchronous turn. It stays pending, whole, and delivers once this thread's event loop runs.
@@ -1100,6 +1101,15 @@
       const early = MessagePort.#firstNaming(state, ([thread, sent, seen]) => thread !== threadId && (seen > heard || sent > (heardFrom.get(thread) ?? 0)));
       if (early) awaited.push(early.after);
       this.#accept(early?.sequence);
+    }
+    /**
+     * For a synchronous receive, which may be this thread's last pump: takes the one message it asks
+     * for, even if the pump holds it back for a broadcast. What follows keeps its place.
+     */
+    static #acceptHeld(port: MessagePort, state: PortState) {
+      if (state.phase !== "open" || !state.pending.size || port.#attachmentWait) return;
+      try { port.#accept(state.received + 1); }
+      catch { /* the pump queues the delivery again */ }
     }
     #maybeClose() {
       const state = this.#state;

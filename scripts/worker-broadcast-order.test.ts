@@ -248,8 +248,44 @@ test("lanes: a message does not wait for a broadcast that cannot arrive", async 
   const seen: unknown[] = [];
   (await to).on("message", value => seen.push(value));
   channel.postMessage("G"); (await from).postMessage(0);
+  // The message it holds keeps the loop turning, even when nothing else would.
+  expect(receiver.child.step()).toBe("progress");
   for (let turn = 0; turn < 5; turn++) { receiver.child.pump(); await loopTurn(); }
   expect(seen).toEqual([0]);
+});
+
+// A thread that waits with Atomics.wait and then receives once does not pump again.
+test("lanes: a new worker's first synchronous receive finds a message posted after an old broadcast", () => {
+  const { root, spawn } = group();
+  spawn();
+  broadcastFrom(root)();
+  const { child, port } = spawn();
+  port.postMessage("first");
+  expect(child.receiveMessageOnPort(child.parentPort)).toEqual({ message: "first" });
+});
+
+test("lanes: synchronous calls between workers that broadcast a log each get their own reply", async () => {
+  const { first, second, pair } = await siblings("lanes");
+  const log = broadcastFrom(second.child), replies: unknown[] = [];
+  for (const call of [0, 1, 2]) {
+    pair.from.postMessage(call);
+    const message = second.child.receiveMessageOnPort(pair.to)?.message;
+    log(); pair.to.postMessage(message);
+    replies.push(first.child.receiveMessageOnPort(pair.from)?.message);
+  }
+  expect(replies).toEqual([0, 1, 2]);
+});
+
+test("lanes: a synchronous receive takes one message and leaves the next behind its broadcast", async () => {
+  const { root, second, pair } = await siblings("lanes");
+  const { seen, broadcast } = observe(pair);
+  broadcast(); pair.from.postMessage(0); pair.from.postMessage(1);
+  expect(second.child.receiveMessageOnPort(pair.to)).toEqual({ message: 0 });
+  // The delivery that was due for 0 runs out first: 1 may join it, as in Bun.
+  await loopTurn();
+  root.pump();
+  await until({ ...pair, sender: root }, () => seen.length === 2);
+  expect(seen).toEqual(["G", 1]);
 });
 
 test("messages and broadcasts that keep coming leave turns to other work", async () => {

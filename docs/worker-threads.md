@@ -265,8 +265,9 @@ directions, and for a `MessagePort` between two workers:
   on all ports and from any thread, except messages that say they were posted after it.
 - For that, the root numbers every broadcast, and a lane message carries how many broadcasts its
   thread had sent and the number of the last one it had read (`after`). A message that names a
-  broadcast the receiver has not read yet waits for one more read of the pipes. It never waits
-  longer, because the root may be blocked.
+  broadcast the receiver has not read yet waits for one more read of the pipes per unread
+  broadcast, and no longer, because the root may be blocked. `receiveMessageOnPort` does not wait:
+  it returns the next message that has arrived.
 - After 1024 messages in a row a port gives other immediates and due timers a turn, then goes
   on with the same batch. No message is dropped by that.
 - A worker's `error` event comes after the messages the worker posted before it failed, within
@@ -279,8 +280,9 @@ What remains weaker than one queue per thread:
   broadcast before earlier messages.
 - Unlike Bun, a message can pass an earlier broadcast that the root has not yet handed to the
   receiver. This needs a broadcast between two workers, or from a nested parent to its worker, and
-  a root that is busy for longer than the receiver's one extra read. It also covers a message that
-  a third thread posts because it received that broadcast first.
+  a root that is busy for longer than the receiver's extra read. It also covers a message that
+  a third thread posts because it received that broadcast first. A busy parent between the root and
+  a nested worker has the same effect, for broadcasts to and from that worker.
 - Unlike Bun, on Browser hosts with shared objects, a broadcast can pass an earlier message that
   is still waiting for a shared buffer to attach, or that went through the page's mailbox because
   its port has no lane.
