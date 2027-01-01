@@ -10,6 +10,8 @@ const RIGHT = "\x1b[C";
 const WORD_LEFT = "\x1b[1;5D";
 const RUBOUT = "\x7f";
 const INTERRUPT = "\x03";
+/** The line itself doesn't say `shell?`, so who waits for that types to the question, and not before `clear`. */
+const SHELL_ASKS = `clear; read -p "shell"'? ' answer; echo "has $answer"`;
 
 async function typescript(session: Session): Promise<void> {
   await session.run("version", "bunx tsc --version");
@@ -200,7 +202,7 @@ async function questions(session: Session): Promise<void> {
     });
     session.expect(`${name} on the screen`, true, (await desk.shows("$")).trim());
     // It gave the terminal back: the shell's own `read` shows what is typed.
-    await session.use(`the shell after ${name}`, `clear; read -p "shell? " answer; echo "has $answer"`, async () => {
+    await session.use(`the shell after ${name}`, SHELL_ASKS, async () => {
       await desk.shows("shell?");
       await desk.type(`typed${ENTER}`);
     });
@@ -211,7 +213,8 @@ async function questions(session: Session): Promise<void> {
 async function tsx(session: Session): Promise<void> {
   const { desk } = session;
   const next = 'console.log("version 2");\nthrow new Error("a mistake");\n';
-  await session.use("watch", "bunx tsx watch src/app.ts", async () => {
+  // It ends with 2, or with 1 when it hasn't seen yet that the program is gone. Here it only has to end.
+  await session.use("watch", "bunx tsx watch src/app.ts || true", async () => {
     await desk.shows("version 1");
     // It doesn't say when it begins to watch, so the file is saved until it has seen that.
     const save = () => void desk.write(`${session.folder}/src/app.ts`, next);
@@ -219,7 +222,7 @@ async function tsx(session: Session): Promise<void> {
     await desk.shows("a mistake").finally(() => clearInterval(saving));
     await desk.type(INTERRUPT);
   });
-  await session.use("the shell after it", 'clear; read -p "shell? " answer; echo "has $answer"', async () => {
+  await session.use("the shell after it", SHELL_ASKS, async () => {
     await desk.shows("shell?");
     await desk.type(`typedx${RUBOUT}${ENTER}`);
   });
