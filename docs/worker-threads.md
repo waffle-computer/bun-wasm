@@ -117,7 +117,8 @@ This runtime keeps the same order, between parent and worker in both directions 
 - A broadcast waits for every message that the receiving thread has read by then, on all its
   ports. Each message is a task of its own, but those read before the broadcast run ahead of it,
   even when they came while an earlier batch was being delivered.
-- Before the first thread posts a broadcast, it reads what its workers have sent so far.
+- Before the first thread posts a broadcast, it reads what its workers have sent so far. The
+  rest of a long message, and one with new shared memory, may not be there yet.
 - After 1024 messages in a row a port gives other immediates and due timers a turn, then goes
   on with the same batch. No message is dropped by that.
 - A worker's `error` event comes after the messages the worker posted before it failed, within
@@ -130,6 +131,8 @@ What remains weaker than one queue per thread:
   broadcast before earlier messages.
 - Unlike Bun, the posts of two threads to a third one are ordered by when the first thread reads
   them, not by when they were posted. A broadcast of one worker can pass an earlier message of another.
+- A thread's broadcast to another channel of its own can pass a message that was sent to the
+  thread before.
 - A message with a new shared object holds back everything behind it in its pipe until the object
   is there. Broadcasts of other threads can pass it meanwhile.
 
