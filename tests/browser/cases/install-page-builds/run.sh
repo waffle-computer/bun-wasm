@@ -119,6 +119,11 @@ if [ "$(bun -p process.arch)" = wasm32 ]; then
   project without-digest '{"name":"app","dependencies":{"esbuild":"0.1.0"}}'
   install install; runs esbuild; fresh; install install; runs esbuild
 
+  # A failed request doesn't remove a pin.
+  project failed-request '{"name":"app","dependencies":{"helper":"1.0.0"},"optionalDependencies":{"lightningcss":"1.0.0"},"overrides":{"napi-wasm":"1.0.0"}}'
+  install install; runs lightningcss; fresh; ask fail-napi-wasm; BUN_CONFIG_HTTP_RETRY_COUNT=0 install install; ask hide-nothing
+  ask other-lightningcss-wasm; fresh node_modules/lightningcss; install install; grep -o 'Integrity check failed.*' "$here/log"; ls node_modules/lightningcss 2>&1 | grep -c 'No such file'
+
   # No request for what is known.
   project remove '{"name":"app","dependencies":{"lightningcss":"1.0.0","helper":"1.0.0","for-wasm32":"1.0.0"}}'
   install install; fresh; ask requests > /dev/null; install remove helper; echo "requests: $(ask requests)"; runs lightningcss for-wasm32

@@ -116,6 +116,14 @@ const orders: Record<string, () => string> = {
     fails = () => false;
     return "";
   },
+  "/fail-napi-wasm": () => {
+    fails = name => name === "napi-wasm";
+    return "";
+  },
+  "/other-lightningcss-wasm": () => {
+    publish({ name: "lightningcss-wasm", version: "1.0.0", dependencies: { "napi-wasm": "^1.0.0" }, code: `require("napi-wasm");\n${wasm}// Other bytes with their own digest.\n` });
+    return "";
+  },
   "/fail": () => {
     fails = () => true;
     return "";

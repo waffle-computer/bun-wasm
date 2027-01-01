@@ -275,6 +275,13 @@ bun install → 0
 esbuild 0.1.0 runs
 bun install → 0
 esbuild 0.1.0 runs
+# failed-request
+bun install → 0
+lightningcss 1.0.0 runs
+bun install → 0
+bun install → 1
+Integrity check failed for tarball: lightningcss-wasm
+1
 # remove
 bun install → 0
 bun remove helper → 0

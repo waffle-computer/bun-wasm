@@ -212,8 +212,8 @@ each with its version, digest and list of dependencies, and the registry's answe
 - With it the next install asks no registry for versions, not even with an empty cache. Two things are resolved again each
   time: what the project has `overrides` for, and peer dependencies of an added package.
 - An added package stays at its version and digest as long as `bun.lock` has the package that it is there for, also while
-  `--production`, `--omit` or `--filter` leave that one out. Other bytes for the same version fail the integrity check, also
-  if the registry no longer names a digest.
+  `--production`, `--omit` or `--filter` leave that one out, or a request fails. Other bytes for the same version fail the
+  integrity check, also if the registry no longer names a digest.
 - `bun.lock` decides. A package that it names is never taken from the record.
 - A record that is damaged or missing is not used. Then the registry is asked and trusted again, as for a new clone. A
   record that can't be written has the same effect on the next install.
