@@ -10,6 +10,7 @@ const ways: Readonly<Record<string, () => void>> = {
   "with an error": () => {
     throw new Error("not caught");
   },
+  "with a signal": () => void process.kill(process.pid, "SIGTERM"),
   "after destroy": () => {
     stdin.destroy();
     process.exit();
@@ -23,5 +24,5 @@ const ways: Readonly<Record<string, () => void>> = {
   },
 };
 createInterface({ input: stdin, output: stdout });
-console.log(process.argv[2], stdin.isRaw);
+stdout.write(`${process.argv[2]} ${stdin.isRaw}\n`);
 ways[process.argv[2]!]!();

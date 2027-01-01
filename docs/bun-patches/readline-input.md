@@ -61,7 +61,7 @@ The fixtures `node-readline-keys`, `node-readline-lines`, `node-readline-termina
 same with Bun 1.4.5 on Linux.
 `tests/browser/terminal/` types at a terminal and compares the whole screen with Linux: keys, editing, pasted text,
 history, Ctrl+C, Ctrl+D, another size, a child that reads the same terminal, and the shell afterwards. One session ends
-a program in five ways with the raw mode on and starts the next one directly after it. The session
+a program in six ways with the raw mode on, one of them a signal, and starts the next one directly after it. The session
 `questions` of `tests/browser/programs/` does it with four packages from npm.
 
 [Ledger scope and pinned revisions](scope.md).

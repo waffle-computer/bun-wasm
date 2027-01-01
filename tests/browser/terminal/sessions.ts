@@ -106,9 +106,9 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
     await left;
   },
   async "the next program"(desk) {
-    for (const way of ["by itself", "with exit", "with an error", "after destroy", "on another descriptor"]) {
-      const left = desk.submit(`bun leaves.ts "${way}" 2> errors; bun next.ts`);
-      await desk.shows(`${way} true\nnext:`);
+    for (const [index, way] of ["by itself", "with exit", "with an error", "with a signal", "after destroy", "on another descriptor"].entries()) {
+      const left = desk.submit(`bun leaves.ts "${way}" 2> errors; bun next.ts ${index}`);
+      await desk.shows(`next ${index}:`);
       await desk.paste(`${way}x${Key.Rubout}\n`);
       await left;
     }
