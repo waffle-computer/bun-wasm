@@ -395,7 +395,7 @@ async function runEngine(browserName, engine, type, options, appUrl, fixtureBase
     const close = await new Promise((resolve) => { socket.onclose = ({ code, wasClean }) => resolve({ code, wasClean }); });
     return { errors, close };
   });
-  check(`${name}: preview rejects non-upgrade handshake`, invalid.errors === 1 && invalid.close.code === 1002 && !invalid.close.wasClean);
+  check(`${name}: preview rejects non-upgrade handshake`, invalid.errors === 1 && invalid.close.code === 1006 && !invalid.close.wasClean);
   const external = await boundedEvaluate(preview, async (url) => {
     const socket = new WebSocket(url);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
