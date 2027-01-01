@@ -4,7 +4,7 @@
 //
 // Globals stay out of this module so the routing can be unit-tested (sw.ts binds them).
 import {
-  COOKIE_PATH, FRAME_MESSAGE, IDE_ONLY_MESSAGE, OWN_PAGE_ATTRIBUTE, RELAY_PATH, SHIM_PATH, SW_ATTACH, SW_COOKIES, SW_COOKIES_ACK, SW_NEED_PORT, SW_PATH, SW_SHIM, SW_SOCKET,
+  COOKIE_PATH, FRAME_MESSAGE, IDE_ONLY_MESSAGE, MAX_EXCHANGES, OWN_PAGE_ATTRIBUTE, RELAY_PATH, SHIM_PATH, SW_ATTACH, SW_COOKIES, SW_COOKIES_ACK, SW_NEED_PORT, SW_PATH, SW_SHIM, SW_SOCKET,
   type ScriptCookie, type SessionReply, type SessionRequest,
 } from "./protocol";
 import { insertAfterDoctype } from "../preview-html";
@@ -45,10 +45,22 @@ interface OpenExchange {
   fail(message: string): void;
 }
 
+/** A request that found every exchange of the IDE page taken. */
+interface Waiter {
+  start(): void;
+  disconnected(): void;
+}
+
 interface Attachment {
   readonly clientId: string;
   readonly port: MessagePort;
   readonly exchanges: Map<number, OpenExchange>;
+  /** Exchanges the IDE page still counts against its limit: each from its `open` to the IDE's `finish`. */
+  readonly slots: Set<number>;
+  /** Oldest first, and empty unless every slot is taken. Nothing but a slot is held back by it. */
+  readonly waiting: Set<Waiter>;
+  /** Something looks after the waiting requests, in case the IDE tab goes away without a word. */
+  watched: boolean;
   readonly pings: Map<number, (alive: boolean) => void>;
   /** The IDE page answered on the port, so a live listener is behind it. */
   confirmed: boolean;
@@ -60,11 +72,14 @@ interface RequestContext {
   readonly method: string;
   /** A navigation of a frame inside the cross-origin isolated IDE page: top-level visits are never relayed. */
   readonly navigation: boolean;
+  /** The request for a dedicated worker's own script. */
+  readonly dedicatedWorker: boolean;
   readonly clientId: string;
   readonly signal?: AbortSignal;
 }
 
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
+const DISCONNECTED = "The IDE tab serving this preview disconnected";
 const DROP_RESPONSE = new Set(["connection", "keep-alive", "transfer-encoding", "content-length", "set-cookie"]);
 // The page cannot set these; the IDE supplies Cookie, Waffle supplies Host.
 const DROP_REQUEST = new Set(["cookie", "host", "accept-encoding", "connection", "content-length"]);
@@ -122,7 +137,8 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     const at = attachments.indexOf(attachment);
     if (at < 0) return;
     attachments.splice(at, 1);
-    for (const exchange of Array.from(attachment.exchanges.values())) exchange.fail("The IDE tab serving this preview disconnected");
+    for (const exchange of Array.from(attachment.exchanges.values())) exchange.fail(DISCONNECTED);
+    for (const waiter of Array.from(attachment.waiting)) waiter.disconnected();
     for (const answer of Array.from(attachment.pings.values())) answer(false);
     attachment.port.onmessage = null;
     try { attachment.port.close(); } catch {}
@@ -146,7 +162,11 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     switch (reply.t) {
       case "pong": attachment.pings.get(reply.n)?.(true); return;
       case "detach": retire(attachment); return;
-      case "finish": attachment.exchanges.get(reply.id)?.fail("Preview exchange closed"); return;
+      case "finish":
+        attachment.slots.delete(reply.id);
+        attachment.exchanges.get(reply.id)?.fail("Preview exchange closed");
+        startWaiting(attachment);
+        return;
       case "cookies":
         cookies = reply.cookies;
         if (typeof reply.wrapper === "string") wrapper = reply.wrapper;
@@ -163,7 +183,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
   }
 
   function attach(clientId: string, port: MessagePort): void {
-    const attachment: Attachment = { clientId, port, exchanges: new Map(), pings: new Map(), confirmed: false, lastSeen: now(), verified: now() };
+    const attachment: Attachment = { clientId, port, exchanges: new Map(), slots: new Set(), waiting: new Set(), watched: false, pings: new Map(), confirmed: false, lastSeen: now(), verified: now() };
     attachments.push(attachment);
     port.onmessage = (event: MessageEvent<SessionReply>) => receive(attachment, event.data);
     post(attachment, { t: "attached" });
@@ -203,6 +223,48 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
       };
       const timer = setTimeout(wake, ms);
       attachWaiters.add(wake);
+    });
+  }
+
+  /** Gives the free slots to the requests that waited longest. */
+  function startWaiting(attachment: Attachment): void {
+    for (const waiter of attachment.waiting) {
+      if (attachment.slots.size >= MAX_EXCHANGES) return;
+      waiter.start();
+    }
+  }
+
+  /** A tab that was closed frees no slot and says nothing, so the port is checked for as long as a request waits. */
+  async function watchWaiting(attachment: Attachment): Promise<void> {
+    if (attachment.watched) return;
+    attachment.watched = true;
+    while (attachment.waiting.size > 0) {
+      await attachmentsChanged(idleCheckMs);
+      if (!(await usable(attachment).catch(() => false))) retire(attachment);
+    }
+    attachment.watched = false;
+  }
+
+  /**
+   * Runs `open` once the IDE page has room for another exchange. A request that loses its port before
+   * that leaves at once, and so does an aborted one where the browser reports the abort. Chromium 156,
+   * Firefox 157 and WebKit 27.2 don't report it here, so there it is still sent when its turn comes.
+   */
+  function withSlot(attachment: Attachment, context: RequestContext, open: () => Promise<Response>): Promise<Response> {
+    if (attachment.slots.size < MAX_EXCHANGES) return open();
+    return new Promise<Response>(resolve => {
+      const leave = () => {
+        attachment.waiting.delete(waiter);
+        context.signal?.removeEventListener("abort", abort);
+      };
+      const abort = () => { leave(); resolve(aborted(context)); };
+      const waiter: Waiter = {
+        start() { leave(); resolve(open()); },
+        disconnected() { leave(); resolve(disconnected(context)); },
+      };
+      attachment.waiting.add(waiter);
+      context.signal?.addEventListener("abort", abort);
+      void watchWaiting(attachment);
     });
   }
 
@@ -285,13 +347,21 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     return new Response(`<!doctype html><html ${OWN_PAGE_ATTRIBUTE}><meta charset="utf-8"><title>Preview unavailable</title><body><p role="status">${escapeHtml(message)}</p><script>${script}</script></body>`, { status, headers });
   }
 
+  const aborted = (context: RequestContext) => gateway(context, 503, "Preview request aborted", false);
+  const disconnected = (context: RequestContext) => gateway(context, 502, `bun.wasm server error: ${DISCONNECTED}`, true);
+
   /**
    * A framed guest document must opt into the IDE page's cross-origin isolation or the browser
-   * refuses to commit it, so an incompatible policy of the app's is overridden here.
+   * refuses to commit it, and a dedicated worker's script must opt into its document's or the
+   * worker never starts, so an incompatible policy of the app's is overridden here.
    */
-  function framePolicy(headers: Headers): void {
+  function embedderPolicy(headers: Headers): void {
     const embedder = headers.get("cross-origin-embedder-policy")?.trim().toLowerCase() ?? "";
     if (!embedder.startsWith("require-corp") && !embedder.startsWith("credentialless")) headers.set("cross-origin-embedder-policy", "require-corp");
+  }
+
+  /** The other headers a framed document needs, so that only the IDE's origins may frame it. */
+  function framePolicy(headers: Headers): void {
     headers.set("cross-origin-resource-policy", "cross-origin");
     headers.delete("x-frame-options");
     const policy = headers.get("content-security-policy");
@@ -315,24 +385,38 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     return `<script src="${SHIM_PATH}"${nonce} data-bunwasm-preview="shim"${opener} data-cookies="${escapeHtml(JSON.stringify(cookies))}"></script>`;
   }
 
+  /**
+   * The body as the page must get it. The browser decodes only what comes from the network, never a
+   * service worker's response, so gzip is undone here, and the header that announced it goes with it.
+   */
+  function decoded(head: ResponseHead, headers: Headers, stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+    if (!/^(?:x-)?gzip$/i.test(headers.get("content-encoding") ?? "")) return stream;
+    headers.delete("content-encoding");
+    const empty = head.headers.some(([name, value]) => name.toLowerCase() === "content-length" && Number(value) === 0);
+    // TypeScript's stream types give the transform a wider input than the exchange produces.
+    return empty ? stream : stream.pipeThrough(new DecompressionStream("gzip") as ReadableWritablePair<Uint8Array, Uint8Array>);
+  }
+
   function buildResponse(context: RequestContext, head: ResponseHead, stream: ReadableStream<Uint8Array>): Response {
     const headers = new Headers();
     for (const [name, value] of head.headers) {
       if (DROP_RESPONSE.has(name.toLowerCase())) continue;
       try { headers.append(name, value); } catch { /* A header the browser rejects is skipped. */ }
     }
+    if (context.navigation || context.dedicatedWorker) embedderPolicy(headers);
     if (context.navigation) framePolicy(headers);
     const bodyless = context.method === "HEAD" || NULL_BODY.has(head.status);
-    // Any other document (plain text, an image, a compressed page) goes through as it is, without
-    // the shim: its embedder learns that it loaded from the frame itself (RootPreviews.watchFrame).
+    const content = bodyless ? stream : decoded(head, headers, stream);
+    // Any other document (plain text, an image, a page in an encoding not decoded here) goes through as it
+    // is, without the shim: its embedder learns that it loaded from the frame itself (RootPreviews.watchFrame).
     const html = context.navigation && !bodyless
       && (headers.get("content-type")?.toLowerCase().includes("text/html") ?? false) && !headers.get("content-encoding");
     const shim = html ? shimTag(headers.get("content-security-policy")) : null;
-    const body = bodyless ? null : shim ? insertAfterDoctype(stream, shim) : stream;
+    const body = shim ? insertAfterDoctype(content, shim) : content;
     try {
-      return new Response(body, { status: head.status, statusText: head.statusText, headers });
+      return new Response(bodyless ? null : body, { status: head.status, statusText: head.statusText, headers });
     } catch (error) {
-      void stream.cancel().catch(() => {});
+      void body.cancel().catch(() => {});
       return gateway(context, 502, `bun.wasm server sent an unusable response (status ${head.status}): ${String(error)}`, false);
     }
   }
@@ -389,6 +473,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
       signal: context.signal,
       headTimeoutMs,
     });
+    attachment.slots.add(id);
     attachment.exchanges.set(id, {
       fail: message => exchange.fail(message),
       output(message, carried) {
@@ -404,7 +489,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
   }
 
   function forward(request: Request, url: URL, clientId: string): Promise<Response> {
-    const context: RequestContext = { method: request.method, navigation: request.mode === "navigate", clientId, signal: request.signal };
+    const context: RequestContext = { method: request.method, navigation: request.mode === "navigate", dedicatedWorker: request.destination === "worker", clientId, signal: request.signal };
     const bodyless = request.method === "GET" || request.method === "HEAD";
     // Both start now, so a request waits only for its own body and for what arrived before it.
     const ready = Promise.all([acquire(), bodyless ? null : request.arrayBuffer()]).catch(() => null);
@@ -413,10 +498,11 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
         const attachment = prepared?.[0];
         // The page gave up while this request waited for its turn: nothing is opened for it, so
         // the guest sees no connection and no exchange slot is held.
-        if (request.signal.aborted) { resolve(gateway(context, 503, "Preview request aborted", false)); return; }
+        if (request.signal.aborted) { resolve(aborted(context)); return; }
         if (!prepared) { resolve(gateway(context, 400, "The preview request body could not be read.", false)); return; }
         if (!attachment) { resolve(gateway(context, 503, "This preview is not connected to its IDE tab. Open it from the IDE.", true)); return; }
-        resolve(relay(attachment, context, request, url, prepared[1]));
+        if (!attachments.includes(attachment)) { resolve(disconnected(context)); return; }
+        resolve(withSlot(attachment, context, () => relay(attachment, context, request, url, prepared[1])));
       });
     });
   }
