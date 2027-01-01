@@ -17,15 +17,28 @@ web events while Node listeners and synchronous receives still return the data. 
 entry points. `web/src/worker-main.ts` (loaded by the `web/src/worker.ts` entry) captures the physical browser worker sender
 before the guest installs its own `postMessage`. After the Waffle layout split,
 the Bun worker passes captured host messaging and event methods into the generic
-bootstrap, so guest globals cannot replace the physical worker transport. The original `workerSource`
-data native calls Bun's Rust transpiler for blob entries, including TypeScript
-File names. The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
+bootstrap, so guest globals cannot replace the physical worker transport. The first worker message carries the inline source, the File name if present
+and the Blob MIME type. The original `installWorkerSource` adapter registers that
+source in the child. The loader follows Bun's `src/runtime/webcore/Blob.rs` at
+`a7733435cf40429e3b35c36072769df2052b80f1`. A File uses its extension.
+For a Blob, Bun's `src/http_types/MimeType.rs` and `src/bundler/options.rs`
+select the loader. The Blob already has a normalized type, so the loader calls
+`MimeType::init` directly. Plain text and unspecified types default to TSX.
+
+Bun's text and JSON loaders produce a default export without a symbol for its
+name. The registration pass prepares the data as JavaScript before adding the
+worker startup hook, just as it prepares a file module. A CSS File loads as text in
+a worker. A Blob with the MIME type `text/css` uses Bun's TSX fallback.
+`tests/fixtures/worker-inline-loaders` checks both forms.
+
+The shared worker initializer installs worker globals and sets `Bun.isMainThread` to false. Web entries import preloads before the requested module.
 
 The original adapter in `crates/bunwasm-runtime/src/modules.rs` marks entry-body
 startup through an import-meta hook.
 The TypeScript worker initializer opens its incoming port at the next microtask,
-after synchronous entry code installs handlers. Eval entries mark startup after
-their generated preloads. This prevents delivery during asynchronous module
+after synchronous entry code installs handlers. Both file and inline entries go through
+`runMain`, so the worker can await its preloads before importing the entry.
+Only an await in the entry itself affects its module type. This prevents delivery during asynchronous module
 loading and still permits message handling during top-level await.
 
 The reference contracts are Bun's `src/js/node/worker_threads.ts` and

@@ -88,6 +88,8 @@ pub enum Entry {
     File(String),
     /// Source code from `bun -e`.
     Eval(String),
+    /// Like eval, with the module completion value printed at idle.
+    Print(String),
     /// `bun test`: the arguments after `test` (filters and flags).
     Test(Vec<String>),
 }
@@ -140,8 +142,9 @@ pub(crate) struct State {
     main: RefCell<String>,
     /// The entry point as given on the command line (for error messages).
     main_arg: RefCell<String>,
-    /// Virtual source passed directly to the registration parser.
-    eval_loader: Cell<Option<Loader>>,
+    /// A virtual TSX entry may start with web worker preloads.
+    eval_entry: RefCell<Option<transpiler::EvalEntry>>,
+    print_eval: bool,
     /// Transpiled sources by path, with their module format.
     sources: RefCell<HashMap<String, (Rc<str>, modules::Format)>>,
     /// Content digest of each file the caches above and below were built from.
@@ -196,7 +199,8 @@ impl State {
             transpiler,
             main: RefCell::new(String::new()),
             main_arg: RefCell::new(String::new()),
-            eval_loader: Cell::new(None),
+            eval_entry: RefCell::new(None),
+            print_eval: false,
             sources: RefCell::new(HashMap::new()),
             source_digests: RefCell::new(HashMap::new()),
             fresh_source: RefCell::new(None),
@@ -308,14 +312,14 @@ fn new_state(options: Options, started_in: PathBuf) -> (Entry, Rc<State>, String
     let main_path = match &entry {
         Entry::File(path) if path == "-" => format!("{}/[stdin]", cwd.trim_end_matches('/')),
         Entry::File(path) => resolve::join(&cwd, path),
-        Entry::Eval(_) => format!("{}/[eval]", cwd.trim_end_matches('/')),
+        Entry::Eval(_) | Entry::Print(_) => format!("{}/[eval]", cwd.trim_end_matches('/')),
         Entry::Test(_) => format!("{}/", cwd.trim_end_matches('/')),
     };
     // Like Bun, `-e` code gets no script path in argv.
     let script = match &entry {
         Entry::File(path) if path == "-" => Some("-".to_owned()),
         Entry::File(_) => Some(main_path.clone()),
-        Entry::Eval(_) => None,
+        Entry::Eval(_) | Entry::Print(_) => None,
         Entry::Test(_) => Some("test".to_owned()),
     };
     let argv = std::iter::once(std::env::args().next().unwrap_or_else(|| "bun".into()))
@@ -333,6 +337,7 @@ fn new_state(options: Options, started_in: PathBuf) -> (Entry, Rc<State>, String
         transpiler,
     );
     state.mode = mode;
+    state.print_eval = matches!(entry, Entry::Print(_));
     state.preloads = preloads;
     if mode == RunMode::Watch {
         state.start_watching(watch, started_in);

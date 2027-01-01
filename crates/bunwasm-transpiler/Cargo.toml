@@ -13,6 +13,7 @@ bun_ast = { path = "../../vendor/bun/src/ast" }
 bun_bundler = { path = "../../vendor/bun/src/bundler" }
 bun_core = { path = "../../vendor/bun/src/bun_core" }
 bun_dotenv = { path = "../../vendor/bun/src/dotenv" }
+bun_http_types = { path = "../../vendor/bun/src/http_types" }
 bun_ini = { path = "../../vendor/bun/src/ini" }
 bun_js_parser = { path = "../../vendor/bun/src/js_parser" }
 bun_js_printer = { path = "../../vendor/bun/src/js_printer" }

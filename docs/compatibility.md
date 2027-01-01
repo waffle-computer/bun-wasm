@@ -20,7 +20,7 @@ Next.js in development can lose request data in the browser engine. If a layout 
 | Command | Status |
 | --- | --- |
 | `bun run <file>`, `bun <file>`, `bun run <script>` | Supported. Bun's transpiler loads TypeScript, TSX, JSX and TOML. |
-| `bun -e <code>`, `bun -p <code>` | Supported. |
+| `bun -e <code>`, `bun -p <code>` | Supported. Code after `-p` always runs in strict mode, also where Bun runs it in sloppy mode. |
 | `bun test` | Supported. See [Bun upstream test suite](#bun-upstream-test-suite). |
 | `bun build`, `Bun.build` | Supported through Bun's bundler. |
 | `bun install`, `bun i`, `bun ci`, `bun add`, `bun remove`, `bun update`, `bun x`, `bun pm`, `bun why`, `bun outdated`, `bun link`, `bun unlink`, `bun dedupe`, `bun prune`, `bun patch` | Supported via lazy `bun-pm.wasm` when the host supplies network access (`bun patch --commit` and `bun patch-commit` require a guest `git` executable on `PATH`). See [Installing npm packages](install.md). |

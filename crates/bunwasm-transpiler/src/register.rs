@@ -34,6 +34,8 @@
 //! loader. In module form the record is `export default (…)`.
 //! `crates/bunwasm-runtime/src/js/esm_loader.ts` links and evaluates the records.
 
+mod completion;
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -61,6 +63,9 @@ pub struct Module {
     /// with the function itself (see [`export_default`]).
     default_function: Option<String>,
     has_tla: bool,
+    completion: Option<String>,
+    /// The parameter list after the record API, only for an inline CommonJS body.
+    commonjs_parameters: Option<String>,
     /// `import * as ns` bindings and their import records, so `export { ns }`
     /// re-exports the namespace.
     star_imports: Vec<(Ref, u32)>,
@@ -353,12 +358,43 @@ fn alias_to_namespace(
         }));
 }
 
+/// A CommonJS parameter and a `var` share a binding, even if the injected
+/// `import.meta` made Bun's parser give them separate symbols. Leave other
+/// declarations their names and use a fresh parameter in that position.
+fn commonjs_parameters(ast: &js_ast::Ast<'_>, names: &mut Names<'_>) -> String {
+    let mut parameter = |name: &str| {
+        let shadows = ast
+            .module_scope
+            .members
+            .get(name.as_bytes())
+            .is_some_and(|member| {
+                ast.symbols[member.ref_.inner_index() as usize].kind
+                    != js_ast::symbol::Kind::Hoisted
+            });
+        if shadows {
+            return names.fresh("__bunwasm_unused");
+        }
+        name.to_owned()
+    };
+    format!(",{},{}", parameter("module"), parameter("exports"))
+}
+
 /// Rewrite the module's top-level statements in place (see the module docs). `source` is
 /// the text the module was parsed from.
-pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module {
+pub fn prepare(
+    ast: &mut js_ast::Ast<'_>,
+    arena: &Arena,
+    source: &str,
+    inline: bool,
+    print: bool,
+) -> Module {
     let mut names = Names::new(ast, source);
     let mut module = Module {
         has_tla: ast.top_level_await_keyword.len > 0,
+        commonjs_parameters: (inline
+            && ast.export_keyword.len == 0
+            && ast.top_level_await_keyword.len == 0)
+            .then(|| commonjs_parameters(ast, &mut names)),
         names: RecordNames {
             api: names.fresh("__bunwasm_m"),
             arguments: names.fresh("__bunwasm_arguments"),
@@ -367,6 +403,12 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
         },
         ..Module::default()
     };
+    if print {
+        let name = names.fresh("__bunwasm_completion");
+        let symbol = new_symbol(ast, arena, &name);
+        completion::capture(ast, arena, symbol);
+        module.completion = Some(name);
+    }
     let statements = ast.parts.iter().flat_map(|part| part.stmts.slice());
     for stmt in statements {
         record_import_bindings(&mut module, *stmt);
@@ -672,7 +714,15 @@ fn const_declaration(arena: &Arena, local: Ref, value: js_ast::Expr, loc: js_ast
 /// `({ default: value }).default`: the anonymous function or class gets the name
 /// `"default"` through NamedEvaluation, as `export default` gives it natively.
 fn named_default(arena: &Arena, value: js_ast::Expr, loc: js_ast::Loc) -> js_ast::Expr {
-    let key: &[u8] = b"default";
+    named_expression(arena, value, loc, b"default")
+}
+
+fn named_expression(
+    arena: &Arena,
+    value: js_ast::Expr,
+    loc: js_ast::Loc,
+    key: &'static [u8],
+) -> js_ast::Expr {
     let mut properties = bun_alloc::AstAlloc::vec();
     properties.push(js_ast::G::Property {
         key: Some(js_ast::Expr::allocate(
@@ -751,7 +801,7 @@ fn json(s: &str) -> String {
 /// A record printed around its body: `header`, the body, then `footer`.
 pub struct Assembled {
     pub header: String,
-    pub footer: &'static str,
+    pub footer: Cow<'static, str>,
 }
 
 /// The registration record for `module` around its printed body. The header stays on
@@ -813,8 +863,9 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         .default_function
         .as_ref()
         .map_or_else(String::new, |local| format!("{local}={local}();"));
-    let header = format!(
-        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
+    let parameters = module.commonjs_parameters.as_deref().unwrap_or_default();
+    let mut header = format!(
+        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},{}f:{{__bunwasm_cjs__:function*({api}{parameters}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
         if as_module { "export default " } else { "" },
         requests.join(","),
         imports.join(","),
@@ -822,12 +873,21 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         stars.join(","),
         exports.join(","),
         module.has_tla,
+        if module.commonjs_parameters.is_some() {
+            "c:true,"
+        } else {
+            ""
+        },
         getters.join(","),
     );
-    Assembled {
-        header,
-        footer: "\n}}.__bunwasm_cjs__})",
-    }
+    const END: &str = "\n}}.__bunwasm_cjs__})";
+    let footer = if let Some(name) = &module.completion {
+        header.push_str(&format!("let {name};"));
+        Cow::Owned(format!("\n;{api}.meta.__bunwasm_print({name});{END}"))
+    } else {
+        Cow::Borrowed(END)
+    };
+    Assembled { header, footer }
 }
 
 #[cfg(test)]
@@ -880,7 +940,7 @@ mod tests {
     fn module_records_default_export_the_record_and_map_through_the_prefix() {
         let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let source = "export const n = 1;\nthrow new Error('mapped');\n";
-        let record = crate::register_module(source, "/mapped.mjs", Loader::Js).unwrap();
+        let record = crate::register_module("", source, "/mapped.mjs", None, false).unwrap();
         assert!(
             record.code.starts_with("export default ({r:[]"),
             "{}",

@@ -249,6 +249,8 @@ declare namespace BunWasm {
     workerExit?: (code: number) => void;
     workerEnvChange?: (key: string, value: unknown) => void;
     sharedObjects?: SharedObjects;
+    workerEntryUrl?: string;
+    mapUncaughtStack?(error: Error): void;
     workerStartup?: { readonly ready: Promise<void>; cancel(): void };
     clonePorts?: (value: unknown, options: unknown) => unknown;
     isMessagePort?: (value: unknown) => boolean;
@@ -313,7 +315,7 @@ declare namespace BunWasm {
   }
   interface Native {
     resolve(specifier: string, from: string, require: boolean): string;
-    workerSource(source: string, path: string): string;
+    installWorkerSource(source: string, prologue: string, filename?: string, mime?: string): void;
   }
   interface Internal {
     require(name: "web_worker"): { initialize(port: WebParentPort, options: WebWorkerOptions, webMessageEvent: (event: MessageEvent) => MessageEvent, forward: WebParentForwarder): void };

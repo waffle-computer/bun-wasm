@@ -93,6 +93,7 @@
   }
 
   function formatPosition(file, line, col) {
+    if (internal.workerEntryUrl && file === internal.mainPath) file = internal.workerEntryUrl;
     if (typeof line !== "number") return file;
     if (typeof col !== "number") return `${file}:${line}`;
     return `${file}:${line}:${col}`;
@@ -1087,6 +1088,12 @@
 
   function makeRequire(fromPath, mod) {
     const parent = mod || new Module(fromPath, undefined);
+    if (!mainModule && native.evalEntry && fromPath === internal.mainPath) {
+      mainModule = parent;
+      mainModule.id = ".";
+      mainModule.loaded = true;
+      moduleCache[fromPath] = mainModule;
+    }
     const require = requireFunction(parent);
     require.resolve = function resolve(spec, options) {
       const resolved = mockedTarget(resolveFrom(spec, parent, options));
@@ -1125,6 +1132,7 @@
     path = native.modulePath(path);
     // As in Bun, a module from an address says that it is a file of the root folder.
     const file = isDataUrl(path) ? "/" + path : path;
+    if (isMain && native.printEval) defineHidden(meta, { __bunwasm_print: internal.require("print_eval") });
     defineHidden(meta, {
       url: pathToFileHref(file),
       dir: dirname(file),
@@ -1182,6 +1190,8 @@
   };
 
   internal.runMain = function __bunwasm_runtime__runMain(requested) {
+    // Web workers wrap runMain to await their preloads outside the entry's source.
+    if (native.evalEntry && requested === internal.mainPath) return runInline(requested);
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
     const path = stdin ? requested : scripts.resolve(requested);
@@ -1215,11 +1225,14 @@
     internal.entryStarted?.();
     return undefined;
   }
-  internal.runEval = path => {
+
+  // The code of `-e` and `-p`, and that of a worker without a file.
+  function runInline(path) {
     // They belong to the command line: the code of a worker doesn't have them.
     if (!internal.workerError) internal.require("node_globals");
     return internal.afterPreloads(() => internal.importModule(path, internal.entryStarted));
-  };
+  }
+
   internal.getMainModule = () => mainModule;
 
   // `bun test [args]`: the runner lives in bun_test.js. It sets
@@ -1361,6 +1374,7 @@
 
   // Plain messages like `Module not found "x"` print without a stack.
   function printFatal(err, versionLine = true) {
+    internal.printEvalResult?.();
     const version = versionLine ? `Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n` : "";
     if (err && err.name === "ResolveMessage" && Array.isArray(err.notes)) {
       native.writeStderr(internal.require("resolve_message").format(err) + version);
@@ -1529,6 +1543,7 @@
   // enterWith() left by the entry module or a callback does not reach them.
   const outsideContext = (fn) => internal.runInContext(undefined, fn, undefined, []);
   internal.emitBeforeExit = function emitBeforeExit() {
+    internal.printEvalResult?.();
     if (listenerCount("beforeExit") === 0) return false;
     const process = globalThis.process;
     try {

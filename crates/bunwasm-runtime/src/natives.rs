@@ -1486,12 +1486,14 @@ fn install_modules(t: &mut Table, state: &Rc<State>) {
         Ok(String::from_utf8_lossy(&bytes).as_ref().into())
     });
     let st = state.clone();
-    t.add("workerSource", move |a| {
-        let path = a.str(1)?;
-        st.transpiler
-            .transpile(a.str(0)?, path, crate::transpiler::Loader::from_path(path))
-            .map(Val::from)
-            .map_err(NativeError::syntax_error)
+    t.add("installWorkerSource", move |a| {
+        let entry = crate::transpiler::EvalEntry {
+            prologue: a.str(1)?.to_owned(),
+            filename: a.opt_str(2).map(str::to_owned),
+            mime: a.opt_str(3).map(str::to_owned),
+        };
+        modules::eval_entry(&st, a.str(0)?, entry);
+        ok()
     });
     let st = state.clone();
     t.add("hotPrepare", move |a| {

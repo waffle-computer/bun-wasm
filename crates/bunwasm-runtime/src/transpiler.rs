@@ -11,6 +11,14 @@
 
 use std::fmt;
 
+/// The virtual entry keeps its original File name or Blob type until loader selection.
+#[derive(Default)]
+pub struct EvalEntry {
+    pub prologue: String,
+    pub filename: Option<String>,
+    pub mime: Option<String>,
+}
+
 /// How a source file should be parsed. Picked from the file extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Loader {
@@ -209,9 +217,11 @@ pub trait Transpiler {
     /// record, for a host that evaluates records as modules.
     fn register_module(
         &self,
+        _prologue: &str,
         _source: &str,
         path: &str,
-        _loader: Loader,
+        _entry: Option<&EvalEntry>,
+        _print: bool,
     ) -> Result<Transpiled, RecordError> {
         Err(RecordError::Other(format!(
             "module registration for {path} needs Bun's parser, which this bun.wasm was built without"

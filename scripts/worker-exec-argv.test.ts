@@ -44,7 +44,7 @@ function workerModule(env: Record<string, string> = {}, execArgv: string[] = [],
 test("what a worker starts with isn't in its arguments or its environment, however large it is", () => {
   const { launch, implementation } = workerModule(), large = "x".repeat(2 ** 20);
   implementation.setEnvironmentData("key", large);
-  const { argv, env } = launch({ workerData: large });
+  const { argv, env } = launch({ workerData: large }, large);
   expect(Math.max(...argv.concat(Object.values(env)).map(text => text.length))).toBeLessThan(1000);
 });
 

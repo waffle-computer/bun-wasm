@@ -65,13 +65,12 @@ A message to another thread goes there as text, with ArrayBuffers and Blobs as b
 and Node have no such limit. Neither have messages between two ports of one thread, and shared memory doesn't count, so
 a `SharedArrayBuffer` is the way for more.
 
-`workerData` and the environment data go to the worker in the same way, before any message, and are there when its script
-begins. Together they have the limit of one message, and `new Worker` throws the `DataCloneError` before it starts anything.
+The source of an inline worker (`eval: true`, a data URL or a Blob) goes through the same pipe
+as `workerData` and the environment data. The worker reads them before it runs the script. Together they have the limit of one message, and `new Worker` throws the `DataCloneError` before it starts anything.
 What a pipe doesn't take at once (64 KiB) goes out when the program gets back to its event loop, or while it stands in
 `Atomics.wait`. A program that computes without a pause, or that waits in WebAssembly, holds up the start of a worker with more.
 
-The code of a worker with `eval: true`, that of a data URL or a Blob, and each string in `argv` and `env` go to the worker's
-process as arguments and environment. There one string can have 128 KiB, as on Linux. With more, `new Worker` throws `E2BIG`.
+The `argv` and `env` options still go through process startup. A string of 128 KiB or more there throws `E2BIG`.
 
 When a message can't be read, or comes to a port that is closed, the ports that it took along are closed too, and their
 other ends get `close`. A post through a closed port sends nothing, but it does give away what is in its transfer list,

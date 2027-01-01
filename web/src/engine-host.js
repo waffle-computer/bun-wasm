@@ -1203,7 +1203,6 @@ class EngineHost {
       if (this.exited) return;
     }
     const run = () => {
-      if (entry.kind === "eval") return internal.runEval(entry.main);
       if (isTest) return internal.runTests(entry.args);
       return internal.runMain(entry.main);
     };

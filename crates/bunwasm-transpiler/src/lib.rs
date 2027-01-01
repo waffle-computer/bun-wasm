@@ -417,6 +417,30 @@ impl Loader {
         }
     }
 
+    /// File names take precedence over MIME types, as in WebCore Blob::get_loader.
+    pub fn inline(filename: Option<&str>, mime: Option<&str>) -> Self {
+        use bun_bundler::options::LoaderExt as _;
+        use bun_http_types::MimeType::MimeType as Mime;
+        if let Some(name) = filename {
+            if name.ends_with(".css") {
+                return Self::Text;
+            }
+            return Self::from_path(name).unwrap_or(Self::Tsx);
+        }
+        let Some(mime) = mime else { return Self::Tsx };
+        // Blob.type is already canonical. Parse it once, as Blob::get_loader does.
+        match BunLoader::from_mime_type(Mime::init(mime.as_bytes(), false, None)) {
+            BunLoader::Js => Self::Js,
+            BunLoader::Jsx => Self::Jsx,
+            BunLoader::Ts => Self::Ts,
+            BunLoader::Text => Self::Text,
+            BunLoader::Json => Self::Json,
+            BunLoader::Jsonc => Self::Jsonc,
+            BunLoader::Json5 => Self::Json5,
+            _ => Self::Tsx,
+        }
+    }
+
     /// Bun's own extension table (`.mts`, `.cjs`, `.jsonc`, ...).
     pub fn from_path(path: &str) -> Option<Loader> {
         let ext = path.rsplit_once('.').map(|(_, e)| e)?;
@@ -1003,7 +1027,10 @@ enum Pass {
     /// A registration record (see [`register()`]).
     Register,
     /// A registration record as an ES module (see [`register_module()`]).
-    RegisterModule,
+    RegisterModule {
+        inline: bool,
+        print: bool,
+    },
 }
 
 struct Compilation<'a> {
@@ -1024,21 +1051,53 @@ impl From<Pass> for Compilation<'_> {
 /// engines without native ES modules, linked and evaluated by the runtime's
 /// `esm_loader.ts`. See `register.rs` for the format.
 pub fn register(source: &str, path: &str, loader: Loader) -> Result<Transpiled, Failure> {
-    register_with(source, path, loader, Pass::Register)
+    register_with("", source, path, loader, Pass::Register)
 }
 
 /// [`register`] as an ES module that default-exports the record: for the browser engine,
 /// which evaluates records as modules so their functions keep a script URL in stack traces.
-pub fn register_module(source: &str, path: &str, loader: Loader) -> Result<Transpiled, Failure> {
-    register_with(source, path, loader, Pass::RegisterModule)
+pub fn register_module(
+    prologue: &str,
+    source: &str,
+    path: &str,
+    entry: Option<Loader>,
+    print: bool,
+) -> Result<Transpiled, Failure> {
+    let pass = Pass::RegisterModule {
+        inline: entry.is_some(),
+        print,
+    };
+    register_with(prologue, source, path, entry.unwrap_or(Loader::Js), pass)
 }
 
 fn register_with(
+    prologue: &str,
     source: &str,
     path: &str,
     loader: Loader,
     pass: Pass,
 ) -> Result<Transpiled, Failure> {
+    // Bun's data loaders emit default exports without a binding symbol. Prepare
+    // their JavaScript first, as for files. A worker prologue isn't part of the
+    // data to be parsed, and must still run when the worker loads that module.
+    let prepared;
+    let (body, loader) = match loader {
+        Loader::Js | Loader::Jsx | Loader::Ts | Loader::Tsx => (source, loader),
+        _ => {
+            // Data has no imports whose loader could be asked for.
+            prepared = prepare_module(source, path, loader, false, false, &mut |specifier, _| {
+                specifier.to_owned()
+            })?;
+            (prepared.code.as_str(), Loader::Js)
+        }
+    };
+    let joined;
+    let source = if prologue.is_empty() {
+        body
+    } else {
+        joined = format!("{prologue}{body}");
+        &joined
+    };
     let mut collector = ChunkCollector::default();
     let mut out = with_state(|state| {
         Ok(with_record_parse(state, |state| {
@@ -1185,6 +1244,7 @@ fn run_with_scan(
     let code: &'static [u8] = arena_ref.alloc_slice_copy(source.as_bytes());
     let src: &'static bun_ast::Source =
         arena_ref.alloc(bun_ast::Source::init_path_string(path_static, code));
+    let inline = matches!(pass, Pass::RegisterModule { inline: true, .. });
     let decorator_config = runtime_decorator_config(state, path, loader);
     let decorator_config = state.tsconfig.as_deref().or(decorator_config);
     let parse_options = ParseOptions {
@@ -1213,7 +1273,9 @@ fn run_with_scan(
         set_breakpoint_on_first_line: false,
         remove_cjs_module_wrapper: false,
         dont_bundle_twice: false,
-        allow_commonjs: !state.public_api,
+        // A registration record already wraps inline code. A second CommonJS
+        // wrapper would become an unevaluated expression inside the generator.
+        allow_commonjs: !state.public_api && !inline,
         module_type: Default::default(),
         runtime_transpiler_cache: None,
         keep_json_and_toml_as_one_statement: false,
@@ -1276,7 +1338,7 @@ fn run_with_scan(
             preserved: pass != Pass::Scan,
         });
     }
-    let registering = matches!(pass, Pass::Register | Pass::RegisterModule);
+    let registering = matches!(pass, Pass::Register | Pass::RegisterModule { .. });
     if let Some(loc) = registering
         .then(bun_js_parser::bunwasm_module_new_target)
         .flatten()
@@ -1289,7 +1351,9 @@ fn run_with_scan(
             "new.target expression is not allowed here",
         )));
     }
-    let registered = registering.then(|| register::prepare(&mut parsed.ast, arena_ref, source));
+    let print_result = matches!(pass, Pass::RegisterModule { print: true, .. });
+    let registered = registering
+        .then(|| register::prepare(&mut parsed.ast, arena_ref, source, inline, print_result));
     let mut printer = bun_js_printer::BufferPrinter::init(bun_js_printer::BufferWriter::init());
     let format = if state.public_api {
         bun_bundler::transpiler::PrintFormat::EsmAscii
@@ -1317,7 +1381,7 @@ fn run_with_scan(
         .map_err(|e| Failure::Other(e.to_string()))?;
     if let Some(module) = &registered {
         fix_record_body(&mut code, module, source_map.as_deref_mut());
-        let record = register::assemble(module, pass == Pass::RegisterModule);
+        let record = register::assemble(module, pass != Pass::Register);
         if let Some(collector) = source_map {
             collector.1 = record.header.encode_utf16().count();
         }
