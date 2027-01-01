@@ -8,7 +8,7 @@ declare namespace BunWasm {
   type SQLiteRow<Safe extends boolean = boolean> = Record<string, SQLiteValue<Safe> | undefined>;
   type SQLiteColumnType = "INTEGER" | "FLOAT" | "TEXT" | "BLOB" | "NULL";
   type SQLiteChanges<Safe extends boolean> = [changes: number, lastInsertRowid: SQLiteInteger<Safe>];
-  type SQLiteRows<Safe extends boolean> = [SQLiteRow<Safe> | null, SQLiteRow<Safe>[], SQLiteValue<Safe>[][] | null, (Uint8Array | null)[][] | null];
+  type SQLiteRows<Safe extends boolean> = [SQLiteRow<Safe> | null, SQLiteRow<Safe>[], SQLiteValue<Safe>[][], (Uint8Array | null)[][]];
   interface SQLiteNative {
     open(path: string, flags: number): SQLiteDatabaseHandle;
     deserialize(bytes: ArrayBufferView, readonly: boolean): SQLiteDatabaseHandle;

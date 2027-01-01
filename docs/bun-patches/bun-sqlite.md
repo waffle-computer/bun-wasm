@@ -10,6 +10,8 @@ The TypeScript conversion preserves the ported executable syntax, strict directi
 
 Iterator closure resets the live native statement in a `finally` block, including early break, explicit return, and loop-body exceptions. This original Rust reset adapter preserves bindings and execution metadata without finalizing the statement. Finalized, released, and force-closed statements are cleanup no-ops. The adapter ignores SQLite reset's previous-step status so cleanup does not replace the original error.
 
+`values()` and `raw()` return an empty array for a statement without columns, such as an `INSERT`, as `all()` does and as Bun does.
+
 ## Which values a call binds
 
 `holdsNamedParameters`, `namedValue` and `missing` adapt `SQLiteBinder` and `SQLiteBindingsMap` in `JSSQLStatement.cpp`, checked against Bun 1.4.4:

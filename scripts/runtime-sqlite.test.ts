@@ -34,8 +34,8 @@ test("SQLite native modes and safe row IDs have their actual distinct result typ
   const result = check(native + `
 const first: BunWasm.SQLiteRow | null = native.rows(statement, undefined, 0, false);
 const all: BunWasm.SQLiteRow[] = native.rows(statement, [], 1, true);
-const values: BunWasm.SQLiteValue[][] | null = native.rows(statement, [], 2, false);
-const raw: (Uint8Array | null)[][] | null = native.rows(statement, [], 3, true);
+const values: BunWasm.SQLiteValue[][] = native.rows(statement, [], 2, false);
+const raw: (Uint8Array | null)[][] = native.rows(statement, [], 3, true);
 const next: BunWasm.SQLiteRow | null = native.next(statement, undefined, false, true);
 const unsafeId: number = native.run(statement, undefined, false)[1];
 const safeId: bigint = native.run(statement, [], true)[1];
@@ -62,7 +62,6 @@ const rejected = [
   'const value: number = native.run(statement, [], true)[1];',
   'const value: bigint = native.run(statement, [], false)[1];',
   'const value: BunWasm.SQLiteRow[] = native.rows(statement, [], 0, false);',
-  'const value: BunWasm.SQLiteValue[][] = native.rows(statement, [], 2, false);',
   'const value: Uint8Array[][] = native.rows(statement, [], 3, false);',
   'const value: string[] = native.firstParamNames(connection, "-- empty");',
   'const value: number = native.rows(statement, [], 0, false)?.value;',
@@ -83,7 +82,7 @@ const sameDatabase: typeof db = transaction.database;
 class Row {}
 db.query("select 1").as(Row);
 const dynamicRow: BunWasm.SQLiteRow | null = db.query("select 1").get();
-const values: BunWasm.SQLiteValue[][] | null = db.query("select 1").values();
+const values: BunWasm.SQLiteValue[][] = db.query("select 1").values();
 `));
   expect(result.stdout.toString()).toBe("");
   expect(result.exitCode).toBe(0);
