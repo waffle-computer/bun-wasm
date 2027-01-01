@@ -83,6 +83,23 @@ const DISCONNECTED = "The IDE tab serving this preview disconnected";
 const DROP_RESPONSE = new Set(["connection", "keep-alive", "transfer-encoding", "content-length", "set-cookie"]);
 // The page cannot set these; the IDE supplies Cookie, Waffle supplies Host.
 const DROP_REQUEST = new Set(["cookie", "host", "accept-encoding", "connection", "content-length"]);
+/** A complete gzip file without content: header, one empty block, checksum and length. */
+const EMPTY_GZIP = Uint8Array.of(0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+/**
+ * Passes a gzip body through, and an empty one as an empty gzip file. Servers announce gzip and then
+ * send nothing, which browsers read as an empty answer, while DecompressionStream rejects it.
+ */
+function emptyAsGzip(): TransformStream<Uint8Array, Uint8Array> {
+  let empty = true;
+  return new TransformStream({
+    transform(chunk, controller) {
+      if (chunk.byteLength > 0) empty = false;
+      controller.enqueue(chunk);
+    },
+    flush(controller) { if (empty) controller.enqueue(EMPTY_GZIP); },
+  });
+}
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -389,12 +406,11 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
    * The body as the page must get it. The browser decodes only what comes from the network, never a
    * service worker's response, so gzip is undone here, and the header that announced it goes with it.
    */
-  function decoded(head: ResponseHead, headers: Headers, stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  function decoded(headers: Headers, stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
     if (!/^(?:x-)?gzip$/i.test(headers.get("content-encoding") ?? "")) return stream;
     headers.delete("content-encoding");
-    const empty = head.headers.some(([name, value]) => name.toLowerCase() === "content-length" && Number(value) === 0);
     // TypeScript's stream types give the transform a wider input than the exchange produces.
-    return empty ? stream : stream.pipeThrough(new DecompressionStream("gzip") as ReadableWritablePair<Uint8Array, Uint8Array>);
+    return stream.pipeThrough(emptyAsGzip()).pipeThrough(new DecompressionStream("gzip") as ReadableWritablePair<Uint8Array, Uint8Array>);
   }
 
   function buildResponse(context: RequestContext, head: ResponseHead, stream: ReadableStream<Uint8Array>): Response {
@@ -406,7 +422,7 @@ export function createPreviewOriginServiceWorker(options: OriginWorkerOptions) {
     if (context.navigation || context.dedicatedWorker) embedderPolicy(headers);
     if (context.navigation) framePolicy(headers);
     const bodyless = context.method === "HEAD" || NULL_BODY.has(head.status);
-    const content = bodyless ? stream : decoded(head, headers, stream);
+    const content = bodyless ? stream : decoded(headers, stream);
     // Any other document (plain text, an image, a page in an encoding not decoded here) goes through as it
     // is, without the shim: its embedder learns that it loaded from the frame itself (RootPreviews.watchFrame).
     const html = context.navigation && !bodyless
