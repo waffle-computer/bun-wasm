@@ -32,7 +32,7 @@ export const terminalSessions: Readonly<Record<string, Session>> = {
     await left;
     // The terminal is as it was: the shell's own `read` shows what is typed.
     const read = desk.submit('read -p "shell? " answer; echo "shell has $answer"');
-    await desk.shows("shell?");
+    await desk.shows("\nshell?");
     await desk.type(`typed${Key.Enter}`);
     await read;
   },

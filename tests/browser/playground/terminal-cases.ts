@@ -29,7 +29,7 @@ async function repl(visit: Visit): Promise<void> {
   await tab.type("\x04");
   assert.equal(await left, 0);
   const read = tab.submit('read -p "shell? " answer; echo "shell has $answer"');
-  await tab.shows("shell?");
+  await tab.shows("\nshell?");
   await tab.type("typed\r");
   await read;
   await tab.shows("shell? typed\nshell has typed");
