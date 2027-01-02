@@ -13,11 +13,21 @@ The scheduler checks after the callback's microtasks, counting the host's
 pending work and watch mode too. This lets a spawn timeout kill an unreferenced
 child without running its `onExit` on an extra turn.
 
-A worker started by `node:worker_threads` gets one more poll even when nothing
-keeps it alive. In Bun 1.4.5 on Linux this delivers a pending child exit or
-socket reply. `worker_threads.ts` enables that poll when starting a Node worker.
+After its last timer or immediate, a worker started by `node:worker_threads`
+gets one more poll even when nothing keeps it alive. This can deliver a pending
+child exit or socket reply, as in Bun 1.4.5 on Linux. `worker_threads.ts`
+enables that poll when starting a Node worker.
 The fixtures `child-unref-exit`, `child-lifetime` and `worker-last-socket` cover
 these cases.
+
+Two cases still differ from Bun 1.4.5 on Linux when nothing keeps the worker alive.
+
+- If the entry script kills an unreferenced child and waits synchronously for
+  it to exit without scheduling a timer or immediate, Bun calls `onExit`.
+  In bun-wasm the worker exits without calling it.
+- If the last poll calls `onExit` and that callback starts, unreferences and
+  kills another child, Bun can deliver the next exit too. In bun-wasm the
+  worker stops after the first.
 
 Bun serves I/O once in an iteration, and so does the scheduler: after the timers that
 were due and the immediates that were queued, one callback in a turn. What they queue
