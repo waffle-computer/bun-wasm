@@ -129,7 +129,8 @@ test("a clean consumer installs prepared Waffle Node exports without lifecycle s
       const system = scoped.createRuntime();
       try {
         await system.programs.ready;
-        system.registerProgram("/probe", { source });
+        const { installPrograms } = await import("@waffle-os/runtime/programs");
+        await installPrograms(system, [{ name: "probe", programs: [{ path: "/probe", source: async () => source }] }]);
         const { exit } = await system.run("/probe");
         assert.equal(exit.kind, "exited");
         assert.equal(exit.code, 7);

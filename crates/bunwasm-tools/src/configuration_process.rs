@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 
 use bunwasm_process::{self as process, Bounds, Errno, Exit, Keep, Program, Source, Unfinished};
 
-/// The program that the tools belong to.
-const BUN: &str = "/usr/bin/bun";
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
@@ -16,14 +14,19 @@ pub(super) fn run(
     cwd: &str,
     variables: HashMap<String, String>,
 ) -> Result<Vec<u8>, Vec<u8>> {
+    // The CLI passes its resolved executable as argv[0] when it becomes bun-tools.
+    let bun = std::env::args()
+        .next()
+        .filter(|path| path.starts_with('/'))
+        .ok_or_else(|| b"Missing Bun executable path".to_vec())?;
     let env: Vec<_> = variables
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
         .collect();
     let program = Program {
-        file: BUN,
+        file: &bun,
         search: None,
-        argv: &[BUN, "--no-install", "-e", source].map(str::to_owned),
+        argv: &[bun.as_str(), "--no-install", "-e", source].map(str::to_owned),
         env: &env,
         cwd,
         descriptors: &[],

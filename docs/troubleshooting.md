@@ -33,7 +33,7 @@ The command exists in native Bun and not here. [Compatibility](compatibility.md#
 
 | Error | Cause | Fix |
 | --- | --- | --- |
-| `BunNameTakenError`, code `BUN_NAME_TAKEN` | `/usr/bin/bunx`, `node` or `nodejs` is another program already. `path` says which. The installer never overwrites it. | Remove that program, or don't install Bun beside it. |
+| `ProgramConflictError` | Another program already owns the path of Bun, an alias or a companion. `path` says which. The installer never overwrites it. | Remove that program, or don't install Bun beside it. |
 | `BunWasmAssetError`, "No programs were published with this version" | `programs` is missing, and this version of the package has no published files. | [Build them](guides/embed-in-a-page.md#host-bun-yourself) and give them in `programs`. |
 
 ## `bun` ends at once, or its first start says that a file is missing

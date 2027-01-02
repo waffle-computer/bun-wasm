@@ -1,5 +1,6 @@
 // The example links Waffle's libc, so even reading its input needs the kernel.
 import { createRuntime } from "@waffle-os/runtime";
+import { installPrograms } from "@waffle-os/runtime/programs";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ async function transpile(...args: string[]) {
 
 try {
   await runtime.programs.ready;
-  runtime.registerProgram(program, { source: await readFile(example) });
+  await installPrograms(runtime, [{ name: "transpiler", programs: [{ path: program, source: () => readFile(example) }] }]);
   const input = "/input.ts";
   await runtime.filesystem.writeFile(input, "const answer: number = 42;\nconsole.log(answer);\n");
   await writeFile(join(scratch, "output.js"), await transpile(input));
