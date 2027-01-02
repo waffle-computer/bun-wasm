@@ -1,5 +1,5 @@
-// `bun run <script>` runs package.json scripts in the system shell (bash-web's /bin/sh), the way
-// Bun's run_command.rs does with its system shell (docs/bun-patches/package-scripts-through-the-shell.md).
+// `bun run <script>` looks for bash before sh, as Bun's run_command.rs does.
+// See docs/bun-patches/package-scripts-through-the-shell.md.
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;

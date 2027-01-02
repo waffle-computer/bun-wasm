@@ -81,15 +81,9 @@ Handle transfer, synchronous IPC and placing IPC in stdin/stdout/stderr are expl
 This is the channel required for Next's ready/options exchange, not proof that
 Next dev/build/start or its compiler and networking paths work.
 
-Focused unit tests are `scripts/child-process-ipc.test.ts`. For literal-browser
-acceptance, build the modified Browser guest and web assets, then run
-`bun web/tests/browser-child-process-ipc.ts` through the host's browser queue.
-The gate forks two children simultaneously, exchanges dynamic queued JSON and
-callbacks, checks disconnect/error and ordinary-exit cleanup, drains 257 separately
-written messages from an exited child while its parent was occupied, and reads the
-result through the real Waffle service-worker HTTP preview. It never executes
-guest source on the host JavaScript engine.
-
+`scripts/child-process-ipc.test.ts` covers the channel in isolation. The browser
+runner in `tests/browser/run.ts` exercises it with `tests/fixtures/self-spawn`
+and `tests/fixtures/child-lifetime`.
 
 A channel captures the async-context frame current when it opens
 ([resource frames](0008-await-context-hooks.md)). Incoming messages and the channel's own disconnect (end

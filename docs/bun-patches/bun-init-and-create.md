@@ -11,4 +11,4 @@
 
 `bun create <template>` runs `bun x create-<template>` with the remaining arguments, using Bun's name rules (`@scope/name` becomes `@scope/create-name`, `@scope` becomes `@scope/create`). GitHub repositories, local `.bun-create` templates and React component files are not supported and exit with an error, as do Bun's retired `react` and `next` names.
 
-The browser proof is the `bun-init` and `bun-create` stages of `web/tests/browser-shell-product.ts` (`bun create vite` with `create-vite` 9.3.3).
+The `create-vite` case in `tests/browser/programs/sessions.ts` runs `bun create vite` and answers its prompts.

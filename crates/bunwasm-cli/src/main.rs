@@ -674,7 +674,7 @@ impl RunFlags {
     }
 }
 
-/// `bun exec <script>`: the script runs in the system shell (bash-web), as package scripts do.
+/// `bun exec <script>` prefers bash over sh, as package scripts do.
 const EXEC: &str = "const shell = Bun.which(\"bash\") ?? Bun.which(\"sh\") ?? \"/bin/sh\";\n\
     const child = Bun.spawn([shell, \"-c\", process.argv[1]], { stdio: [\"inherit\", \"inherit\", \"inherit\"] });\n\
     process.exitCode = await child.exited;";

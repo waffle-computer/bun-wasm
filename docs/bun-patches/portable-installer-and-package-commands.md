@@ -62,9 +62,8 @@ dispatch, and explicit file paths keep their existing interpretation. Shell
 builtins and reserved words retain shell precedence even when an installed
 manifest declares a bin with the same name and no link. The
 original lifecycle text, cwd and environment are retained. No failed-spawn
-fallback or additional PATH is introduced. This original adapter repair is
-covered by the real-Bash regression in `scripts/package-scripts.test.ts` and the
-unchanged `web/tests/browser-installer-links.ts` consumer.
+fallback or additional PATH is introduced. `scripts/package-scripts.test.ts` runs the
+prepared command in Bash and checks which executable it selects.
 
 Default bunx bin-map selection follows Bun's first-valid-entry behavior in
 `src/runtime/cli/bunx_command.rs`, `get_bin_name_from_subpath`, at the Bun pin.

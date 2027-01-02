@@ -152,9 +152,7 @@ Older macOS support is not claimed. Linux Chromium, Firefox and WebKit controls
 are not macOS Safari, iOS Simulator or physical iPhone acceptance evidence.
 Native delivery checks must exercise their actual browser and resolver.
 
-`scripts/preview-origins-browser.test.ts` belongs to the existing Web browser gate
-through `checks/web-browser-preview-origins.json`. It defaults to the gate's
-installed Chromium and WebKit. `BUN_WASM_PREVIEW_BROWSERS=chromium,firefox,webkit`
-also runs Firefox when installed. The canonical-loopback-only regression runs in
-`web/tests/preview-origin-host.test.ts`; exact hostname leases, connection identity,
-the allocation bound and repeated cleanup run in `preview-port-sockets.test.ts`.
+`web/tests/preview-origin-root-previews.test.ts` checks that only the relay's own
+frame can send it messages and that a restart revokes the old port.
+`web/tests/preview-origin-session.test.ts` checks that a request for a different
+origin never reaches Waffle.

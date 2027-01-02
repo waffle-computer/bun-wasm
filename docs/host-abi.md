@@ -25,7 +25,7 @@ because the C library has no header for it (`crates/bunwasm-runtime/src/watch_na
 | `/usr/bin/bun` | The program. `bunx`, `node` and `nodejs` are links to it, and it looks at the name it was started with |
 | `/usr/lib/bun/bun-pm` | The package manager. `bun` becomes this program for `bun install`, `bun add` and the like |
 | `/usr/lib/bun/bun-tools` | `bun lint`, `bun fmt` and `bun check`, in the same way |
-| `/bin/sh` | Runs package scripts, `Bun.$` and `child_process.exec` |
+| `/bin/bash`, `/bin/sh` | Package scripts, `Bun.$` and `bun exec` look for `bash` and then `sh` on `PATH`, falling back to `/bin/sh` |
 | `/run/bun/fetch.sock` | The page answers requests to other computers there ([Network](network.md)) |
 | `/proc/self/exe` | Says where the running program is, for `process.execPath` |
 | `/etc/hosts`, `/etc/resolv.conf` | The C library reads them when it looks up a name |

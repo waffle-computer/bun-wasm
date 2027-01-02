@@ -141,7 +141,7 @@ Chromium/WebKit engine runs. The first web gate hits EADDRINUSE at the subproces
 browser helper's fixed default port 4183; its recheck uses
 `BUN_WASM_TEST_PORT=0`. The recheck gets past subprocess startup but fails
 `webkit browser atomic-transfer` with `TypeError: Importing a module script
-failed.` at `web/tests/browser-workers.ts:27`. The full web gate therefore also
+failed.` The full web gate therefore also
 remains red. No fixture expectation is changed to hide a failure.
 
 The same 21-file selection has identical counts before and after these review

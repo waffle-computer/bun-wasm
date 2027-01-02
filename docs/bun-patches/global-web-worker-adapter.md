@@ -50,8 +50,8 @@ unchanged.
 
 `tests/fixtures/web-worker` exercises URL entry points, options, transfer lists,
 worker-global events, preload, errors, natural close, termination and nested
-workers. `web/tests/browser-web-workers.ts` runs the same fixture in Chromium and
-WebKit in the browser. Object URLs are local to their creating guest and their
+workers. `tests/browser/run.ts` runs the fixture in Chromium, Firefox and WebKit.
+Object URLs are local to their creating guest and their
 contents are captured when constructing a worker.
 
 The registry now belongs to the original
