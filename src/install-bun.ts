@@ -1,6 +1,6 @@
 /** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch` and of shared memory. */
 import type { Runtime } from "waffle";
-import { installPrograms, type PackageProgram, type ProgramInstallation } from "waffle/programs";
+import { installPrograms, ProgramConflictError, type PackageProgram, type ProgramInstallation } from "waffle/programs";
 import { startFetchService, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
 import { shareObjects } from "../web/src/shared-objects/page.js";
 import { BunWasmAssetError, loadFile, type BunWasmFile, type PreparedReceipt, type PublishedPrograms } from "./program-files.js";
@@ -65,10 +65,58 @@ export function bunPrograms(programs: BunPrograms, binDir = DEFAULT_BIN, preload
   return entries;
 }
 
+const linkTarget = new TextDecoder("utf-8", { ignoreBOM: true });
+type Folder = Awaited<ReturnType<Runtime["filesystem"]["root"]>>;
+
+/** A saved volume can still have our relative links to bun. Never follow them or remove a replacement. */
+async function retireLink(root: Folder, conflict: ProgramConflictError) {
+  const name = conflict.path.slice(1);
+  const entry = await root.stat(name, { follow: false });
+  if (entry.kind !== "symlink" || entry.uid !== 0 || linkTarget.decode(await root.readlink(name)) !== PROGRAM) throw conflict;
+  if (!await root.unlink(name, { ifVersion: entry.version })) throw conflict;
+  return name;
+}
+
+async function replaceLinks(root: Folder, aliases: Set<string>, failure: unknown, install: () => Promise<ProgramInstallation>) {
+  const removed: string[] = [];
+  try {
+    while (failure instanceof ProgramConflictError && aliases.delete(failure.path)) {
+      removed.push(await retireLink(root, failure));
+      try {
+        return await install();
+      } catch (error) {
+        failure = error;
+      }
+    }
+    throw failure;
+  } catch (error) {
+    const restored = await Promise.allSettled(removed.map(name => root.symlink(PROGRAM, name)));
+    const failures = restored.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+    if (failures.length) throw new AggregateError(failures, "Could not restore Bun links", { cause: error });
+    throw error;
+  }
+}
+
+export async function installNames(runtime: Runtime, programs: PackageProgram[]) {
+  const install = () => installPrograms(runtime, [{ name: PROGRAM, programs }]);
+  try {
+    return await install();
+  } catch (error) {
+    const aliases = new Set(programs[0]?.aliases);
+    if (!(error instanceof ProgramConflictError) || !aliases.has(error.path)) throw error;
+    const root = await runtime.filesystem.root("/", { symlinks: "reject" });
+    try {
+      return await replaceLinks(root, aliases, error, install);
+    } finally {
+      await root.close();
+    }
+  }
+}
+
 async function place(runtime: Runtime, programs: PackageProgram[], adapter: string | URL) {
   const release = runtime.registerAdapter(PROGRAM, adapter, { connect: shareObjects() });
   try {
-    return await installPrograms(runtime, [{ name: PROGRAM, programs }]);
+    return await installNames(runtime, programs);
   } finally {
     // The kernel retains the resolved adapter for the installed program.
     release();

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { bunPrograms, programsOf as publishedIn, type BunProgram } from "../../src/install-bun.js";
+import { createRuntime } from "waffle";
+import { ProgramConflictError } from "waffle/programs";
+import { installNames, bunPrograms, programsOf as publishedIn, type BunProgram } from "../../src/install-bun.js";
 
 const BUN = "/usr/bin/bun";
 const PACKAGE_MANAGER = "/usr/lib/bun/bun-pm";
@@ -30,8 +32,8 @@ test("only Bun can preload and the tools are optional", () => {
   const { bun, packageManager } = programsOf();
   const entries = bunPrograms({ bun, packageManager });
   expect(entries.map(entry => entry.path)).toEqual([BUN, PACKAGE_MANAGER]);
-  expect(entries.map(entry => !!entry.preload)).toEqual([false, false]);
-  expect(bunPrograms(programsOf(), undefined, true).map(entry => !!entry.preload)).toEqual([true, false, false]);
+  expect(entries.map(entry => Boolean(entry.preload))).toEqual([false, false]);
+  expect(bunPrograms(programsOf(), undefined, true).map(entry => Boolean(entry.preload))).toEqual([true, false, false]);
 });
 
 test("programs keep the receipts of the published files", () => {
@@ -54,4 +56,34 @@ test("a program starts only from the file that was published", async () => {
 
 test("a version without published programs asks for them", () => {
   expect(() => publishedIn(null)).toThrow("Give them in `programs`");
+});
+
+test("a saved volume upgrades Bun links together and keeps them on a conflict", async () => {
+  const runtime = createRuntime({});
+  try {
+    const fs = runtime.filesystem;
+    await fs.ready();
+    await fs.mkdirp("/usr/bin");
+    const bin = await fs.root("/usr/bin");
+    try {
+      const source = async (): Promise<Uint8Array> => { throw new Error("unexpected fetch"); };
+      const programs = bunPrograms({ bun: { source }, packageManager: { source } }).map(({ adapter: _adapter, ...program }) => program);
+      const names = ["bunx", "node", "nodejs"];
+      for (const name of names) await bin.symlink("bun", name);
+      await fs.mkdirp("/usr/lib/bun");
+      await fs.writeFile(PACKAGE_MANAGER, "keep");
+      await expect(installNames(runtime, programs)).rejects.toBeInstanceOf(ProgramConflictError);
+      for (const name of names) expect(await bin.readlink(name)).toEqual(new TextEncoder().encode("bun"));
+      expect(await fs.readText(PACKAGE_MANAGER)).toBe("keep");
+      await fs.remove(PACKAGE_MANAGER);
+      const installed = await installNames(runtime, programs);
+      for (const name of names) expect((await bin.stat(name, { follow: false })).kind).toBe("file");
+      await installed.dispose();
+      for (const name of names) expect(await fs.lookup("/usr/bin/" + name)).toBeFalsy();
+    } finally {
+      await bin.close();
+    }
+  } finally {
+    await runtime.dispose();
+  }
 });
