@@ -751,7 +751,13 @@
     }
   }
 
-  // Called by the Rust event loop. Runs at most one callback so microtasks
+  const hasTimerOrPortRef = () => refedTimers > 0 || internal.messagePortRefs.size > 0;
+  // Immediates precede the poll in Bun's auto_tick_active. Timers end that iteration.
+  // Check for work again after the last timer's microtasks, before starting another poll.
+  internal.canPoll = () => timerPhaseEnd === null || hasTimerOrPortRef() || Boolean(immediates?.length) ||
+    internal.pendingIo > 0 || internal.ioPending() > 0;
+
+  // Runs at most one callback so microtasks
   // drain between callbacks. Returns 0 when another turn is ready, the delay in ms
   // until the next timer, -1 when nothing keeps the process alive, or -2 (LOOP_STOPPED)
   // when an unclaimed error stops the loop without 'beforeExit' (loopStopped above).
@@ -800,7 +806,7 @@
       return 0;
     }
     if (immediates?.length || workerProgress || internal.pendingIo > 0) return 0;
-    const idle = refedTimers <= 0 && !internal.messagePortRefs.size;
+    const idle = !hasTimerOrPortRef();
     if (loopStopped(idle)) return -2;
     if (idle) return -1;
     // Unref'd timers at the front don't keep us alive but still fire if a
@@ -1538,7 +1544,7 @@
 
   // Bun's dispatch_on_before_exit: a throw goes to the uncaught exception handlers. Returns
   // whether listeners ran. The engine then runs the microtasks and ticks they queued, and
-  // emits again only after loop work that this left alive (`loopAlive`).
+  // emits again only after loop work that this left alive.
   // The loop's own 'beforeExit' and 'exit' run outside every async context, as in Bun: an
   // enterWith() left by the entry module or a callback does not reach them.
   const outsideContext = (fn) => internal.runInContext(undefined, fn, undefined, []);
@@ -1557,7 +1563,6 @@
     }
     return true;
   };
-  internal.loopAlive = () => refedTimers > 0 || Boolean(immediates?.length) || tickQueue.length > 0 || internal.ioPending() > 0;
 
   internal.beforeExit = function __bunwasm_runtime__beforeExit() {
     const process = globalThis.process;

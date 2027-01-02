@@ -1,8 +1,17 @@
 ## Fair loop scheduling
 
-Class **Host feature**, **original adapter** in `src/js/loop_scheduler.ts` and
-`bootstrap.js`. No upstream implementation is copied, so there is no upstream
-path or revision.
+Class **Host feature**, **original adapter** in `src/js/loop_scheduler.ts`,
+`bootstrap.js` and `web/src/engine-host.js`. No upstream implementation is copied.
+
+In [Bun 1.4.5](https://github.com/oven-sh/bun/tree/a7733435cf40429e3b35c36072769df2052b80f1),
+`src/cli/run_command.rs` checks `VirtualMachine::is_event_loop_alive` before each
+iteration. After `tick` drains tasks and microtasks, `auto_tick_active` in
+`src/runtime/jsc_hooks.rs` runs immediates, polls uSockets and drains due timers.
+The last immediate still gets that poll. After the last timer, another poll needs
+something to keep the loop alive. The scheduler checks after the callback's
+microtasks, counting the host's pending work and watch mode too. This lets a
+spawn timeout kill an unreferenced child without running its `onExit` on an
+extra turn (`tests/fixtures/child-unref-exit` and `child-lifetime`).
 
 Bun serves I/O once in an iteration, and so does the scheduler: after the timers that
 were due and the immediates that were queued, one callback in a turn. What they queue

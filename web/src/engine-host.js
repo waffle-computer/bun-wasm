@@ -1328,7 +1328,8 @@ class EngineHost {
     }
     const { watchRun } = this.internal;
     if (this.testComplete && !watchRun) return this.finish(seenNews);
-    let next = step(() => this.guard(() => this.internal.runTimers(), 0));
+    const hostActive = this.pendingAsync > 0 || watchRun !== undefined;
+    let next = step(() => this.guard(() => this.internal.runTimers(hostActive), 0));
     if (this.exited) return;
     const io = this.guard(() => this.internal.ioPending(), 0);
     const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;

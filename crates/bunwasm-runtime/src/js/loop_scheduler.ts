@@ -1,5 +1,6 @@
 (function (internal: {
-  runTimers(): number; pumpIo(): boolean; pumpSignals(): boolean;
+  runTimers(hostActive?: boolean): number; pumpIo(): boolean; pumpSignals(): boolean;
+  canPoll(): boolean;
   /** Whether timers that were due, or immediates that were queued, still have to run. */
   callbacksLeft(): boolean;
   /** How many batches of immediates have begun. */
@@ -26,7 +27,7 @@
     else if (!isIterationOpen()) phase = Phase.Io;
   }
 
-  internal.runTimers = () => {
+  internal.runTimers = hostActive => {
     // Entry modules and promise jobs can block after Rust's initial signal poll.
     // Yield once for handler jobs, then let I/O and callbacks make progress even
     // if a handler resends from a microtask. Never enter JS from an engine poll.
@@ -37,7 +38,7 @@
     if (phase === Phase.Io) {
       phase = Phase.Callbacks;
       batchesAtIo = internal.immediateBatches;
-      if (internal.pumpIo()) return AGAIN;
+      if ((hostActive || internal.canPoll()) && internal.pumpIo()) return AGAIN;
     }
     let next: number = AGAIN;
     try {
