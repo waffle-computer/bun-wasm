@@ -13,7 +13,8 @@ const RULES = join(ROOT, "tests/normalize.sed");
 const SCRIPT = "run.sh";
 const WANTED = "expected.txt";
 const ENTRIES = ["index.js", "index.mjs", "index.cjs", "index.ts", "index.tsx", "index.jsx"];
-const LIMIT_MS = 60_000;
+// A hang guard. Under CPU contention WebKit can spend two minutes compiling the deep statement cases.
+const LIMIT_MS = 180_000;
 const ROOT_FOLDER = "/";
 /** `bun test` looks through all folders below its own, and `/proc` below `/` has no end: it links to `/` itself. */
 const PROJECT = "/project";

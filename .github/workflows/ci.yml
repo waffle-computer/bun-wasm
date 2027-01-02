@@ -508,8 +508,9 @@ jobs:
         run: |
           bun scripts/ci-browser-program.ts verify dist/guests
           bun scripts/base-programs.ts dist/programs
+      # Each page runs several Workers. Leave CPU time for the Workers that answer a program’s system calls.
       - name: Run every fixture and case
-        run: bun tests/browser/run.ts --browser ${{ matrix.browser }} --programs dist/programs --guests dist/guests
+        run: bun tests/browser/run.ts --browser ${{ matrix.browser }} --programs dist/programs --guests dist/guests --pages 2
       - name: Build the playground and use it as a visitor does
         env:
           BUN_WASM_GUESTS: dist/guests
