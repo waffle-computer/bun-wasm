@@ -6,7 +6,7 @@ It is a Git dependency. For a browser and for Bun the exports are TypeScript sou
 
 | Export | What it is |
 | --- | --- |
-| `bun-wasm` | `installBun`, its errors, and `PUBLISHED_PROGRAMS` |
+| `bun-wasm` | `installBun`, its asset error, and `PUBLISHED_PROGRAMS` |
 | `bun-wasm/adapter` | The JavaScript that the kernel loads beside Bun. Bundle it into one file and give its address to `installBun` |
 | `bun-wasm/preview-origins` | What a site needs to show each server on an origin of its own ([Preview origins](preview-origins.md)) |
 
@@ -31,7 +31,7 @@ It registers three programs with the kernel. Without `preload`, nothing is downl
 | `fetch` | Sends the requests to other computers in place of the page's `fetch` |
 | `rewritePackageUrl` | Leads the requests of the package manager elsewhere |
 
-It resolves when programs can be started. If one of the names belongs to another program it rejects with `BunNameTakenError`, and nothing stays installed. `remove()` of the answer takes the programs away. Those that run go on, but can't fetch from other computers any more.
+It resolves when programs can be started. If one of the names belongs to another program it rejects with `ProgramConflictError` from `waffle/programs`, and nothing stays installed. `remove()` of the answer takes the programs away. It waits for running programs to finish before closing the fetch service.
 
 ## Files and their hashes
 

@@ -70,9 +70,9 @@ const runtime = createRuntime();
 const installation = await installBun(runtime, { adapter: "/bun-adapter.js" });
 ```
 
-This takes the files that were published with your version of the package. Nothing is downloaded before somebody starts Bun, and then the file is checked against its size and its SHA-256. If one of the four names already belongs to another program, `installBun` rejects with `BunNameTakenError` and installs nothing.
+This takes the files that were published with your version of the package. Nothing is downloaded before somebody starts Bun, and then the file is checked against its size and its SHA-256. If one of the four names already belongs to another program, `installBun` rejects with `ProgramConflictError` from `waffle/programs` and installs nothing.
 
-`installation.remove()` takes the programs away. Those that run go on, but can't fetch from other computers any more.
+`installation.remove()` takes the programs away. It waits for running programs to finish before closing the fetch service.
 
 A shell needs no further setup:
 

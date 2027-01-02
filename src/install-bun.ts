@@ -1,6 +1,8 @@
 /** Puts Bun into the files of a Waffle runtime: the programs, their other names, and the page's part of `fetch` and of shared memory. */
-import { startFetchService, type FetchServiceRuntime, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
-import { type ConnectedProgram, shareObjects } from "../web/src/shared-objects/page.js";
+import type { Runtime } from "waffle";
+import { installPrograms, type PackageProgram, type ProgramInstallation } from "waffle/programs";
+import { startFetchService, type StartFetchServiceOptions } from "../web/src/net/start-fetch-service.js";
+import { shareObjects } from "../web/src/shared-objects/page.js";
 import { BunWasmAssetError, loadFile, type BunWasmFile, type PreparedReceipt, type PublishedPrograms } from "./program-files.js";
 import { PUBLISHED_PROGRAMS } from "./published-programs.generated.js";
 
@@ -18,27 +20,6 @@ export interface BunPrograms {
   readonly tools?: BunProgram;
 }
 
-interface ProgramDefinition {
-  readonly adapter?: string;
-  readonly source: () => Promise<Uint8Array>;
-  readonly prepared?: PreparedReceipt;
-  readonly preload?: boolean;
-}
-
-interface Folder {
-  symlink(target: string, path: string): Promise<void>;
-  readlink(path: string): Promise<Uint8Array>;
-  unlink(path: string): Promise<unknown>;
-  close(): Promise<void>;
-}
-
-/** What Bun needs of a Waffle runtime. */
-export interface BunRuntime extends FetchServiceRuntime {
-  readonly filesystem: FetchServiceRuntime["filesystem"] & { root(path: string): Promise<Folder> };
-  registerAdapter(name: string, module: string | URL, options: { readonly connect: (program: ConnectedProgram) => void }): () => void;
-  registerProgram(path: string, program: ProgramDefinition): () => void;
-}
-
 export interface InstallBunOptions extends StartFetchServiceOptions {
   /** Where the page serves `bun-wasm/adapter` as one file. */
   readonly adapter: string | URL;
@@ -51,11 +32,10 @@ export interface InstallBunOptions extends StartFetchServiceOptions {
 }
 
 export interface BunInstallation {
-  /** Takes the programs away. Those that run go on, but can't fetch from other computers any more. */
+  /** Stops new launches and waits for running programs to finish before taking their services away. */
   remove(): Promise<void>;
 }
 
-const ADAPTER = "bun";
 const DEFAULT_BIN = "/usr/bin";
 const PROGRAM = "bun";
 /** Bun is all of these, and looks at the name that it was started with. */
@@ -63,17 +43,9 @@ const OTHER_NAMES = ["bunx", "node", "nodejs"] as const;
 /** `bunwasm-cli` starts them by these paths. */
 const COMPANIONS = { packageManager: "/usr/lib/bun/bun-pm", tools: "/usr/lib/bun/bun-tools" } as const;
 
-export class BunNameTakenError extends Error {
-  readonly code = "BUN_NAME_TAKEN";
-  constructor(readonly path: string, cause: unknown) {
-    super(`${path} is another program`, { cause });
-    this.name = "BunNameTakenError";
-  }
-}
-
-function definitionOf({ source, prepared }: BunProgram): ProgramDefinition {
+function definitionOf({ source, prepared }: BunProgram) {
   if (typeof source === "function") return { source, prepared };
-  return { source: () => loadFile(source, url => globalThis.fetch(url)), prepared: prepared ?? source.prepared };
+  return { source: (signal: AbortSignal) => loadFile(source, url => globalThis.fetch(url, { signal })), prepared: prepared ?? source.prepared };
 }
 
 export function programsOf(published: PublishedPrograms | null): BunPrograms {
@@ -82,60 +54,52 @@ export function programsOf(published: PublishedPrograms | null): BunPrograms {
   return { bun: { source: bun }, packageManager: { source: packageManager }, tools: { source: tools } };
 }
 
-const isOurs = async (folder: Folder, name: string): Promise<boolean> =>
-  new TextDecoder().decode(await folder.readlink(name)) === PROGRAM;
-
-/** Saved files can have the link of an earlier visit. */
-async function linkName(folder: Folder, binDir: string, name: string): Promise<void> {
-  try {
-    await folder.symlink(PROGRAM, name);
-  } catch (error) {
-    if (await isOurs(folder, name).catch(() => false)) return;
-    throw new BunNameTakenError(`${binDir}/${name}`, error);
-  }
+/** The kernel places all the names together, before any command can start. */
+export function bunPrograms(programs: BunPrograms, binDir = DEFAULT_BIN, preload = false): PackageProgram[] {
+  const path = (name: string) => `${binDir}/${name}`;
+  const entries: PackageProgram[] = [
+    { path: path(PROGRAM), aliases: OTHER_NAMES.map(path), adapter: PROGRAM, preload, ...definitionOf(programs.bun) },
+    { path: COMPANIONS.packageManager, ...definitionOf(programs.packageManager) },
+  ];
+  if (programs.tools) entries.push({ path: COMPANIONS.tools, ...definitionOf(programs.tools) });
+  return entries;
 }
 
-async function inFolder(runtime: BunRuntime, binDir: string, work: (folder: Folder) => Promise<void>): Promise<void> {
-  const folder = await runtime.filesystem.root(binDir);
+async function place(runtime: Runtime, programs: PackageProgram[], adapter: string | URL) {
+  const release = runtime.registerAdapter(PROGRAM, adapter, { connect: shareObjects() });
   try {
-    await work(folder);
+    return await installPrograms(runtime, [{ name: PROGRAM, programs }]);
   } finally {
-    await folder.close();
+    // The kernel retains the resolved adapter for the installed program.
+    release();
   }
 }
 
-const unlinkName = (runtime: BunRuntime, binDir: string, name: string): Promise<void> => inFolder(runtime, binDir, async folder => {
-  if (await isOurs(folder, name).catch(() => false)) await folder.unlink(name);
-});
-
-function linkAliases(runtime: BunRuntime, binDir: string, undo: (() => unknown)[]): Promise<void> {
-  return inFolder(runtime, binDir, async folder => {
-    for (const name of OTHER_NAMES) {
-      await linkName(folder, binDir, name);
-      undo.push(() => unlinkName(runtime, binDir, name));
-    }
-  });
-}
-
-/** Resolves when programs can be started. Bun itself is loaded when somebody first runs it, or from now on with `preload`. */
-export async function installBun(runtime: BunRuntime, options: InstallBunOptions): Promise<BunInstallation> {
-  const { adapter, binDir = DEFAULT_BIN, programs = programsOf(PUBLISHED_PROGRAMS), preload, ...service } = options;
-  const undo: (() => unknown)[] = [];
-  const installation: BunInstallation = {
-    async remove() {
-      for (const step of undo.splice(0).toReversed()) await step();
-    },
-  };
+/** Resolves after every program and alias is in place. Only Bun itself can be preloaded. */
+export async function installBun(runtime: Runtime, options: InstallBunOptions): Promise<BunInstallation> {
+  const { adapter, binDir, programs = programsOf(PUBLISHED_PROGRAMS), preload, ...service } = options;
+  const installed = await place(runtime, bunPrograms(programs, binDir, preload), adapter);
   try {
-    undo.push(runtime.registerAdapter(ADAPTER, adapter, { connect: shareObjects() }));
-    undo.push(runtime.registerProgram(`${binDir}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER, preload }));
-    undo.push(runtime.registerProgram(COMPANIONS.packageManager, definitionOf(programs.packageManager)));
-    if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, definitionOf(programs.tools)));
-    await linkAliases(runtime, binDir, undo);
-    undo.push(await startFetchService(runtime, service));
-    return installation;
+    const stop = await startFetchService(runtime, service);
+    return installation(runtime, installed, stop);
   } catch (error) {
-    await installation.remove();
+    await installed.dispose();
     throw error;
   }
+}
+
+function installation(runtime: Runtime, installed: ProgramInstallation, stop: () => Promise<void>): BunInstallation {
+  let stopped: Promise<void> | undefined;
+  const finish = () => stopped ??= stop();
+  const unregister = runtime.onDispose(finish);
+  let removed: Promise<void> | undefined;
+  async function remove() {
+    try {
+      await installed.dispose();
+    } finally {
+      unregister();
+      await finish();
+    }
+  }
+  return { remove: () => removed ??= remove() };
 }

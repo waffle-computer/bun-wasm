@@ -13,7 +13,7 @@ const HANG_MS = 60_000;
 setDefaultTimeout(4 * HANG_MS);
 
 const CONSUMER = `
-  import { installBun, BunNameTakenError, PUBLISHED_PROGRAMS, type BunRuntime } from "bun-wasm";
+  import { installBun, PUBLISHED_PROGRAMS } from "bun-wasm";
   import type { Runtime } from "waffle";
   import { RootPreviews, handlePreviewOriginRequest, showPreviewFrame, type PreviewOriginConfig } from "bun-wasm/preview-origins";
   const previewConfig: PreviewOriginConfig = { domain: "example.dev" };
@@ -21,9 +21,9 @@ const CONSUMER = `
   export const previewHost = (request: Request) => handlePreviewOriginRequest(request, { domain: previewConfig.domain, ideOrigins: ["https://ide.example.dev"], asset: name => name });
   export const previewFrame = () => showPreviewFrame(previewConfig);
   const none = { source: async () => new Uint8Array() };
-  export const own = (runtime: BunRuntime) => installBun(runtime, { adapter: "/bun-adapter.js", programs: { bun: none, packageManager: none } });
+  export const own = (runtime: Runtime) => installBun(runtime, { adapter: "/bun-adapter.js", programs: { bun: none, packageManager: none } });
   export const published = (runtime: Runtime) => installBun(runtime, { adapter: new URL("https://example.test/bun-adapter.js") });
-  export { BunNameTakenError, PUBLISHED_PROGRAMS };
+  export { PUBLISHED_PROGRAMS };
 `;
 
 async function pack(scratch: string): Promise<string[]> {
