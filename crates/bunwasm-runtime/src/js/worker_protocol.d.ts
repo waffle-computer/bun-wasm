@@ -243,6 +243,7 @@ declare namespace BunWasm {
     require(name: "node_url"): { fileURLToPath(url: URL): string };
     addIoWaiter<W extends IoWaiter>(waiter: W): W;
     require(name: "resource_frame"): { capture(): ResourceFrame };
+    canPoll(): boolean;
     workerPump?: () => boolean;
     workerError?: (error: unknown) => void;
     workerErrorData?: (error: unknown) => WorkerErrorData;

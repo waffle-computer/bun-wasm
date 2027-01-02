@@ -1,12 +1,17 @@
-// Leave the exit notification ready for a poll, with nothing to keep the parent alive for it.
-const child = Bun.spawn({
-  cmd: [process.execPath, "-e", "setTimeout(() => {}, 20000)"],
-  stdio: ["ignore", "ignore", "ignore"],
-  onExit() { console.log("observed child exit"); },
+import { once } from "node:events";
+import { Worker as Thread } from "node:worker_threads";
+
+const program = new URL("./child.ts", import.meta.url);
+console.log("web worker");
+const web = new Worker(program);
+await new Promise<void>((resolve, reject) => {
+  web.addEventListener("error", reject);
+  web.addEventListener("close", () => resolve());
 });
-child.unref();
-setTimeout(() => {
-  child.kill("SIGTERM");
-  Bun.sleepSync(200);
-  console.log("last timer fired");
-}, 200);
+
+console.log("node worker");
+const [exit] = await once(new Thread(program), "exit");
+console.log("exit", exit);
+
+console.log("main");
+await import("./child.ts");

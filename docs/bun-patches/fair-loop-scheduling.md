@@ -7,11 +7,17 @@ In [Bun 1.4.5](https://github.com/oven-sh/bun/tree/a7733435cf40429e3b35c36072769
 `src/cli/run_command.rs` checks `VirtualMachine::is_event_loop_alive` before each
 iteration. After `tick` drains tasks and microtasks, `auto_tick_active` in
 `src/runtime/jsc_hooks.rs` runs immediates, polls uSockets and drains due timers.
-The last immediate still gets that poll. After the last timer, another poll needs
-something to keep the loop alive. The scheduler checks after the callback's
-microtasks, counting the host's pending work and watch mode too. This lets a
-spawn timeout kill an unreferenced child without running its `onExit` on an
-extra turn (`tests/fixtures/child-unref-exit` and `child-lifetime`).
+The last immediate still gets that poll. In the main program and a web `Worker`,
+another poll after the last timer needs something to keep the loop alive.
+The scheduler checks after the callback's microtasks, counting the host's
+pending work and watch mode too. This lets a spawn timeout kill an unreferenced
+child without running its `onExit` on an extra turn.
+
+A worker started by `node:worker_threads` gets one more poll even when nothing
+keeps it alive. In Bun 1.4.5 on Linux this delivers a pending child exit or
+socket reply. `worker_threads.ts` enables that poll when starting a Node worker.
+The fixtures `child-unref-exit`, `child-lifetime` and `worker-last-socket` cover
+these cases.
 
 Bun serves I/O once in an iteration, and so does the scheduler: after the timers that
 were due and the immediates that were queued, one callback in a turn. What they queue

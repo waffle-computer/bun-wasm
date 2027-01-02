@@ -1113,6 +1113,8 @@
     // Node has these debugger and profiler stubs only on the main thread, and so does Bun.
     for (const name of ["_debugEnd", "_debugProcess", "_startProfilerIdleNotifier", "_stopProfilerIdleNotifier"]) delete (process as unknown as Record<string, unknown>)[name];
     if (config.web) internal.require("bun").isMainThread = false;
+    // Only a Node worker polls for ready I/O after its last timer, even without a reference.
+    else internal.canPoll = () => true;
     root({ kind: "member", path: route, group: envGroup });
     internal.workerExit = code => {
       parentChannel?.send({ kind: "down", path: route.slice(0, -1), body: { kind: "exiting", child: route[route.length - 1], code, messages: parentPort ? portOps.sent(parentPort) : 0 } });
