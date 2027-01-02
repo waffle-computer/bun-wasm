@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import type { RootPreviews } from "../../../web/src/preview-origin/root-previews.ts";
+import { navigateTestPage } from "../../../web/tests/navigate-test-page.ts";
 import { DOCKED, LINKED, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
@@ -27,7 +28,7 @@ export const linkOf = (tab: Tab, port: number): Promise<string> =>
   tab.page.evaluate(at => Reflect.get(globalThis.playground!, "previews").linkUrl(at) as string, port);
 export async function openLink(visit: Visit, link: string): Promise<Previewed> {
   const page = await visit.context.newPage();
-  await page.goto(link);
+  await navigateTestPage(page, link);
   return new Previewed(page, LINKED);
 }
 
@@ -228,7 +229,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     const preview = await openLink(visit, await linkOf(tab, 3000));
     await preview.shows("#name", "one");
     const direct = await visit.context.newPage();
-    const answer = await direct.goto(`${await preview.tells(() => location.origin)}/direct`);
+    const answer = await navigateTestPage(direct, `${await preview.tells(() => location.origin)}/direct`);
     await direct.getByText("only works inside its IDE tab").waitFor();
     assert.equal(answer?.status(), 403);
     assert.ok(!(await preview.tells(asked, "/api/asked")).includes("one /direct"));
