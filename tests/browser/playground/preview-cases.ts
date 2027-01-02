@@ -82,6 +82,20 @@ function watchedFrame(src: string) {
   return { frame, seen, first: first.promise };
 }
 
+/**
+ * A popup starts navigating before Playwright gives us its Page. Apply the WebKit workaround
+ * from navigateTestPage to the wrapper on this case's context before the first click.
+ */
+async function routeWebKitPopups({ context }: Visit, isWrapper: (url: URL) => boolean): Promise<string[] | undefined> {
+  if (context.browser()?.browserType().name() !== "webkit") return;
+  const requests: string[] = [];
+  await context.route(isWrapper, route => {
+    requests.push(route.request().url());
+    return route.fallback();
+  });
+  return requests;
+}
+
 export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
   async "gives an app its whole origin, with cookies of its own"(visit) {
     const tab = await visit.open();
@@ -209,8 +223,13 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     await tab.shows("[preview] localhost:3000");
     const preview = await openLink(visit, await linkOf(tab, 3000));
     await preview.shows("#name", "one");
+    const wrapper = new URL(preview.page.url());
+    const isWrapper = (url: URL) => url.origin === wrapper.origin && url.pathname === wrapper.pathname;
+    const requests = await routeWebKitPopups(visit, isWrapper);
     for (const from of ["link", "open", "window"]) {
       const [page] = await Promise.all([visit.context.waitForEvent("page"), preview.click(`#${from}`)]);
+      await page.waitForURL(isWrapper);
+      if (requests) assert.deepEqual(requests.splice(0), [page.url()], "one wrapper request per click");
       const opened = new Previewed(page, LINKED);
       await opened.shows("h1", "/report");
       assert.match(await opened.tells(() => location.search), new RegExp(`from=${from}$`));
