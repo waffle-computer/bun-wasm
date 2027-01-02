@@ -490,7 +490,10 @@ jobs:
         with:
           path: .ci-bun-cache
           key: bun-v2-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
-      - run: bun "$GITHUB_WORKSPACE/scripts/ci-install.ts" --frozen-lockfile --ignore-scripts
+      - name: Install the fixture runner and the web Playwright CLI
+        run: |
+          bun "$GITHUB_WORKSPACE/scripts/ci-install.ts" --frozen-lockfile --ignore-scripts
+          bun scripts/ci-install.ts --cwd web --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/browser-deps
         with:
           browsers: ${{ matrix.browser }}
@@ -511,7 +514,6 @@ jobs:
         env:
           BUN_WASM_GUESTS: dist/guests
         run: |
-          bun scripts/ci-install.ts --cwd web --frozen-lockfile --ignore-scripts
           bun web/build.ts
           bun tests/browser/playground/run.ts --browser ${{ matrix.browser }}
       - name: Install a coding agent in it, and let that run a command and edit a file

@@ -49,6 +49,16 @@ test("Every job with a browser uses one dependency cache owner", () => {
   }
 });
 
+test("the fixture job installs the web Playwright CLI once before inspecting browser dependencies", () => {
+  const jobs = record(record(Bun.YAML.parse(workflow)).jobs);
+  const steps = record(jobs.fixtures).steps;
+  if (!Array.isArray(steps)) throw new Error("Expected fixture steps");
+  const entries = steps.map(record);
+  const installs = entries.filter(step => String(step.run).includes("ci-install.ts --cwd web"));
+  expect(installs).toHaveLength(1);
+  expect(entries.indexOf(installs[0]!)).toBeLessThan(entries.findIndex(step => step.uses === "./.github/actions/browser-deps"));
+});
+
 test("every browser dependency install goes through the HTTPS-selecting action", () => {
   const jobs = record(record(Bun.YAML.parse(workflow)).jobs);
   for (const [id, value] of Object.entries(jobs)) {
@@ -135,6 +145,7 @@ function dependencyFixture(directory: string): void {
       process.stdout.write("All system dependencies are installed.\\n");
       process.exit(0);
     }
+    process.exitCode = 1;
     const packages = browsers.map(browser => "lib" + browser);
     process.stdout.write("Missing system dependencies (" + packages.length + "):\\n" + packages.join("\\n") + "\\n");
   `);
@@ -174,6 +185,18 @@ for (const browsers of [["chromium", "firefox", "webkit"], ["chromium", "webkit"
     });
   });
 }
+
+test("a missing Playwright CLI reports its exit status and stderr before parsing a package list", () => {
+  fixture(directory => {
+    dependencyFixture(directory);
+    rmSync(join(directory, "node_modules/playwright/cli.js"));
+    const result = setupDependencies(directory, ["chromium"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Playwright install-deps exited with status 1");
+    expect(result.stderr).toContain("node_modules/playwright/cli.js");
+    expect(result.stderr).not.toContain("Unexpected Playwright dependency report");
+  });
+});
 
 test("failed signed-index refresh stops before planning or installing any cached package", () => {
   fixture(directory => {

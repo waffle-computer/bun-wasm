@@ -97,11 +97,17 @@ export async function pruneArchives(archives: readonly Archive[], directory: str
   }
 }
 
+// Playwright reports missing packages on stdout and exits with 1. A failed CLI can exit with 1 too.
+const MISSING_DEPENDENCIES = 1;
+
 function dependencyPackages(browsers: string[]): string[] {
   const cli = fileURLToPath(new URL("../node_modules/playwright/cli.js", import.meta.url));
   const report = spawnSync(process.execPath, [cli, "install-deps", "--dry-run"].concat(browsers), { encoding: "utf8" });
   if (report.error) throw report.error;
-  if (report.status !== 0 && report.status !== 1) throw new Error(report.stderr || "Playwright dependency inspection failed");
+  if (!report.stdout.trim() || (report.status !== 0 && report.status !== MISSING_DEPENDENCIES)) {
+    const reason = report.signal ?? `status ${report.status}`;
+    throw new Error(`Playwright install-deps exited with ${reason}\n${report.stderr.trim()}`);
+  }
   console.log(report.stdout);
   return missingPackages(report.stdout);
 }
