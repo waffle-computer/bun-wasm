@@ -43,6 +43,23 @@ test("a saved jar drops old text cookies and keeps byte cookies", () => {
   expect(restored.header("/", NOW)).toBe(`a=${JAPAN_BYTES}`);
 });
 
+test("a control byte anywhere rejects the whole cookie except for tabs", () => {
+  const cookies = jar();
+  expect(cookies.setFromHeader("a=one\ttwo", "/", NOW)).toBe(true);
+  for (const control of ["\0", "\x01", "\x08", "\n", "\v", "\f", "\r", "\x1f", "\x7f"]) {
+    expect(cookies.setFromScript("a=new" + control, "/", NOW)).toBe(false);
+    expect(cookies.setFromHeader("a=new; Max-Age=0; Other=" + control, "/", NOW)).toBe(false);
+  }
+  expect(cookies.header("/", NOW)).toBe("a=one\ttwo");
+});
+
+test("a saved jar drops cookies with control bytes and keeps tabs", () => {
+  const saved = { name: "a", value: "one\ttwo", path: "/", expires: null, secure: false, httpOnly: false, created: NOW };
+  const restored = jar(true, [saved, { ...saved, name: "b\x7f" }, { ...saved, value: "\x01b" },
+    { ...saved, path: "/\v" }, { ...saved, sameSite: "lax\f" }]);
+  expect(restored.serialize(NOW)).toEqual([{ ...saved, sameSite: null }]);
+});
+
 test("server cookies come back on matching paths, longest path first", () => {
   const cookies = jar();
   expect(cookies.setFromHeader("sid=1; Path=/; HttpOnly", "/", NOW)).toBe(true);

@@ -19,7 +19,8 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const lettersOf = (text: string) => latin1(encoder.encode(text));
 const textOf = (letters: string) => decoder.decode(latin1Bytes(letters));
-const byteString = (value: unknown) => typeof value === "string" && !/[\u0100-\uffff]/.test(value);
+// RFC 6265bis rejects the entire cookie for any ASCII control byte except HTAB.
+const cookieBytes = (value: unknown) => typeof value === "string" && /^[\t\x20-\x7e\x80-\xff]*$/.test(value);
 // String.trim() also removes 0xa0, which may be part of a UTF-8 sequence.
 const trimSpaces = (value: string) => value.replace(/^[ \t]+|[ \t]+$/g, "");
 
@@ -57,7 +58,7 @@ function expiry(attributes: Map<string, string>, now: number): number | null {
 }
 
 function parse(line: string, requestPath: string, now: number): Parsed | null {
-  if (line.length > MAX_COOKIE_BYTES || /[\0\r\n]/.test(line)) return null;
+  if (line.length > MAX_COOKIE_BYTES || !cookieBytes(line)) return null;
   const parts = line.split(";");
   const pair = parts[0]!;
   const equals = pair.indexOf("=");
@@ -97,8 +98,8 @@ function prefixAllows(parsed: Parsed): boolean {
 function isCookie(value: unknown): value is Cookie {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
-  return byteString(item.name) && byteString(item.value) && byteString(item.path)
-    && (item.sameSite == null || byteString(item.sameSite))
+  return cookieBytes(item.name) && cookieBytes(item.value) && cookieBytes(item.path)
+    && (item.sameSite == null || cookieBytes(item.sameSite))
     && (item.expires === null || typeof item.expires === "number") && typeof item.secure === "boolean"
     && typeof item.httpOnly === "boolean" && typeof item.created === "number";
 }
