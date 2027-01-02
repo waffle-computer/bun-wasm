@@ -6,10 +6,10 @@
       "name": "bun-wasm-sandbox",
       "dependencies": {
         "@remix-run/component": "1.1.0",
-        "@waffle-os/runtime": "0.0.212",
+        "@waffle-os/runtime": "0.0.214",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/xterm": "^6.0.0",
-        "waffle": "npm:@waffle-os/runtime@0.0.212",
+        "waffle": "npm:@waffle-os/runtime@0.0.214",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
@@ -67,7 +67,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "@waffle-os/runtime": ["@waffle-os/runtime@0.0.212", "", { "peerDependencies": { "playwright": "^1.65.2" }, "optionalPeers": ["playwright"] }, "sha512-1oWnIc3CV7mmTZmiK8tPXftLRrf7qhhXlRhBBBbc5aXbvHl9Wnx503eg/s64eMlisMVmcJeulZbu6IqxQR8AXQ=="],
+    "@waffle-os/runtime": ["@waffle-os/runtime@0.0.214", "", { "peerDependencies": { "playwright": "^1.66.1" }, "optionalPeers": ["playwright"] }, "sha512-S4gdsx5e8rteqMRCJbjOiziQDtYOxaqL9/b8hh2Am1My2lvch42MSlAhlMaHxsjifJwclUb8tG4MO8NBQpN2NA=="],
 
     "@xterm/addon-fit": ["@xterm/addon-fit@0.11.0", "", {}, "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g=="],
 
@@ -83,7 +83,7 @@
 
     "undici-types": ["undici-types@8.12.1", "", {}, "sha512-nCiEcIx87oMw9u3Yzj2DuRBzv6p0e7akhy4HUPtpBiVWmAY3o6Phznst8QhmY1oLMttLgJ2tlAvsKuzCgBSoAw=="],
 
-    "waffle": ["@waffle-os/runtime@0.0.212", "", { "peerDependencies": { "playwright": "^1.65.2" }, "optionalPeers": ["playwright"] }, "sha512-1oWnIc3CV7mmTZmiK8tPXftLRrf7qhhXlRhBBBbc5aXbvHl9Wnx503eg/s64eMlisMVmcJeulZbu6IqxQR8AXQ=="],
+    "waffle": ["@waffle-os/runtime@0.0.214", "", { "peerDependencies": { "playwright": "^1.66.1" }, "optionalPeers": ["playwright"] }, "sha512-S4gdsx5e8rteqMRCJbjOiziQDtYOxaqL9/b8hh2Am1My2lvch42MSlAhlMaHxsjifJwclUb8tG4MO8NBQpN2NA=="],
 
     "@types/node/undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }
