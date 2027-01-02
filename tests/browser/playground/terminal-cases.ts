@@ -14,25 +14,27 @@ const terminalDeskOf = (tab: Tab): TerminalDesk => ({
 
 /** `bun repl` has an editor of its own, which Bun draws otherwise. So this is about what it does. */
 async function repl(visit: Visit): Promise<void> {
-  const tab = await visit.open("mode=memory");
-  const left = tab.submit("bun repl");
-  await tab.shows("Welcome to Bun");
-  await tab.type("20 + 22\r");
-  await tab.shows("\n42");
-  await tab.type('"日本".length + 5\r');
-  await tab.shows("\n7");
-  await tab.type("\x1b[A\x1b[A + 100\r");
-  await tab.shows("\n142");
-  await tab.type("half\x03");
-  await tab.type("1000 + 1\r");
-  await tab.shows("\n1001");
-  await tab.type("\x04");
+  const desk = terminalDeskOf(await visit.open("mode=memory"));
+  const left = desk.submit("bun repl");
+  await desk.shows("Welcome to Bun");
+  await desk.shows({ endsWith: "\n>" });
+  await desk.type("20 + 22\r");
+  await desk.shows({ endsWith: "\n42\n>" });
+  await desk.type('"日本".length + 5\r');
+  await desk.shows({ endsWith: "\n7\n>" });
+  await desk.type("\x1b[A\x1b[A + 100\r");
+  await desk.shows({ endsWith: "\n142\n>" });
+  await desk.type("half\x03");
+  await desk.shows({ endsWith: "> half\n>" });
+  await desk.type("1000 + 1\r");
+  await desk.shows({ endsWith: "\n1001\n>" });
+  await desk.type("\x04");
   assert.equal(await left, 0);
-  const read = tab.submit('read -p "shell? " answer; echo "shell has $answer"');
-  await tab.shows("\nshell?");
-  await tab.type("typed\r");
+  const read = desk.submit('read -p "shell? " answer; echo "shell has $answer"');
+  await desk.shows({ endsWith: "\nshell?" });
+  await desk.type("typed\r");
   await read;
-  await tab.shows("shell? typed\nshell has typed");
+  await desk.shows("shell? typed\nshell has typed");
 }
 
 const sessionCases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = Object.fromEntries(Object.keys(terminalSessions).map(name =>

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { type IBuffer, Terminal } from "@xterm/headless";
 import { SHELL_START } from "../../web/src/playground/shell.ts";
 import type { Desk } from "./desk.ts";
+import { type ScreenText, SHELL_PROMPT, waitForScreen } from "./screen.ts";
 
 const WAIT_MS = 60_000;
 const COLS = 120;
@@ -12,9 +13,9 @@ const ROWS = 40;
 const OSC_MARKS = 133;
 
 /** A line that needed more than one row is one line, as in `terminalText` of the page. */
-function linesOf(buffer: IBuffer): string {
+export function linesOf(buffer: IBuffer): string {
   const rows = Array.from({ length: buffer.length }, (_, y) => buffer.getLine(y)!);
-  return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").replace("\n", "");
+  return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").replace("\n", "").trimEnd();
 }
 
 export class NativeDesk implements Desk {
@@ -42,6 +43,7 @@ export class NativeDesk implements Desk {
   ready(): Promise<number> { return this.atPrompt.promise; }
   async submit(line: string): Promise<number> {
     await this.ready();
+    await this.shows(SHELL_PROMPT);
     this.atPrompt = Promise.withResolvers();
     await this.type(`${line}\r`);
     return this.ready();
@@ -54,14 +56,9 @@ export class NativeDesk implements Desk {
     this.shell.terminal!.resize(cols, rows);
   }
 
-  text(): string { return linesOf(this.screen.buffer.active).trimEnd(); }
-  async shows(text: string): Promise<string> {
-    const deadline = performance.now() + WAIT_MS;
-    while (!this.text().includes(text)) {
-      if (performance.now() > deadline) throw new Error(`The terminal never shows ${JSON.stringify(text)}:\n${this.text()}`);
-      await Bun.sleep(20);
-    }
-    return this.text();
+  text(): string { return linesOf(this.screen.buffer.active); }
+  shows(text: ScreenText): Promise<string> {
+    return waitForScreen(() => this.text(), text, WAIT_MS, 20);
   }
   read(path: string): Promise<string | undefined> { return readFile(path, "utf8").catch(() => undefined); }
   async write(path: string, text: string): Promise<void> {

@@ -2,6 +2,7 @@
 import type { BrowserContext, Locator, Page } from "playwright";
 import type { Playground } from "../../../web/src/playground/playground.ts";
 import type { Shell } from "../../../web/src/playground/shell.ts";
+import { type ScreenText, waitForScreen } from "../screen.ts";
 import { terminalText, withQuery } from "../visitors.ts";
 import { DOCKED, Previewed } from "./previewed.ts";
 
@@ -75,12 +76,8 @@ export class Tab {
     await this.page.evaluate(() => new Promise<void>(done => { setTimeout(done, 0); }));
   }
   screen(): Promise<string> { return terminalText(this.page, "playground"); }
-  async shows(text: string, waitMs = WAIT_MS): Promise<void> {
-    const deadline = performance.now() + waitMs;
-    while (!(await this.screen()).includes(text)) {
-      if (performance.now() > deadline) throw new Error(`The terminal never shows ${JSON.stringify(text)}`);
-      await this.page.waitForTimeout(100);
-    }
+  shows(text: ScreenText, waitMs = WAIT_MS): Promise<string> {
+    return waitForScreen(() => this.screen(), text, waitMs, 100);
   }
   /** Resolves when the editor offers the file. */
   async lists(path: string): Promise<void> { await this.page.waitForFunction(at => globalThis.playground!.editor.files.includes(at), path); }

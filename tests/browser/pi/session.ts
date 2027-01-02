@@ -41,6 +41,8 @@ export async function usePi(desk: Desk, tell: (step: string) => void): Promise<v
   assert.equal(await desk.read(`${home}/provider.log`), "listening\nanswer 1\nanswer 2\nanswer 3\n");
   tell("edit tool");
   await desk.type("/quit");
+  // Enter accepts the highlighted command. The menu for "/" still selects Settings.
+  await desk.shows("→ quit ");
   await desk.type(ENTER);
   assert.equal(await left, 0);
   assert.equal(await desk.submit("bun greeting.ts > after.txt"), 0);
