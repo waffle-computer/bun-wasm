@@ -59,8 +59,8 @@ Bun reads and writes the settings of descriptors 0 to 2 at every start and end. 
 - When descriptor 0 is closed by then, 1 or 2 is used.
 
 Two programs of a pipeline that have the raw mode on at the same time share one terminal. The first one to end can take
-the raw mode from the other one, here and in Bun: both put back what was there before. After both of them the settings are
-those of the start.
+the raw mode from the other one, here and in Bun. Each restores the settings it saw at startup. If both started before
+either turned on raw mode, the terminal has its original settings after both exit.
 
 `process.stdin` of a terminal has the prototype of `tty.ReadStream`, because programs ask with `instanceof` before
 they turn on the raw mode.
