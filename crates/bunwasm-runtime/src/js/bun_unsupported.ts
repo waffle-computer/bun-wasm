@@ -16,7 +16,7 @@
     cron: "the scheduler and its parser are Bun's native code, and nothing outlives the page to run a job",
     Terminal: "Bun.Terminal is not part of this build",
     ModuleGraph: "the bundler's module graph is not part of this build",
-    mmap: "WebAssembly memory cannot map a file",
+    mmap: "this build does not expose file mappings to JavaScript",
     generateHeapSnapshot: "a browser gives a page no view of its heap",
   };
   const CLIENTS = ["redis", "s3"];

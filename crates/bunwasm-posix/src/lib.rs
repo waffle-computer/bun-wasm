@@ -1,4 +1,4 @@
-//! The few POSIX functions that the C library does not have, implemented in Rust.
+//! POSIX functions that Bun supplies itself, including its allocator-backed `mmap`.
 //!
 //! `third_party/libc` declares them for wasm32-wasi (src/wasi/posix_compat.rs);
 //! this crate supplies the symbols. One that cannot work here fails as it would on a

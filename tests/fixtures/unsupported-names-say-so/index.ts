@@ -22,16 +22,17 @@ const uses = {
   resolveMx: () => resolver.resolveMx("localhost"), reverse: () => dns.reverse("192.0.2.1"), lookupService: () => dns.lookupService("192.0.2.1", 80),
 };
 /** What says so has a code that names no success, and a text that names the use. */
-async function answerOf(use) {
+async function answerOf(name, use) {
   try {
     await use();
     return "succeeded";
   } catch (error) {
+    if (name === "mmap" && (error.code !== "ERR_NOT_SUPPORTED_IN_WASM" || !error.message.includes("file mappings to JavaScript"))) throw error;
     return /not supported|unavailable|cannot/i.test(error.message) ? "says so" : `${error.name}: ${error.message}`;
   }
 }
 const isWasm = "wasi" in process.versions;
-for (const [name, use] of Object.entries(uses)) console.log(name, isWasm ? await answerOf(use) : "says so");
+for (const [name, use] of Object.entries(uses)) console.log(name, isWasm ? await answerOf(name, use) : "says so");
 console.log(cluster.isPrimary, Object.keys(cluster.workers).length);
 // A refused list of servers is not kept, so the next query and getServers() are the system's.
 console.log(resolver.getServers().includes("127.0.0.1:1"));

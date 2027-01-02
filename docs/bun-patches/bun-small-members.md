@@ -9,9 +9,9 @@ Upstream: Bun `src/runtime/api/BunObject.rs`, `src/runtime/test_runner/expect*.r
 - `bun_jsc.ts`: `bun:jsc`. What asks JavaScriptCore throws, `describe` and `getProtectedObjects` too; hints to its compiler are taken.
 - `node_ffi.ts`: `bun:ffi` with its types, whose uses throw.
 - `web_extras.ts`: members of web classes that few programs call.
-- `bun_unsupported.ts` and `unsupported.ts`: names that cannot work here. Each says why at its first use, so that an
-  import of one ends no program and no call pretends to succeed. `bun.js` has the list of names; the modules load when
-  a program reads one.
+- `bun_unsupported.ts` and `unsupported.ts`: members that this build omits. A program can import them, but calling one throws
+  an error that explains the limitation. `bun.js` lists the names and loads the modules on first access. Waffle can map files into a program's memory. This build of Bun has no JavaScript
+  binding for file mappings, so a call to `Bun.mmap` throws `ERR_NOT_SUPPORTED_IN_WASM`.
 
 Local changes: `Bun.unsafe.gcAggressionLevel` refuses every level but the lowest, as the browser decides when to collect. `fetch.preconnect` checks its arguments and opens nothing, as a page has no such call.
 
