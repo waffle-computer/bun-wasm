@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { type IBuffer, Terminal } from "@xterm/headless";
 import { SHELL_START } from "../../web/src/playground/shell.ts";
 import type { Desk } from "./desk.ts";
+import { type ScreenText, SHELL_PROMPT, waitForScreen } from "./screen.ts";
 
 const WAIT_MS = 60_000;
 const COLS = 120;
@@ -42,6 +43,7 @@ export class NativeDesk implements Desk {
   ready(): Promise<number> { return this.atPrompt.promise; }
   async submit(line: string): Promise<number> {
     await this.ready();
+    await this.shows(SHELL_PROMPT);
     this.atPrompt = Promise.withResolvers();
     await this.type(`${line}\r`);
     return this.ready();
@@ -55,13 +57,8 @@ export class NativeDesk implements Desk {
   }
 
   text(): string { return linesOf(this.screen.buffer.active).trimEnd(); }
-  async shows(text: string): Promise<string> {
-    const deadline = performance.now() + WAIT_MS;
-    while (!this.text().includes(text)) {
-      if (performance.now() > deadline) throw new Error(`The terminal never shows ${JSON.stringify(text)}:\n${this.text()}`);
-      await Bun.sleep(20);
-    }
-    return this.text();
+  shows(text: ScreenText): Promise<string> {
+    return waitForScreen(() => this.text(), text, WAIT_MS, 20);
   }
   read(path: string): Promise<string | undefined> { return readFile(path, "utf8").catch(() => undefined); }
   async write(path: string, text: string): Promise<void> {
