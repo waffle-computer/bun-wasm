@@ -36,7 +36,9 @@ async function buildScripts({ runtime, imports, page = join(import.meta.dir, "pa
 
 /** Without an entry for the folder itself, which isn't the user's in the guest. A link in it stands for what it names. */
 async function archive(folder: string): Promise<Uint8Array<ArrayBuffer>> {
-  const tar = Bun.spawn(["tar", "-C", folder, "-chf", "-", "--", ...readdirSync(folder)], { stdout: "pipe", stderr: "inherit" });
+  // tar sorts only the folders it descends into. The guest sees the files in archive order.
+  const names = readdirSync(folder).toSorted();
+  const tar = Bun.spawn(["tar", "--sort=name", "-C", folder, "-chf", "-", "--", ...names], { stdout: "pipe", stderr: "inherit" });
   const bytes = await new Response(tar.stdout).bytes();
   if (await tar.exited !== 0) throw new Error(`cannot pack ${folder}`);
   return bytes;
