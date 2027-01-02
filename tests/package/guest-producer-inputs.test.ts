@@ -302,7 +302,6 @@ for (const useRunner of [false, true]) test(`transpiler example scratch uses ${u
     await writeFile(join(root, "scripts/build-wasi-sysroot.ts"), "export {};\n");
     await writeFile(join(bin, "cargo"), '#!/usr/bin/env bash\nprintf "stopped before compilation\\n"\nexit 42\n', { mode: 0o755 });
     await writeFile(join(bin, "mktemp"), '#!/usr/bin/env bash\nset -eu\nallocated=$("$REAL_MKTEMP" "$@")\nprintf "%s" "$allocated" > "$ALLOCATION_TRACE"\nprintf "%s\\n" "$allocated"\n', { mode: 0o755 });
-    await writeFile(join(bin, "wasmtime"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const realMktemp = Bun.which("mktemp");
     if (!realMktemp) throw new Error("mktemp is required for the portable allocation control");
     const result = Bun.spawnSync(["bash", "scripts/test-transpiler-example.sh"], { cwd: root, env: {
@@ -319,7 +318,7 @@ for (const useRunner of [false, true]) test(`transpiler example scratch uses ${u
 });
 
 
-for (const missing of ["wasmtime", "node"]) test(`transpiler example rejects missing ${missing} before sysroot setup or compilation`, async () => {
+for (const missing of ["diff", "node"]) test(`transpiler example rejects missing ${missing} before sysroot setup or compilation`, async () => {
   await withReceiptFixture(async options => {
     const root = options.repository;
     const bin = join(root, "private/cargo/bin");
@@ -336,7 +335,6 @@ for (const missing of ["wasmtime", "node"]) test(`transpiler example rejects mis
       if (!command) throw new Error(`Required fixture tool ${name} is missing`);
       await symlink(command, join(bin, name));
     }
-    if (missing !== "wasmtime") await writeFile(join(bin, "wasmtime"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const result = Bun.spawnSync(["/bin/bash", "scripts/test-transpiler-example.sh"], { cwd: root, env: {
       ...process.env, PATH: bin, CARGO_HOME: dirname(bin), WASM_TOOLS: join(root, "private/no-tools"), WASI_SDK_PATH: join(root, "private/no-sdk"), SETUP_TRACE: setupTrace, COMPILE_TRACE: compileTrace,
     }, timeout: 10_000 });

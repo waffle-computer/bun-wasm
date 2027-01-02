@@ -34,7 +34,9 @@ const loose: Record<string, Loose> = {
   "a message on its way": { child: "until its parent is gone", act: child => { child.send({ large: "x".repeat(3_000_000) }, error => console.log("sent:", error)); } },
   "taken back": { child: "for a moment", act: child => child.ref() },
   "a timeout": {
-    child: "for a while", options: { timeout: 2000, ipc: undefined, stdio: ["ignore", "ignore", "ignore"] },
+    // SIGTERM can make onExit race the parent's exit. SIGCONT leaves the child running
+    // so only the timeout can keep the parent alive after unref().
+    child: "for a while", options: { timeout: 2000, killSignal: "SIGCONT", ipc: undefined, stdio: ["ignore", "ignore", "ignore"] },
     act() { setTimeout(() => console.log("the timeout keeps it alive"), 1000).unref(); },
   },
 };

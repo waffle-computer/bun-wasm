@@ -17,6 +17,7 @@
         "scripts/generate-*.{ts,mjs}",
         "scripts/test-*.mjs",
         "scripts/transpile-runtime.ts",
+        "scripts/transpiler-example.ts",
         "scripts/vendor-node-streams.mjs",
         "scripts/wasm-size-breakdown.ts",
         "scripts/ci-report.ts",

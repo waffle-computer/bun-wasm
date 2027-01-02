@@ -3,6 +3,7 @@
   "path": "scripts/transpiler-example.test.ts",
   "inputs": [
     "scripts/test-transpiler-example.sh",
+    "scripts/transpiler-example.ts",
     "tests/transpiler-hooks/input.mjs",
     "tests/transpiler-hooks/expected.mjs"
   ]
