@@ -263,8 +263,9 @@
     const message = String(error);
     const stack = error.stack;
     if (typeof stack !== "string" || !stack) return message;
-    if (stack.includes(message)) return stack;
-    return message + "\n" + stack;
+    if (stack === message || stack.startsWith(message + "\n")) return stack;
+    const frames = internal.stackWithoutHeader(error, stack);
+    return frames ? message + "\n" + frames : message;
   }
 
   // Unterminated input continues on a "..." line: Bun reports "Unexpected end of file", and an

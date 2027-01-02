@@ -10,7 +10,7 @@ import { createContext, runInContext } from "node:vm";
 const source = fs.readFileSync(new URL("../crates/bunwasm-runtime/src/js/node_repl.ts", import.meta.url), "utf8");
 const factorySource = new Bun.Transpiler({ loader: "ts" }).transformSync("globalThis.factory = " + source);
 
-function session(terminal: boolean, cwd = process.cwd()) {
+function session(terminal: boolean, cwd = process.cwd(), globals: object = {}) {
   const modes: boolean[] = [];
   const stdin = Object.assign(new EventEmitter(), { isTTY: terminal, pause() {}, setRawMode(raw: boolean) { modes.push(raw); } });
   let output = "";
@@ -20,14 +20,19 @@ function session(terminal: boolean, cwd = process.cwd()) {
     stdout: { isTTY: false, write: (chunk: string) => { output += chunk; } },
     stderr: { write: (chunk: string) => { errors += chunk; } },
   });
-  const context = createContext({ Bun, Promise, Symbol, Object, Reflect, Error, TextDecoder, TextEncoder, console });
+  const context = createContext({ ...globals, Bun, Promise, Symbol, Object, Reflect, Error, TextDecoder, TextEncoder, console });
   runInContext(factorySource, context);
   const repl = context.factory({
     primordials: { Boolean },
     require: (name: string) => name === "process" ? streams : EventEmitter,
     builtin: () => fs,
     makeRequire: createRequire,
-    native: { cwd: () => cwd, evalScript: (code: string) => runInContext(code, context) },
+    stackWithoutHeader(error: Error, stack: string) {
+      const header = Error.prototype.toString.call(error);
+      if (stack === header) return "";
+      return stack.startsWith(header + "\n") ? stack.slice(header.length + 1) : stack;
+    },
+    native: { cwd: () => cwd, evalScript: (code: string) => runInContext(code, context, { displayErrors: false }) },
   });
   const server = repl.start();
   const exited = new Promise<void>(resolve => server.on("exit", resolve));
@@ -123,4 +128,24 @@ test("errors include the message once even with a frames-only JavaScriptCore sta
     expect(repl.errors().split("Error: sentinel")).toHaveLength(2);
     expect(repl.errors()).toContain("fn");
   }
+});
+
+test("starting a session preserves an existing require binding", async () => {
+  const existing = () => 83;
+  const repl = session(false, process.cwd(), { require: existing });
+  expect(repl.context.require).toBe(existing);
+  repl.server.close();
+  await repl.exited;
+});
+
+test("a coded error replaces the plain stack header without repeating the message", async () => {
+  const repl = session(false);
+  const failure = Object.assign(new TypeError("missing input"), {
+    toString: () => "TypeError [ERR_INPUT]: missing input",
+    stack: "TypeError: missing input\n    at repl",
+  });
+  Reflect.set(repl.context, "failure", failure);
+  repl.stdin.emit("data", "throw failure\n.exit\n");
+  await repl.exited;
+  expect(repl.errors()).toBe("TypeError [ERR_INPUT]: missing input\n    at repl\n");
 });
