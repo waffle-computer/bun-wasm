@@ -402,6 +402,17 @@ test("an upgrade a tab accepted and then dropped without a word fails at the han
   expect(socket.readyState).toBe(3);
 });
 
+test("an upgrade header with non-ASCII bytes still opens the socket", async () => {
+  const preview = fixture();
+  const socket = new preview.context.WebSocket(SOCKET);
+  const tunnel = preview.tunnels[0]!;
+  const head = new TextDecoder().decode(await tunnel.response());
+  const chunk = encoder.encode(head.replace("\r\n\r\n", "\r\nX-Name: 日本\r\n\r\n"));
+  const open = opened(socket);
+  tunnel.port.postMessage({ type: "data", chunk });
+  await open;
+});
+
 test("a response whose header stalls fails at the handshake deadline", async () => {
   const preview = fixture();
   const socket = new preview.context.WebSocket(SOCKET);

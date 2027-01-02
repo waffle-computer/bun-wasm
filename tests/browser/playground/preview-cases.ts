@@ -102,10 +102,11 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     assert.equal((await one.tells(echo, "POST")).origin, origin);
     // What a script writes goes with the very next request.
     const written = await one.tells(async () => {
-      document.cookie = "client=1; Path=/";
+      document.cookie = "client=日本; Path=/";
       return ((await (await fetch("/api/request")).json()) as Echo).cookie;
     });
-    assert.deepEqual(cookies(written), ["client=1", "sid=secret-one", "theme=dark-one"]);
+    assert.deepEqual(cookies(written), [Buffer.from("client=日本").toString("latin1"), "sid=secret-one", "theme=dark-one"]);
+    assert.deepEqual(cookies(await one.tells(() => document.cookie)), ["client=日本", "theme=dark-one"]);
 
     const answer = await one.tells(() => new Promise<string>((done, fail) => {
       const socket = new WebSocket("/ws");

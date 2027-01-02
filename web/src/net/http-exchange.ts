@@ -44,14 +44,14 @@ const CHUNK_SIZE = /^([0-9a-fA-F]{1,13})(?:[ \t]*;.*)?$/;
 const CONTENT_LENGTH = /^\d{1,15}$/;
 
 /** One character for each byte, which is how the web reads and writes headers. */
-function latin1(bytes: Uint8Array): string {
+export function latin1(bytes: Uint8Array): string {
   const most = 8 * 1024;
   let text = "";
   for (let at = 0; at < bytes.length; at += most) text += String.fromCharCode(...bytes.subarray(at, at + most));
   return text;
 }
 
-function latin1Bytes(text: string): Uint8Array<ArrayBuffer> {
+export function latin1Bytes(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(text, char => char.charCodeAt(0));
 }
 

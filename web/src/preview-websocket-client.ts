@@ -1,13 +1,13 @@
 // A page on a preview origin runs the runtime's own WebSocket over a MessagePort. The page that shows the preview opens
 // the socket from structured fields (preview-origin/port-session.ts), so this side sends them and no raw upgrade.
 import websocketFactory from "bun-wasm:websocket";
+import { latin1 } from "./net/http-exchange";
 import { SOCKET_MISSED_PINGS, SOCKET_PING_MS, SW_SOCKET } from "./preview-origin/protocol";
 
 const nativeWebSocket = globalThis.WebSocket;
 // Captured before the previewed app can replace the global.
 const { Boolean } = globalThis;
 const encoder = new TextEncoder();
-const latin1 = new TextDecoder("iso-8859-1");
 const accepts = new Map<string, string>();
 const connections = new Set<Connection>();
 const streams = new Map<number, MessagePort>();
@@ -39,7 +39,8 @@ function bufferFrom(input: string | ArrayBuffer | ArrayLike<number>) {
   return Object.assign(bytes, {
     toString(encoding: string) {
       if (encoding === "base64") return btoa(String.fromCharCode(...bytes));
-      return new TextDecoder(encoding === "latin1" ? "iso-8859-1" : "utf-8").decode(bytes);
+      if (encoding === "latin1") return latin1(bytes);
+      return new TextDecoder().decode(bytes);
     },
   });
 }
@@ -101,7 +102,7 @@ class Connection {
 
   private readHead(chunk: Uint8Array): void {
     if (this.responseHead === null) return;
-    this.responseHead += latin1.decode(chunk);
+    this.responseHead += latin1(chunk);
     if (!this.responseHead.includes("\r\n\r\n") && this.responseHead.length <= MAX_RESPONSE_HEAD) return;
     this.responseHead = null;
     clearTimeout(this.timer);

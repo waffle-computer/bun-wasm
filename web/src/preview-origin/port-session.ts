@@ -2,6 +2,7 @@
 // holds exactly one Waffle grant and supplies it itself, so nothing the other end sends can
 // select another server, port or owner. Malformed messages are dropped before they reach Waffle.
 import type { PreviewHostExchange, PreviewHostOutput, PreviewHostRelay } from "waffle/preview";
+import { latin1, latin1Bytes } from "../net/http-exchange.js";
 import type { CookieJar } from "./cookie-jar.js";
 import {
   MAX_EXCHANGES, sessionRequest, SOCKET_IDE_SILENCE_MS, socketRequest, type NavigationAnswer, type SessionReply, type SessionRequest,
@@ -143,16 +144,16 @@ class SocketChannel {
 
   /** The 101 response head may set cookies; they go into the jar, never to the page. */
   private withoutSetCookie(bytes: Uint8Array<ArrayBuffer>, headLength: number): Uint8Array<ArrayBuffer> {
-    const lines = new TextDecoder("latin1").decode(bytes.subarray(0, headLength - HEAD_END.length)).split("\r\n");
+    const lines = latin1(bytes.subarray(0, headLength - HEAD_END.length)).split("\r\n");
     const kept = lines.filter(line => !/^set-cookie\s*:/i.test(line));
     if (kept.length === lines.length) return bytes;
     let changed = false;
     for (const line of lines) {
-      const value = /^set-cookie\s*:(.*)$/i.exec(line)?.[1];
-      if (value !== undefined) changed = this.binding.jar.setFromHeader(value.trim(), this.path) || changed;
+      const value = /^set-cookie\s*:[ \t]*(.*)$/i.exec(line)?.[1];
+      if (value !== undefined) changed = this.binding.jar.setFromHeader(value, this.path) || changed;
     }
     if (changed) this.binding.cookiesChanged?.();
-    const head = Uint8Array.from(`${kept.join("\r\n")}\r\n\r\n`, character => character.charCodeAt(0));
+    const head = latin1Bytes(`${kept.join("\r\n")}\r\n\r\n`);
     return join(head, bytes.subarray(headLength));
   }
 
