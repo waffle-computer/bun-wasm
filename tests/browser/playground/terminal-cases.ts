@@ -15,9 +15,18 @@ const terminalDeskOf = (tab: Tab): TerminalDesk => ({
 /** `bun repl` has an editor of its own, which Bun draws otherwise. So this is about what it does. */
 async function repl(visit: Visit): Promise<void> {
   const desk = terminalDeskOf(await visit.open("mode=memory"));
+  assert.equal(await desk.submit("echo 71 > value.txt; echo 'module.exports = 73' > local.cjs"), 0);
   const left = desk.submit("bun repl");
   await desk.shows("Welcome to Bun");
   await desk.shows({ endsWith: "\n>" });
+  await desk.type('Number(require("fs").readFileSync("value.txt", "utf8"))\r');
+  await desk.shows({ endsWith: "\n71\n>" });
+  await desk.type('require("fs") === require("node:fs")\r');
+  await desk.shows({ endsWith: "\ntrue\n>" });
+  await desk.type('require("./local.cjs")\r');
+  await desk.shows({ endsWith: "\n73\n>" });
+  await desk.type('throw Error("repl sentinel")\r');
+  await desk.shows("Error: repl sentinel");
   await desk.type("20 + 22\r");
   await desk.shows({ endsWith: "\n42\n>" });
   await desk.type('"日本".length + 5\r');
