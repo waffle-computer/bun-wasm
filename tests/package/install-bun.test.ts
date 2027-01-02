@@ -46,7 +46,7 @@ test("a program starts only from the file that was published", async () => {
   await using host = Bun.serve({ port: 0, fetch: ({ url }) => new Response(url.endsWith("/changed") ? changed : published) });
   const at = (path: string): BunProgram => ({ source: { url: `${host.url.origin}/${path}`, sha256, bytes: published.length } });
   const [bun, pm] = bunPrograms({ bun: at("bun"), packageManager: at("changed") });
-  if (!bun?.source || !pm?.source) throw new Error("Missing loader");
+  if (typeof bun?.source !== "function" || typeof pm?.source !== "function") throw new Error("Missing loader");
   const { signal } = new AbortController();
   expect(await bun.source(signal)).toEqual(published);
   await expect(pm.source(signal)).rejects.toThrow("SHA-256 mismatch");
