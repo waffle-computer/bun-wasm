@@ -13,9 +13,9 @@ const ROWS = 40;
 const OSC_MARKS = 133;
 
 /** A line that needed more than one row is one line, as in `terminalText` of the page. */
-function linesOf(buffer: IBuffer): string {
+export function linesOf(buffer: IBuffer): string {
   const rows = Array.from({ length: buffer.length }, (_, y) => buffer.getLine(y)!);
-  return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").replace("\n", "");
+  return rows.reduce((text, row) => `${text}${row.isWrapped ? "" : "\n"}${row.translateToString(true)}`, "").replace("\n", "").trimEnd();
 }
 
 export class NativeDesk implements Desk {
@@ -56,7 +56,7 @@ export class NativeDesk implements Desk {
     this.shell.terminal!.resize(cols, rows);
   }
 
-  text(): string { return linesOf(this.screen.buffer.active).trimEnd(); }
+  text(): string { return linesOf(this.screen.buffer.active); }
   shows(text: ScreenText): Promise<string> {
     return waitForScreen(() => this.text(), text, WAIT_MS, 20);
   }
