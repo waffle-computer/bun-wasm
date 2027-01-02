@@ -8,7 +8,7 @@ const PATH = "/v1beta/models/gemini-2.5-flash:streamGenerateContent";
 const STREAM = { "content-type": "text/event-stream" };
 /** Between two pieces of an answer, so that they come one by one. */
 const PIECE_MS = 20;
-const COMMAND = 'bun greeting.ts | sed "w said.txt"; [ -t 0 ] || echo "no terminal" >&2; exit 3';
+const COMMAND = 'bun greeting.ts | tee said.txt; [ -t 0 ] || echo "no terminal" >&2; exit 3';
 
 interface Part { readonly text?: string; readonly functionResponse?: { readonly name: string; readonly response: unknown } }
 interface Asked { readonly contents: readonly { readonly role: string; readonly parts: readonly Part[] }[]; readonly tools: readonly { readonly functionDeclarations: readonly { readonly name: string }[] }[] }

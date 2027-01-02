@@ -221,12 +221,9 @@ each subscribes to its own model's `change` event and lays out its own header an
 panes. Sharing that would need a generic root taking a model and children, a layer
 that saves one line.
 
-Components can be shared between the pages. The terminal Copy button lives in
-`web/src/copy-button.tsx`; the sandbox bundles it with `web/`'s install of
-`@remix-run/component`, as it already bundles `bash-web` and the `waffle-*`
-programs from `web/`. That second install adds 1,247 bytes of JSX, mixin and `on`
-code to the sandbox page (+1,364 bytes raw, +468 gzipped on the built `main.js`).
-The button works on both built pages in Chromium.
+Both pages use the terminal Copy button in `web/src/copy-button.tsx`. The build
+bundles the component and copies the system programs separately, as described
+in [the playground build instructions](playground.md#build-and-open).
 
 Each remaining baseline entry has count 1 and a reviewed one-line reason. The scan configuration and
 zero-new-clone limit stay unchanged. Both existing copy-rejection probes remain

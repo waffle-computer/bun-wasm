@@ -14,12 +14,11 @@ const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
 const brotli = brotliCompressSync(wasm);
 const gzip = gzipSync(wasm);
 const rawOnly = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x08]), Buffer.alloc(128 * 1024)]);
-const program = "/programs/base/coreutils/dist/ls.wasm";
-// The bash-web shell guest sits directly under programs/, outside Waffle's base families.
+const program = "/programs/ls.wasm";
 const shell = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x04]), Buffer.alloc(64 * 1024, 7)]);
 const shellBrotli = brotliCompressSync(shell);
 const shellGzip = gzipSync(shell);
-const shellPaths = ["/programs/shell-engine.wasm", "/playground/programs/shell-engine.wasm"];
+const shellPaths = ["/programs/bash.wasm", "/playground/programs/bash.wasm"];
 // Bun guests ship only their twins: the raw files are absent.
 const guest = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x02]), Buffer.alloc(32 * 1024)]);
 const guestBrotli = brotliCompressSync(guest);
@@ -88,7 +87,7 @@ beforeAll(async () => {
   await Bun.write(join(assets, "sw.js"), "self.addEventListener('fetch', () => {});");
   await Bun.write(join(assets, "unrelated.wasm"), wasm);
   await Bun.write(join(assets, program.replace("ls.wasm", "raw-only.wasm")), rawOnly);
-  await Bun.write(join(assets, "programs/base/readme.txt"), "unencoded static file");
+  await Bun.write(join(assets, "programs/readme.txt"), "unencoded static file");
   const payload = randomBytes(1024 * 1024);
   payload[0] = 0;
   large = Buffer.concat([wasm, Buffer.from([0, 0x80, 0x80, 0x40]), payload]);
@@ -177,7 +176,7 @@ test("public hosting selects the supplied Brotli sidecar at the logical program 
 });
 
 
-const preferences: [string | undefined, string | undefined][] = [
+const preferences: [string | undefined, "br" | "gzip" | undefined][] = [
   [undefined, undefined], ["", undefined], ["br;q=0, gzip", "gzip"],
   ["br;q=0,gzip;q=0", undefined], ["gzip;q=0.8,br;q=0.2", "gzip"],
   ["*", "br"], ["br;q=0,*;q=0.5", "gzip"], ["*;q=0,br;q=0.5", "br"],
@@ -200,8 +199,9 @@ test.each(preferences)("Worker negotiates %s and sends the selected bytes unchan
   expect(response.headers["cross-origin-resource-policy"]).toBe("same-origin");
   expect(response.headers["x-logical-asset"]).toBe("preserved");
   expect(response.headers["x-sidecar-only"]).toBeUndefined();
-  expect(response.body).toEqual(expected === "br" ? brotli : expected === "gzip" ? gzip : wasm);
-  expect(expected === "br" ? brotliDecompressSync(response.body) : expected === "gzip" ? gunzipSync(response.body) : response.body).toEqual(wasm);
+  expect(response.body).toEqual({ br: brotli, gzip, identity: wasm }[expected ?? "identity"]);
+  const decode = { br: brotliDecompressSync, gzip: gunzipSync };
+  expect(expected ? decode[expected](response.body) : response.body).toEqual(wasm);
 });
 
 test.each(["*;q=0", "br;q=0,gzip;q=0,identity;q=0", "identity;q=0,deflate"])("Worker refuses an unacceptable representation for %s", async accept => {
@@ -238,7 +238,7 @@ test.each(shellCases)("Worker sends the precompressed shell guest at %s for %s",
   expect(response.headers["vary"]?.toLowerCase()).toContain("accept-encoding");
   expect(response.headers["cache-control"]?.includes("no-transform")).toBe(expected !== undefined);
   expect(response.headers["cross-origin-embedder-policy"]).toBe("require-corp");
-  expect(response.body).toEqual(expected === "br" ? shellBrotli : expected === "gzip" ? shellGzip : shell);
+  expect(response.body).toEqual({ br: shellBrotli, gzip: shellGzip, identity: shell }[expected ?? "identity"]);
 });
 
 test.each(shellPaths)("Worker keeps HEAD, Range and refusal semantics for the shell guest at %s", async path => {
@@ -370,7 +370,7 @@ test("Worker validators identify the selected representation, not the raw file",
   expect(response.headers["etag"]).toBe(encoded.headers["etag"]);
 });
 
-test.each(["/", "/index.html", "/sw.js", "/playground/", "/playground/index.html", "/chunks/chunk-a1.js", "/entry-worker-a1b2c3d4e5f6a7b8.js", "/__bunwasm/entry-worker-a1b2c3d4e5f6a7b8.js", "/unrelated.wasm", "/programs/base/readme.txt"])("keeps native static behavior for %s", async path => {
+test.each(["/", "/index.html", "/sw.js", "/playground/", "/playground/index.html", "/chunks/chunk-a1.js", "/entry-worker-a1b2c3d4e5f6a7b8.js", "/__bunwasm/entry-worker-a1b2c3d4e5f6a7b8.js", "/unrelated.wasm", "/programs/readme.txt"])("keeps native static behavior for %s", async path => {
   const [worker, native] = await Promise.all([get(path, "identity"), get(path, "identity", { origin: nativeOrigin })]);
   expect(worker.status).toBe(native.status);
   expect(worker.body).toEqual(native.body);

@@ -1,12 +1,18 @@
 # The playground
 
-A page with a terminal, an editor and Bun. One Waffle runtime runs in the page. In it `bash` runs on a terminal, and
-`bun` is a program like any other. The page draws the terminal with xterm.js and edits the same files with CodeMirror.
+Bash and Bun run in the same Waffle system. The page draws the terminal with xterm.js and edits the same files
+with CodeMirror. Scripts that call `/bin/sh` run in Dash.
+
+Run `ls /usr/bin` in the terminal to see which programs you can use with `Bun.spawn` and `Bun.$`. For example,
+GNU `sed -i` edits files in place, `tee` saves a copy of a pipeline's output and `readlink` prints the target of
+a symbolic link. The base system lacks `chmod`, `getconf`, `git`, `mktemp` and `stat`.
 
 ## Build and open
 
+[Build Bun's programs](development.md#build-buns-programs) first. Then download the system programs and build the page.
+
 ```sh
-scripts/build-bun-browser.sh     # bun-browser.wasm and bun-pm.wasm, with their receipts, into dist/
+bun scripts/base-programs.ts dist/programs
 cd web
 bun install
 bun run build                    # into web/dist

@@ -19,6 +19,4 @@ replace the piped source. Relative imports resolve from the working directory.
 `scripts/stdin-script-cli.test.ts` compiles the production parser and checks the
 sentinel, passthrough arguments, conditions, help, missing operands and unknown
 flags. `tests/fixtures/stdin-script` checks actual execution, TypeScript, imports,
-await, argv, main metadata and consumed stdin. `web/tests/browser-stdin-script.ts`
-uses the maintained shell-product host and its real bash-web shell, Waffle pipes,
-and Bun CLI guest. It also checks empty input, thrown errors and prompt recovery.
+await, argv, main metadata and consumed stdin.

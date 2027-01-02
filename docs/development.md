@@ -46,6 +46,7 @@ Dev builds and tests keep function names and lines in backtraces with `line-tabl
 There is no command that starts Bun outside a page. `web/` is the quickest way to try something ([Playground](playground.md)):
 
 ```sh
+bun scripts/base-programs.ts dist/programs
 cd web && bun install --frozen-lockfile && bun run dev
 ```
 

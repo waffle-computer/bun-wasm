@@ -11,7 +11,7 @@ test("program staging writes the raw WASM with smaller Brotli and gzip twins of 
     const bytes = new Uint8Array(256 * 1024);
     bytes.set([0, 97, 115, 109, 1, 0, 0, 0]);
     for (let index = 8; index < bytes.length; index++) bytes[index] = (index * 31) % 7;
-    const path = join(directory, "programs/shell-engine.wasm");
+    const path = join(directory, "programs/bash.wasm");
     await writeWasmWithSidecars(path, bytes);
     const raw = await Bun.file(path).bytes();
     const br = await Bun.file(`${path}.br`).bytes();
