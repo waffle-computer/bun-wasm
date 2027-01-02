@@ -42,6 +42,12 @@
 
     constructor(options: Options) {
       super();
+      // evalScript runs in the global scope, outside the module wrapper that supplies require.
+      if (!Reflect.has(this.context, "require")) {
+        const cwd = internal.native.cwd();
+        const filename = cwd.endsWith("/") ? cwd + "[repl]" : cwd + "/[repl]";
+        Reflect.set(this.context, "require", internal.makeRequire(filename));
+      }
       this.#prompt = options.prompt ?? "> ";
       this.#input = options.input ?? process.stdin;
       this.#output = options.output ?? process.stdout;
@@ -247,10 +253,19 @@
     }
 
     #print(value: unknown, error: boolean) {
-      const text = error && value instanceof Error ? (value.stack || String(value)) : Bun.inspect(value, { colors: this.#colors });
+      const text = error && value instanceof Error ? errorText(value) : Bun.inspect(value, { colors: this.#colors });
       const output = error ? process.stderr : this.#output;
       output.write(this.#terminal ? text.replaceAll("\n", "\r\n") + "\r\n" : text + "\n");
     }
+  }
+
+  function errorText(error: Error): string {
+    const message = String(error);
+    const stack = error.stack;
+    if (typeof stack !== "string" || !stack) return message;
+    if (stack === message || stack.startsWith(message + "\n")) return stack;
+    const frames = internal.stackWithoutHeader(error, stack);
+    return frames ? message + "\n" + frames : message;
   }
 
   // Unterminated input continues on a "..." line: Bun reports "Unexpected end of file", and an

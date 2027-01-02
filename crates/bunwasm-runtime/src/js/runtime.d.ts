@@ -475,6 +475,7 @@ declare namespace BunWasm {
     programStackLimit(error: object): number | undefined;
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
+    stackWithoutHeader(error: object, stack: string): string;
     isRuntimeCallSite(site: StackCallSite): boolean;
     isNativeCallSite(site: StackCallSite): boolean;
     showRuntimeFrames(): boolean;
