@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { bootstrapTimers } from "../../scripts/fixtures/bootstrap-timer-runtime";
 
 const path = new URL("../../crates/bunwasm-runtime/src/js/loop_scheduler.ts", import.meta.url);
 const source = new Bun.Transpiler({ loader: "ts", deadCodeElimination: false }).transformSync(readFileSync(path, "utf8"));
 const install = runInNewContext(source);
 /** Each callback is an iteration of its own. */
-const single = { callbacksLeft: () => false, immediateBatches: 0 };
+const single = { canPoll: () => true, callbacksLeft: () => false, immediateBatches: 0 };
 
 function scheduler() {
   const order: string[] = [];
@@ -119,8 +120,7 @@ test("the I/O of an iteration has a turn of its own, also after a callback that 
   const order: string[] = [];
   const work = [() => { order.push("callback"); }, () => { order.push("throws"); throw new Error("callback"); }, () => { order.push("callback"); }];
   const internal = {
-    callbacksLeft: () => false,
-    immediateBatches: 0,
+    ...single,
     pumpSignals: () => false,
     pumpIo() { order.push("io"); return true; },
     runTimers() { work.shift()?.(); return work.length > 0 ? 0 : -1; },
@@ -180,6 +180,7 @@ test("I/O waits for the callbacks of the iteration, but not for a second batch o
     pumpSignals: () => false,
     pumpIo() { order.push("io"); return false; },
     runTimers() { order.push("callback"); return 0; },
+    canPoll: () => true,
     callbacksLeft: () => left.shift() ?? false,
     immediateBatches: 1,
   };
@@ -188,4 +189,38 @@ test("I/O waits for the callbacks of the iteration, but not for a second batch o
   internal.immediateBatches += 2;
   for (let turn = 0; turn < 2; turn++) internal.runTimers();
   expect(order).toEqual(["callback", "callback", "callback", "io", "callback", "callback", "io", "callback"]);
+});
+
+test("Bun polls after the last immediate but needs a live loop after the last timer", () => {
+  const clock = bootstrapTimers();
+  const order: string[] = [];
+  const runtime = Object.assign(clock.runtime, {
+    pumpIo() { order.push("poll"); return false; },
+  });
+  runtime.realTimers.setImmediate(() => order.push("immediate"));
+  runtime.runTimers();
+  runtime.runTimers();
+  expect(order).toEqual(["immediate", "poll"]);
+  runtime.realTimers.setTimeout(() => order.push("timer"), 1);
+  clock.now(1);
+  runtime.runTimers();
+  runtime.runTimers();
+  expect(order).toEqual(["immediate", "poll", "timer"]);
+});
+
+test("the poll sees references as the last timer's microtasks left them", async () => {
+  const clock = bootstrapTimers();
+  const order: string[] = [];
+  const runtime = Object.assign(clock.runtime, {
+    pumpIo() { order.push("poll"); return false; },
+  });
+  runtime.realTimers.setTimeout(() => queueMicrotask(() => {
+    runtime.realTimers.setTimeout(() => order.push("next"), 1);
+  }), 1);
+  clock.now(1);
+  runtime.runTimers();
+  await Promise.resolve();
+  clock.now(2);
+  runtime.runTimers();
+  expect(order).toEqual(["poll", "next"]);
 });
