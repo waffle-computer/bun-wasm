@@ -42,6 +42,8 @@ export interface BunRuntime extends FetchServiceRuntime {
 export interface InstallBunOptions extends StartFetchServiceOptions {
   /** Where the page serves `bun-wasm/adapter` as one file. */
   readonly adapter: string | URL;
+  /** Absolute directory for bun, bunx, node and nodejs. Defaults to /usr/bin. */
+  readonly binDir?: string;
   /** Without them Bun is what was published with this version of the package. */
   readonly programs?: BunPrograms;
   /** Loads Bun at once and not when somebody first runs it, for a page whose visitors will. */
@@ -54,7 +56,7 @@ export interface BunInstallation {
 }
 
 const ADAPTER = "bun";
-const BIN = "/usr/bin";
+const DEFAULT_BIN = "/usr/bin";
 const PROGRAM = "bun";
 /** Bun is all of these, and looks at the name that it was started with. */
 const OTHER_NAMES = ["bunx", "node", "nodejs"] as const;
@@ -84,17 +86,17 @@ const isOurs = async (folder: Folder, name: string): Promise<boolean> =>
   new TextDecoder().decode(await folder.readlink(name)) === PROGRAM;
 
 /** Saved files can have the link of an earlier visit. */
-async function linkName(folder: Folder, name: string): Promise<void> {
+async function linkName(folder: Folder, binDir: string, name: string): Promise<void> {
   try {
     await folder.symlink(PROGRAM, name);
   } catch (error) {
     if (await isOurs(folder, name).catch(() => false)) return;
-    throw new BunNameTakenError(`${BIN}/${name}`, error);
+    throw new BunNameTakenError(`${binDir}/${name}`, error);
   }
 }
 
-async function inFolder(runtime: BunRuntime, work: (folder: Folder) => Promise<void>): Promise<void> {
-  const folder = await runtime.filesystem.root(BIN);
+async function inFolder(runtime: BunRuntime, binDir: string, work: (folder: Folder) => Promise<void>): Promise<void> {
+  const folder = await runtime.filesystem.root(binDir);
   try {
     await work(folder);
   } finally {
@@ -102,12 +104,22 @@ async function inFolder(runtime: BunRuntime, work: (folder: Folder) => Promise<v
   }
 }
 
-const unlinkName = (runtime: BunRuntime, name: string): Promise<void> => inFolder(runtime, async folder => {
+const unlinkName = (runtime: BunRuntime, binDir: string, name: string): Promise<void> => inFolder(runtime, binDir, async folder => {
   if (await isOurs(folder, name).catch(() => false)) await folder.unlink(name);
 });
 
+function linkAliases(runtime: BunRuntime, binDir: string, undo: (() => unknown)[]): Promise<void> {
+  return inFolder(runtime, binDir, async folder => {
+    for (const name of OTHER_NAMES) {
+      await linkName(folder, binDir, name);
+      undo.push(() => unlinkName(runtime, binDir, name));
+    }
+  });
+}
+
 /** Resolves when programs can be started. Bun itself is loaded when somebody first runs it, or from now on with `preload`. */
-export async function installBun(runtime: BunRuntime, { adapter, programs = programsOf(PUBLISHED_PROGRAMS), preload, ...service }: InstallBunOptions): Promise<BunInstallation> {
+export async function installBun(runtime: BunRuntime, options: InstallBunOptions): Promise<BunInstallation> {
+  const { adapter, binDir = DEFAULT_BIN, programs = programsOf(PUBLISHED_PROGRAMS), preload, ...service } = options;
   const undo: (() => unknown)[] = [];
   const installation: BunInstallation = {
     async remove() {
@@ -116,15 +128,10 @@ export async function installBun(runtime: BunRuntime, { adapter, programs = prog
   };
   try {
     undo.push(runtime.registerAdapter(ADAPTER, adapter, { connect: shareObjects() }));
-    undo.push(runtime.registerProgram(`${BIN}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER, preload }));
+    undo.push(runtime.registerProgram(`${binDir}/${PROGRAM}`, { ...definitionOf(programs.bun), adapter: ADAPTER, preload }));
     undo.push(runtime.registerProgram(COMPANIONS.packageManager, definitionOf(programs.packageManager)));
     if (programs.tools) undo.push(runtime.registerProgram(COMPANIONS.tools, definitionOf(programs.tools)));
-    await inFolder(runtime, async folder => {
-      for (const name of OTHER_NAMES) {
-        await linkName(folder, name);
-        undo.push(() => unlinkName(runtime, name));
-      }
-    });
+    await linkAliases(runtime, binDir, undo);
     undo.push(await startFetchService(runtime, service));
     return installation;
   } catch (error) {

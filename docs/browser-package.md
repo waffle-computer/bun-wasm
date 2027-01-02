@@ -25,6 +25,7 @@ It registers three programs with the kernel. Without `preload`, nothing is downl
 | Option | Meaning |
 | --- | --- |
 | `adapter` | Where the page serves `bun-wasm/adapter` as one file |
+| `binDir` | Absolute directory for `bun`, `bunx`, `node` and `nodejs`. It defaults to `/usr/bin`. Include the chosen directory in the guest's `PATH`. The two companion programs stay in `/usr/lib/bun` |
 | `programs` | The Wasm files, see below. Without it, the ones that were published with this version |
 | `preload` | `true` loads Bun itself as soon as the system runs, so that the first command doesn't wait for it. The other two programs still come when they are needed |
 | `fetch` | Sends the requests to other computers in place of the page's `fetch` |

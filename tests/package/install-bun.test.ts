@@ -142,3 +142,27 @@ test("a program starts only from the file that was published", async () => {
 test("a version without published programs asks for them", () => {
   expect(() => publishedIn(null)).toThrow("Give them in `programs`");
 });
+
+test("Bun and its aliases can live outside a replaceable system image", async () => {
+  const { runtime, programs, names } = runtimeWith({ "/usr/bin/node": "system-node" });
+  const installation = await installBun(runtime, { adapter, binDir: "/opt/bin", programs: programsOf() });
+  expect(Array.from(programs.keys())).toEqual(["/opt/bin/bun", PACKAGE_MANAGER, TOOLS]);
+  expect(Object.fromEntries(names)).toEqual({
+    "/usr/bin/node": "system-node",
+    "/opt/bin/bunx": "bun",
+    "/opt/bin/node": "bun",
+    "/opt/bin/nodejs": "bun",
+  });
+  await installation.remove();
+  expect(programs.size).toBe(0);
+  expect(Object.fromEntries(names)).toEqual({ "/usr/bin/node": "system-node" });
+});
+
+test("a collision reports the chosen path and rolls back only those aliases", async () => {
+  const { runtime, programs, names, adapters } = runtimeWith({ "/opt/bin/node": "another", "/usr/bin/bunx": "bun" });
+  const start = installBun(runtime, { adapter, binDir: "/opt/bin", programs: programsOf() });
+  await expect(start).rejects.toMatchObject({ code: "BUN_NAME_TAKEN", path: "/opt/bin/node" });
+  expect(Object.fromEntries(names)).toEqual({ "/opt/bin/node": "another", "/usr/bin/bunx": "bun" });
+  expect(programs.size).toBe(0);
+  expect(adapters.size).toBe(0);
+});
