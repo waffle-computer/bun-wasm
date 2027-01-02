@@ -81,6 +81,19 @@ export class Previewed {
     }, selector);
     const frame = await this.page.locator(this.selector).boundingBox();
     if (!frame) throw new Error("The preview is not to be seen");
+    await this.moveTo(selector, frame.x + x, frame.y + y);
     await this.page.mouse.click(frame.x + x, frame.y + y);
+  }
+  /** Chromium gives the mouse to a frame of another site only some time after it shows it. A click before that gets lost. */
+  private async moveTo(selector: string, x: number, y: number): Promise<void> {
+    const deadline = performance.now() + WAIT_MS;
+    while (performance.now() < deadline) {
+      // Only a move to another place is told to the page.
+      await this.page.mouse.move(x, y - 1);
+      await this.page.mouse.move(x, y);
+      if (await this.tells(query => document.querySelector(query)!.matches(":hover"), selector)) return;
+      await this.page.waitForTimeout(PAUSE_MS);
+    }
+    throw new Error(`The mouse never gets to ${selector}`);
   }
 }
