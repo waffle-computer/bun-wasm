@@ -15,7 +15,6 @@ tests/fixtures/array-buffer-sink-detached/index.js
 tests/fixtures/array-buffer-sink-strings/index.js
 tests/fixtures/array-buffer-sink-view-slots/index.js
 tests/fixtures/array-buffer-sink/index.js
-tests/fixtures/async-local-storage/index.js
 tests/fixtures/bun-apis/index.js
 tests/fixtures/bun-builtins-globals-buffer-after/index.js
 tests/fixtures/bun-builtins-globals-buffer-before/index.js
@@ -473,7 +472,6 @@ tests/fixtures/test-shutdown-open/index.test.js
 tests/fixtures/test-shutdown-rejection/index.test.js
 tests/fixtures/test-snapshots-lifecycle/index.js
 tests/fixtures/test-snapshots-pass/snapshots.test.js
-tests/fixtures/timers/index.js
 tests/fixtures/tla-timers/index.mjs
 tests/fixtures/typescript/node_modules/react/jsx-dev-runtime.js
 tests/fixtures/web-apis/index.js
