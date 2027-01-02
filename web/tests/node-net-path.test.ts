@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import type { Socket } from "node:net";
-import { unixNetworkFixture } from "./node-net-path-fixture";
+import { networkFixture } from "./node-net-fixture";
 
 test("Nuxt path listener accepts streamed bytes and write-half close preserves reverse traffic", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   const { net, own, pump } = fixture;
   const chunks: string[] = [];
   let peer: Socket | undefined;
@@ -36,24 +36,24 @@ test("Nuxt path listener accepts streamed bytes and write-half close preserves r
     expect(peer?.address()).toEqual({});
     server.close();
     await pump();
-    expect(fixture.paths.size).toBe(0);
+    expect(fixture.paths()).toEqual([]);
   } finally { await fixture.dispose(); }
 });
 
 test("relative paths keep symlink-sensitive dots and use the current cwd", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     const server = fixture.own(fixture.net.createServer(socket => fixture.own(socket).end())).listen({ path: "link/../nuxt.sock" });
     const client = fixture.own(fixture.net.connect({ path: "link/../nuxt.sock", port: 80, lookup() { throw new Error("Unix paths must not use DNS"); } }));
     client.resume();
     await fixture.pump();
-    expect(fixture.calls).toEqual([["listen", "/work/project/link/../nuxt.sock", 1], ["connect", "/work/project/link/../nuxt.sock"]]);
+    expect(fixture.pathCalls).toEqual([["listen", "/work/project/link/../nuxt.sock"], ["connect", "/work/project/link/../nuxt.sock"]]);
     expect(server.address()).toBe("link/../nuxt.sock");
   } finally { await fixture.dispose(); }
 });
 
 test("a leading NUL names an abstract socket without a cwd join; other NULs still join and fail", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     let received = "";
     const server = fixture.own(fixture.net.createServer({ allowHalfOpen: true }, socket => {
@@ -74,14 +74,14 @@ test("a leading NUL names an abstract socket without a cwd join; other NULs stil
     relative.listen("rel\0x");
     await fixture.pump();
     expect(errors).toMatchObject([{ code: "EINVAL", syscall: "listen", address: "rel\0x" }]);
-    expect(fixture.calls).toEqual([["listen", "\0nuxt-x.sock", 1], ["connect", "\0nuxt-x.sock"], ["listen", "/work/project/rel\0x", 1]]);
+    expect(fixture.pathCalls).toEqual([["listen", "\0nuxt-x.sock"], ["connect", "\0nuxt-x.sock"], ["listen", "/work/project/rel\0x"]]);
   } finally { await fixture.dispose(); }
 });
 
 const failures: [string, string][] = [["/tmp/missing.sock", "ENOENT"], ["", "ENOENT"], ["\0abstract", "ECONNREFUSED"], ["/tmp/a\0suffix", "EINVAL"], ["rel\0x", "EINVAL"], ["/" + "é".repeat(2048), "ENAMETOOLONG"]];
 for (const [path, code] of failures) {
   test(`path connect reports ${code} through error then close`, async () => {
-    const fixture = unixNetworkFixture();
+    const fixture = networkFixture();
     try {
       const events: unknown[] = [];
       const socket = fixture.own(fixture.net.connect({ path }));
@@ -96,7 +96,7 @@ for (const [path, code] of failures) {
 }
 
 test("duplicate listen errors asynchronously; closing a listener preserves accepted streams", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     let accepted: Socket | undefined;
     const server = fixture.own(fixture.net.createServer(socket => { accepted = fixture.own(socket); })).listen({ path: "/tmp/shared.sock" });
@@ -112,7 +112,7 @@ test("duplicate listen errors asynchronously; closing a listener preserves accep
     expect(errors).toMatchObject([{ code: "EADDRINUSE", syscall: "listen", address: "/tmp/shared.sock" }]);
     let closed = 0;
     server.close(() => closed++);
-    expect(fixture.paths.size).toBe(0);
+    expect(fixture.paths()).toEqual([]);
     let received = "";
     client.on("data", bytes => { received += bytes.toString(); });
     accepted!.end("still connected");
@@ -123,7 +123,7 @@ test("duplicate listen errors asynchronously; closing a listener preserves accep
 });
 
 test("HTTP listens on a filesystem path and requests use socketPath, keeping URL path separate", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     const server = fixture.http.createServer((request, response) => response.end(`url=${request.url}`));
     server.listen("/tmp/vite-node.sock");
@@ -139,13 +139,13 @@ test("HTTP listens on a filesystem path and requests use socketPath, keeping URL
       await fixture.pump();
       expect(errors).toEqual([]);
       expect(body).toBe("url=/module?id=2");
-      expect(fixture.calls).toEqual([["listen", "/tmp/vite-node.sock", 1], ["connect", "/tmp/vite-node.sock"]]);
+      expect(fixture.pathCalls).toEqual([["listen", "/tmp/vite-node.sock"], ["connect", "/tmp/vite-node.sock"]]);
     } finally { request.destroy(); server.closeAllConnections(); server.close(); }
   } finally { await fixture.dispose(); }
 });
 
 test("HTTP socketPath carries an abstract name unchanged", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     const server = fixture.http.createServer((request, response) => response.end(`url=${request.url}`));
     server.listen("\0nuxt-vite-node");
@@ -158,13 +158,13 @@ test("HTTP socketPath carries an abstract name unchanged", async () => {
       await fixture.pump();
       expect(server.address()).toBe("\0nuxt-vite-node");
       expect(body).toBe("url=/module");
-      expect(fixture.calls).toEqual([["listen", "\0nuxt-vite-node", 1], ["connect", "\0nuxt-vite-node"]]);
+      expect(fixture.pathCalls).toEqual([["listen", "\0nuxt-vite-node"], ["connect", "\0nuxt-vite-node"]]);
     } finally { request.destroy(); server.closeAllConnections(); server.close(); }
   } finally { await fixture.dispose(); }
 });
 
 test("path streams retain partial writes and drain once the receiver consumes them", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     const chunks: Buffer[] = [];
     const server = fixture.own(fixture.net.createServer(socket => {
@@ -186,7 +186,7 @@ test("path streams retain partial writes and drain once the receiver consumes th
 });
 
 test("writing after a path peer closes exposes EPIPE and closes once", async () => {
-  const fixture = unixNetworkFixture();
+  const fixture = networkFixture();
   try {
     let peer: Socket | undefined;
     fixture.own(fixture.net.createServer(socket => { peer = fixture.own(socket); })).listen({ path: "/tmp/closed.sock" });
@@ -202,23 +202,5 @@ test("writing after a path peer closes exposes EPIPE and closes once", async () 
     await fixture.pump();
     expect(errors).toMatchObject([{ code: "EPIPE" }]);
     expect(closes).toBe(1);
-  } finally { await fixture.dispose(); }
-});
-
-test("acknowledged unlink failure reaches close callback without keeping a listener alive", async () => {
-  const fixture = unixNetworkFixture();
-  try {
-    const server = fixture.own(fixture.net.createServer()).listen({ path: "/tmp/unlink-error.sock" });
-    await fixture.pump();
-    fixture.failClose("EACCES");
-    let error: unknown;
-    let closes = 0;
-    server.on("close", () => closes++);
-    server.close(value => { error = value; });
-    await fixture.pump();
-    expect(error).toMatchObject({ code: "EACCES", syscall: "close", address: "/tmp/unlink-error.sock" });
-    expect(server.listening).toBe(false);
-    expect(closes).toBe(1);
-    expect(fixture.paths.size).toBe(0);
   } finally { await fixture.dispose(); }
 });

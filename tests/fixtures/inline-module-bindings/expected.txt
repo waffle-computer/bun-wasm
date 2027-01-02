@@ -1,0 +1,17 @@
+entry | -e | -p | eval | Blob | File | Blob+preload | File+preload
+script plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
+script UMD | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3 | object/object/function:3
+script var | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5 | object/object:.:1:2:4:5
+script var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
+script let | 9 | 9 | 9 | 9 | 9 | 9 | 9
+script function | 6 | 6 | 6 | 6 | 6 | 6 | 6
+script class | 12 | 12 | 12 | 12 | 12 | 12 | 12
+export plain | 5 | 5 | 5 | 5 | 5 | 5 | 5
+export UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+await UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+both UMD | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3 | undefined/undefined/function:3
+both var | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5 | undefined/undefined:local:1:2:4:5
+both var require bare | undefined | undefined | undefined | undefined | undefined | undefined | undefined
+both let | 9 | 9 | 9 | 9 | 9 | 9 | 9
+both function | 6 | 6 | 6 | 6 | 6 | 6 | 6
+both class | 12 | 12 | 12 | 12 | 12 | 12 | 12

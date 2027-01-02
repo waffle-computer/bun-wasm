@@ -8,7 +8,7 @@
 //   internal.getSourceLine(f, n)  -> string | undefined (1-based line)
 //   internal.isESMNamespace(v)    -> boolean
 // Optional hooks (feature-detected):
-//   internal.sourceColumn(rule, f, n, column) -> a stack column rule applied to line n of f
+//   internal.sourceColumn(f, n, column) -> a stack column rule applied to line n of f
 //                                    in the host ("callee" or "constructor")
 //   internal.getProxyTarget(p)    -> target object (Bun prints a proxy as its target)
 //   internal.isError(v) / internal.isPromise(v) -> exact brand checks
@@ -23,8 +23,6 @@
   "use strict";
   const { Boolean } = internal.primordials;
   const { native } = internal;
-  const savedErrorFrames = native.engine === "spidermonkey"
-    ? globalThis[Symbol.for("bunwasm.internal.spidermonkey.errorFrames")] : undefined;
 
   const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
   const objectToString = Object.prototype.toString;
@@ -1532,7 +1530,7 @@
 
   // ───────────────────────────── errors ─────────────────────────────
 
-  // Parses QuickJS-ng (and V8/JSC-style) `err.stack` text into frames:
+  // Parses browser `err.stack` text into frames:
   //   "    at inner (/index.js:2:10)"   -> { name: "inner", file, line, column }
   //   "    at <anonymous> (/index.js:4:11)" -> { name: "<anonymous>", ... }
   //   "    at /index.js:4:11"           -> { name: "", ... }
@@ -1540,81 +1538,97 @@
   function parseStack(stack) {
     if (typeof stack !== "string") return [];
     const frames = [];
+    // Firefox goes on with the calls of an earlier turn, and marks the first of them: `async*` where
+    // an async function was called, and `setTimeout handler*` or `promise callback*` for others.
+    // It doesn't tell which of the calls behind that one were awaited.
+    let earlier = false;
+    let awaiting = false;
     for (const raw of stack.split("\n")) {
       const line = raw.trim();
-      const frame = parseFrameLine(line);
-      if (frame) frames.push(frame);
+      const cause = line.startsWith("at ") ? null : /^([\w ]+)\*/.exec(line);
+      if (cause && cause[1] !== "async") break;
+      earlier ||= cause !== null;
+      awaiting ||= cause !== null;
+      if (earlier && !awaiting) continue;
+      // The mark of a frame of the runtime goes to the program's function that called it.
+      const frame = parseFrameLine(cause ? line.slice(cause[0].length) : line);
+      if (!frame) continue;
+      if (!earlier) frames.push(frame);
+      // Bun names the functions that wait for the one that failed, and no module among them.
+      else if (frame.name) frames.push({ ...frame, name: `async ${frame.name}` });
+      awaiting = false;
     }
     return frames;
   }
 
+  // Safari gives no file or line for evaluated code: the runtime's scripts and CommonJS modules.
+  // The runtime's are known by their mark (`internal.runtimeFrameMark`). One without a name says nothing.
+  const NO_FILE = "<eval>";
+  function unlocatedFrame(name) {
+    if (!name) return null;
+    const mark = name.indexOf(internal.runtimeFrameMark);
+    if (mark < 0) return nativeFrame(name, NO_FILE, 0, 0);
+    const own = name.slice(mark + internal.runtimeFrameMark.length);
+    if (own === "processTicksAndRejections") return parseFrameLine(`at ${internal.tickPassFrame}`);
+    return internal.showRuntimeFrames?.() ? nativeFrame(own, NO_FILE, 0, 0) : null;
+  }
+
   // A column rule runs where the source line is stored when the host offers
-  // `internal.sourceColumn(rule, file, line, column)` (crates/bunwasm-runtime/src/source_column.rs):
+  // `internal.sourceColumn(file, line, column)` (crates/bunwasm-runtime/src/source_column.rs):
   // a minified bundle keeps its code on one line, and copying that line into the engine for
   // every frame made error.stack reads dominate `next build` on JSC. Hot-run modules keep
   // their lines in JavaScript (hot_run.ts serves them through getSourceLine), and hosts
   // without the native read the line too; both paths apply the same rule.
-  function sourceColumn(rule, file, lineNo, column, readText) {
+  function calleeColumn(file, lineNo, column) {
     const hot = file.startsWith("bunwasm:hot:");
-    if (!hot && typeof internal.sourceColumn === "function") return internal.sourceColumn(rule, file, lineNo, column);
+    if (!hot && typeof internal.sourceColumn === "function") return internal.sourceColumn(file, lineNo, column);
     if (typeof internal.getSourceLine !== "function") return column;
     const text = internal.getSourceLine(file, lineNo);
-    return typeof text === "string" ? readText(text, column) : column;
+    return typeof text === "string" ? calleeColumnInText(text, column) : column;
   }
 
-  // JSC (without Bun's position remapping) reports a call at its open paren;
-  // Bun prints the callee, i.e. the last identifier before it.
+  // JSC (without Bun's position remapping) reports a call at its open paren, and Firefox a
+  // construction at `new`; Bun prints the callee, i.e. the last identifier before the paren or
+  // the first after `new`.
   function calleeColumnInText(text, column) {
-    if (text[column - 1] !== "(") return column;
+    if (text[column - 1] !== "(") return column + (/^new[ \t]+/.exec(text.slice(column - 1, column + 63))?.[0].length ?? 0);
     let start = column - 1;
     while (start > 0 && /[\w$]/.test(text[start - 1])) start--;
     return start < column - 1 ? start + 1 : column;
   }
 
-  // SpiderMonkey points a constructor call at `new`, unlike Bun's callee.
-  function constructorColumnInText(text, column) {
-    const prefix = /^new[ \t]+(?=[$A-Z_a-z])/.exec(text.slice(column - 1));
-    return prefix ? column + prefix[0].length : column;
-  }
-
-  function calleeColumn(file, lineNo, column) {
-    return sourceColumn("callee", file, lineNo, column, calleeColumnInText);
-  }
-
-  function constructorColumn(file, lineNo, column) {
-    return sourceColumn("constructor", file, lineNo, column, constructorColumnInText);
-  }
-
-  // JavaScriptCore and SpiderMonkey frames: `name@file:line:col`, `module code@…`,
+  // Safari and Firefox frames: `name@file:line:col`, `module code@…`,
   // `forEach@[native code]`. Positions are in evaluated code; map them back.
   function parseJscFrameLine(line) {
     const m = /^(.*?)@(.*):(\d+):(\d+)$/.exec(line);
     if (m) return nativeFrame(m[1], m[2], Number(m[3]), Number(m[4]));
-    if (native.engine !== "jsc" && native.engine !== "host") return null;
     const unlocated = /^(.*?)@$/.exec(line);
-    return unlocated ? nativeFrame(unlocated[1], "<eval>", 0, 0) : null;
+    return unlocated ? unlocatedFrame(unlocated[1]) : null;
   }
 
-  function nativeFrame(name, source, line, col, frameKind) {
-    const constructed = native.engine === "spidermonkey" && /^bun-wasm:function line \d+ > (?:Function|AsyncFunction|GeneratorFunction|AsyncGenerator)(?:$| > )/.test(source);
-    if (source.startsWith("bun-wasm:") && !constructed) return null;
-    const generated = native.engine === "host" && native.preparedSourceName(source) !== undefined;
+  // Firefox names a function without a name by what it is assigned to or where it is written, as in
+  // `outer/<` and `Host/this.port.onmessage`. In Bun it has no name.
+  const guessedName = /[/<.]/;
+
+  function nativeFrame(name, source, line, col) {
+    const generated = native.preparedSourceName(source) !== undefined;
     const url = source.startsWith("bunwasm:hot:") ? source : typeof internal.displayName === "function" ? internal.displayName(source) : source;
+    // The runtime's own scripts, and the script of its host, which has a web address.
+    if (url.startsWith("bun-wasm:") && name === "processTicksAndRejections") return parseFrameLine(`at ${internal.tickPassFrame}`);
+    if (url.startsWith("bun-wasm:") && !internal.showRuntimeFrames?.()) return null;
     let [file, lineNo, column] = [url, line, col];
     const mapped = typeof internal.mapPosition === "function" ? internal.mapPosition(generated ? source : file, lineNo, column) : undefined;
     if (mapped) [lineNo, column] = mapped;
-    const spiderMonkey = native.engine === "spidermonkey";
-    if (!generated) column = spiderMonkey ? constructorColumn(file, lineNo, column) : calleeColumn(file, lineNo, column);
-    const topLevel = (spiderMonkey && !name) || name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
-    const frame = { name: topLevel ? "" : name || "<anonymous>", file, line: lineNo, column };
-    if (frameKind === 2 && !name) frame.anonymousFunction = true;
-    return frame;
+    if (!generated) column = calleeColumn(file, lineNo, column);
+    const topLevel = name === "global code" || name === "module code" || name === "eval code" || name === "__bunwasm_cjs__";
+    if (topLevel) return { name: "", file, line: lineNo, column };
+    return { name: guessedName.test(name) ? "<anonymous>" : name || "<anonymous>", file, line: lineNo, column };
   }
 
   function parseErrorStack(error) {
     const formattedStack = safeGet(error, "stack");
     const stack = internal.hotErrorStacks?.get(error) ?? withoutHeader(error, formattedStack);
-    return errorFrames(error, stack);
+    return parseStack(stack);
   }
 
   // The frames after the error's "Name: message" header, so no message line reads as a frame.
@@ -1623,20 +1637,7 @@
     return internal.stackWithoutHeader(error, stack);
   }
 
-  function errorFrames(error, stack) {
-    if (native.engine !== "spidermonkey" || typeof savedErrorFrames !== "function") return parseStack(stack);
-    let frames;
-    try { frames = savedErrorFrames(error, stack, true); }
-    catch { return parseStack(stack); }
-    if (!Array.isArray(frames)) return parseStack(stack);
-    return frames.map(frame => nativeFrame(frame.name, frame.file, frame.line, frame.column, frame.frameKind)).filter(frame => frame !== null);
-  }
-
   function parseFrameLine(line) {
-    if (native.engine === "spidermonkey" && line.includes("@")) {
-      const frame = parseJscFrameLine(line);
-      if (frame) return frame;
-    }
     if (!line.startsWith("at ")) return line.includes("@") ? parseJscFrameLine(line) : null;
     const body = line.slice(3);
     const withName = /^(.*?) \((.*)\)$/.exec(body);
@@ -2031,14 +2032,14 @@
   // Nesting that overflows Bun's native stack long before this much output builds up.
   const MAX_NESTING = 8192;
 
-  // An engine's own overflow error (QuickJS "stack overflow", V8 without the period) becomes
-  // the RangeError JSC throws.
+  // How V8 (without the period), JSC and Firefox say that the stack is full.
+  function isOverflowMessage(message) {
+    return message.startsWith("Maximum call stack size exceeded") || message === "too much recursion";
+  }
+
+  // An engine's own overflow error becomes the RangeError JSC throws.
   function overflowAsRangeError(error) {
-    const message = ownMessage(error);
-    if (message.startsWith("Maximum call stack size exceeded") || message === "stack overflow") {
-      return new RangeError(CALL_STACK_MESSAGE);
-    }
-    return error;
+    return isOverflowMessage(ownMessage(error)) ? new RangeError(CALL_STACK_MESSAGE) : error;
   }
 
   // The message of an engine error, read without running any user accessor or proxy trap, so
@@ -2290,7 +2291,7 @@ function createNodeInspect(internal) {
   const numberRegExp = /^(0|[1-9][0-9]*)$/;
   const classRegExp = /^(\s+[^(]*?)\s*{/;
   const stripCommentsRegExp = /(\/\/.*?\n)|(\/\*(.|\n)*?\*\/)/g;
-  // A QuickJS stack has frames only: "    at f (file:1:2)\n...".
+  // A headerless stack has frames only: "    at f (file:1:2)\n...".
   const headerlessStackRegExp = /^\s*at /;
 
   // Escapes for control characters, the single quote and the backslash.
@@ -3356,8 +3357,7 @@ function createNodeInspect(internal) {
 
   function isStackOverflowError(err) {
     if (err === null || typeof err !== "object") return false;
-    const message = String(err.message);
-    return message.startsWith("Maximum call stack size exceeded") || message === "stack overflow";
+    return isOverflowMessage(String(err.message));
   }
 
   function formatExtraKey(ctx, value, recurseTimes, key, typedArray) {
@@ -3448,7 +3448,7 @@ function createNodeInspect(internal) {
     return `[${base}]`;
   }
 
-  // QuickJS returns the source text, so `class` declarations are recognisable.
+  // Function.toString returns the source text, so `class` declarations are recognisable.
   function isClassSource(stringified) {
     if (!stringified.startsWith("class") || stringified[stringified.length - 1] !== "}") return false;
     const slice = stringified.slice(5, -1);
@@ -3504,7 +3504,7 @@ function createNodeInspect(internal) {
     return { len: 0, offset: 0 };
   }
 
-  // The error's stack with a `Name: message` header. QuickJS stacks hold only
+  // The error's stack with a `Name: message` header. Some stacks hold only
   // frames (and end with a newline), so the header V8 would include is added.
   function getStackString(error) {
     const stack = error.stack;
@@ -4286,7 +4286,6 @@ function createNodeInspect(internal) {
     nodeFormat,
     nodeFormatWithOptions,
     parseStack,
-    errorFrames,
     frameText,
     inspectCustom: INSPECT_CUSTOM,
   };

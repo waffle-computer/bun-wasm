@@ -11,6 +11,8 @@ setDefaultTimeout(120_000);
 const scratch = mkdtempSync(join(tmpdir(), "bun-wasm-runtime-js-controls-"));
 const commands = new RuntimeJsCommands(() => rmSync(scratch, { recursive: true, force: true }));
 const script = join(import.meta.dir, "transpile-runtime.ts");
+/** For commands that end by themselves, so that only a hang meets it. */
+const HANG_MS = 60_000;
 const fixture = join(import.meta.dir, "fixtures/runtime-js-child.ts");
 let restoreSubreaper = () => {};
 beforeAll(async () => { restoreSubreaper = await testSubreaper(false); });
@@ -23,7 +25,7 @@ afterAll(async () => {
 });
 
 function run(command: string, args: string[]) {
-  return commands.run(command, args, { phase: "transform-control", timeout: 4000 });
+  return commands.run(command, args, { phase: "transform-control", timeout: HANG_MS });
 }
 
 function pair(stem: string, text: string) {
@@ -67,13 +69,15 @@ test("a batch reports its failing phase and filename and stops before later outp
   expect(() => readFileSync(later[1]!)).toThrow();
 });
 
+/** Long enough for Node to start and report on a busy computer. Only the case that waits for it takes this long. */
+const DEADLINE_MS = 5_000;
 for (const mode of ["success", "failure", "deadline", "cancel"] as const) {
   test(`owned ${mode} command reaps its leader and removes inherited descendants`, async () => {
     const directory = join(scratch, mode);
     mkdirSync(directory);
     const controller = new AbortController();
     const result = await commands.run("node", [fixture, directory, mode], {
-      phase: "lifecycle-control", timeout: 1000, signal: controller.signal,
+      phase: "lifecycle-control", timeout: mode === "deadline" ? DEADLINE_MS : HANG_MS, signal: controller.signal,
       onStderr: text => { if (mode === "cancel" && text.includes("phase=fixture")) controller.abort(); },
     });
     expect(result.reason, result.diagnostic).toBe(mode === "deadline" ? "deadline" : mode === "cancel" ? "cancel" : "exit");

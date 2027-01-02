@@ -1,0 +1,15 @@
+alone:
+  near 0: {"count":1,"list":[1,2]}
+  near 1: {"count":1,"list":[1,2]}
+with a worker:
+  far: {"count":2,"list":[1,2]}
+  near 0: {"count":2,"list":[1,2]}
+  near 1: {"count":2,"list":[1,2]}
+DataCloneError
+DataCloneError
+Error
+from the worker:
+  far: {"count":101}
+  near 0: {"count":101}
+  near 1: {"count":101}
+reads: 2

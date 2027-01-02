@@ -1,6 +1,6 @@
 // Bun.$ adapted from oven-sh/bun src/js/builtins/shell.ts (docs/bun-patches/bun-shell-on-bash-web.md).
-// The promise, output and error classes follow upstream. The interpreter is the system shell
-// (bash-web on Waffle), run as `sh -c` the way `bun run` runs package scripts.
+// The promise, output and error classes follow upstream. Like package scripts, Bun.$ passes
+// the script to the selected shell with `-c`, preferring bash over sh.
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;

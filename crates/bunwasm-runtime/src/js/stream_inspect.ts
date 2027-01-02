@@ -4,14 +4,12 @@
 // instead of the implementation's internal fields. Loading this module installs the
 // methods; bootstrap.js loads it with the globals.
 //
-// QuickJS and JSC run the WHATWG ponyfill, whose state lives in `_`-prefixed fields.
 // The Browser engine runs the host's classes: under Node their state is the own
 // `kState` symbol Node's own inspector reads; a browser exposes no state, so a class
 // whose fields are not all public keeps the default formatting there.
 (function (internal: {
   require(name: "streams"): BunWasm.StreamGlobals;
   require(name: "inspect"): { nodeInspect(value: unknown, options?: object): string };
-  native: { engine: string };
 }) {
   "use strict";
   type Data = Record<string, unknown>;
@@ -21,7 +19,6 @@
 
   const streams = internal.require("streams");
   const custom = Symbol.for("nodejs.util.inspect.custom");
-  const hasOwn = (value: object, key: PropertyKey) => Object.prototype.hasOwnProperty.call(value, key);
   const field = (value: object, key: PropertyKey): unknown => Reflect.get(value, key);
   const isObject = (value: unknown): value is object => (typeof value === "object" && value !== null) || typeof value === "function";
 
@@ -82,8 +79,6 @@
       },
     }[custom];
     const constructor = streams[name];
-    // The ponyfill bundle is minified, so its classes carry mangled names ("A" for ReadableStream).
-    if (constructor.name !== name) Object.defineProperty(constructor, "name", { value: name, configurable: true });
     const prototype = constructor.prototype;
     Object.defineProperty(prototype, custom, { value: method, writable: true, enumerable: false, configurable: true });
     Object.defineProperty(prototype, noOwnKeys, { value: true, configurable: true });
@@ -102,42 +97,7 @@
   };
   const writerDesired = (self: object, stream: unknown) => stream === undefined ? null : writerDesiredSize(self);
 
-  // The ponyfill brands each class by one own field, as its IsReadableStream and friends do.
-  function ponyfill(name: keyof BunWasm.StreamGlobals, brand: string, read: (self: object) => Data): Extract {
-    const prototype = streams[name].prototype;
-    return self => hasOwn(self, brand) && Object.prototype.isPrototypeOf.call(prototype, self) ? read(self) : undefined;
-  }
-
-  // The ponyfill's and Node's request queues both expose `length`.
   const count = (queue: unknown) => isObject(queue) ? field(queue, "length") : 0;
-
-  function ponyfillSpecs(): Spec[] {
-    const isBytes = (value: unknown) => value instanceof streams.ReadableByteStreamController;
-    return [
-      { name: "ReadableStream", data: ponyfill("ReadableStream", "_readableStreamController", self => ({
-        locked: field(self, "_reader") !== undefined, state: field(self, "_state"), supportsBYOB: isBytes(field(self, "_readableStreamController")) })) },
-      { name: "ReadableStreamDefaultReader", data: ponyfill("ReadableStreamDefaultReader", "_readRequests", self => ({
-        stream: field(self, "_ownerReadableStream"), readRequests: count(field(self, "_readRequests")), close: field(self, "_closedPromise") })) },
-      { name: "ReadableStreamBYOBReader", data: ponyfill("ReadableStreamBYOBReader", "_readIntoRequests", self => ({
-        stream: field(self, "_ownerReadableStream"), readIntoRequests: count(field(self, "_readIntoRequests")), close: field(self, "_closedPromise") })) },
-      { name: "ReadableStreamDefaultController", data: ponyfill("ReadableStreamDefaultController", "_controlledReadableStream", () => ({})) },
-      { name: "ReadableByteStreamController", data: ponyfill("ReadableByteStreamController", "_controlledReadableByteStream", () => ({})) },
-      { name: "ReadableStreamBYOBRequest", data: ponyfill("ReadableStreamBYOBRequest", "_associatedReadableByteStreamController", self => ({
-        view: field(self, "_view") ?? null, controller: field(self, "_associatedReadableByteStreamController") })) },
-      { name: "WritableStream", data: ponyfill("WritableStream", "_writableStreamController", self => ({
-        locked: field(self, "_writer") !== undefined, state: field(self, "_state") })) },
-      { name: "WritableStreamDefaultWriter", data: ponyfill("WritableStreamDefaultWriter", "_ownerWritableStream", self => {
-        const stream = field(self, "_ownerWritableStream");
-        return { stream, close: field(self, "_closedPromise"), ready: field(self, "_readyPromise"), desiredSize: writerDesired(self, stream) };
-      }) },
-      { name: "WritableStreamDefaultController", data: ponyfill("WritableStreamDefaultController", "_controlledWritableStream", self => ({
-        stream: field(self, "_controlledWritableStream") })) },
-      { name: "TransformStream", data: ponyfill("TransformStream", "_transformStreamController", self => ({
-        readable: field(self, "_readable"), writable: field(self, "_writable"), backpressure: field(self, "_backpressure") })) },
-      { name: "TransformStreamDefaultController", data: ponyfill("TransformStreamDefaultController", "_controlledTransformStream", self => ({
-        stream: field(self, "_controlledTransformStream") })) },
-    ];
-  }
 
   // Node keeps each instance's state in an own symbol named kState.
   function nodeState(self: object): Data | undefined {
@@ -192,6 +152,6 @@
     { name: "DecompressionStream", strict: true, data: publicData(pair("DecompressionStream")) },
   ];
 
-  const specs = internal.native.engine === "host" ? hostSpecs() : ponyfillSpecs();
+  const specs = hostSpecs();
   for (const spec of specs.concat(publicSpecs)) install(spec);
 })

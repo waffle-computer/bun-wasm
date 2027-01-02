@@ -19,7 +19,6 @@ pub type pid_t = i32;
 pub type clock_t = c_longlong;
 pub type time_t = c_longlong;
 pub type ino_t = u64;
-pub type sigset_t = c_uchar;
 pub type suseconds_t = c_longlong;
 pub type mode_t = u32;
 pub type dev_t = u64;
@@ -275,10 +274,10 @@ pub const O_EXEC: c_int = 0x02000000;
 pub const O_RDONLY: c_int = 0x04000000;
 pub const O_SEARCH: c_int = 0x08000000;
 pub const O_WRONLY: c_int = 0x10000000;
-pub const O_CLOEXEC: c_int = 0x0;
+pub const O_CLOEXEC: c_int = 0x20000000;
 pub const O_RDWR: c_int = O_WRONLY | O_RDONLY;
 pub const O_ACCMODE: c_int = O_EXEC | O_RDWR | O_SEARCH;
-pub const O_NOCTTY: c_int = 0x0;
+pub const O_NOCTTY: c_int = 0x40000000;
 pub const POSIX_FADV_DONTNEED: c_int = 4;
 pub const POSIX_FADV_NOREUSE: c_int = 5;
 pub const POSIX_FADV_NORMAL: c_int = 0;
@@ -1107,9 +1106,8 @@ extern "C" {
 }
 
 // bun-wasm: the p2 socket types are declared for p1 as well, and
-// `posix_compat` adds the POSIX surface wasi-libc lacks (signals, process,
-// mmap, ...). Functions with no wasi-libc symbol are provided as stubs by the
-// `bunwasm-posix` crate, so referencing them links instead of failing.
+// `posix_compat` adds the POSIX surface that the published crate lacks
+// (signals, processes, mmap, ...).
 mod p2;
 pub use self::p2::*;
 mod posix_compat;

@@ -38,13 +38,11 @@ TypeScript's `tsserver` watches missing files (absent `tsconfig.json` ancestors,
 the call threw, so `tsserver` failed every `updateOpen` request and the
 TypeScript language server published no diagnostics.
 
-Run the focused checks with:
+Run the focused check in the browser.
 
 ```sh
 source env.sh
-scripts/test.sh --engine quickjs fs-watch-file
-scripts/test.sh --engine jsc fs-watch-file
-scripts/test.sh --engine browser fs-watch-file
+bun tests/browser/run.ts --programs dist/programs fs-watch-file
 ```
 
 ## Classification

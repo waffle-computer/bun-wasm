@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { producerPhase } from './producer-diagnostics.ts';
-import { needsRust, needsSharedNative } from './ci-changes.ts';
 import { selectChecks } from './test-checks.ts';
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -99,15 +98,6 @@ test('interruption preserves output and returns the signal failure', async () =>
     rmSync(root, { recursive: true, force: true });
   }
 }, 20000);
-
-test('producer helper changes select the native proof owner and launcher', () => {
-  expect(needsSharedNative(['scripts/producer-diagnostics.ts'])).toBe(true);
-  expect(needsRust(['scripts/producer-diagnostics.ts'])).toBe(true);
-  const recipe = readFileSync(join(import.meta.dir, 'build-native-profile.ts'), 'utf8');
-  expect(recipe).toContain("'scripts/producer-diagnostics.ts'");
-  const workflow = readFileSync(join(import.meta.dir, '../.github/workflows/ci.yml'), 'utf8');
-  expect(workflow).toContain("'scripts/build-native-profile.ts', 'scripts/producer-diagnostics.ts', 'scripts/build-bun-core.sh'");
-});
 
 test('unwritable phase history preserves original action errors and successful results', async () => {
   const root = mkdtempSync(join(tmpdir(), 'bun-wasm-producer-'));

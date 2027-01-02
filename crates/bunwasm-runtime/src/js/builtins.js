@@ -7,43 +7,22 @@
   const reg = internal.builtinFactories;
   const lazy = (name, pick) => () => (pick ? pick(internal.require(name)) : internal.require(name));
 
-  function unsupportedError(what, why) {
-    const err = new Error(`${what} is not supported in bun-wasm: ${why}`);
-    err.code = "ERR_NOT_SUPPORTED_IN_WASM";
-    return err;
-  }
+  /** Bun's own module, which scripts/bun-builtins.json selects. */
+  const bunBuiltin = (id) => () => internal.require("bun_builtins").require(id);
 
-  // bun:jsc's collections return the heap size the collection measured (Bun's BunJSCModule).
-  function collectHeap() {
-    const measured = native.gc();
-    return typeof measured === "number" ? measured : native.memoryUsage().heapUsed ?? 0;
-  }
-
-  function thrower(what, why) {
-    const fn = function () {
-      throw unsupportedError(what, why);
-    };
-    Object.defineProperty(fn, "name", { value: what.slice(what.lastIndexOf(".") + 1) });
-    return fn;
-  }
-
-  // A module whose listed functions/classes all throw on use.
-  function unsupportedModule(name, why, keys, extra = {}) {
-    const mod = {};
-    for (const key of keys) mod[key] = thrower(`${name}.${key}`, why);
-    return Object.assign(mod, extra);
-  }
-
-  const NO_PROCESSES = "WASI has no processes";
-  const NO_NETWORK = "WASI has no network access";
-
-  const dns = internal.require("dns");
+  const unsupported = () => internal.require("unsupported");
 
   // --- os -------------------------------------------------------------------
 
+  // Bytes. The kernel writes a line such as "MemTotal:  16384 kB".
+  function memoryOf(name) {
+    const line = native.readFileUtf8("/proc/meminfo").split("\n").find((line) => line.startsWith(`${name}:`));
+    return Number.parseInt(line.slice(name.length + 1), 10) * 1024;
+  }
+
   function osModule() {
     const env = globalThis.process.env;
-    const signals = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };
+    const { errno, signals, priority, dlopen } = internal.require("node_constants");
     const cpu = { model: "wasm32", speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } };
     return internal.require("node_os_values")({
       EOL: "\n",
@@ -52,23 +31,23 @@
       machine: () => globalThis.process.arch,
       platform: () => "linux",
       type: () => "Linux",
-      release: () => "wasi-preview1",
-      version: () => "WASI preview1",
+      release: () => native.kernelVersion()[0],
+      version: () => native.kernelVersion()[1],
       hostname: () => env.HOSTNAME || "localhost",
       homedir: () => env.HOME || "/",
       tmpdir: () => (env.TMPDIR || env.TMP || env.TEMP || "/tmp").replace(/(.)\/$/, "$1"),
       endianness: () => "LE",
-      uptime: () => native.now() / 1000,
-      loadavg: () => [0, 0, 0],
-      totalmem: () => 4294967296,
-      freemem: () => 4294967296 - native.memoryUsage().rss,
+      uptime: () => Number(native.readFileUtf8("/proc/uptime").split(" ")[0]),
+      loadavg: () => native.readFileUtf8("/proc/loadavg").split(" ", 3).map(Number),
+      totalmem: () => memoryOf("MemTotal"),
+      freemem: () => memoryOf("MemAvailable"),
       availableParallelism: () => 1,
       cpus: () => [cpu],
       networkInterfaces: () => ({}),
       userInfo: () => ({ uid: internal.require("process_ids").getuid(), gid: internal.require("process_ids").getgid(), username: env.USER || "user", homedir: env.HOME || "/", shell: env.SHELL || "unknown" }),
       getPriority: (pid) => internal.require("os_priority").getPriority(pid),
       setPriority: (pid, priority) => internal.require("os_priority").setPriority(pid, priority),
-      constants: { signals, errno: {}, priority: {}, dlopen: {}, UV_UDP_REUSEADDR: 4 },
+      constants: { UV_UDP_REUSEADDR: 4, dlopen, errno, signals, priority },
     });
   }
 
@@ -322,8 +301,13 @@
       internal.realTimers.setImmediate(() => callback(null, buf));
     }
 
-    const unsupportedCrypto = ["scrypt", "scryptSync"];
-    return unsupportedModule("crypto", "this Node crypto operation is not implemented", unsupportedCrypto, {
+    const loadLater = (name, length) => Object.defineProperties(
+      (...args) => internal.require("crypto_extras")[name](...args),
+      { name: { value: name }, length: { value: length } },
+    );
+    const later = { scrypt: 5, scryptSync: 4, argon2: 3, argon2Sync: 2, getFips: 0, setFips: 1, secureHeapUsed: 0, setEngine: 2, randomUUIDv7: 1 };
+    const crypto = {
+      ...Object.fromEntries(Object.entries(later).map(([name, length]) => [name, loadLater(name, length)])),
       createHash,
       createHmac,
       KeyObject,
@@ -350,102 +334,17 @@
       ...internal.require("x509")(Buffer, keyApi),
       Hash: deprecatedConstructor(HashConstructor, "crypto.Hash constructor is deprecated.", "DEP0179"),
       Hmac: deprecatedConstructor(Hmac, "crypto.Hmac constructor is deprecated.", "DEP0181"),
-    });
-  }
-
-  // --- timers ---------------------------------------------------------------
-
-  function timersPromises() {
-    return internal.require("timer_promises");
-  }
-
-  function timersModule() {
-    const t = internal.timers;
-    return {
-      setTimeout: t.setTimeout,
-      clearTimeout: t.clearTimeout,
-      setInterval: t.setInterval,
-      clearInterval: t.clearInterval,
-      setImmediate: t.setImmediate,
-      clearImmediate: t.clearImmediate,
-      promises: internal.builtin("node:timers/promises"),
-      active: (timer) => timer && timer.refresh && timer.refresh(),
-      unenroll: (timer) => t.clearTimeout(timer),
+      constants: internal.require("node_constants").crypto,
     };
+    Object.defineProperty(crypto, "fips", { get: crypto.getFips, set: crypto.setFips });
+    for (const name of ["prng", "rng"]) {
+      const value = deprecatedConstructor(randomBytes, `crypto.${name} is deprecated.`, "DEP0115");
+      Object.defineProperty(crypto, name, { value, configurable: true });
+    }
+    return crypto;
   }
 
-  // --- module / vm ----------------------------------------------------------
-
-  function moduleModule() {
-    const builtinModules = Object.keys(reg)
-      .filter((id) => id.startsWith("node:") && id !== "node:stream/iter")
-      .map((id) => id.slice(5));
-    function createRequire(filename) {
-      let path = filename instanceof URL || String(filename).startsWith("file:") ? internal.require("node_url").fileURLToPath(filename) : String(filename);
-      if (path.endsWith("/")) path += "noop.js";
-      return internal.makeRequire(path);
-    }
-    const Module = internal.Module;
-    Object.assign(Module, {
-      builtinModules,
-      createRequire,
-      isBuiltin: (name) => {
-        if (name === "stream/iter" || name === "node:stream/iter") return false;
-        return Object.prototype.hasOwnProperty.call(reg, name.startsWith("node:") ? name : "node:" + name) || name === "bun" || name.startsWith("bun:");
-      },
-      _cache: internal.moduleCache,
-      _extensions: { ".js": () => {}, ".json": () => {}, ".node": () => {} },
-      _resolveFilename: (request, parent) => native.resolve(request, (parent && parent.filename) || native.cwd() + "/", true),
-      _nodeModulePaths: (dir) => new Module(dir + "/x", null).paths,
-      wrap: (code) => `(function (exports, require, module, __filename, __dirname) { ${code}\n});`,
-      register() {},
-      syncBuiltinESMExports() {},
-      findSourceMap: () => undefined,
-      SourceMap: class SourceMap {},
-      Module,
-    });
-    return Module;
-  }
-
-  function vmModule() {
-    class Script {
-      constructor(code, options = {}) {
-        this.code = String(code);
-        this.filename = typeof options === "string" ? options : options.filename || "evalmachine.<anonymous>";
-      }
-      runInThisContext() {
-        return native.evalScript(internal.prepareText(this.code, "script", "vm-script", this.filename), this.filename);
-      }
-      runInContext(context) {
-        return runWith(this.code, context, this.filename);
-      }
-      runInNewContext(context = {}) {
-        return runWith(this.code, context, this.filename);
-      }
-    }
-    // Not a real separate realm: globals resolve through the context object
-    // first (`with`; Hermes has no `with`, see vm_context.ts), then fall back
-    // to this realm's globals.
-    function runWith(code, context, filename) {
-      if (!("globalThis" in context) && Object.isExtensible(context)) {
-        Object.defineProperty(context, "globalThis", { value: context, writable: true, configurable: true });
-      }
-      if (native.engine === "hermes") return internal.require("vm_context").run(String(code), context, filename);
-      const runner = native.evalScript(`(function (__ctx, __code) { with (__ctx) { return eval(__code); } })`, filename);
-      return runner(context, internal.prepareText(String(code), "eval", "vm-context", filename));
-    }
-    return {
-      Script,
-      runInThisContext: (code, options) => new Script(code, options).runInThisContext(),
-      runInContext: (code, context, options) => new Script(code, options).runInContext(context),
-      runInNewContext: (code, context, options) => new Script(code, options).runInNewContext(context),
-      createContext: (context = {}) => context,
-      isContext: (value) => value !== null && typeof value === "object",
-      compileFunction: (code, params = [], options = {}) => native.evalScript(internal.prepareText(`(function (${params.join(", ")}) {\n${code}\n})`, "wrapper", "vm-compileFunction", options.filename), options.filename),
-    };
-  }
-
-  // --- async_hooks / diagnostics_channel ------------------------------------
+  // --- async_hooks ------------------------------------------------------------
 
   function asyncHooksModule() {
     // The current async context is carried across await/then, timers and ticks
@@ -469,6 +368,12 @@
       }
       runInAsyncScope(fn, thisArg, ...args) {
         return internal.runInContext(this.#frame, fn, thisArg, args);
+      }
+      emitBefore() {
+        return true;
+      }
+      emitAfter() {
+        return true;
       }
       emitDestroy() {
         return this;
@@ -505,58 +410,7 @@
       executionAsyncId: () => 1,
       triggerAsyncId: () => 0,
       executionAsyncResource: () => ({}),
-    };
-  }
-
-  function diagnosticsChannelModule() {
-    const channels = new Map();
-    class Channel {
-      constructor(name) {
-        this.name = name;
-        this._subscribers = [];
-      }
-      get hasSubscribers() {
-        return this._subscribers.length > 0;
-      }
-      subscribe(fn) {
-        this._subscribers.push(fn);
-      }
-      unsubscribe(fn) {
-        const i = this._subscribers.indexOf(fn);
-        if (i >= 0) this._subscribers.splice(i, 1);
-        return i >= 0;
-      }
-      publish(message) {
-        for (const fn of this._subscribers.slice()) fn(message, this.name);
-      }
-      bindStore() {}
-      unbindStore() {}
-      runStores(data, fn, thisArg, ...args) {
-        return fn.apply(thisArg, args);
-      }
-    }
-    const channel = (name) => {
-      if (!channels.has(name)) channels.set(name, new Channel(name));
-      return channels.get(name);
-    };
-    const tracingChannel = (name) => {
-      const names = ["start", "end", "asyncStart", "asyncEnd", "error"];
-      const tc = {};
-      for (const n of names) tc[n] = channel(`tracing:${name}:${n}`);
-      tc.traceSync = (fn, ctx, thisArg, ...args) => fn.apply(thisArg, args);
-      tc.tracePromise = (fn, ctx, thisArg, ...args) => fn.apply(thisArg, args);
-      tc.traceCallback = (fn, pos, ctx, thisArg, ...args) => fn.apply(thisArg, args);
-      tc.subscribe = () => {};
-      tc.unsubscribe = () => {};
-      return tc;
-    };
-    return {
-      channel,
-      hasSubscribers: (name) => channels.has(name) && channels.get(name).hasSubscribers,
-      subscribe: (name, fn) => channel(name).subscribe(fn),
-      unsubscribe: (name, fn) => channel(name).unsubscribe(fn),
-      tracingChannel,
-      Channel,
+      asyncWrapProviders: internal.require("node_constants").asyncWrapProviders,
     };
   }
 
@@ -566,6 +420,8 @@
     const bundle = internal.require("node_stream_core");
     internal.require("node_stream_web")(bundle);
     // Bun's internal/streams/duplexpair, built on this module's Duplex, so it loads on first use.
+    bundle.Stream.eos = bundle.Stream.finished;
+    bundle.Stream._isArrayBufferView = ArrayBuffer.isView;
     bundle.Stream.duplexPair = function duplexPair(options) {
       return internal.require("bun_builtins").require("internal:streams/duplexpair")(options);
     };
@@ -598,30 +454,25 @@
   const METHODS = ["ACL", "BIND", "CHECKOUT", "CONNECT", "COPY", "DELETE", "GET", "HEAD", "LINK", "LOCK", "M-SEARCH", "MERGE", "MKACTIVITY", "MKCALENDAR", "MKCOL", "MOVE", "NOTIFY", "OPTIONS", "PATCH", "POST", "PROPFIND", "PROPPATCH", "PURGE", "PUT", "QUERY", "REBIND", "REPORT", "SEARCH", "SOURCE", "SUBSCRIBE", "TRACE", "UNBIND", "UNLINK", "UNLOCK", "UNSUBSCRIBE"];
 
   function httpModule(name) {
-    // With a networking host (docs/host-abi.md) servers and requests work.
-    if (native.hostCaps.listen || native.hostCaps.fetch) {
-      const http = internal.require("net").nodeHttp(name === "https" ? "https:" : "http:");
-      return Object.assign(http, {
-        STATUS_CODES,
-        METHODS,
-        maxHeaderSize: 16384,
-        validateHeaderName(name) { internal.require("http_common").validateHeaderName(name); },
-        validateHeaderValue: internal.require("http_common").validateHeaderValue,
-        setMaxIdleHTTPParsers() {},
-      });
-    }
-    return unsupportedModule(name, NO_NETWORK, ["createServer", "request", "get", "Agent", "Server", "ClientRequest", "IncomingMessage", "ServerResponse", "OutgoingMessage"], {
+    const http = internal.require("net").nodeHttp(name === "https" ? "https:" : "http:");
+    const module = Object.assign(http, {
       STATUS_CODES,
       METHODS,
       maxHeaderSize: 16384,
       validateHeaderName(name) { internal.require("http_common").validateHeaderName(name); },
       validateHeaderValue: internal.require("http_common").validateHeaderValue,
-      setMaxIdleHTTPParsers() {},
+      setMaxIdleHTTPParsers(max) { internal.require("node_checks").validateInteger(max, "max", 1); },
+      setGlobalProxyFromEnv(proxyEnv = globalThis.process.env) { return internal.require("http_information").setGlobalProxyFromEnv(proxyEnv); },
+      CloseEvent: globalThis.CloseEvent,
+      MessageEvent: globalThis.MessageEvent,
     });
+    return internal.require("lazy_exports")(module, ["WebSocket"], () => globalThis);
   }
 
   // --- registry -------------------------------------------------------------
 
+  const legacyNames = ["_http_agent", "_http_client", "_http_common", "_http_incoming", "_http_outgoing", "_http_server", "_stream_duplex",
+    "_stream_passthrough", "_stream_readable", "_stream_transform", "_stream_wrap", "_stream_writable", "_tls_common", "_tls_wrap"];
   const entries = {
     "node:assert": lazy("assert"),
     "node:assert/strict": lazy("assert", (a) => a.strict),
@@ -641,105 +492,58 @@
     "node:console": () => globalThis.console,
     "node:os": osModule,
     "node:crypto": cryptoModule,
-    "node:timers": timersModule,
-    "node:timers/promises": timersPromises,
-    "node:module": moduleModule,
-    "node:vm": vmModule,
-    "node:querystring": () => internal.require("bun_builtins").require("node:querystring"),
+    "node:timers": bunBuiltin("node:timers"),
+    "node:timers/promises": lazy("timer_promises"),
+    "node:module": lazy("node_module"),
+    "node:vm": lazy("node_vm"),
+    "node:querystring": bunBuiltin("node:querystring"),
     "node:async_hooks": asyncHooksModule,
-    "node:diagnostics_channel": diagnosticsChannelModule,
-    "node:readline": lazy("node_readline"),
-    "node:readline/promises": () => internal.builtin("node:readline").promises,
+    "node:diagnostics_channel": bunBuiltin("node:diagnostics_channel"),
+    "node:readline": bunBuiltin("node:readline"),
+    "node:readline/promises": bunBuiltin("node:readline/promises"),
     "node:stream": streamModule,
     "node:stream/promises": () => internal.builtin("node:stream").promises,
     "node:stream/consumers": lazy("stream_consumers"),
     "node:stream/web": () => internal.require("stream_context"),
     ...(native.experimentalStreamIter?.()
-      ? { "node:stream/iter": () => internal.require("bun_builtins").require("node:stream/iter") }
+      ? { "node:stream/iter": bunBuiltin("node:stream/iter") }
       : {}),
-    "node:perf_hooks": () => ({
-      performance: globalThis.performance,
-      PerformanceObserver: class PerformanceObserver {
-        observe() {}
-        disconnect() {}
-      },
-      monitorEventLoopDelay: () => ({ enable() {}, disable() {}, percentile: () => 0, min: 0, max: 0, mean: 0, stddev: 0 }),
-      createHistogram: () => ({ record() {}, percentile: () => 0, min: 0, max: 0, mean: 0 }),
-      constants: {},
-    }),
-    "node:tty": () => ({
-      isatty: (fd) => native.isatty(fd),
-      ReadStream: thrower("tty.ReadStream", "no terminal streams"),
-      WriteStream: thrower("tty.WriteStream", "no terminal streams"),
-    }),
-    "node:constants": () => Object.assign({}, internal.builtin("node:os").constants.signals, internal.builtin("node:fs").constants),
+    "node:perf_hooks": bunBuiltin("node:perf_hooks"),
+    "node:tty": bunBuiltin("node:tty"),
+    "node:constants": lazy("node_constants", (tables) => tables.merged()),
     "node:worker_threads": lazy("worker_threads"),
     "node:child_process": () => internal.require("spawn").nodeChildProcess(),
-    "node:cluster": () => unsupportedModule("cluster", NO_PROCESSES, ["fork", "setupPrimary", "setupMaster", "disconnect"], { isPrimary: true, isMaster: true, isWorker: false, workers: {} }),
+    "node:cluster": lazy("node_cluster"),
     "ws": () => internal.require("ws_builtin"),
     // npm packages Bun replaces with its own src/js/thirdparty modules, even when installed.
-    "node-fetch": () => internal.require("bun_builtins").require("node-fetch"),
-    "undici": () => internal.require("bun_builtins").require("undici"),
-    "isomorphic-fetch": () => internal.require("bun_builtins").require("isomorphic-fetch"),
-    "@vercel/fetch": () => internal.require("bun_builtins").require("vercel_fetch"),
-    "node:net": () => Object.assign(internal.require("net").nodeNet(), internal.require("net_address")),
+    "node-fetch": bunBuiltin("node-fetch"),
+    "undici": bunBuiltin("undici"),
+    "isomorphic-fetch": bunBuiltin("isomorphic-fetch"),
+    "@vercel/fetch": bunBuiltin("vercel_fetch"),
+    "node:net": () => Object.assign(internal.require("net").nodeNet(), internal.require("net_address"), { _setSimultaneousAccepts: internal.require("net_accepts") }),
     "node:tls": lazy("node_tls"),
-    "node:dgram": () => unsupportedModule("dgram", NO_NETWORK, ["createSocket", "Socket"]),
-    "node:dns": () => dns.module(),
-    "node:dns/promises": () => dns.promises(),
+    "node:dgram": () => unsupported().throwers("dgram", "a browser has no UDP sockets", ["createSocket", "Socket"]),
+    "node:sqlite": lazy("node_sqlite"),
+    "node:dns": bunBuiltin("node:dns"),
+    "node:dns/promises": bunBuiltin("node:dns/promises"),
     "node:http": () => httpModule("http"),
     "node:https": () => httpModule("https"),
-    "node:http2": () => unsupportedModule("http2", NO_NETWORK, ["createServer", "createSecureServer", "connect"], { constants: {}, Http2ServerRequest: internal.require("http2_request"), Http2ServerResponse: internal.require("http2_response") }),
+    "node:http2": lazy("node_http2"),
+    ...Object.fromEntries(legacyNames.map((name) => [`node:${name}`, () => internal.require("node_legacy")(name)])),
     "node:zlib": zlibModule,
-    // Node's contract when built without tracing. Bun and Node also reject it in workers.
-    "node:trace_events": () => {
-      throw Object.assign(new Error("Trace events are unavailable"), { code: "ERR_TRACE_EVENTS_UNAVAILABLE" });
+    "node:trace_events": lazy("node_trace_events", (load) => load()),
+    "node:inspector": () => {
+      const { open, waitForDebugger, Session } = unsupported().throwers("inspector", "a browser has no debugger for a program", ["open", "waitForDebugger", "Session"]);
+      return { console: globalThis.console, open, close() {}, url() { return undefined; }, waitForDebugger, Session };
     },
-    "node:inspector": () => Object.assign(
-      unsupportedModule("inspector", "no debugger", ["open", "waitForDebugger", "Session"], { console: globalThis.console }),
-      { close() {}, url() { return undefined; } },
-    ),
+    "node:inspector/promises": bunBuiltin("node:inspector/promises"),
     "node:repl": () => internal.require("node_repl"),
-    "node:v8": () => ({
-      getHeapStatistics: () => ({ total_heap_size: native.memoryUsage().heapTotal, used_heap_size: native.memoryUsage().heapUsed, heap_size_limit: 4294967296 }),
-      ...internal.require("v8"),
-      setFlagsFromString() {},
-      cachedDataVersionTag: () => 0,
-    }),
-    "node:wasi": () => internal.require("bun_builtins").require("node:wasi"),
-    "node:domain": () => unsupportedModule("domain", "domains are deprecated and not implemented", ["create", "createDomain", "Domain"]),
-    "node:punycode": () => internal.require("bun_builtins").require("node:punycode"),
+    "node:v8": bunBuiltin("node:v8"),
+    "node:wasi": bunBuiltin("node:wasi"),
+    "node:domain": bunBuiltin("node:domain"),
+    "node:punycode": bunBuiltin("node:punycode"),
     bun: () => globalThis.Bun,
-    "bun:jsc": () => ({
-      callerSourceOrigin: internal.require("caller_origin"),
-      // Each returns the heap size its collection measured. Every collection here is full.
-      gcAndSweep: collectHeap,
-      fullGC: collectHeap,
-      edenGC: collectHeap,
-      heapSize: () => native.memoryUsage().heapUsed,
-      // Per-type cell counts come only from JSC; other engines report none.
-      heapStats: () => ({
-        heapSize: native.memoryUsage().heapUsed,
-        heapCapacity: native.memoryUsage().heapTotal,
-        extraMemorySize: native.memoryUsage().external || 0,
-        objectCount: 0,
-        protectedObjectCount: 0,
-        globalObjectCount: 1,
-        protectedGlobalObjectCount: 1,
-        objectTypeCounts: native.objectTypeCounts?.() ?? {},
-        protectedObjectTypeCounts: {},
-      }),
-      // Bun's shape. A guest's resident memory is its linear memory, which never shrinks, so
-      // the current size is also the peak, and all of it is committed.
-      memoryUsage: () => {
-        const usage = native.linearMemoryBytes ? null : native.memoryUsage();
-        const current = usage ? usage.rss ?? usage.wasmCapacity ?? 0 : native.linearMemoryBytes();
-        return { current, peak: current, currentCommit: current, peakCommit: current, pageFaults: 0 };
-      },
-      describe: (v) => String(v),
-      serialize: thrower("bun:jsc.serialize", "JavaScriptCore is not available"),
-      deserialize: thrower("bun:jsc.deserialize", "JavaScriptCore is not available"),
-    }),
+    "bun:jsc": lazy("bun_jsc"),
     "bun:internal-for-testing": () => ({
       isASANEnabled: () => false,
       preparation: () => internal.preparation,
@@ -759,10 +563,10 @@
         return internal.require("jsc_internals");
       },
     }),
-    "node:test": () => internal.require("node_test"),
+    "node:test": bunBuiltin("node:test"),
     "bun:test": () => internal.require("bun_test").exports,
     "bun:sqlite": () => internal.require("bun_sqlite"),
-    "bun:ffi": () => unsupportedModule("bun:ffi", "no native libraries in wasm", ["dlopen", "CString", "ptr", "toArrayBuffer", "toBuffer", "linkSymbols", "cc"], { FFIType: {}, suffix: "so" }),
+    "bun:ffi": lazy("node_ffi"),
     "bun:wrap": () => internal.require("bun_wrap"),
   };
   Object.assign(reg, entries);

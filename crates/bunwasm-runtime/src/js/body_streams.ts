@@ -1,5 +1,5 @@
 (function (internal: Pick<BunWasm.Internal, "native" | "toUint8">) {
-  const PlatformRequest = internal.native.engine === "host" ? globalThis.Request : null;
+  const PlatformRequest = internal.native.PlatformRequest;
   // The polyfill streams keep a `_disturbed` flag; a host's native streams do not expose
   // theirs. On the host engine, set the same flag when a reader reads or the stream is
   // cancelled, piped or iterated, so bodyUsed and node:stream's isDisturbed see it.
@@ -40,7 +40,7 @@
     if (sharedIterator) Object.defineProperty(Stream.prototype, "values", { value: Reflect.get(Stream.prototype, Symbol.asyncIterator) });
     else wrapMethod(Stream.prototype, "values", disturbUnlocked);
   }
-  if (internal.native.engine === "host") trackHostDisturbance();
+  trackHostDisturbance();
   const bodies = new WeakMap<ReadableStream<unknown>, Uint8Array>();
   // The type of the Blob behind a stream over its bytes, which a body built from the stream keeps.
   const types = new WeakMap<ReadableStream<unknown>, string>();

@@ -1,0 +1,146 @@
+Module function
+SourceMap function
+_cache object
+_debug object
+_extensions object
+_findPath function
+_initPaths function
+_load function
+_nodeModulePaths function
+_pathCache object
+_preloadModules function
+_resolveFilename function
+_resolveLookupPaths function
+_stat function
+builtinModules object
+constants object
+createRequire function
+enableCompileCache function
+findSourceMap function
+flushCompileCache function
+getCompileCacheDir function
+globalPaths object
+isBuiltin function
+register function
+runMain function
+syncBuiltinESMExports function
+wrap function
+wrapper object
+find false
+find /tmp/x
+init undefined
+pre undefined
+stat [ 1, -1, 0 ]
+lookup [ null, [ "/a" ], [ "/a/node_modules" ], [ "." ] ]
+isb [
+  true, true, true, true, true, true, false, true, false, false, false
+]
+isb false
+fsm undefined
+reg undefined
+sync undefined
+sm [
+  {
+    version: 3,
+    sources: [ "a.ts", "b.ts" ],
+    names: [ "foo", "bar" ],
+    mappings: "AAAA,IAAAA;AACA,CCDAC",
+    file: "o.js",
+    sourcesContent: [ "x\ny", "z" ],
+  }, undefined, {
+    generatedLine: 0,
+    generatedColumn: 0,
+    originalLine: 0,
+    originalColumn: 0,
+    originalSource: "a.ts",
+    name: undefined,
+  }, {
+    generatedLine: 0,
+    generatedColumn: 4,
+    originalLine: 0,
+    originalColumn: 0,
+    originalSource: "a.ts",
+    name: "foo",
+  }, {
+    generatedLine: 1,
+    generatedColumn: 0,
+    originalLine: 1,
+    originalColumn: 0,
+    originalSource: "a.ts",
+    name: "foo",
+  }, {
+    generatedLine: 1,
+    generatedColumn: 1,
+    originalLine: 0,
+    originalColumn: 0,
+    originalSource: "b.ts",
+    name: "bar",
+  }, {}, {
+    name: "bar",
+    line: 0,
+    column: 0,
+    fileName: "b.ts",
+  }, {
+    name: "bar",
+    line: 0,
+    column: 0,
+    fileName: "b.ts",
+  }, {
+    name: undefined,
+    line: 0,
+    column: 0,
+    fileName: "a.ts",
+  }, {}
+]
+sm2 [
+  [ 3, 4 ], true
+]
+sm3 throws TypeError The "payload" argument must be of type object. Received undefined ERR_INVALID_ARG_TYPE
+sm4 throws TypeError The "payload" argument must be of type object. Received type number (5) ERR_INVALID_ARG_TYPE
+sm5 throws TypeError payload 'mappings' must be a string ERR_INVALID_ARG_TYPE
+sm6 throws TypeError SourceMap constructor cannot be invoked without 'new' ERR_ILLEGAL_CONSTRUCTOR
+sm7 throws SyntaxError Missing generated column value at 0 undefined
+sm8 [
+  {
+    generatedLine: 0,
+    generatedColumn: 0,
+    originalLine: 0,
+    originalColumn: 0,
+    originalSource: "a.ts",
+    name: undefined,
+  }, {
+    generatedLine: 0,
+    generatedColumn: 0,
+    originalLine: 0,
+    originalColumn: 0,
+    originalSource: "a.ts",
+    name: undefined,
+  }, {}, {
+    name: undefined,
+    line: 0,
+    column: 0,
+    fileName: "a.ts",
+  }, {
+    name: undefined,
+    line: 0,
+    column: 0,
+    fileName: "a.ts",
+  }
+]
+sm9 [
+  [ "constructor", "findEntry", "findOrigin", "lineLengths", "payload" ], 0, "[object SourceMap]"
+]
+esm [Object: null prototype] {
+  compileCacheStatus: [Object: null prototype] {
+    FAILED: 0,
+    ENABLED: 1,
+    ALREADY_ENABLED: 2,
+    DISABLED: 3,
+  },
+}
+new [
+  {}, "/tmp/q.js"
+]
+ext [
+  [ ".js", ".json", ".node", ".ts", ".cts", ".mjs", ".mts" ], 2, ""
+]

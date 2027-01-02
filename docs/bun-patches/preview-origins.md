@@ -20,7 +20,6 @@ user-facing behavior.
 | `web/src/preview-origin/frame-watch.ts` | What a preview frame holds, as the relay page reads it for the IDE watcher |
 | `web/src/preview-origin/script-policy.ts` | Checks whether Content-Security-Policy headers admit the page script, using CSP Level 3 source matching and each engine's own http-to-https upgrade rule (Chromium `csp_source.cc`, Gecko `nsCSPUtils.cpp`, WebKit `ContentSecurityPolicySource.cpp`; the rules are restated here, no code is copied) |
 | `web/src/preview-origin/host.ts`, `site/preview-worker.ts` | Static preview host |
-| `web/src/preview-origin/workspace-identity.ts` | Stored workspace preview identity |
 | `web/src/preview-html.ts` | Script insertion after the doctype, moved out of `web/src/sw-routing.ts` so both workers share it |
 
 ## Reuse of existing local code

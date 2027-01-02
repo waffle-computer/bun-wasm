@@ -1,7 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { captureProgramInputs } from "./guest-core-receipt.ts";
 import { captureSourceManifest, hash } from "./guest-source-manifest.ts";
 import { fixtureGit, withReceiptFixture } from "../tests/package/guest-receipt-fixture.ts";
 
@@ -44,23 +43,18 @@ async function assertTlsFiles(manifest: Awaited<ReturnType<typeof captureSourceM
   }
 }
 
-test("guest and split-core collectors bind every actual TLS source, root and provenance byte", async () => {
+test("the guest collector binds every actual TLS source, root and provenance byte", async () => {
   await withReceiptFixture(async options => {
     await stageTls(options.repository);
-    for (const scope of ["guest", "core"] as const) {
-      const manifest = await captureSourceManifest(options, scope);
-      await assertTlsFiles(manifest);
-    }
+    await assertTlsFiles(await captureSourceManifest(options));
   });
 });
 
-test("trust bytes and provenance drift invalidate core inputs without changing engine inputs", async () => {
+test("trust bytes and provenance drift invalidate guest inputs", async () => {
   await withReceiptFixture(async options => {
     await stageTls(options.repository);
-    const core = () => captureProgramInputs(options, "core", { features: ["engine-split"] });
-    const side = () => captureProgramInputs({ ...options, build: "quickjs" }, "quickjs");
-    let previous = await core();
-    const originalSide = await side();
+    const digest = async () => hash(JSON.stringify((await captureSourceManifest(options)).groups));
+    let previous = await digest();
     for (const path of paths.slice(-2)) {
       const file = join(options.repository, path);
       const bytes = await readFile(file);
@@ -68,9 +62,8 @@ test("trust bytes and provenance drift invalidate core inputs without changing e
       await writeFile(file, bytes);
       fixtureGit(options.repository, "add", path);
       fixtureGit(options.repository, "commit", "-m", "change only trust fixture bytes");
-      const current = await core();
-      expect(current.contentSha256).not.toBe(previous.contentSha256);
-      expect((await side()).contentSha256).toBe(originalSide.contentSha256);
+      const current = await digest();
+      expect(current).not.toBe(previous);
       previous = current;
     }
   });

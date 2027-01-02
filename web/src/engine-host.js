@@ -1,28 +1,26 @@
+import { bootstrapFailure } from "./bootstrap-failure.ts";
 import { installNativeWasmLifetime } from "./native-wasm-lifetime.ts";
 import { createScriptEvaluation } from "./script-evaluation.ts";
 import { createStackPrograms } from "./stack-programs.ts";
 import { observePromise } from "./promise-reactions.ts";
 import { installNativeStreamState } from "./native-stream-state.ts";
-import { memoryViews } from "waffle/adapter/worker";
+import { memoryViews } from "./memory-views.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "./buffer-transfer.ts";
 import { ContentModules } from "./content-modules.ts";
 import { createModuleRecords } from "./module-records.ts";
-import { SLOT_NAMES } from "./net/trampoline.ts";
-import { trackLookup } from "./net/lookup.ts";
-import { bindSharedObjectHost } from "./shared-objects/host.ts";
 import { hostCrypto } from "./host-crypto.ts";
 import { reportWasmCallTrap } from "./wasm-call-trap.ts";
-import { installSharedBufferRealm } from "./shared-objects/realm.ts";
 import { createTickScheduler } from "./tick-scheduler.ts";
 import { createIoPumpGate } from "./io-pump-gate.ts";
-import { decodeUtf8, defineField, encodeUtf8, encodeUtf8Into, IN_PLACE_ENCODE } from "./engine-codec.ts";
+import { createNewsListener } from "./news-listener.ts";
+import { beginning, decodeUtf8, defineField, encodeUtf8, encodeUtf8Into, IN_PLACE_ENCODE } from "./engine-codec.ts";
 
 // Captured before the program can replace the global.
 const { Boolean } = globalThis;
 
 // The host engine (docs/engine-browser.md): run bun-wasm's runtime on the JS engine of
 // whatever runs this file (a browser Web Worker: V8 or JavaScriptCore with JIT; Node for
-// headless tests). bun-browser.wasm (cargo feature engine-host) keeps doing what is real Bun:
+// headless tests). bun-browser.wasm keeps doing what is real Bun:
 // transpiling, module resolution, `bun build`, sqlite, and every Rust native. This file:
 //
 // - calls those natives through the wasm's exports (arguments and results in a small binary
@@ -41,9 +39,10 @@ const { Boolean } = globalThis;
 // Plain JS (no TypeScript) so Node can import it directly.
 
 // The host's own versions of what the polyfills replace on globalThis.
-/** Capability flags the host answers for; the wasm owns all the others. */
-const NETWORK_CAPS = new Set(SLOT_NAMES);
 const NativeDOMException = globalThis.DOMException;
+const NativeRequest = globalThis.Request;
+// The runtime puts its own `performance` in this place, which knows nothing of memory.
+const nativePerformance = globalThis.performance;
 const NativeTextEncoder = globalThis.TextEncoder;
 const NativeTextDecoder = globalThis.TextDecoder;
 const NativeBlob = globalThis.Blob;
@@ -52,6 +51,8 @@ const nativeRevokeObjectURL = globalThis.URL && globalThis.URL.revokeObjectURL ?
 const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 // What the runtime's runTimers returns when an unclaimed error stopped the loop.
 const LOOP_STOPPED = -2;
+// What `runMode` says of a program that starts again when a file changes.
+const WATCH = "watch";
 const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const nativeDateNow = globalThis.Date.now.bind(globalThis.Date);
 const nativeQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
@@ -61,9 +62,13 @@ const nativeQueueMicrotask = globalThis.queueMicrotask.bind(globalThis);
 const nativeEval = globalThis.eval;
 const nativeEncodeURIComponent = globalThis.encodeURIComponent;
 const uncurryThis = Function.prototype.bind.bind(Function.prototype.call);
+// Where this script and its page come from, as a stack trace names them.
+const hostOrigin = /https?:\/\/[^/\s]+\//.exec(new Error("address").stack ?? "")?.[0];
 const nativeMapSet = uncurryThis(Map.prototype.set);
 const nativeStringSlice = uncurryThis(String.prototype.slice);
 const nativeStringIndexOf = uncurryThis(String.prototype.indexOf);
+const DATA_SCHEME = "data:";
+const isDataUrl = name => nativeStringSlice(name, 0, DATA_SCHEME.length) === DATA_SCHEME;
 
 // A `for await` loop's iterator record, made by `__bunwasm_iterate` with the
 // reads and calls of GetIterator(iterable, async) and given to the loop in
@@ -122,13 +127,10 @@ function forAwaitRecord(iterable, frame) {
 }
 const nativeGc = typeof globalThis.gc === "function" ? globalThis.gc.bind(globalThis) : null;
 const nativeAtomicsLoad = Atomics.load;
-const nativeWaitAsync = typeof Atomics.waitAsync === "function" ? Atomics.waitAsync : null;
 const NativeMessageChannel = globalThis.MessageChannel;
-const NativeAbortController = globalThis.AbortController;
 const NativePromise = globalThis.Promise;
 const nativePromiseThen = Function.prototype.call.bind(NativePromise.prototype.then);
 const nativePromiseHasInstance = Function.prototype.call.bind(Function.prototype[Symbol.hasInstance], NativePromise);
-const NativeString = globalThis.String;
 const PENDING = Object.freeze({ state: "pending", value: undefined });
 const nativeProcess = typeof process === "object" && process && process.versions && process.versions.node ? process : null;
 const nativeProcessNextTick = nativeProcess && typeof nativeProcess.nextTick === "function" ? nativeProcess.nextTick.bind(nativeProcess) : null;
@@ -144,6 +146,8 @@ const I64_MIN = -(2n ** 63n);
 const I64_MAX = 2n ** 63n - 1n;
 // The reused writer keeps at most this much buffer between calls.
 const KEPT_WRITER_BYTES = 1 << 20;
+/** Natives that may write less than they are given. */
+const WRITES = new Set(["hostWrite", "procWrite", "procWriteOnce"]);
 
 class Writer {
   constructor() {
@@ -388,14 +392,16 @@ function wasmCaller(exports, onWasmCallTrap) {
       throw error;
     }
     const value = result();
-    if (status !== 0) throw nativeError(value);
+    if (status !== 0) throw caller.withStackRoom(() => nativeError(value));
     return value;
   }
   function describe() {
     exports.bunwasm_describe();
     return result();
   }
-  return { call, describe };
+  // The runtime's own takes its place once it has started.
+  const caller = { call, describe, withStackRoom: make => make() };
+  return caller;
 }
 
 const ERRORS = { Error, TypeError, RangeError, SyntaxError };
@@ -427,32 +433,27 @@ class ExitSignal {
  * @param {{url(key: string): string, put(url: string, source: string): void | Promise<void>}} [o.modules]
  *   a module store: named URLs the host's module loader serves from what was
  *   put (a service worker, Node's module hooks). Needed for import cycles.
- * @param {(code: number) => void} o.onExit  called once when the program ends
+ * @param {(code: number) => void} [o.onExit]  called once when the program ends
+ * @param {(code: number) => void} [o.onEnd]  called in place of `onExit` when the program has come to its end by itself
  * @param {(error: unknown) => boolean} [o.isExecutionUnwind] executor-owned native control to reject to its bootstrap
- * @param {typeof fetch} [o.fetch]  the host's fetch, for user code when o.net has no fetch (else fetch rejects)
- * @param {{natives: object, caps: Record<string, boolean>, onNews(cb: () => void): void}} [o.net]
- *   networking: the bun_wasm ABI (docs/host-abi.md) as the JS functions net.js
- *   calls (hostListen, hostRead, …), which slots they cover, and a way to be
- *   told when any handle may have changed
- * @param {{setRawMode(raw: boolean): string | undefined}} [o.terminal]  the attached terminal
- *   session's input mode, when this process reads keyboard input
- * @param {Int32Array} [o.processWake]  the process wake word that pipe and child changes publish on;
- *   the loop waits on it while the program waits on I/O
- * @param {import("./shared-objects/service").SharedObjectService} [o.sharedObjects] private backing transport
+ * @param {Int32Array} [o.news]  the word that the kernel moves when a child ends, a signal comes or a
+ *   descriptor changes that this process has looked at; an idle loop waits on it
+ * @param {import("./shared-objects/program").ObjectPort} [o.sharedObjects]  takes shared memory and modules to the parent and to workers
  * @returns {Promise<number>} the exit code (if onExit returns)
  */
 export function startEngineHost(o) {
-  return new Promise((resolve, reject) => {
-    let host;
-    try {
-      host = new EngineHost(o, resolve, reject);
-      host.disposeNativeStreams = installNativeStreamState();
-      host.start();
-    } catch (error) {
-      if (host) host.exit(undefined, { error });
-      else { o.sharedObjects?.close(); reject(error); }
-    }
-  });
+  // The program's first turn runs in here. Inside an executor every stack would end in `Promise (native)`.
+  const { promise, resolve, reject } = Promise.withResolvers();
+  let host;
+  try {
+    host = new EngineHost(o, resolve, reject);
+    host.disposeNativeStreams = installNativeStreamState();
+    host.start();
+  } catch (error) {
+    if (host) host.exit(undefined, { error });
+    else reject(error);
+  }
+  return promise;
 }
 
 class EngineHost {
@@ -477,6 +478,7 @@ class EngineHost {
       )
       : null;
     this.gcYield = false;
+    this.rejectionsReported = false;
     this.postGcTimer = null;
     // Module graph: key (path or builtin) -> URL; URL -> path for stack traces.
     this.urls = new Map();
@@ -495,12 +497,8 @@ class EngineHost {
     // Without a module store: the record loader for every ES module (createRecords).
     this.records = null;
     this.asyncContext = undefined;
-    this.wakeArmed = false;
-    this.ioPump = createIoPumpGate({
-      processWake: o.processWake,
-      fsWatchWord: o.fsWatchWord,
-      fsWatchReady: o.fsWatchReady,
-    });
+    this.ioPump = createIoPumpGate(o.news);
+    this.newsListener = o.news ? createNewsListener(o.news, () => this.schedule(0)) : null;
     if (NativeMessageChannel) {
       this.channel = new NativeMessageChannel();
       this.channel.port1.onmessage = () => {
@@ -512,6 +510,14 @@ class EngineHost {
           }, 0);
           return;
         }
+        // A page reports what a turn left rejected in a task that it queues after that turn, so behind
+        // the message that the turn sent. A second message comes after the reports.
+        if (!nativeProcess && !this.rejectionsReported) {
+          this.rejectionsReported = true;
+          this.channel.port2.postMessage(0);
+          return;
+        }
+        this.rejectionsReported = false;
         this.immediate = false;
         this.pump();
       };
@@ -529,16 +535,15 @@ class EngineHost {
     if (!this.o.modules) native.hostUseModuleRecords();
     let internal;
     try {
-      // The guest's constructor from here on; first-party and Waffle allocators captured the native one at bundle evaluation.
-      if (this.o.sharedObjects) installSharedBufferRealm(this.o.sharedObjects.claimBuffer);
       const factory = this.evalPolyfill("bootstrap");
       internal = factory(native);
     } catch (err) {
       if (this.transfer(err)) return;
-      this.o.onExit && this.writeErr(`bun-wasm: bootstrap failed: ${err && err.stack ? err.stack : err}\n`);
+      this.writeErr(`bun-wasm: bootstrap failed: ${bootstrapFailure(err)}\n`);
       return this.exit(70);
     }
     this.internal = internal;
+    this.wasm.withStackRoom = internal.withStackRoom;
     this.attachIoHooks(internal);
     this.stackPrograms = internal.hasNativeStackTrace
       ? createStackPrograms(bytes => native.hash("sha256", bytes)) : undefined;
@@ -548,18 +553,24 @@ class EngineHost {
     // own modules on the Node test host, internal or public: with async context
     // on, Node runs a host microtask through AsyncResource.runInAsyncScope
     // (node:async_hooks). A guest's builtins are the runtime's, never node: files.
+    // A text stack doesn't tell a script that the program evaluated under an address of its own
+    // (`//# sourceURL=https://…`), so there only this page's addresses are the host's.
+    const isHostAddress = internal.hasNativeStackTrace || !hostOrigin
+      ? file => /^(blob:|data:|file:|https?:|node:)/.test(file)
+      : file => /^(blob:|data:|node:)/.test(file) || file.startsWith(hostOrigin);
     internal.displayName = (file, evalFrame = false) => {
       if (typeof file !== "string") return file;
       const generated = native.preparedSourceName(file);
       if (generated !== undefined) return generated;
       const fragment = file.indexOf("#");
-      const path = this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
+      const path = this.paths.get(file) ?? this.paths.get(fragment < 0 ? file : file.slice(0, fragment));
       if (path) return path;
       if (evalFrame) return file;
-      return /^(blob:|data:|file:|https?:|node:)/.test(file) ? `bun-wasm:host` : file;
+      return isHostAddress(file) ? `bun-wasm:host` : file;
     };
     this.installGlobals();
     this.wrapPromiseJobs();
+    this.keepImportContext(internal.importRequests);
     // After the promise wrapper (the loader's reactions carry AsyncLocalStorage), before
     // user code (the loader captures the built-ins it uses).
     if (!this.o.modules) this.records = this.createRecords();
@@ -584,7 +595,7 @@ class EngineHost {
     const call = this.wasm.call;
     for (let index = 0; index < d.natives.length; index++) {
       const name = d.natives[index];
-      const fn = (...args) => call(index, args);
+      const fn = WRITES.has(name) ? (to, bytes, ...rest) => call(index, [to, beginning(bytes), ...rest]) : (...args) => call(index, args);
       const dot = name.indexOf(".");
       if (dot < 0) {
         native[name] = fn;
@@ -594,50 +605,31 @@ class EngineHost {
       (native[group] || (native[group] = {}))[name.slice(dot + 1)] = fn;
     }
     Object.assign(native, d.constants);
-    // Networking: the bun_wasm ABI functions net.js calls (native.host*),
-    // implemented in JS by the host (o.net), not by wasm slots.
-    const net = this.o.net;
-    // The host decides the network capabilities. Everything else the wasm reports (such as its
-    // runtime_proc process calls, imported directly) is the guest's own and stays as it is.
-    native.hostCaps = Object.fromEntries(Object.entries(native.hostCaps || {}).map(([k, v]) => [k, NETWORK_CAPS.has(k) ? Boolean(net && net.caps[k]) : v]));
-    native.hostCaps.nativeDirectStream = Boolean(
+    native.hasDirectStreams = Boolean(
       globalThis.ReadableStream && Object.prototype.hasOwnProperty.call(globalThis.ReadableStream, Symbol.for("bunwasm.nativeDirectStreamAdapter")),
     );
-    if (net) {
-      Object.assign(native, net.natives);
-      if (native.hostLookup) native.hostLookup = trackLookup(native.hostLookup, promise => this.track(promise));
-      net.onNews(() => {
-        this.ioPump.onNetNews();
-        this.schedule(0);
-      });
-    }
-    if (this.o.terminal) native.terminalSetRawMode = raw => this.o.terminal.setRawMode(raw);
-    if (this.o.fsWatchReady && native.fsWatchReady) {
-      native.fsWatchReady = () => this.ioPump.watchReady();
-    }
-    native.engine = "host";
     // Name the host's engine only where the host reports it: Node's real V8 version.
     // Browser workers expose no engine version, so they add no key.
     const hostV8 = globalThis.process?.versions?.v8;
     if (typeof hostV8 === "string") native.engineVersion = ["v8", hostV8];
     native.DOMException = NativeDOMException;
-    const mapPosition = native.mapPosition;
+    native.PlatformRequest = NativeRequest;
+    const { mapPosition, watchRestart } = native;
+    if (watchRestart) native.watchRestart = keepsChannel => this.replaceProgram(() => watchRestart(keepsChannel));
     Object.assign(native, this.valueNatives((name, line, col) => name.startsWith("bunwasm:hot:") && native.hotMapLookup ? native.hotMapLookup(name, line, col) : mapPosition(name, line, col)));
     return native;
   }
 
   valueNatives(mapPosition) {
     const host = this;
-    const shared = this.o?.sharedObjects;
+    const sharedObjects = this.o?.sharedObjects;
+    if (sharedObjects) sharedObjects.onNews = () => host.schedule(0);
     return {
       contextHooks: !host.o.asyncContext,
       ...createScriptEvaluation((code, filename) => host.evalAt(code, filename), mapPosition),
-      sharedObjects: shared ? bindSharedObjectHost(shared, {
-        active: () => !host.exited,
-        pending: delta => { host.pendingAsync += delta; },
-        wake: () => host.schedule(0),
-      }) : undefined,
+      sharedObjects,
       exit(code) {
+        host.internal?.replaceProgram?.();
         const status = (code | 0) & 0xff;
         host.exit(status);
         throw new ExitSignal(status);
@@ -683,8 +675,8 @@ class EngineHost {
       compileEsmAsCjs(path) {
         return host.evalAt(host.native.hostEsmAsCjs(path), path);
       },
-      importModule(spec) {
-        return host.importKey(spec);
+      importModule(spec, started) {
+        return host.importKey(spec, started);
       },
       loadPolyfill(name) {
         return host.evalPolyfill(name);
@@ -715,7 +707,7 @@ class EngineHost {
         host.schedulePostTurnGc(runGc);
       },
       memoryUsage() {
-        const mem = typeof performance === "object" && performance.memory;
+        const mem = nativePerformance?.memory;
         const used = mem ? mem.usedJSHeapSize : 0;
         return { rss: used, heapTotal: mem ? mem.totalJSHeapSize : 0, heapUsed: used, external: 0, arrayBuffers: 0 };
       },
@@ -735,7 +727,23 @@ class EngineHost {
   // Indirect eval: global scope, sloppy unless the code says otherwise; the
   // sourceURL names the file in stack traces.
   evalAt(code, filename) {
-    return nativeEval(`${code}\n//# sourceURL=${filename}`);
+    return nativeEval(`${code}\n//# sourceURL=${this.scriptAddress(filename)}`);
+  }
+
+  // V8 ignores a sourceURL with white space or a quote in it, and Firefox cuts it there and at a NUL.
+  // And a `data:` URL is how this host itself loads code. Such a name gets an address that displayName turns back.
+  scriptAddress(filename) {
+    if (!/^data:|[\s"'\0]/.test(filename)) return filename;
+    const address = `bunwasm:file:${nativeEncodeURIComponent(filename)}`;
+    this.nameAddress(address, filename);
+    return address;
+  }
+
+  // The name of a module from a `data:` URL looks like an address of this host. A stack that is formatted twice
+  // asks for it by that name again.
+  nameAddress(address, filename) {
+    nativeMapSet(this.paths, address, filename);
+    if (isDataUrl(filename)) nativeMapSet(this.paths, filename, filename);
   }
 
   /**
@@ -777,26 +785,30 @@ class EngineHost {
   // The fragment names the file: fetching ignores it, but a V8 stack frame's URL (and
   // CallSite#getFileName) then ends with the module's path. WebKit drops the fragment,
   // so the table keys the URL without it (displayName strips it). A data: URL also
-  // encodes parentheses, which stack-trace eval origins use as delimiters.
+  // encodes parentheses, which stack-trace eval origins use as delimiters. A module from a
+  // `data:` URL has no path, and its name is all of its code: the table alone knows it,
+  // because Chromium and WebKit refuse a URL of more than 2 MiB.
   url(source, key) {
     const base = this.o.moduleUrls === "blob" && nativeCreateObjectURL
       ? nativeCreateObjectURL(new NativeBlob([source], { type: "text/javascript" }))
       : `data:text/javascript;charset=utf-8,${escapeParentheses(nativeEncodeURIComponent(source))}`;
-    nativeMapSet(this.paths, base, key);
-    return `${base}#${nativeEncodeURIComponent(key)}`;
+    this.nameAddress(base, key);
+    return `${base}#${nativeEncodeURIComponent(isDataUrl(key) ? DATA_SCHEME : key)}`;
   }
 
-  importKey(key) {
-    return this.track(this.importReady(key));
+  importKey(key, started) {
+    return this.track(this.importReady(key, started));
   }
 
   /** Builds module `key` and its static dependencies, waits until the store has them, imports it. */
-  async importReady(key) {
-    if (this.records) return this.records.importKey(key);
+  async importReady(key, started) {
+    if (this.records) return this.records.importKey(key, started);
     const url = this.ensureModule(key);
     for (const write of this.storing.splice(0)) this.watchWrite(write);
     if (this.writing.size > 0) await Promise.all(this.writing);
-    return import(url);
+    const imported = import(url);
+    if (started) void imported.then(started, started); // The store tells nothing of a module that waits.
+    return imported;
   }
 
   watchWrite(write) {
@@ -850,8 +862,8 @@ class EngineHost {
   /** A non-ES module's exports, run (or reused) through require's cache, and its default. */
   handoff(key, format) {
     if (format === "builtin") {
-      const [value, def] = this.internal.builtinImport(key);
-      return { value, default: def };
+      const [value, def, late] = this.internal.builtinImport(key);
+      return { value, default: def, late };
     }
     const [value, def] = this.internal.importNonEsm(key, format);
     return { value, default: def };
@@ -904,8 +916,6 @@ class EngineHost {
     hidden("__bunwasm_wrap", (key) => host.handoffs.get(key));
     this.installContextHooks(hidden);
     installNativeWasmLifetime(WebAssembly, promise => host.track(promise, observePromise), (promise, fulfilled, rejected) => host.promiseThen(promise, fulfilled, rejected));
-    // Without a networking host, user code gets the host's own fetch.
-    if (this.o.fetch && !this.native.hostCaps.fetch) this.installFetch(this.o.fetch);
   }
 
   // AsyncLocalStorage across suspensions. For this engine the transpiler
@@ -990,44 +1000,23 @@ class EngineHost {
     Object.defineProperty(asyncGeneratorPrototype, "throw", { value: wrapped });
   }
 
-  // User code gets the host's real fetch, adapted to the runtime's Response.
-  installFetch(hostFetch) {
-    const host = this;
-    const web = this.internal.web;
-    const polyfillFetch = globalThis.fetch;
-    async function fetch(input, init = {}) {
-      const url = input instanceof web.Request ? input.url : NativeString(input instanceof web.URL ? input.href : input);
-      if (url.startsWith("file:") || url.startsWith("data:")) return polyfillFetch(input, init);
-      const req = input instanceof web.Request && Object.keys(init).length === 0 ? input : new web.Request(input, init);
-      // The runtime's AbortSignal drives a native one for the host request.
-      const signal = init.signal || (input instanceof web.Request ? input.signal : undefined);
-      if (signal) signal.throwIfAborted();
-      const controller = new NativeAbortController();
-      const onAbort = () => controller.abort();
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        // A native Blob: Node's fetch would wrap a byte array in the global
-        // (polyfill) ReadableStream, which it doesn't accept.
-        const body = req.method === "GET" || req.method === "HEAD" ? undefined : new NativeBlob([await req.arrayBuffer()]);
-        const options = { method: req.method, headers: Array.from(req.headers), body, redirect: init.redirect || "follow", signal: controller.signal };
-        const res = await host.track(hostFetch(req.url, options));
-        const bytes = new Uint8Array(await host.track(res.arrayBuffer()));
-        const nullBody = req.method === "HEAD" || res.status === 204 || res.status === 205 || res.status === 304;
-        const out = new web.Response(nullBody ? null : bytes, {
-          status: res.status >= 200 && res.status <= 599 ? res.status : 200,
-          statusText: res.statusText,
-          headers: Array.from(res.headers),
-        });
-        web.Response._setNetwork(out, res.url || req.url, Boolean(res.redirected));
-        return out;
-      } catch (err) {
-        if (signal && signal.aborted) throw signal.reason;
-        throw err;
-      } finally {
-        if (signal) signal.removeEventListener("abort", onAbort);
-      }
-    }
-    Object.defineProperty(globalThis, "fetch", { value: fetch, configurable: true, writable: true, enumerable: false });
+  // An `import()` loads in a later job, which the runtime queues with the native `then`. It loads,
+  // and evaluates, in the context that asked for it.
+  keepImportContext(requests) {
+    if (this.o.asyncContext) return;
+    const { request } = requests;
+    requests.request = (specifier, options, load) => {
+      const context = this.asyncContext;
+      return request(specifier, options, (...job) => {
+        const previous = this.asyncContext;
+        this.asyncContext = context;
+        try {
+          load(...job);
+        } finally {
+          this.asyncContext = previous;
+        }
+      });
+    };
   }
 
   // Promise callbacks keep the AsyncLocalStorage context they were registered in,
@@ -1150,16 +1139,27 @@ class EngineHost {
     };
     const scheduleRejectionFlush = nativeProcessNextTick ?? nativeQueueMicrotask;
     const runRejection = fn => (this.ticks ? this.ticks.runRejectionCallback(fn, scheduleRejectionFlush) : fn());
+    // The browser reports a rejection in a task of its own, which a turn of the loop can overtake.
+    // It reports them in order, so all earlier ones are known once one made here is reported.
+    const marks = new WeakMap();
+    this.internal.rejectionsReported = () => new NativePromise(resolve => {
+      marks.set(new NativePromise((_resolve, reject) => reject()), resolve);
+    });
     const onRejection = (reason, promise) => {
+      const reported = marks.get(promise);
+      if (reported) return reported();
       if (this.exited || reason instanceof ExitSignal) return;
       if (handledWhileReporting.has(promise)) return;
       if (this.transfer(reason)) return;
       if (!runRejection(() => this.guard(() => report(reason, promise)))) this.exit(1);
+      this.schedule(0); // A listener ran outside any turn.
     };
     // The host reports a late handler on a promise it reported; the runtime emits
     // 'rejectionHandled' when that report reached an 'unhandledRejection' listener.
     const onHandled = (promise) => {
-      if (!this.exited) runRejection(() => this.guard(() => this.internal.handleRejectionHandled(promise)));
+      if (this.exited) return;
+      runRejection(() => this.guard(() => this.internal.handleRejectionHandled(promise)));
+      this.schedule(0);
     };
     if (nativeProcess) {
       nativeProcess.on("unhandledRejection", onRejection);
@@ -1198,15 +1198,20 @@ class EngineHost {
   runEntry() {
     this.enterRoot();
     const { entry, internal } = this;
+    const isTest = entry.kind === "test";
+    if (this.native.runMode() === WATCH) {
+      this.guard(() => { internal.watchRun = internal.require("watch_run").start(isTest); });
+      if (this.exited) return;
+    }
     const run = () => {
-      if (entry.kind === "eval") return this.importKey(entry.main);
-      if (entry.kind === "test") return internal.runTests(entry.args);
+      if (isTest) return internal.runTests(entry.args);
       return internal.runMain(entry.main);
     };
     let started;
     try {
       started = this.ticks ? this.ticks.runTask(run) : run();
     } catch (err) {
+      internal.entryFailed?.();
       this.uncaught(err);
       return;
     }
@@ -1215,7 +1220,7 @@ class EngineHost {
       internal.entryPending = true;
       this.track(started).then(
         () => this.entrySettled(),
-        (err) => { this.uncaught(err); this.entrySettled(); },
+        (err) => { internal.entryFailed?.(); this.uncaught(err); this.entrySettled(); },
       );
     }
   }
@@ -1300,53 +1305,58 @@ class EngineHost {
   }
 
   // One turn: run one due timer/immediate (microtasks then run natively),
-  // then decide when to come back.
+  // then decide when to come back. The promise jobs of this turn run after that decision, and may
+  // unreference a server or give a child more to read. So the loop waits only after a turn in which
+  // nothing of the program ran, and whatever runs any of it has to say so.
   pump() {
     if (this.exited) return;
     this.enterRoot();
     const step = fn => (this.ticks ? this.ticks.runTask(fn) : fn());
-    // Read before stepping I/O, so a change published meanwhile still ends the next wait.
-    const observedWake = this.o.processWake ? nativeAtomicsLoad(this.o.processWake, 0) : 0;
-    step(() => this.guard(() => this.internal.pumpSignals(), false));
+    // Read before anything looks at the kernel, so that news in between ends the next wait.
+    const seenNews = this.o.news ? nativeAtomicsLoad(this.o.news, 0) : 0;
+    this.guard(() => this.internal.watchRun?.awake());
+    if (this.exited) return;
+    const signalled = step(() => this.guard(() => this.internal.pumpSignals(), true));
     if (this.exited) return;
     // Drain ticks queued during the previous turn's host microtask checkpoint (including
     // native `await` chains) after V8's microtask queue has emptied and ahead of the next
     // timer or immediate.
     if (this.ticks?.drainBeforeTurn()) {
-      this.flush();
       if (this.exited) return;
       this.idleWait = false;
       return this.schedule(0);
     }
-    if (this.testComplete) return this.finish();
-    this.internal.ioPumped = false;
-    let next = step(() => this.guard(() => this.internal.runTimers(), 0));
+    const { watchRun } = this.internal;
+    if (this.testComplete && !watchRun) return this.finish(seenNews);
+    const hostActive = this.pendingAsync > 0 || watchRun !== undefined;
+    let next = step(() => this.guard(() => this.internal.runTimers(hostActive), 0));
     if (this.exited) return;
-    // Network handles (net.js waiters): step them; the networking host's
-    // onNews wakes the loop when something changes.
     const io = this.guard(() => this.internal.ioPending(), 0);
-    if (io > 0 && !(next === 0 && this.internal.ioPumped) && step(() => this.guard(() => this.internal.pumpIo(next !== 0), false)) && next !== 0) next = 0;
+    const isAlive = next >= 0 || this.pendingAsync > 0 || io > 0;
+    // A waiter without a reference doesn't keep the loop alive, but is served while something does, as `--watch`.
+    // While callbacks are ready, loop_scheduler.ts gives I/O its turn.
+    const servesIo = isAlive || watchRun !== undefined;
+    if (servesIo && next !== 0 && step(() => this.guard(() => this.internal.pumpIo(true), true))) next = 0;
     if (this.o.debug) this.o.debug(`pump next=${next} pending=${this.pendingAsync} io=${io}`);
-    this.flush();
     if (this.exited) return;
     // Bun's is_event_loop_alive: an error an 'unhandledRejection' listener threw and no handler
     // claimed stops the loop, without 'beforeExit' (bootstrap.js loopStopped).
-    if (next === LOOP_STOPPED) return this.finish(true);
-    if (next >= 0 || this.pendingAsync > 0 || io > 0) {
-      this.idleWait = false;
-      this.beforeExitRan = false;
-    }
-    if (next === 0) return this.schedule(0);
-    if (io > 0) this.wakeOnProcessChange(observedWake);
-    // A sender may be another worker, so shared pending signals do not necessarily post a
-    // message here. Only bound waits that already keep the guest alive; handlers alone must
-    // not create a timer or stop an otherwise idle program from finishing.
-    if (next > 0) return this.schedule(this.native.hostCaps.signal ? Math.min(next, 25) : next);
-    if (this.pendingAsync > 0 || io > 0) {
-      if (this.native.hostCaps.signal) this.schedule(25);
-      return undefined;
-    }
-    return this.finish();
+    if (next === LOOP_STOPPED) return this.finish(seenNews, true);
+    if (!isAlive && next !== 0) return this.finish(seenNews);
+    this.idleWait = false;
+    this.beforeExitRan = false;
+    if (next === 0 || signalled) return this.schedule(0);
+    this.awaitNews(seenNews);
+    // A timer without a reference doesn't keep the loop alive, but comes due while something else does. Its
+    // own wake() is not enough: `schedule` drops that while the host waits for something earlier.
+    const untilTimer = next > 0 ? next : this.internal.untilNextTimer();
+    if (untilTimer > 0) this.schedule(untilTimer);
+    return undefined;
+  }
+
+  awaitNews(seenNews) {
+    this.guard(() => this.internal.watchRun?.asleep());
+    this.newsListener?.listen(seenNews);
   }
 
   // Every turn is a host task with an empty stack: the scheduler's MessageChannel and
@@ -1363,27 +1373,21 @@ class EngineHost {
   attachIoHooks(internal) {
     const gate = this.ioPump;
     internal.markIoDirty = () => gate.markIoDirty();
-    internal.markWatchDirty = () => gate.markWatchDirty();
     internal.ioBeginPump = force => gate.beginPump(force);
     internal.ioEndPump = progressed => gate.endPump(progressed);
   }
 
-  // Pipe and child changes publish on the process wake word: run the loop for them rather than
-  // waiting out the bounded rescan. Other sources still rely on that rescan.
-  wakeOnProcessChange(observed) {
-    const word = this.o.processWake;
-    if (!word || !nativeWaitAsync || this.wakeArmed) return;
-    const wait = nativeWaitAsync(word, 0, observed);
-    if (!wait.async) return this.schedule(0);
-    this.wakeArmed = true;
-    nativePromiseThen(wait.value, () => {
-      this.wakeArmed = false;
-      this.ioPump?.onProcessWake();
-      this.schedule(0);
-    });
+  // The program of `--watch` has nothing left to do, and the process waits for a change of its files.
+  // Whatever comes for the program meanwhile is served, and only after that 'beforeExit' comes again.
+  standBy(seenNews, stopped) {
+    this.beforeExitRan = true;
+    this.awaitNews(seenNews);
+    const untilTimer = stopped ? -1 : this.internal.untilNextTimer();
+    if (untilTimer > 0) this.schedule(untilTimer);
+    return undefined;
   }
 
-  finish(stopped = false) {
+  finish(seenNews, stopped = false) {
     // Chromium reports unhandled rejections in a later task: look once more
     // after one before deciding the program is done.
     if (!this.idleWait) {
@@ -1400,18 +1404,12 @@ class EngineHost {
       if (this.exited) return undefined;
       if (this.beforeExitRan) return this.schedule(0);
     }
+    if (this.internal.watchRun) return this.standBy(seenNews, stopped);
     this.beforeExitRan = false;
     const code = this.guard(() => this.internal.beforeExit(), 1);
-    this.exit(typeof code === "number" ? code : 0);
+    const status = typeof code === "number" ? code : 0;
+    this.exit(status, { code: status, atEnd: true });
     return undefined;
-  }
-
-  flush() {
-    try {
-      this.native.flushOutput();
-    } catch {
-      // the wasm is gone
-    }
   }
 
   /** Run `fn`; uncaught errors go to process.on("uncaughtException") or end the run. */
@@ -1436,12 +1434,32 @@ class EngineHost {
       this.writeErr(`error: ${inner}\n`);
     }
     if (!handled) this.exit(1);
+    this.schedule(0);
   }
 
   transfer(error) {
     if (!this.o.isExecutionUnwind?.(error)) return false;
     this.exit(undefined, { error });
     return true;
+  }
+
+  // `start` starts another program in this process, and comes back only when that fails. The other one
+  // begins once this Worker is gone, and one that stands still has two seconds for that in Chromium. So
+  // this one leaves with the kernel's own error, and the page ends the Worker between two tasks.
+  replaceProgram(start) {
+    this.o.sharedObjects?.settle();
+    try {
+      return start();
+    } catch (error) {
+      if (this.o.isExecutionUnwind?.(error)) this.exited = true;
+      throw error;
+    }
+  }
+
+  /** At the end of a program nothing of it is on the stack. Anywhere else `onExit` has to keep the rest from running. */
+  tellEnd({ code, atEnd }) {
+    if (atEnd && this.o.onEnd) this.o.onEnd(code);
+    else this.o.onExit?.(code);
   }
 
   exit(code, result = { code }) {
@@ -1461,23 +1479,28 @@ class EngineHost {
     } catch (error) {
       recordCleanupError(error);
     } finally {
-      try { this.o.sharedObjects?.close(); }
-      catch (error) { recordCleanupError(error); }
       try { this.disposeNativeStreams?.(); }
       catch (error) { recordCleanupError(error); }
       try { this.native?.tlsDispose(); }
       catch (error) { recordCleanupError(error); }
       try { this.native?.closeAllDirs(); }
       catch (error) { recordCleanupError(error); }
-      try { this.flush(); }
+      // The next program has the same terminal, and begins at once.
+      try { this.native?.restoreTerminal(); }
       catch (error) { recordCleanupError(error); }
       if (this.timer !== null) nativeClearTimeout(this.timer);
+      this.newsListener?.stop();
       if (this.postGcTimer !== null) {
         nativeClearTimeout(this.postGcTimer);
         this.postGcTimer = null;
       }
-      try { "code" in result && this.o.onExit?.(result.code); }
-      catch (error) { recordCleanupError(error); }
+      try { if ("code" in result) this.tellEnd(result); }
+      catch (error) {
+        const isOver = result.atEnd && this.o.isExecutionUnwind?.(error);
+        if (!isOver) recordCleanupError(error);
+        // Whoever waits for the program learns that it is over, and nobody can read of a cleanup any more.
+        if (isOver) [result, cleanupError] = [{ error }, undefined];
+      }
       try {
         const failed = "error" in result;
         const value = failed && cleanupError ? new AggregateError([result.error, cleanupError], "Engine cleanup failed during unwind") : failed ? result.error : result.code;

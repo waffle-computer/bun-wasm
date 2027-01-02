@@ -1,16 +1,8 @@
-// Deep chained assignments through each of the nine assignment forms JSC's code generator emits:
-// a resolved name (local or global), a property or a computed key, each with `=`, a compound
-// operator and a logical operator; in value, ignored-result and condition positions; 8-bit and
-// 16-bit sources; one chain mixing all nine; and chains reached inside still-recursive routes.
-// JSC parses such a chain without recursion, so its code generator is what refuses one that is too
-// deep (docs/bun-patches/jsc-assignment-chains.md). A refusal must be a catchable RangeError that
-// runs no setter, getter or right side, and the same shape must work again afterwards.
-// BUNWASM_STACK_EXPECT_CAUGHT=1 requires JSC's refusal: the parser accepts the chain, and its first
-// call throws RangeError("Out of memory") while generating code. Engines and settings that load the
-// chain must run every setter once. `bun run index.ts capacity` prints each row's deepest loading chain.
+// Test local and global names, properties and computed keys in simple, compound and logical
+// assignments. Each chain must run every setter exactly once or stop before the first effect.
+// A shorter chain must still work after a stack overflow.
 const deep = 10000;
 const shallow = 40;
-const mustRefuse = process.env.BUNWASM_STACK_EXPECT_CAUGHT === "1";
 
 interface Counts { gets: number; sets: number; rhs: number }
 interface Harness { o: { p: unknown }; k: string; seed: unknown; rhs(): number; f(value: unknown): unknown }
@@ -101,29 +93,25 @@ function harness(seed: unknown): Harness {
   return { o, k: "p", seed, rhs() { counts.rhs++; return 1; }, f: value => value };
 }
 
-type Outcome = { loaded: true; result: unknown } | { loaded: false; error: unknown; compiled: boolean };
+type Outcome = { loaded: true; result: unknown } | { loaded: false; error: unknown };
 
 function attempt(row: Row, depth: number): Outcome {
   const h = harness(row.seed);
-  let compiled = false;
   try {
     // oxlint-disable-next-line no-new-func -- The engine under test parses and generates this body.
     const body = new Function("h", (row.wide ? "/* ☃ */\n" : "") + row.body(depth)) as (h: Harness) => unknown;
-    compiled = true;
     return { loaded: true, result: body(h) };
   } catch (error) {
-    return { loaded: false, error, compiled };
+    return { loaded: false, error };
   }
 }
 
 function refusalProblem(outcome: Extract<Outcome, { loaded: false }>): string | null {
-  const { error, compiled } = outcome;
+  const { error } = outcome;
   const name = error instanceof Error ? error.name : typeof error;
-  if (!(error instanceof RangeError) && !(!mustRefuse && name === "InternalError")) return `threw ${name}: ${String(error)}`;
+  if (!(error instanceof RangeError) && name !== "InternalError") return `threw ${name}: ${String(error)}`;
   if (counts.gets || counts.sets || counts.rhs) return `refused after ${counts.gets} gets, ${counts.sets} sets and ${counts.rhs} right sides`;
-  if (!mustRefuse) return null;
-  if (!compiled) return "the parser refused a chain it no longer recurses for";
-  return (error as Error).message === "Out of memory" ? null : `refused with ${JSON.stringify((error as Error).message)}`;
+  return null;
 }
 
 function loadProblem(row: Row, depth: number): string | null {
@@ -146,8 +134,7 @@ function withGlobal<T>(row: Row, run: () => T): T {
 }
 
 function control(row: Row): void {
-  const loaded = withGlobal(row, () => check(row, deep));
-  if (mustRefuse && loaded) throw new Error(`${row.name}: ${deep} targets loaded past JSC's guard`);
+  withGlobal(row, () => check(row, deep));
   // The guest keeps working, and the same shape compiles again.
   withGlobal(row, () => { if (!check(row, shallow)) throw new Error(`${row.name}: ${shallow} targets no longer load`); });
   console.log(`${row.name}: ok`);

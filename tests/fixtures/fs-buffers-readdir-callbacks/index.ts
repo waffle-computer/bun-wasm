@@ -157,7 +157,13 @@ try {
     async function probeOuter() {
       return await probeInner();
     }
-    const supportsAsyncStacks = (await probeOuter()).includes("at async probeOuter");
+    async function probeOutermost() {
+      return await probeOuter();
+    }
+    // Firefox tells only the first of the functions that wait, and Safari has its own words for them.
+    const probe = await probeOutermost();
+    const tellsFirst = probe.includes("at async probeOuter");
+    const tellsAll = tellsFirst && probe.includes("at async probeOutermost");
     async function level3() {
       await fs.promises.readFile(path.join(root, "does-not-exist.txt"));
     }
@@ -175,8 +181,8 @@ try {
     }
     assert.ok(caught);
     assert.equal(caught.code, "ENOENT");
-    if (supportsAsyncStacks) {
-      assert.ok(caught.stack?.includes("at async level3"), caught.stack);
+    if (tellsFirst) assert.ok(caught.stack?.includes("at async level3"), caught.stack);
+    if (tellsAll) {
       assert.ok(caught.stack?.includes("at async level2"), caught.stack);
       assert.ok(caught.stack?.includes("at async level1"), caught.stack);
     }

@@ -1,7 +1,7 @@
 /** @jsxRuntime classic */
 /** @jsx h */
 /** @jsxFrag Fragment */
-// TypeScript and JSX out of the box (docs/bun-api-probe.md). Each check prints one line.
+// TypeScript and JSX out of the box. Each check prints one line.
 type Node = { tag: string | typeof Fragment; props: Record<string, unknown> | null; children: unknown[] };
 const Fragment = Symbol("Fragment");
 function h(tag: string | typeof Fragment | ((props: Record<string, unknown>) => Node), props: Record<string, unknown> | null, ...children: unknown[]): Node {

@@ -3,6 +3,7 @@
 (function (internal: BunWasm.WebSocketInternal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent } = internal.web;
   const { Buffer } = internal.require("buffer");
   const encoder = new TextEncoder();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -339,6 +340,8 @@
       declare _conn: BunWasm.WebSocketConnection | undefined;
       declare _key: string | undefined;
       declare _head: Uint8Array | null;
+      /** An old name of `url`. */
+      get URL() { return this.url; }
       constructor(input: unknown, protocols: string | string[] | BunWasm.WebSocketClientOptions = []) {
         super();
         const url = new URL(String(input));

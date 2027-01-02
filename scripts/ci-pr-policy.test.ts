@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, test } from "bun:test";
 
 function record(value: unknown): Record<string, unknown> {
@@ -79,21 +79,20 @@ test("no job runs on Boat runners", () => {
 
 test("artifact transport failures release the runner within five minutes and stay blocking", () => {
   let transfers = 0;
-  for (const [jobId, value] of Object.entries(jobs)) {
+  for (const value of Object.values(jobs)) {
     const steps = record(value).steps;
     if (!Array.isArray(steps)) throw new Error("Expected job steps");
     for (const entry of steps) {
       const step = record(entry);
       if (!/^actions\/(?:upload|download)-artifact@/.test(String(step.uses))) continue;
       const artifact = record(step.with);
-      const producerDiagnostics = jobId === "shared-sysroot" && artifact.name === "shared-spidermonkey-producer-diagnostics";
-      expect(step["timeout-minutes"]).toBe(producerDiagnostics ? 2 : 5);
+      expect(step["timeout-minutes"]).toBe(5);
       expect(step["continue-on-error"]).toBeUndefined();
-      const retainWeek = (jobId === "web-unit" && step.name === "Retain first C1 WebKit admission failure")
-        || (jobId === "ordinary-build" && artifact.name === "ordinary-spidermonkey-program");
-      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(retainWeek ? 7 : 1);
+      // A release takes the programs of a run on main, so those stay for a while.
+      const kept = artifact.name === "browser-program" ? "${{ github.event_name == 'push' && 30 || 1 }}" : 1;
+      if (String(step.uses).startsWith("actions/upload-artifact@")) expect(artifact["retention-days"]).toBe(kept);
       transfers++;
     }
   }
-  expect(transfers).toBeGreaterThan(15);
+  expect(transfers).toBeGreaterThan(2);
 });

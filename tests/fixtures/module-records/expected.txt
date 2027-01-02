@@ -1,0 +1,73 @@
+== alias-diamond
+1 x
+status 0
+== arguments-assignment-raw-eval
+status 1 SyntaxError
+== commonjs-failure-and-retry
+failed first
+loaded 2
+status 0
+== commonjs-require-order
+true 2 true 2
+status 0
+== const-write
+boot
+loaded 1
+call-error TypeError
+status 0
+== const-write-raw-eval
+TypeError
+1
+status 0
+== escaped-arguments
+42 number 3
+status 0
+== escaped-arguments-raw-eval
+42 number
+status 0
+== generated-name-collisions
+42 n i x number g a /programs/generated-name-collisions/main.mjs
+status 0
+== import-binding-writes
+writeImport TypeError
+updateImport TypeError
+writeNamespace TypeError
+neverCalled ok
+status 0
+== mock-then-import
+original replacement
+status 0
+== new-target-early-errors
+./direct.mjs SyntaxError
+./arrow.mjs SyntaxError
+./nested.mjs [ true, undefined ]
+status 0
+== new-target-raw-eval
+status 1 SyntaxError
+== operands-stay-where-they-were-written
+(x) => [1 != void 0, void 0 != 1, 1 === x, x === 1, null == x]
+status 0
+== per-directory-resolutions
+nested top! !top
+status 0
+== proto-commonjs-keys
+__proto__,constructor,default,plain 7 true
+status 0
+== proto-exports
+1 2 3 __proto__,constructor,toString
+status 0
+== replaced-eval
+loaded 1
+status 0
+== syntax-error-class
+./bad.mjs SyntaxError
+./arguments.mjs SyntaxError
+./link.mjs SyntaxError
+status 0
+== unlinked-by-a-child-of-commonjs
+status 1 Cannot find module './dep.mjs'
+== unlinked-by-commonjs
+status 1 Cannot find module './dep.mjs'
+== unlinked-by-the-module
+original missing
+status 0

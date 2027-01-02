@@ -1,8 +1,8 @@
 ## esbuild WebAssembly distribution
 
-Class **Host feature**. The distribution selector in
-`crates/bunwasm-runtime/src/install/resolve.rs` maps `esbuild` to the matching
-`esbuild-wasm` version. The original subprocess adapter in
+Class **Host feature**. The table in `crates/bunwasm-pm/src/platform_manifest.rs` maps
+`esbuild` to `esbuild-wasm` of the same version, and [the lockfile of a page](0044-page-lockfile.md)
+installs it. The original subprocess adapter in
 `crates/bunwasm-runtime/src/js/spawn.ts` accepts `node` as a guest runtime name.
 The original stdin adapters in `crates/bunwasm-runtime/src/js/node_fs.js`,
 `crates/bunwasm-runtime/src/natives.rs`,
@@ -36,9 +36,6 @@ physical capacity, so geometric growth can fall back to the remaining free pages
 Metadata remains within the original
 24 MiB connection buffer. Allocation range errors use WASI EFBIG, number 22;
 number 27 is EINTR and would make Rust retry a rejected write indefinitely.
-The original browser test adapter in `web/tests/stop-shell.ts` waits for an idle
-shell before submitting the next command. Ctrl-C text can appear before
-asynchronous worker cleanup finishes.
 The synchronous path reads the WASI descriptor without Rust stdin prefetching.
 The native WASI and host interfaces share a buffer, including bytes read ahead.
 This prevents Go's service loop from blocking JavaScript callbacks and preserves
@@ -51,9 +48,9 @@ files `lib/main.js`, `bin/esbuild`, `wasm_exec_node.js`, `wasm_exec.js`, and
 The package owns that Go runtime revision. Our test fixtures and subprocess
 changes are original adapters, separate from those upstream files.
 
-The worker-thread adapter now loads and starts separate guests. SharedArrayBuffer
-cannot cross those guest boundaries yet, so esbuild's synchronous worker backend
-still needs that follow-up. No package-specific environment override is installed.
+esbuild's synchronous calls ask a worker and wait for it with `Atomics.wait`. That works over
+[shared memory between workers](user-shared-objects.md). No package-specific environment override is
+installed.
 
 Filesystem visibility does not depend on timestamp comparisons or host I/O
 polling: the shared service owns namespace changes and the allocator, and shared

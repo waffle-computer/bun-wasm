@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 
 export interface Identity { pid: number; ppid: number }
 export interface ChildIdentity { handle: number; identity: Identity }
-export interface ThreadIdentity { identity: Identity; child: ChildIdentity; nested: Identity }
+/** `process` is the number of the process that the thread runs in, as the kernel tells it. */
+export interface ThreadIdentity { identity: Identity; process: number; child: ChildIdentity; nested: Identity }
 export interface IdentityTree { root: Identity; siblings: ChildIdentity[]; thread: ThreadIdentity }
 type ExitObservation = { kind: "creator"; identity: Identity; child: number } | { kind: "survivor"; before: Identity; after: Identity };
 
@@ -20,7 +21,8 @@ export function decodeExitObservation(value: unknown): ExitObservation {
 export function assertParentExit(creator: Identity, handle: number, before: Identity, after: Identity): void {
   assert.equal(before.pid, handle, "survivor must report its subprocess handle");
   assert.equal(before.ppid, creator.pid, "survivor must name its creation parent");
-  assert.deepEqual(after, before, "parent collection must preserve immutable process ancestry");
+  assert.equal(after.pid, before.pid, "survivor must keep its own number");
+  assert.notEqual(after.ppid, creator.pid, "survivor must name the parent that it has now");
 }
 
 export function decodeIdentity(value: unknown): Identity {
@@ -38,8 +40,9 @@ function decodeChild(value: unknown): ChildIdentity {
 }
 
 export function decodeThread(value: unknown): ThreadIdentity {
-  if (!value || typeof value !== "object" || !("identity" in value) || !("child" in value) || !("nested" in value)) throw new Error("Missing thread identity");
-  return { identity: decodeIdentity(value.identity), child: decodeChild(value.child), nested: decodeIdentity(value.nested) };
+  if (!value || typeof value !== "object" || !("identity" in value) || !("process" in value) || !("child" in value) || !("nested" in value)) throw new Error("Missing thread identity");
+  if (typeof value.process !== "number") throw new Error("Invalid process of a thread");
+  return { identity: decodeIdentity(value.identity), process: value.process, child: decodeChild(value.child), nested: decodeIdentity(value.nested) };
 }
 
 export function decodeTree(value: unknown): IdentityTree {
@@ -61,16 +64,16 @@ function assertIdentity(identity: Identity): void {
   assert.notEqual(identity.ppid, identity.pid, "process cannot be its own creation parent");
 }
 
-export function assertIdentityTree(tree: IdentityTree, virtualRoot = false): void {
+export function assertIdentityTree(tree: IdentityTree): void {
   assertIdentity(tree.root);
-  if (virtualRoot) assert.deepEqual(tree.root, { pid: 1, ppid: 0 }, "a fresh runtime must admit root 1/0");
   assert.equal(tree.siblings.length, 2);
   const children = tree.siblings.concat([tree.thread.child]);
   assert.equal(new Set(children.map(child => child.handle)).size, children.length, "ordinary children must have distinct handles");
   for (const child of children) {
     assertIdentity(child.identity);
     assert.equal(child.identity.pid, child.handle, "child process.pid must equal its handle");
-    assert.equal(child.identity.ppid, tree.root.pid, "child process.ppid must name the creating process, including inside a thread");
+    const creator = child === tree.thread.child ? tree.thread.process : tree.root.pid;
+    assert.equal(child.identity.ppid, creator, "child process.ppid must name the creating process, including inside a thread");
     assert.notEqual(child.identity.pid, tree.root.pid, "ordinary child needs a distinct process identity");
   }
   assert.deepEqual(tree.thread.identity, tree.root, "worker threads must retain their process identity");

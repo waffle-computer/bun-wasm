@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/resolver-tsconfig-and-invalidation",
-  "engines": ["quickjs", "jsc", "browser"]
-}

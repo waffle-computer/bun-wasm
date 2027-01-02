@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import type { WorkerCodec, WorkerCodecHooks, WorkerErrorData } from "./worker-error-data-types";
+import { messageLines, poll } from "./spawn-runtime-proc-fixture";
 
 const context = {
   ArrayBuffer, BigInt64Array, BigUint64Array, Blob, Boolean, Buffer, DataView, Date, DOMException,
@@ -21,9 +22,10 @@ const codecSource = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalTh
   new URL("../crates/bunwasm-runtime/src/js/worker_codec.ts", import.meta.url), "utf8")}`);
 
 type CodecRuntime = { create(hooks: WorkerCodecHooks): WorkerCodec };
-type CodecFactory = (internal: { primordials: { Boolean: BooleanConstructor }; native: typeof native; require: (name: string) => unknown }) => CodecRuntime;
+type CodecFactory = (internal: Pick<WorkerInternal, "primordials" | "web"> & { native: typeof native; require: (name: string) => unknown }) => CodecRuntime;
 type WorkerInternal = {
   primordials: { Boolean: BooleanConstructor };
+  web: Pick<typeof globalThis, "DOMException" | "Event" | "EventTarget" | "MessageEvent">;
   native: typeof native;
   realTimers: { setImmediate(): void };
   require(name: string): unknown;
@@ -54,16 +56,19 @@ function workerErrorData() {
     structured_clone: { structuredClone },
     worker_codec: {
       create(hooks: WorkerCodecHooks) {
-        const codecRuntime = codecFactoryValue({ primordials: internal.primordials, native, require: internal.require });
+        const codecRuntime = codecFactoryValue({ primordials: internal.primordials, web: internal.web, native, require: internal.require });
         if (!isCodecRuntime(codecRuntime)) throw new Error("Codec runtime was not created");
         implementation = codecRuntime.create(hooks);
         return implementation;
       },
     },
     net: {},
+    poll,
+    message_lines: messageLines,
   };
   const internal: WorkerInternal = {
     primordials: { Boolean },
+    web: { DOMException, Event, EventTarget, MessageEvent },
     native,
     realTimers: { setImmediate() {} },
     require(name: string) {

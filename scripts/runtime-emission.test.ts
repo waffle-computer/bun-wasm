@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript-api";
+import { createScriptEvaluation } from "../web/src/script-evaluation";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -327,7 +328,8 @@ test("minifying keeps every directive prologue of every runtime module, as a rea
 /** Whether `node` sits in code that a "use strict" directive of an enclosing function or the script makes strict. */
 function inStrictCode(node: ts.Node): boolean {
   for (let scope: ts.Node | undefined = node.parent; scope; scope = scope.parent) {
-    const body = ts.isFunctionLike(scope) ? (scope as ts.FunctionLikeDeclaration).body : ts.isSourceFile(scope) ? scope : undefined;
+    if (!ts.isSourceFile(scope) && !ts.isFunctionLike(scope)) continue;
+    const body = ts.isSourceFile(scope) ? scope : (scope as ts.FunctionLikeDeclaration).body;
     const statements = body && (ts.isBlock(body) || ts.isSourceFile(body)) ? body.statements : [];
     const first = statements[0];
     if (first && ts.isExpressionStatement(first) && ts.isStringLiteral(first.expression) && first.expression.text === "use strict") return true;
@@ -441,20 +443,6 @@ test("minifying rejects a module that does not start with its factory", () => {
   expect(compact("(42)\n").exitCode).not.toBe(0);
 });
 
-test("builtin helper prepares runnable globals from the TypeScript factory", async () => {
-  const directory = join(source, "builtins");
-  const result = Bun.spawnSync(["bash", join(root, "scripts/test-bun-builtins.sh"), "--prepare-only", directory], {
-    stdout: "pipe", stderr: "pipe",
-  });
-  expect(result.exitCode).toBe(0);
-  const { runInNewContext } = await import("node:vm");
-  const globals = runInNewContext(readFileSync(join(directory, "globals.js"), "utf8"), { Buffer })();
-  expect(Object.isFrozen(globals)).toBe(true);
-  expect(globals.Buffer).toBe(Buffer);
-  expect(globals.Array.isArray([])).toBe(true);
-  expect(JSON.parse(readFileSync(join(directory, "catalog.json"), "utf8"))).toBeDefined();
-});
-
 test("converted byte sink keeps its factory and copied-buffer behavior", async () => {
   const { runInNewContext } = await import("node:vm");
   const generated = emit(join(root, "crates/bunwasm-runtime/src/js/array_buffer_sink.ts"));
@@ -487,28 +475,30 @@ test("converted Function adapter preserves construction and module origins", asy
   const generated = emit(join(root, "crates/bunwasm-runtime/src/js/function.ts"));
   const factory = runInContext(generated, context);
   const resolutions: unknown[][] = [];
+  context.__bunwasm_dynamicImport = (from: string) => async (specifier: unknown, options: unknown) => {
+    resolutions.push([specifier, from, options]);
+    return { path: "/loaded.ts" };
+  };
   const internal = {
     primordials: { Boolean },
     native: {
-      engine: "quickjs",
+      ...createScriptEvaluation(source => runInContext(source, context), () => null),
+      prepareVersion: 6, now: () => performance.now(),
       prepareFunction: (strings: string[]) => JSON.stringify(strings.map(source => ({
         version: 6, alreadyPrepared: false, edits: source.includes("import") ? [source.indexOf("import"), 6, 16] : [],
         columns: [], fallback: null, spreadEval: 0, unhookedAwaitUsing: 0,
       }))),
-      resolveImport(...args: unknown[]) { resolutions.push(args); return "/loaded.ts"; },
-      importModule: async (path: string) => ({ path }),
     },
     mainPath: "/entry.ts",
-    require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => "/entry.ts" }) }),
+    require: () => () => "/entry.ts",
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   };
   runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/source_prepare.ts")), context)(internal);
-  runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/import_requests.ts")), context)(internal);
   factory(internal);
   expect(runInContext('new Function("return 7")()', context)).toBe(7);
   expect(() => runInContext('new Function("return @")', context)).toThrow();
   expect(await runInContext('new Function("return import(\\"./leaf\\")")()', context)).toEqual({ path: "/loaded.ts" });
-  expect(resolutions).toEqual([["./leaf", "/entry.ts", "inferred"]]);
+  expect(resolutions).toEqual([["./leaf", "/entry.ts", undefined]]);
 });
 
 test("prepared spread eval preserves concurrent context and iterable semantics", async () => {
@@ -522,7 +512,7 @@ test("prepared spread eval preserves concurrent context and iterable semantics",
   });
   const evaluated = "(async () => { await 0; return globalThis.__bunwasmSpreadFrame(); })()";
   const native = {
-    engine: "host", contextHooks: true, prepareVersion: 6,
+    engine: "host", contextHooks: true, prepareVersion: 6, now: () => performance.now(),
     preparedColumns: new Map(),
     prepareSource(source: string) {
       const values = source.indexOf("values");
@@ -538,7 +528,7 @@ test("prepared spread eval preserves concurrent context and iterable semantics",
     primordials: { Boolean },
     native,
     mainPath: "/spread.ts",
-    require: () => ({ "bun:jsc": () => ({ callerSourceOrigin: () => "/spread.ts" }) }),
+    require: () => () => "/spread.ts",
     defineGlobal(name: string, value: unknown) { context[name] = value; },
   };
   const install = runInContext(emit(join(root, "crates/bunwasm-runtime/src/js/source_prepare.ts")), context);

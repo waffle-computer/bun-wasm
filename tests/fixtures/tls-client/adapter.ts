@@ -7,6 +7,7 @@ import { domainToASCII, fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import * as util from "node:util";
 import { expect } from "bun:test";
+import { runtimeInternal } from "../../../scripts/runtime-module";
 
 const root = new URL("../../../", import.meta.url);
 const runtime = new URL("crates/bunwasm-runtime/src/js/", root);
@@ -113,7 +114,9 @@ export function adapter() {
     return loaded;
   }
   const native = {
-    hostCaps: { connect: true, listen: false, fetch: false }, domainToASCII, getAsyncContext: () => undefined,
+    tlsRoots: () => [Uint8Array.of(1, 2, 3)],
+    domainToASCII, getAsyncContext: () => undefined,
+    hostWants: () => new Uint8Array(0),
     hostConnect(host: string, port: number) { counters.opens++; return host && port ? counters.opens : -1; },
     hostWrite(_handle: number, bytes: Uint8Array) {
       if (!state.tcpReady) return -2;
@@ -186,6 +189,7 @@ export function adapter() {
       if (name === "websocket") return { clientClass: () => class {} };
       if (name === "net_address") return { ...objectModule(load(name)), isIP };
       if (name === "http_common") return {};
+      if (name === "node_checks") return runtimeInternal().require(name);
       return load(name);
     },
   };

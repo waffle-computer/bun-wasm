@@ -7,14 +7,16 @@ import * as nodeUtil from "node:util";
 import { createContext, runInContext, type Context } from "node:vm";
 import { createScriptEvaluation } from "../../src/script-evaluation.ts";
 import { isWasmMemoryBuffer, transferArrayBuffers } from "../../src/buffer-transfer.ts";
+import { fakeInotify, In } from "../../../scripts/inotify-fake.ts";
 import { createNodeAsyncContext } from "../../scripts/async-context.ts";
+import { observePromise } from "../../src/promise-reactions.ts";
 import { builtinsSource, engineHostSource } from "./engine-host-context.ts";
 import { CASES, RETIREMENT } from "./io-resource-scenarios.ts";
 
 // Pump-driven resource callbacks (fs.watch, child IPC, Bun.spawn, process.stdin, Bun.serve) on
 // the maintained modules, net.js's scheduler, events.ts and the shipped stream core, over
 // engine-host.js with bootstrap.js's context, timers and ticks. The host's own pump enters each
-// turn at the root frame. Only the native ABI is a fixture: watch records, descriptor reads and
+// turn at the root frame. Only the native ABI is a fixture: inotify, descriptor reads and
 // writes, process start and wait, and one accepted HTTP connection.
 //
 // Modes: `hooks` (the host's frame slot) and `native` (a native continuation provider, which the
@@ -24,7 +26,7 @@ import { CASES, RETIREMENT } from "./io-resource-scenarios.ts";
 
 const MODULES = [
   "resource_frame", "events", "http_common", "net_port", "net_listener", "net_address", "net_hostname", "tls_transport", "http_response",
-  "serve_status_text", "serve_request_lifetime", "io_pump", "net", "fs_options", "fs_watch", "child_ipc", "spawn", "node_stream_core", "process_stdin",
+  "serve_status_text", "serve_request_lifetime", "poll", "io_pump", "net", "fs_options", "fs_watch", "message_lines", "child_ipc", "spawn", "node_stream_core", "live_input", "input_source", "process_stdin",
 ];
 const runtime = new URL("../../../crates/bunwasm-runtime/src/js/", import.meta.url);
 const JAVASCRIPT = new Set(["net", "node_stream_core"]);
@@ -32,7 +34,7 @@ const JAVASCRIPT = new Set(["net", "node_stream_core"]);
 // bootstrap.js from runInContext through its timer, immediate and tick queues.
 function bootstrapSource(): string {
   const bootstrap = readFileSync(new URL("bootstrap.js", runtime), "utf8");
-  const start = bootstrap.indexOf("  function runInContext(context, fn, thisArg, args) {");
+  const start = bootstrap.indexOf("  const runInContext = function ");
   const end = bootstrap.indexOf("  function queueMicrotask(callback) {", start);
   assert(start >= 0 && end > start);
   return `${bootstrap.slice(start, end)}
@@ -41,39 +43,34 @@ function bootstrapSource(): string {
 
 function hostContext(native: boolean): Context {
   const context = createContext({
-    assert, TextEncoder, TextDecoder, URL, Blob, MessageChannel, AbortSignal, AbortController, setTimeout, clearTimeout,
-    queueMicrotask, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, SLOT_NAMES: [], memoryViews: () => ({}),
+    assert, Uint8Array, TextEncoder, TextDecoder, URL, Blob, MessageChannel, AbortSignal, AbortController, setTimeout, clearTimeout,
+    queueMicrotask, observePromise, createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, memoryViews: () => ({}),
     EventEmitter, Buffer, nodePath, nodeUtil, Request, Response, Headers, ReadableStream, DOMException, structuredClone, WeakRef,
-    provider: native ? createNodeAsyncContext() : undefined,
+    provider: native ? createNodeAsyncContext() : undefined, kernel: fakeInotify(), change: [In.MODIFY],
   });
   const queueSource = readFileSync(new URL("immediate_queue.ts", runtime), "utf8");
   context.immediateQueueFactory = runInContext(stripTypeScriptTypes(queueSource), context);
   runInContext(`${engineHostSource()}
     const host = new EngineHost({ instance: { exports: {} }, asyncContext: provider }, () => {});
     host.pendingAsync = 1; host.schedule = () => {}; host.uncaught = error => { throw error; };
-    // Watch records for the first watcher opened; watches[n] for the nth.
-    const state = { reads: [], watch: [], closed: [], writable: false, fd: 10, started: 0, exited: false, accepted: [8], input: [] };
-    state.watches = [];
-    const native = Object.assign(host.valueNatives(), {
-      hostCaps: { proc_spawn: true }, now: () => Date.now(), flushOutput() {}, wake() {},
+    const FIRST_WATCH = 40;
+    const state = { reads: [], closed: [], writable: false, fd: 10, exited: false, accepted: [8], input: [] };
+    const native = Object.assign(host.valueNatives(), kernel.native, {
+      now: () => Date.now(), wake() {},
       platformInfo: { version: "control" }, domainToASCII: value => value,
       isatty: () => false, cwd: () => "/work", stat: () => ({ mode: 0o040755 }), fstat: () => ({ mode: 0o010000 }),
-      fsWatchResolve: () => [1, ""],
-      fsWatchOpenFd: () => 40 + state.watches.push(state.watches.length ? [] : state.watch) - 1,
-      fsWatchDropFd: () => {},
-      fsWatchReady: () => state.watches.some(records => records.length > 0),
-      fsWatchRead: id => state.watches[id - 40].shift() ?? -6,
-      fsWatchNext: () => {
-        const index = state.watches.findIndex(records => records.length > 0);
-        return index < 0 ? -6 : [40 + index, state.watches[index].shift()];
+      procRead: fd => {
+        if (fd >= FIRST_WATCH) return kernel.native.procRead(fd);
+        const next = state.reads.shift() ?? -6;
+        if (next instanceof Error) throw next;
+        // The kernel's bytes have a buffer of their own, which a stream may take.
+        return typeof next === "number" ? next : new Uint8Array(next);
       },
-      fsWatchClose: id => { state.closed.push(id); state.watches[id - 40]?.splice(0); return 0; },
-      procRead: () => { const next = state.reads.shift() ?? -6; if (next instanceof Error) throw next; return next; },
       procWrite: (_fd, bytes) => state.writable ? bytes.length : -6,
-      procClose: fd => { state.closed.push(fd); return 0; }, procPoll: () => new Uint8Array(),
-      procPipe: () => [state.fd++, state.fd++], procAccess: () => 0, procSpawn: () => 101, procJobOf: () => 3, procStartStatus: () => state.started,
-      procWait: () => state.exited === true ? [0, 0] : state.exited || -6, procWaitJob: () => [0, 0], procKill: () => 0, procKillJob: () => 0,
-      hostListen: () => 7, hostLocalPort: () => 1234, hostAccept: () => state.accepted.shift() ?? -2,
+      procClose: fd => { if (fd >= FIRST_WATCH) return kernel.native.procClose(fd); state.closed.push(fd); return 0; }, procPoll: () => 0,
+      procPipe: () => [state.fd++, state.fd++], procSpawn: () => 101,
+      procWait: () => state.exited ? [0, 0] : -6, procKill: () => 0,
+      hostWants: () => new Uint8Array(0), hostListen: () => 7, hostLocalPort: () => 1234, hostAccept: () => state.accepted.shift() ?? -2,
       hostRead: () => state.input.shift() ?? -2, hostWrite: (_id, bytes) => bytes.length,
       hostPeerAddr: () => '{"address":"127.0.0.1","port":1235,"family":"IPv4"}',
       hostClose: id => { state.closed.push(id); return 0; },
@@ -83,6 +80,7 @@ function hostContext(native: boolean): Context {
     host.native = native;
     const modules = {
       immediate_queue: immediateQueueFactory(),
+      streams: { ReadableStream },
       events: EventEmitter, buffer: { Buffer }, path: nodePath,
       process: Object.assign(new EventEmitter(), { env: {}, execPath: "bun", execArgv: [], cwd: () => "/work" }),
       package_scripts: { spawnArguments: argv => argv }, websocket: { clientClass: () => undefined },
@@ -92,7 +90,8 @@ function hostContext(native: boolean): Context {
       primordials: { Boolean },
       native, builtinFactories: {}, web: { Request, Response, Headers, ReadableStream, DOMException, AbortController },
       require: name => modules[name] ?? {},
-      builtin: name => name === "node:stream" ? modules.stream : name === "node:process" ? { nextTick: internal.nextTick, env: {}, emitWarning() {} }
+      promiseThen: (promise, fulfilled, rejected) => native.promiseThen(promise, fulfilled, rejected),
+      builtin: name => name === "node:stream" ? modules.stream : name === "node:fs" ? { ReadStream: modules.ReadStream } : name === "node:process" ? { nextTick: internal.nextTick, env: {}, emitWarning() {} }
         : name === "node:buffer" ? { Buffer } : name === "node:events" ? modules.events : nodeUtil,
       pumpSignals: () => false, handleUncaught: error => { throw error; }, printError: error => { throw error; },
       describe: String, toUint8: value => value, concatBytes: chunks => Buffer.concat(chunks),
@@ -116,9 +115,12 @@ function hostContext(native: boolean): Context {
     runInContext(`modules[${JSON.stringify(module)}] = factory(internal);`, context);
   }
   runInContext(`modules.stream = modules.node_stream_core.Stream;
+    modules.ReadStream = class ReadStream extends modules.stream.Readable {
+      constructor() { super({ highWaterMark: 65536, autoDestroy: false }); }
+      _construct(callback) { callback(); }
+    };
     const files = { statSync() {}, toPath: path => path, absolute: path => path };
-    const { watch } = modules.fs_watch(files);
-    const record = new Uint8Array([1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);`, context);
+    const { watch } = modules.fs_watch(files);`, context);
   return context;
 }
 

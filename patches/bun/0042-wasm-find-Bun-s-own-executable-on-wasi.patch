@@ -1,0 +1,30 @@
+From 73ad6814ed27d0c8c85256f2316f220b3eff4836 Mon Sep 17 00:00:00 2001
+From: Shaul Lavochkin <shaul9191@gmail.com>
+Date: Thu, 24 Dec 2026 22:36:49 +0200
+Subject: [PATCH 42/42] wasm: find Bun's own executable on wasi
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/bun_core/util.rs | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/bun_core/util.rs b/src/bun_core/util.rs
+index 3c3f0686..031bdc26 100644
+--- a/src/bun_core/util.rs
++++ b/src/bun_core/util.rs
+@@ -2749,7 +2749,15 @@ fn os_entropy(bytes: &mut [u8]) {
+ pub fn self_exe_path() -> crate::CrateResult<&'static ZStr> {
+     static CELL: Once<crate::CrateResult<ZBox>> = Once::new();
+     let r = CELL.get_or_init(|| {
++        #[cfg(not(target_os = "wasi"))]
+         let path = std::env::current_exe().map_err(|_| crate::CrateError::Unexpected)?;
++        // The standard library has no `current_exe` there. A companion program such as the package
++        // manager has Bun's own path as its `argv[0]`.
++        #[cfg(target_os = "wasi")]
++        let path = match std::env::args_os().next().map(std::path::PathBuf::from) {
++            Some(bun) if bun.is_absolute() => bun,
++            _ => std::fs::read_link("/proc/self/exe").map_err(|_| crate::CrateError::Unexpected)?,
++        };
+         // Symlink resolution: Rust's
+         // `current_exe()` already resolves on Linux (`readlink /proc/self/exe`),
+         // but on Darwin it returns the raw `_NSGetExecutablePath` result and on

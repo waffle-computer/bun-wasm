@@ -9,10 +9,6 @@ try {
     const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(site), "toString");
     assert(descriptor);
     assert.equal(descriptor.enumerable, false);
-    if (process.env.BUNWASM_TEST_HOST === "native") {
-      assert.equal(descriptor.configurable, true);
-      assert.equal(descriptor.writable, true);
-    }
     assert.equal(typeof descriptor.value, "function");
     const text = site.toString();
     assert.equal(String(site), text);
@@ -20,7 +16,6 @@ try {
     const file = site.getScriptNameOrSourceURL() || site.getFileName();
     assert(file);
     assert(text.includes(file), text);
-    if (process.env.BUNWASM_TEST_HOST === "native") assert.equal(file, "/index.ts");
     assert.deepEqual(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(site), "toString"), descriptor);
     return { text };
   };

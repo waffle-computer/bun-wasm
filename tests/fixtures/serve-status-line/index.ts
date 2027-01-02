@@ -2,7 +2,7 @@
 import net from "node:net";
 
 const cases: [number, string | undefined][] = [[200, undefined], [200, ""], [200, "Fine"], [404, undefined], [599, undefined], [299, ""]];
-await using server = Bun.serve({
+using server = Bun.serve({
   port: 0,
   fetch(req) {
     const [status, statusText] = cases[Number(new URL(req.url).pathname.slice(1))];

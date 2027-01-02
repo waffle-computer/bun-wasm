@@ -1,3 +1,0 @@
-queued alive 143
-reported 143
-handled are released true

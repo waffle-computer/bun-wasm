@@ -1,11 +1,6 @@
 //! Module sources: reading, transpiling and classifying files, the
 //! CommonJS wrapper, the ESM prologue, wrapper modules for non-ES modules,
-//! and the embedded JS polyfills. Engine-agnostic; the engine-facing glue is
-//! the linked engine program's `ModuleHost` implementation.
-//!
-//! Every non-ESM module (built-ins, CommonJS, JSON, text) is exposed to ESM
-//! importers through a tiny generated wrapper module that re-exports the keys
-//! of an object handed over through the wrapper's `import.meta.m`.
+//! and the embedded JS polyfills.
 
 #[path = "binary_digest.rs"]
 mod binary_digest;
@@ -198,7 +193,7 @@ pub fn resolve_error(
 /// A transpiler failure, reported like Bun's build errors: the offending
 /// source line, a caret, `error: message` and the location. The transpiler
 /// formats each error as `file:line:col: message`.
-fn build_error(report: &str, source: &str) -> NativeError {
+pub(crate) fn build_error(report: &str, source: &str) -> NativeError {
     let (message, text) = formatted_report(report, source, "error");
     NativeError::error(message)
         .prop("name", "BuildError")
@@ -245,12 +240,14 @@ fn formatted_report(report: &str, source: &str, label: &str) -> (String, String)
 
 /// Split `file:line:col: message`.
 fn parse_location(entry: &str) -> Option<(&str, usize, usize, &str)> {
-    let (location, message) = entry.split_once(": ")?;
-    let mut parts = location.rsplitn(3, ':');
-    let col = parts.next()?.parse().ok()?;
-    let line = parts.next()?.parse().ok()?;
-    let file = parts.next()?;
-    Some((file, line, col, message))
+    // A file's name can hold the separator too, as the address of a `data:` module does.
+    entry.match_indices(": ").find_map(|(at, separator)| {
+        let mut parts = entry[..at].rsplitn(3, ':');
+        let col = parts.next()?.parse().ok()?;
+        let line = parts.next()?.parse().ok()?;
+        let file = parts.next()?;
+        Some((file, line, col, &entry[at + separator.len()..]))
+    })
 }
 
 /// Lines that start an ES module statement. Crude, but the real transpiler
@@ -372,6 +369,14 @@ pub(crate) fn esm_prologue(source: &str) -> String {
     prologue
 }
 
+/// How a module is read without an import attribute.
+pub(crate) fn module_loader(path: &str) -> SourceLoader {
+    if crate::data_url::is_data_url(path) {
+        return crate::data_url::loader(path);
+    }
+    SourceLoader::from_path(path)
+}
+
 fn read_stdin() -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes)?;
@@ -379,21 +384,23 @@ fn read_stdin() -> std::io::Result<Vec<u8>> {
 }
 
 impl State {
-    /// The registration record of the ES module `name` (its prepared `code`), as a script
-    /// expression or, `as_module`, as an ES module default-exporting it.
-    #[cfg(any(feature = "engine-split", feature = "engine-host"))]
-    pub fn module_record(
-        &self,
-        name: &str,
-        code: &str,
-        as_module: bool,
-    ) -> Result<String, NativeError> {
-        let source = esm_source(self, name, code);
-        let out = match as_module {
-            true => self.transpiler.register_module(&source, name),
-            false => self.transpiler.register(&source, name),
-        }
-        .map_err(|error| module_compile_error(error, &source))?;
+    /// An ES module that exports the registration record for the prepared source.
+    pub fn module_record(&self, name: &str, code: &str) -> Result<String, NativeError> {
+        // Keep the worker startup hook in the mapped prologue so the first line stays line 1.
+        let entry = self.eval_entry.borrow();
+        let entry = entry.as_ref().filter(|_| name == *self.main.borrow());
+        let extra = entry.map_or("", |entry| entry.prologue.as_str());
+        let prologue = module_prologue(self, name, code, extra);
+        let out = self
+            .transpiler
+            .register_module(
+                &prologue,
+                code,
+                name,
+                entry,
+                self.print_eval && entry.is_some(),
+            )
+            .map_err(|error| module_compile_error(error, code))?;
         self.positions
             .borrow_mut()
             .entry(name.to_owned())
@@ -406,33 +413,6 @@ impl State {
         Ok(out.code)
     }
 
-    #[cfg(feature = "engine-split")]
-    pub fn lower_script(&self, source: &str, filename: &str) -> Result<String, NativeError> {
-        if !source.contains("import") {
-            return Ok(source.to_owned());
-        }
-        let imports = self
-            .transpiler
-            .module_imports(source, filename)
-            .map_err(|message| build_error(&message, source))?;
-        let replacement = format!(
-            "__bunwasm_import({})",
-            serde_json::to_string(filename).unwrap()
-        );
-        let mut code = String::with_capacity(source.len());
-        let mut previous = 0;
-        for import in imports {
-            if !matches!(import.kind, crate::transpiler::ModuleImportKind::Dynamic) {
-                continue;
-            }
-            code.push_str(&source[previous..import.start]);
-            code.push_str(&replacement);
-            previous = import.end;
-        }
-        code.push_str(&source[previous..]);
-        Ok(code)
-    }
-
     /// Read, transpile and classify a file. Ordinary results stay cached while
     /// content is unchanged; binary-qualified loaders requalify on every load.
     pub fn load_source(&self, path: &str) -> Result<(Rc<str>, Format), NativeError> {
@@ -443,7 +423,7 @@ impl State {
     /// [`Self::load_source`] for `require()`'s format check (`moduleFormat`): when the file is
     /// CommonJS, the compile that follows in the same synchronous step may reuse this read
     /// ([`Self::load_source_once`]). Import graphs are prepared across promise callbacks, so
-    /// their checks (`hostModuleRecord`, the split engines' module sources) never arm it.
+    /// their checks (`hostModuleRecord`) never arm it.
     pub fn probe_source(&self, path: &str) -> Result<(Rc<str>, Format), NativeError> {
         let loaded = self.load_source(path)?;
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
@@ -476,28 +456,34 @@ impl State {
     }
 
     fn read_source(&self, path: &str) -> Result<(Rc<str>, Format), NativeError> {
-        if let Some(code) = self.load_text_module(path)? {
+        self.watch_module(path);
+        let typed = self.typed_module(path);
+        if let Some(module) = &typed
+            && let Some(code) = module.text_source()?
+        {
             return Ok((Rc::from(code), Format::Esm));
         }
+        let file = typed.as_ref().map_or(path, |module| &module.path);
         let stdin = self.main_arg.borrow().as_str() == "-" && self.main.borrow().as_str() == path;
         let cacheable =
             !oxc_memory::depends_on_binary(path) && !rolldown_memory::depends_on_binary(path);
-        if stdin && let Some(hit) = self.sources.borrow().get(path) {
+        if (stdin || self.eval_entry.borrow().is_some() && path == *self.main.borrow())
+            && let Some(hit) = self.sources.borrow().get(path)
+        {
             return Ok(hit.clone());
         }
         let input = if stdin {
-            read_stdin()
+            read_stdin().map_err(|error| crate::natives::io_error(error, "open", Some(path)))
         } else {
-            std::fs::read(path)
+            crate::data_url::read_module(file)
         };
         let raw = match input {
             Ok(raw) => raw,
-            // A virtual module (`[eval]`) has no file behind it.
             Err(e) => {
                 let cached = cacheable
                     .then(|| self.sources.borrow().get(path).cloned())
                     .flatten();
-                return cached.ok_or_else(|| crate::natives::io_error(e, "open", Some(path)));
+                return cached.ok_or(e);
             }
         };
         self.revalidate(path, &raw);
@@ -506,14 +492,14 @@ impl State {
         }
         let raw = String::from_utf8(raw)
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        let loader = if stdin {
-            SourceLoader::Ts
-        } else {
-            SourceLoader::from_path(path)
+        let loader = match &typed {
+            Some(module) => module.loader,
+            None if stdin => SourceLoader::Ts,
+            None => module_loader(file),
         };
         let (code, format) = match loader {
             SourceLoader::Json => (raw, Format::Json),
-            SourceLoader::Text if path.ends_with(".html") => (raw, Format::Html),
+            SourceLoader::Text if file.ends_with(".html") => (raw, Format::Html),
             SourceLoader::Text => (raw, Format::Text),
             SourceLoader::Jsonc => {
                 let value = if raw.trim().is_empty() {
@@ -528,9 +514,8 @@ impl State {
                 (source, Format::Cjs)
             }
             _ => {
-                let out = self.prepare_javascript(&raw, path, loader)?;
-                let format = self.detect_format(path, &out.code, out.module_kind);
-                #[cfg(feature = "engine-host")]
+                let out = self.prepare_javascript(&raw, file, loader)?;
+                let format = self.detect_format(file, &out.code, out.module_kind);
                 self.source_imports
                     .borrow_mut()
                     .insert(path.to_owned(), out.imports.into());
@@ -603,6 +588,9 @@ impl State {
             None if has_esm_syntax(code) || has_top_level_await(code) => return Format::Esm,
             _ => {}
         }
+        if crate::data_url::is_data_url(path) {
+            return Format::Esm;
+        }
         // `"type": "module"` makes even syntax-free files ESM.
         match self.resolver.package_type_is_module(path) {
             Some(true) => Format::Esm,
@@ -621,13 +609,7 @@ impl State {
 
     /// `column` on `line` of `file` after a stack-frame column rule, read without copying the
     /// line out (crate::source_column). A missing line leaves the column unchanged.
-    pub fn source_column(
-        &self,
-        rule: crate::source_column::Rule,
-        file: &str,
-        line: usize,
-        column: usize,
-    ) -> usize {
+    pub fn source_column(&self, file: &str, line: usize, column: usize) -> usize {
         let Some(index) = line.checked_sub(1) else {
             return column;
         };
@@ -637,9 +619,7 @@ impl State {
         let generation = self.source_generation.get();
         let mut cache = self.source_columns.borrow_mut();
         let source = cache.get_or_insert(file, generation, &text);
-        source
-            .apply_column(&text, rule, index, column)
-            .unwrap_or(column)
+        source.apply_column(&text, index, column).unwrap_or(column)
     }
 
     fn source_text(&self, file: &str) -> Option<Rc<str>> {
@@ -664,7 +644,7 @@ impl State {
         {
             return Some(text.clone());
         }
-        let raw = std::fs::read(path).ok()?;
+        let raw = crate::data_url::read_module(&self.module_path(path)).ok()?;
         if self.source_digests.borrow().get(path) != Some(&self.source_digest(&raw)) {
             return None;
         }
@@ -680,7 +660,6 @@ impl State {
     }
 
     /// Remember that `lines` lines were injected above line 1 of `path`.
-    #[cfg(feature = "engine-host")]
     pub fn record_line_offset(&self, path: &str, lines: u32) {
         self.positions
             .borrow_mut()
@@ -693,9 +672,8 @@ impl State {
     /// [`crate::Transpiler::esm_to_cjs`] for `path`, with its source map
     /// recorded as the file's [`PositionMap::converted`] map (when the file is
     /// also imported as a real ES module, that copy's positions win).
-    #[cfg(feature = "engine-host")]
     pub fn esm_as_cjs(&self, path: &str) -> Result<crate::transpiler::Transpiled, NativeError> {
-        if let Ok(raw) = std::fs::read(path) {
+        if let Ok(raw) = crate::data_url::read_module(path) {
             self.revalidate(path, &raw);
         }
         if let Some(hit) = self.cjs_sources.borrow().get(path) {
@@ -718,7 +696,6 @@ impl State {
         Ok(out)
     }
 
-    #[cfg(feature = "engine-host")]
     pub fn host_imports(
         &self,
         path: &str,
@@ -760,7 +737,6 @@ impl State {
         self.positions.borrow_mut().remove(path);
         self.last_original.borrow_mut().take();
         self.sources_changed();
-        #[cfg(feature = "engine-host")]
         {
             self.source_imports.borrow_mut().remove(path);
             self.cjs_sources.borrow_mut().remove(path);
@@ -769,7 +745,6 @@ impl State {
 
     /// Remember that `path` was loaded as an ES module: its frames map through
     /// that copy's positions, not a converted CommonJS copy's.
-    #[cfg(feature = "engine-host")]
     pub fn record_module(&self, path: &str) {
         let mut positions = self.positions.borrow_mut();
         let entry = positions.entry(path.to_owned()).or_default();
@@ -816,42 +791,12 @@ pub fn polyfill_source(name: &str) -> Option<&'static str> {
     POLYFILLS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
-#[cfg(feature = "engine-split")]
-fn is_plain_identifier(key: &str) -> bool {
-    !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-}
-
-#[cfg(feature = "engine-split")]
-/// Wrapper ESM source re-exporting `import.meta.m` (default) and its keys.
-pub fn wrapper_source(keys: &[String]) -> String {
-    let mut src =
-        String::from("const m = import.meta.m.value; export default import.meta.m.default;\n");
-    let mut exports = Vec::new();
-    for (i, key) in keys.iter().enumerate() {
-        if key == "default" || key == "__esModule" || !is_plain_identifier(key) {
-            continue;
-        }
-        src.push_str(&format!("const e{i} = m[{key:?}];\n"));
-        exports.push(format!("e{i} as {key:?}"));
-    }
-    if !exports.is_empty() {
-        src.push_str(&format!("export {{ {} }};\n", exports.join(", ")));
-    }
-    src
-}
-
-/// ESM source for a module file: the prologue (recorded for stack-position
-/// fixups) plus the code.
-pub fn esm_source(state: &State, name: &str, code: &str) -> String {
-    esm_source_with(state, name, code, "")
-}
-
-/// [`esm_source`] with `extra` code put first on line 1 (the host engine's
-/// `import.meta` set-up).
+/// Prefix a module with the host or worker setup and record its position shift.
 pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> String {
+    module_prologue(state, name, code, extra) + code
+}
+
+fn module_prologue(state: &State, name: &str, code: &str, extra: &str) -> String {
     let entry = !state.main_arg.borrow().is_empty() && name == state.main.borrow().as_str();
     let worker = if entry {
         "import.meta.__bunwasm_workerEntry?.(); "
@@ -859,46 +804,39 @@ pub fn esm_source_with(state: &State, name: &str, code: &str, extra: &str) -> St
         ""
     };
     let prologue = format!("{extra}{worker}{}", esm_prologue(code));
-    #[cfg(feature = "engine-host")]
     state.record_module(name);
     state.record_prologue(name, prologue.chars().count());
-    format!("{prologue}{code}")
+    prologue
 }
 
-/// Register `-e` code as the module `<cwd>/[eval]`; returns (name, source).
-pub fn eval_entry(state: &State, code: &str) -> (String, String) {
-    let name = format!("{}/[eval]", state.cwd().trim_end_matches('/'));
+/// Replace the source of the virtual entry before the host imports it.
+pub fn eval_entry(state: &State, code: &str, entry: crate::transpiler::EvalEntry) {
+    state.eval_entry.replace(Some(entry));
     state
         .sources
         .borrow_mut()
-        .insert(name.clone(), (Rc::from(code), Format::Esm));
+        .insert(state.main.borrow().clone(), (Rc::from(code), Format::Esm));
     state.sources_changed();
-    let source = esm_source(state, &name, code);
-    (name, source)
 }
 
 #[cfg(test)]
 mod tests {
     include!("magic_string_encoded_tests.rs");
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_polyfill_registration_and_dispatch() {
         crate::engine_host::polyfill_tests::registration_and_dispatch();
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_polyfill_source_and_errors() {
         crate::engine_host::polyfill_tests::source_and_errors();
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_polyfill_string_wire_and_result_ownership() {
         crate::engine_host::polyfill_tests::string_wire_and_result_ownership();
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_polyfill_reentry() {
         crate::engine_host::polyfill_tests::reentry();
@@ -958,64 +896,38 @@ mod tests {
         assert_eq!(positions.original_position(2, 1), (4, 6));
     }
 
-    #[cfg(feature = "engine-split")]
     struct RecordTranspiler;
 
-    #[cfg(feature = "engine-split")]
     impl crate::Transpiler for RecordTranspiler {
         fn transpile(&self, source: &str, _: &str, _: SourceLoader) -> Result<String, String> {
             Ok(source.to_owned())
         }
 
-        fn register(&self, source: &str, _: &str) -> Result<crate::Transpiled, crate::RecordError> {
+        fn register_module(
+            &self,
+            prologue: &str,
+            source: &str,
+            _: &str,
+            _: Option<&crate::transpiler::EvalEntry>,
+            _: bool,
+        ) -> Result<crate::Transpiled, crate::RecordError> {
             Ok(crate::Transpiled {
-                code: source.to_owned(),
+                code: format!("{prologue}{source}"),
                 mappings: Some("AAAA".into()),
                 ..Default::default()
             })
         }
-
-        fn module_imports(
-            &self,
-            source: &str,
-            _: &str,
-        ) -> Result<Vec<crate::transpiler::ModuleImport>, String> {
-            Ok(source
-                .match_indices("import")
-                .map(|(start, _)| crate::transpiler::ModuleImport {
-                    start,
-                    end: start + 6,
-                    kind: crate::transpiler::ModuleImportKind::Dynamic,
-                })
-                .collect())
-        }
     }
 
-    #[cfg(feature = "engine-split")]
     #[test]
     fn module_records_use_the_native_module_prologue_and_remember_map() {
         let state = State::new(Vec::new(), Box::new(RecordTranspiler));
         let source = "console.log(require('fs'), import.meta.url);";
         assert_eq!(
-            state.module_record("/m.mjs", source, false).unwrap(),
-            esm_source(&state, "/m.mjs", source)
+            state.module_record("/m.mjs", source).unwrap(),
+            esm_source_with(&state, "/m.mjs", source, "")
         );
         assert!(state.positions.borrow()["/m.mjs"].record.is_some());
-    }
-
-    #[cfg(feature = "engine-split")]
-    #[test]
-    fn script_import_rewrite_keeps_arguments_newlines_and_unicode() {
-        let state = State::new(Vec::new(), Box::new(RecordTranspiler));
-        let source = "/* 🥞 */ import\n('./a.mjs', options);\nimport('./b.mjs');";
-        assert_eq!(
-            state.lower_script(source, "/a\"b.cjs").unwrap(),
-            "/* 🥞 */ __bunwasm_import(\"/a\\\"b.cjs\")\n('./a.mjs', options);\n__bunwasm_import(\"/a\\\"b.cjs\")('./b.mjs');"
-        );
-        assert_eq!(
-            state.lower_script("console.log(1);", "/m.cjs").unwrap(),
-            "console.log(1);"
-        );
     }
 
     struct MappedTranspiler;
@@ -1080,14 +992,11 @@ mod tests {
         let state = State::new(Vec::new(), Box::new(MappedTranspiler));
         std::fs::write(&file, "  invoke(\n  throw new Error();\n").unwrap();
         state.load_source(path).unwrap();
-        let callee = crate::source_column::Rule::Callee;
-        let constructor = crate::source_column::Rule::Constructor;
         // The loaded code is uppercased; the rules read the file as written.
-        assert_eq!(state.source_column(callee, path, 1, 9), 3);
-        assert_eq!(state.source_column(constructor, path, 2, 9), 13);
+        assert_eq!(state.source_column(path, 1, 9), 3);
         // A missing line or file keeps the column.
-        assert_eq!(state.source_column(callee, path, 3, 9), 9);
-        assert_eq!(state.source_column(callee, "/missing.js", 1, 9), 9);
+        assert_eq!(state.source_column(path, 3, 9), 9);
+        assert_eq!(state.source_column("/missing.js", 1, 9), 9);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1181,9 +1090,12 @@ mod tests {
         assert_eq!(load(&state), "module.exports = 2;");
         assert!(!state.positions.borrow().contains_key(path));
         assert_ne!(state.source_generation(), cached);
-        std::fs::remove_dir_all(&dir).unwrap();
-        let (name, _) = eval_entry(&state, "console.log(1)");
+        let name = dir.join("[eval]").to_string_lossy().into_owned();
+        std::fs::write(&name, "throw 1").unwrap();
+        state.main.replace(name.clone());
+        eval_entry(&state, "console.log(1)", Default::default());
         assert_eq!(&*state.load_source(&name).unwrap().0, "console.log(1)");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     struct TestModule(std::path::PathBuf);
@@ -1295,10 +1207,8 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "engine-host")]
     struct CacheTranspiler(Rc<std::cell::Cell<usize>>);
 
-    #[cfg(feature = "engine-host")]
     impl crate::Transpiler for CacheTranspiler {
         fn transpile(&self, source: &str, _: &str, _: SourceLoader) -> Result<String, String> {
             Ok(source.to_owned())
@@ -1332,7 +1242,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_import_spans_refresh_after_rewrite() {
         let file = TestModule::new("host-import-cache");
@@ -1387,10 +1296,8 @@ mod tests {
 
     /// Module preparation maps generated line 1 to line 3; the CommonJS
     /// conversion maps generated line 3 to line 1.
-    #[cfg(feature = "engine-host")]
     struct TwoCopyTranspiler;
 
-    #[cfg(feature = "engine-host")]
     impl crate::Transpiler for TwoCopyTranspiler {
         fn transpile(&self, source: &str, _: &str, _: SourceLoader) -> Result<String, String> {
             Ok(source.to_owned())
@@ -1418,7 +1325,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_required_esm_maps_through_its_converted_copy() {
         let file = TestModule::new("host-converted-positions");
@@ -1434,7 +1340,6 @@ mod tests {
         assert_eq!(state.map_position(&path, 1, 1), Some((3, 1)));
     }
 
-    #[cfg(feature = "engine-host")]
     #[test]
     fn host_esm_cjs_refreshes_with_and_without_source_load() {
         let file = TestModule::new("host-converted-cache");
@@ -1511,39 +1416,24 @@ mod tests {
         );
         state.load_source(&path).unwrap();
         for i in 0..calls {
-            assert_eq!(
-                state.source_column(crate::source_column::Rule::Callee, &path, 1, 6 + 4 * i),
-                5 + 4 * i
-            );
+            assert_eq!(state.source_column(&path, 1, 6 + 4 * i), 5 + 4 * i);
         }
         assert_eq!(state.source_line(&path, 1).as_deref(), Some(first.as_str()));
         assert_eq!(state.source_line(&path, 2), None);
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 2, 10),
-            10
-        );
+        assert_eq!(state.source_column(&path, 2, 10), 10);
 
         // Reloading the file bumps source_generation and invalidates cached offsets.
         let second = format!("'é';{}", "abc();".repeat(100));
         file.write(&second);
         state.load_source(&path).unwrap();
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 8),
-            5
-        );
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 14),
-            11
-        );
+        assert_eq!(state.source_column(&path, 1, 8), 5);
+        assert_eq!(state.source_column(&path, 1, 14), 11);
 
         // Even a direct sources replacement without bumping source_generation misses on Rc::ptr_eq.
         state
             .sources
             .borrow_mut()
             .insert(path.clone(), (Rc::from("  invoke(1);"), Format::Cjs));
-        assert_eq!(
-            state.source_column(crate::source_column::Rule::Callee, &path, 1, 9),
-            3
-        );
+        assert_eq!(state.source_column(&path, 1, 9), 3);
     }
 }

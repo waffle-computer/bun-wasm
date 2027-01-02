@@ -184,11 +184,10 @@ for (const options of [
   });
 }
 
-test("adapter rejects arbitrary wrapping and unsupported server and root operations explicitly", () => {
+test("adapter rejects arbitrary wrapping and unsupported server operations explicitly", () => {
   const state = fixture();
   expect(() => state.tls.connect({ socket: {} })).toThrow(codes("ERR_TLS_NOT_SUPPORTED"));
   expect(() => state.tls.createServer()).toThrow(codes("ERR_TLS_NOT_SUPPORTED"));
-  expect(() => state.tls.rootCertificates).toThrow(codes("ERR_TLS_NOT_SUPPORTED"));
 });
 
 test("adapter AbortSignal cancellation releases native and host ownership once", () => {
@@ -301,13 +300,14 @@ test("adapter rejects oversized material and lists before native or raw allocati
   expect(state.contexts).toHaveLength(0);
 });
 
-test("adapter module enumeration does not invoke the unavailable root-list operation", () => {
+test("adapter lists the root certificates of the TLS library once, as PEM", () => {
   const state = fixture();
   const namespace: Record<string, unknown> = {};
   for (const key of Object.keys(state.tls)) namespace[key] = Reflect.get(state.tls, key);
   expect(namespace.connect).toBe(state.tls.connect);
   expect(namespace.TLSSocket).toBe(state.tls.TLSSocket);
-  expect(() => state.tls.rootCertificates).toThrow(codes("ERR_TLS_NOT_SUPPORTED"));
+  expect(state.tls.rootCertificates).toEqual(["-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----"]);
+  expect(namespace.rootCertificates).toBe(state.tls.rootCertificates);
   expect(state.contexts).toHaveLength(0);
 });
 

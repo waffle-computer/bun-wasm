@@ -2,34 +2,19 @@ import { existsSync, readFileSync } from "node:fs";
 import * as hostStreams from "node:stream/web";
 import { createContext, runInContext } from "node:vm";
 import { netAddressSource } from "../net-address-source";
+import { realmReadableStream } from "./realm-readable-stream.ts";
 import { nativeTextDecoderCodec } from "./native-text-decoder";
 
 // The real bootstrap.js in a VM realm, loading the real polyfill factories through a
-// test native binding. Lookup capabilities and the provider are configurable.
+// test native binding.
 
-export type Address = { address: string; family: 4 | 6 };
-
-export const completeCaps = { poll: true, lookup_start: true, lookup_head: true, error: true, close: true };
-
-export function bootstrapFixture(caps: Record<string, boolean> = completeCaps, provider?: (hostname: string, family: number, hints: number) => Promise<Address[]>) {
-  const realm = createContext({ ...hostStreams });
+export function bootstrapFixture() {
+  const realm = createContext({ ...hostStreams, ReadableStream: realmReadableStream() });
   const loaded: string[] = [];
-  const closed: number[] = [];
-  const started: [string, number, number][] = [];
-  let head: string | number = -2;
   const native = {
     engine: "host",
     platformInfo: { version: "1.4.4", revision: "startup-test", arch: "wasm32" },
-    hostCaps: caps,
-    hostLookup: provider,
-    hostLookupStart(hostname: string, family: number, hints: number) {
-      started.push([hostname, family, hints]);
-      return 17;
-    },
-    hostLookupHead: () => head,
-    hostError: () => JSON.stringify({ name: "Error", message: "getaddrinfo ENOTFOUND localhost", code: "ENOTFOUND", syscall: "getaddrinfo", hostname: "localhost" }),
-    hostClose(handle: number) { closed.push(handle); return 0; },
-    hostSignal: () => 0,
+    signalDisposition: () => 0,
     mainPath: () => "/startup.ts",
     env: () => ({}),
     argv: () => ["bun", "/startup.ts"],
@@ -44,6 +29,7 @@ export function bootstrapFixture(caps: Record<string, boolean> = completeCaps, p
     setAsyncContext() {},
     tlsDispose() {},
     closeAllDirs() {},
+    restoreTerminal() {},
     streams: nativeTextDecoderCodec().streams,
     loadPolyfill(name: string): unknown {
       loaded.push(name);
@@ -60,7 +46,6 @@ export function bootstrapFixture(caps: Record<string, boolean> = completeCaps, p
   runInContext(`globalThis.runtime = ${bootstrap}(native)`, realm, { filename: "bootstrap.js" });
   return {
     evaluate(code: string): unknown { return runInContext(code, realm); },
-    loaded, closed, started, native,
-    setHead(value: string | number) { head = value; },
+    loaded, native,
   };
 }

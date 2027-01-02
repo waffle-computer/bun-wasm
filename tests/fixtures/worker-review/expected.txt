@@ -1,0 +1,16 @@
+unhandled-error
+throwing-online-listener
+throwing-error-listener
+throwing-message-listener
+throwing-exit-listener
+explicit-exit-backpressure
+exit-handler-backpressure
+atomic-transfer
+clone-atomic-transfer
+constructor-rollback
+unref-terminate-startup
+unref-terminate-online
+drained-stdout
+drained-stderr
+terminate-after-exit-0
+terminate-after-exit-7

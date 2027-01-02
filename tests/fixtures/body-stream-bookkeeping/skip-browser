@@ -1,0 +1,1 @@
+docs/engine-browser.md: the page's own streams don't tell their state, which every line prints.

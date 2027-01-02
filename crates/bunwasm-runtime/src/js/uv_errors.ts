@@ -107,14 +107,18 @@
   type Warner = { pendingDeprecation?: boolean; emitWarning(message: string, type: string, code: string): void };
   let owner: Warner | undefined;
   let errnameWarned = false;
+  function errorName(errno: unknown): string {
+    const entry = typeof errno === "number" ? byErrno.get(errno) : undefined;
+    if (entry) return entry[1];
+    return Number.isInteger(errno) ? `Unknown system error ${errno}` : "Unknown system error";
+  }
+
   function errname(errno: unknown) {
     if (owner?.pendingDeprecation && !errnameWarned) {
       errnameWarned = true;
       owner.emitWarning("Directly calling process.binding('uv').errname(<val>) is being deprecated. Please make sure to use util.getSystemErrorName() instead.", "DeprecationWarning", "DEP0119");
     }
-    const entry = typeof errno === "number" ? byErrno.get(errno) : undefined;
-    if (entry) return entry[1];
-    return Number.isInteger(errno) ? `Unknown system error ${errno}` : "Unknown system error";
+    return errorName(errno);
   }
 
   function uvBinding(process: Warner) {
@@ -129,6 +133,8 @@
 
   return {
     binding: uvBinding,
+    errorMap,
+    name: errorName,
     // The libuv message for an error code name, as fs errors print it ("ENOENT: no such file or directory, ...").
     message: (name: string) => byName.get(name)?.[2],
   };

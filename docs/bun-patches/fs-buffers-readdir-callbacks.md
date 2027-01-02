@@ -31,4 +31,4 @@ against native Bun 1.4.4. No upstream file is patched.
 
 The fixtures `tests/fixtures/fs-buffers-readdir-callbacks`,
 `tests/fixtures/fs-async-stdin-pins`, and `tests/fixtures/fs-file-handle-gc` cover these
-contracts against native Bun 1.4.4 on QuickJS, JavaScriptCore, and the Browser engine.
+contracts against native Bun 1.4.4 on the browser.

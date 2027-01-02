@@ -334,5 +334,49 @@
     return new REPLServer(typeof options === "string" ? { prompt: options } : options ?? {});
   }
 
-  return { start, REPLServer, REPL_MODE_SLOPPY: Symbol("repl-sloppy"), REPL_MODE_STRICT: Symbol("repl-strict") };
+  /** Wraps the error of code that is not complete yet, so a program's own `eval` can ask for more of it. */
+  class Recoverable extends SyntaxError {
+    err: unknown;
+    constructor(err: unknown) {
+      super();
+      this.err = err;
+    }
+  }
+
+  const succeeds = (work: () => unknown) => {
+    try {
+      work();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Code is checked as a script, which has no `return` or `import` of its own; only `await` needs the REPL's reading. */
+  function isValidSyntax(code: string): boolean {
+    const { Script } = internal.builtin("node:vm") as unknown as { Script: new (code: string) => unknown };
+    const parses = (text: string) => succeeds(() => new Script(text))
+      || (/\bawait\b/.test(text) && succeeds(() => new Bun.Transpiler({ loader: "js", replMode: true }).transformSync(text)));
+    return parses(code) || parses(`(${code}\n)`);
+  }
+
+  const inspect = () => internal.require("inspect").nodeInspect;
+  let writerOptions: object | undefined;
+  const writer = Object.defineProperty((value: unknown) => inspect()(value, writer.options as BunWasm.InspectOptions), "options", {
+    get: () => writerOptions ??= { ...(internal.require("util") as unknown as { inspect: { defaultOptions: object } }).inspect.defaultOptions, showProxy: true },
+    set(options: object) { writerOptions = options; },
+    enumerable: true, configurable: true,
+  }) as ((value: unknown) => string) & { options: object };
+  Object.defineProperty(writer, "name", { value: "writer" });
+
+  const module = {
+    start, Recoverable, REPL_MODE_SLOPPY: Symbol("repl-sloppy"), REPL_MODE_STRICT: Symbol("repl-strict"), isValidSyntax, REPLServer, writer,
+    /** The server that `node` itself runs. A program is never inside of one here. */
+    repl: undefined,
+  };
+  Object.defineProperty(module, "builtinModules", {
+    get: () => (internal.builtin("node:module") as unknown as { builtinModules: string[] }).builtinModules.filter(name => !name.startsWith("_") && !name.includes(":") && !["bun", "undici", "ws"].includes(name)),
+    configurable: true,
+  });
+  return module;
 })

@@ -1,0 +1,7 @@
+~/terminal $ echo piped | bun own.ts; echo status $?
+false true true 80 piped
+Here? tick
+yes
+yes
+status 0
+~/terminal $

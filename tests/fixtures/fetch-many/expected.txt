@@ -1,0 +1,6 @@
+read at once: 1000
+read when all have answered: 1000
+refused: 1000
+under way: 256
+given up: 1000
+the next one: true

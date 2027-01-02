@@ -1,0 +1,5 @@
+{
+  "tag": "programs-v0.0.45",
+  "sha256": "6402e6a6e99da5f384351868034b7eb995c4ed4dab0c4fed9fcef76155c76321",
+  "families": ["init", "hostctl", "coreutils", "findutils", "grep", "ripgrep", "sed", "diffutils", "jq", "tar", "awk", "dash", "bash"]
+}

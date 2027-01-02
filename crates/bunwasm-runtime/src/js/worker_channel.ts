@@ -36,32 +36,29 @@
     const attempt = unsettled;
     if (attempt) finish(attempt, native.procWriteResult(attempt.output, Math.floor(attempt.token / WORD), attempt.token % WORD));
   }
-  const READABLE = 0;
-  const WRITABLE = 1;
+  const poll = internal.require("poll");
+  const lines = internal.require("message_lines");
 
-  // One 16-byte procPoll subscription: u32 kind, u32 id, u64 userdata.
-  function subscription(kind: number, id: number): Uint8Array {
-    const bytes = new Uint8Array(16);
-    const view = new DataView(bytes.buffer);
-    view.setUint32(0, kind, true);
-    view.setUint32(4, id >>> 0, true);
-    return bytes;
-  }
-
-  function open(input: number, output: number): BunWasm.WorkerChannel {
-    const decoder = new TextDecoder();
-    /** Frames not yet written: text until its first write is tried, then bytes. */
+  /**
+   * Shared memory and compiled modules aren't text. They go over `link`, and the line says how many belong to it.
+   * The order there is the order of the lines, so whoever reads such a line takes the next ones. When the other end
+   * has all of them already, the line says their numbers and nothing goes over `link`.
+   */
+  function open(input: number, output: number, link?: BunWasm.ObjectLink): BunWasm.WorkerChannel {
+    /** The pieces of frames not yet written: text until its first write is tried, then bytes. */
     const outgoing: (Uint8Array | string)[] = [];
     let offset = 0;
-    let incoming = "";
+    const incoming = lines.open();
+    /** A frame whose objects are still on their way. Those behind it wait too, and stay in the pipe. */
+    let held: BunWasm.WorkerFrame | null = null;
     let ended = false;
     let writeClosed = false;
     function fail(message: string): never {
-      incoming = "";
+      incoming.clear();
       ended = true;
       throw new Error(message);
     }
-    /** The head frame as bytes, or null when it could not be encoded this time. */
+    /** The head piece as bytes, or null when it could not be encoded this time. */
     function head() {
       const first = outgoing[0];
       if (typeof first !== "string") return first;
@@ -115,42 +112,102 @@
       catch { /* taken up by the next flush */ }
       return moved !== start;
     }
+    function push(line: string) {
+      for (const piece of lines.pieces(line)) outgoing.push(piece);
+    }
+    function enqueue(frame: BunWasm.WorkerFrame) {
+      const graph = frame.body?.graph as BunWasm.WorkerGraph | undefined;
+      if (!graph) { push(JSON.stringify(frame) + "\n"); return; }
+      const { objects, text = JSON.stringify({ root: graph.root, nodes: graph.nodes }) } = graph;
+      if (objects && !link) throw new DOMException("The object cannot be cloned", "DataCloneError");
+      const numbers = objects && link!.numbersOf(objects);
+      const { body, ...rest } = frame;
+      // The body is the last member, and the graph is the last one of the body, where it can be the only one.
+      const head = JSON.stringify({ ...rest, objects: numbers ? undefined : objects?.length, numbers, body: { ...body, graph: undefined } }).slice(0, -2);
+      if (objects && !numbers) link!.send(objects);
+      push(`${head}${head.endsWith("{") ? "" : ","}"graph":${text}}}\n`);
+    }
+    /** Undefined while they are on their way, and null when they were lost. */
+    function objectsOf({ numbers, objects }: BunWasm.WorkerFrame) {
+      if (!link) return null;
+      if (numbers) return link.take(numbers);
+      const arrived = link.next();
+      if (arrived && arrived.length !== objects) fail("A worker message has other objects than it says");
+      return arrived;
+    }
+    /** The next frame with everything that belongs to it, or null when there is none yet. */
+    function next(): BunWasm.WorkerFrame | null {
+      if (!held) {
+        const line = incoming.next();
+        if (line === null) return null;
+        held = JSON.parse(line) as BunWasm.WorkerFrame;
+      }
+      const frame = held;
+      if (frame.objects || frame.numbers) {
+        const objects = objectsOf(frame);
+        if (objects === undefined) return null;
+        // Without them, as when the sender was killed, the message can't be decoded, and its port says so.
+        Object.assign(frame.body?.graph as BunWasm.WorkerGraph, { objects: objects ?? [] });
+      }
+      held = null;
+      return frame;
+    }
+    /** False when nothing more can be read now. */
+    function readMore() {
+      if (ended || held) return false;
+      const bytes = native.procRead(input);
+      if (bytes === AGAIN) return false;
+      if (typeof bytes === "number") { ended = true; return false; }
+      incoming.add(bytes);
+      return true;
+    }
+    function checkEnd() {
+      if (ended && !held && incoming.waiting) fail("Incomplete worker message");
+    }
+    function receiveAll(receive: (frame: BunWasm.WorkerFrame) => void) {
+      let received = false;
+      for (let frame = next(); frame; frame = next()) { received = true; receive(frame); }
+      return received;
+    }
     return {
-      send(frame) { if (!writeClosed) outgoing.push(JSON.stringify(frame) + "\n"); flush(); },
-      drain() {
-        // Sleep until the pipe can take more, never longer than the poll bound.
-        while (outgoing.length) if (!flush()) native.procPoll(subscription(WRITABLE, output), 100);
+      send(frame) { if (!writeClosed) enqueue(frame); flush(); },
+      drain(patience = poll.FOREVER) {
+        while (outgoing.length) {
+          if (flush()) continue;
+          native.procPoll(poll.writable(output), patience);
+          if (patience !== poll.FOREVER && !flush()) return;
+        }
       },
       subscriptions() {
-        const reading = ended ? new Uint8Array(0) : subscription(READABLE, input);
-        return outgoing.length && !writeClosed ? internal.concatBytes([reading, subscription(WRITABLE, output)]) : reading;
+        const reading = ended || held ? poll.nothing : poll.readable(input);
+        return outgoing.length && !writeClosed ? internal.concatBytes([reading, poll.writable(output)]) : reading;
       },
       pump(receive) {
-        let progress = flush();
-        for (let i = 0; i < 32 && !ended; i++) {
-          const bytes = native.procRead(input);
-          if (bytes === AGAIN) break;
-          if (typeof bytes === "number") { ended = true; break; }
+        const wrote = flush();
+        let progress = receiveAll(receive) || wrote;
+        for (let i = 0; i < 32 && readMore(); i++) {
           progress = true;
-          incoming += decoder.decode(bytes, { stream: true });
-          if (incoming.length > 64 * 1024 * 1024) fail("Worker message exceeds 64 MiB");
-          let end = incoming.indexOf("\n");
-          while (end >= 0) {
-            const line = incoming.slice(0, end);
-            incoming = incoming.slice(end + 1);
-            receive(JSON.parse(line));
-            end = incoming.indexOf("\n");
-          }
+          receiveAll(receive);
         }
-        if (ended && incoming.length) fail("Incomplete worker message");
+        checkEnd();
         return flush() || progress;
       },
+      take() {
+        let frame = next();
+        while (!frame && readMore()) frame = next();
+        if (!frame) checkEnd();
+        return frame;
+      },
       close() {
-        native.procClose(input); native.procClose(output); ended = true; incoming = ""; outgoing.length = 0;
+        native.procClose(input); native.procClose(output); ended = true; held = null; incoming.clear(); outgoing.length = 0;
+        link?.close();
         // A write to a pipe that is now closed has nothing left to count.
         if (unsettled?.output === output) unsettled = null;
       },
       get pending() { return outgoing.length > 0; },
+      get partial() { return !ended && !held && incoming.waiting > 0; },
+      get held() { return held !== null; },
+      holds: port => held?.body?.id === port,
       get ended() { return ended; },
     };
   }

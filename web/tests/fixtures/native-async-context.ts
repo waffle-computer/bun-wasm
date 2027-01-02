@@ -10,7 +10,7 @@ import { builtinsSource, engineHostSource, runInContextSource } from "./engine-h
 const native = process.argv[2] === "native";
 const context = createContext({
   TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask,
-  createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, SLOT_NAMES: [], assert,
+  createScriptEvaluation, isWasmMemoryBuffer, transferArrayBuffers, assert,
   continuation: native ? createNodeAsyncContext() : undefined,
 });
 runInContext(`${engineHostSource()}

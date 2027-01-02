@@ -17,17 +17,21 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
     const toolArgs = readFileSync(new URL("../crates/bunwasm-cli/src/tool_args.rs", import.meta.url), "utf8");
     const definitions = `
       mod bunwasm_runtime { pub const BUN_VERSION: &str = "test"; pub const BUN_REVISION: &str = "test"; }
-      #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot }
-      enum Entry { File(String), Eval(String), Test(Vec<String>) }
+      mod bunwasm_process {
+        pub fn executable() -> Result<String, i32> { Ok("/bin/bun".into()) }
+        pub fn exec(_path: &str, _argv: &[String]) -> i32 { 2 }
+      }
+      #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] enum RunMode { #[default] Once, Hot, Watch }
+      enum Entry { File(String), Eval(String), Print(String), Test(Vec<String>) }
       mod tool_args { ${toolArgs} }
       const HELP: &str = "help";
     `;
     const controls = `
       fn args(values: &[&str]) -> Vec<String> { values.iter().map(|value| value.to_string()).collect() }
       fn main() {
-        assert!(matches!(parse(args(&["test", "./sample.test.ts"]), "bun"), Command::Run(Entry::Test(values), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if values == args(&["./sample.test.ts"])));
+        assert!(matches!(parse(args(&["test", "./sample.test.ts"]), "bun"), Command::Run(Entry::Test(values), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if values == args(&["--", "./sample.test.ts"])));
         assert!(matches!(parse(args(&["-e", "console.log(42)", "tail"]), "node"), Command::Run(Entry::Eval(code), values, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "console.log(42)" && values == args(&["tail"])));
-        assert!(matches!(parse(args(&["-p", "21 * 2"]), "nodejs"), Command::Run(Entry::Eval(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code.contains("21 * 2") && code.contains("console.log")));
+        assert!(matches!(parse(args(&["-p", "21 * 2"]), "nodejs"), Command::Run(Entry::Print(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "21 * 2"));
         for name in ["test", "build", "run", "help", "alias", "app.js"] {
           assert!(matches!(parse(args(&[name, "tail"]), "/bin/node"), Command::Run(Entry::File(file), values, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if std::path::Path::new(&file).is_absolute() && file.ends_with(name) && values == args(&["tail"])));
         }
@@ -35,7 +39,7 @@ test("CLI dispatch distinguishes Node files, Bun commands, run aliases and eval 
         assert!(matches!(parse(args(&["run", "app.js"]), "bun"), Command::Run(Entry::File(file), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "app.js"));
         assert!(matches!(parse(args(&["run", "test"]), "bun"), Command::Run(Entry::File(file), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "test"));
         assert!(matches!(parse(args(&["build", "app.js", "--outdir", "out"]), "bun"), Command::Build(values) if values == args(&["app.js", "--outdir", "out"])));
-        assert!(matches!(parse(args(&["install", "--frozen-lockfile"]), "bun"), Command::Install));
+        assert!(matches!(parse(args(&["install", "--frozen-lockfile"]), "bun"), Command::HandOver(Companion::PackageManager)));
         assert!(matches!(parse(args(&["--no-install", "--smol", "run", "-e", "42"]), "bun"), Command::Run(Entry::Eval(code), _, _, _, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if code == "42"));
         assert!(matches!(parse(args(&["run", "-e", "bruh", "-b", "entry.ts", "foo", "-a"]), "bun"),
           Command::Run(Entry::File(file), values, _, exec_argv, RunFlags { mode: RunMode::Once, experimental_stream_iter: false }) if file == "entry.ts" && values == args(&["foo", "-a"]) && exec_argv == args(&["-e", "bruh", "-b"])));

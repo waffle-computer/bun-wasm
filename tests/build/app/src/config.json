@@ -1,6 +1,0 @@
-{
-  "name": "bun-wasm",
-  "initial": 3,
-  "width": 6,
-  "unused": { "deep": [1, 2, 3] }
-}

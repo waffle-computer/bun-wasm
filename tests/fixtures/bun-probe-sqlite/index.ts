@@ -1,4 +1,4 @@
-// bun:sqlite as a Bun author tries it first (docs/bun-api-probe.md). Each check prints one line.
+// bun:sqlite as a Bun author tries it first. Each check prints one line.
 import { Database } from "bun:sqlite";
 
 async function check(name: string, body: () => unknown): Promise<void> {

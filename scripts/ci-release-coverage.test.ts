@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -116,12 +116,12 @@ test("CI bootstraps tools, ICU and every install through the authenticated adapt
   expect(workflow.includes("bun install ")).toBe(false);
   const helper = await Bun.file(new URL("./test-web-host.sh", import.meta.url)).text();
   expect(helper).not.toMatch(/\bbun install\b/);
-  expect(helper.match(/scripts\/ci-install\.ts/g)).toHaveLength(3);
+  expect(helper.match(/scripts\/ci-install\.ts/g)).toHaveLength(1);
   const updater = await Bun.file(new URL("../.github/workflows/owned-dependency-update.yml", import.meta.url)).text();
   expect(updater).toContain("GITHUB_TOKEN: ${{ github.token }}");
   expect(updater.includes("setup-node@")).toBe(false);
   expect(await Bun.file(new URL("../.github/scripts/update-owned-dependencies.sh", import.meta.url)).text()).toContain("bun scripts/ci-update-lock.ts web");
-  expect(await Bun.file(new URL("../jsc/build-icu.sh", import.meta.url)).text()).toContain("scripts/ci-release-download.ts");
+  expect(await Bun.file(new URL("../yarr/build-icu.sh", import.meta.url)).text()).toContain("scripts/ci-release-download.ts");
 });
 
 
@@ -204,7 +204,7 @@ test("release caches can grow after partial restore without saving duplicate war
     expect(save).not.toContain("github.run_id");
     const workflow = expandedCiWorkflow();
     expect(workflow.match(/uses: \.\/\.github\/actions\/save-release-downloads/g)?.length).toBe((workflow.match(/uses: \.\/\.github\/actions\/release-downloads/g)?.length ?? 0) - 2);
-    for (const [start, end] of [["\n  rust:\n", "\n  rust-fixtures:\n"], ["\n  rust-fixtures:\n", "\n  browser-guest:\n"]] as const) {
+    for (const [start, end] of [["\n  runtime:\n", "\n  fixtures:\n"], ["\n  fixtures:\n", "\n  ci-result:\n"]] as const) {
       const readOnly = workflow.split(start)[1]!.split(end)[0]!;
       expect(readOnly).toContain("uses: ./.github/actions/release-downloads");
       expect(readOnly).not.toContain("uses: ./.github/actions/save-release-downloads");

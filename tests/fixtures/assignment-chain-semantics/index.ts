@@ -1,8 +1,4 @@
-// Chained assignments (`a = b = c`) keep their meaning while JSC parses a chain without calling
-// itself once per target (docs/bun-patches/jsc-assignment-chains.md). Evaluation and setter order,
-// every assignment form, the right sides and targets the parser treats specially, and the errors a
-// chain can raise must match native Bun on every engine. Chain lengths cross the parser's inline
-// record capacity of eight.
+// Check evaluation order, setters and errors for chains of different lengths.
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 

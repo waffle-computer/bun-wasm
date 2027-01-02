@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -26,6 +27,7 @@ test("shared URLSearchParams and node:url match the native edge fixture", () => 
     require: (name: string): unknown => {
       if (name === "text_decoder") return TextDecoder;
       if (name === "web_brand") return () => {};
+      if (name === "lazy_exports") return runtimeModule(name);
       const source = join(root, `crates/bunwasm-runtime/src/js/${name}.ts`);
       if (name === "url_search_params" || name === "url_pairs" || name === "url_errors") return runInNewContext(emitted(source), context)();
       return {};

@@ -2,11 +2,10 @@
 
 `bun install` (`bun i`, or `bun ci` for a frozen lockfile), `bun add` (`bun a`), `bun remove` (`bun rm`, `bun r`,
 `bun uninstall`), `bun update`, `bun x`, `bun pm`, `bun why`, `bun outdated`, `bun link`, `bun unlink`, `bun patch`,
-`bun dedupe` and `bun prune` run across all three engines via the lazy `bun-pm.wasm` binary, which
-compiles upstream Bun's package manager (`vendor/bun/src/install`) to `wasm32-wasip1`. Core JS guests (`bun.wasm`,
-`bun-jsc.wasm`, `bun-browser.wasm`) do not carry installer code; the host loads `bun-pm.wasm` on demand when a
-package-manager command runs. The native launcher supplies network access; the playground and sandbox use their page
-fetch bridge. Plain wasmtime without a network host cannot download packages.
+`bun dedupe` and `bun prune` are in `bun-pm.wasm`, which compiles upstream Bun's package manager
+(`vendor/bun/src/install`) to `wasm32-wasip1`. `bun-browser.wasm` has no installer code: Bun starts `bun-pm` as a
+program of its own when such a command runs. Packages come through the page's `fetch`, or from a server in the same
+system through a socket.
 
 ```sh
 bun install
@@ -30,38 +29,33 @@ registry = "https://registry.npmjs.org"
 The installer fetches npm packuments, resolves versions and workspaces with upstream `bun_install` and `bun_semver`,
 verifies SHA-512 integrity (SHA-1 for older registry records), and extracts tarballs with Rust `flate2` and `tar`
 through upstream `bun_libarchive`'s path normalization and deferred-symlink checks. Both hoisted and isolated linkers
-are supported. Platform selection uses the guest's advertised `linux` OS and `wasm32` architecture and substitutes
-official WASM companion packages (such as `esbuild-wasm`, `@rollup/wasm-node`, and `@next/swc-wasm-nodejs`) when
-applicable. Matching upstream Bun, required dependencies whose `os`/`cpu` metadata excludes `linux`/`wasm32` produce
+are supported. Platform selection uses the guest's advertised `linux` OS and `wasm32` architecture. A package whose
+program can't run in a page is installed as its official WebAssembly build
+([WebAssembly distributions](#webassembly-distributions)). Matching upstream Bun, required dependencies whose `os`/`cpu` metadata excludes `linux`/`wasm32` produce
 an `unsupported platform` warning and are skipped without failing the install.
 
 New lockfiles use Bun's text `bun.lock` format. Existing locked resolutions and integrity hashes are reused, including
-when a dist-tag changes. `--frozen-lockfile` and `bun ci` reject missing or out-of-date lockfiles (including native
-lockfiles that require WASM platform reconciliation) before installation or writes. `--production` omits dev
-dependencies and preserves the full lockfile.
+when a dist-tag changes. `--frozen-lockfile` and `bun ci` reject an out-of-date lockfile before installation or writes,
+and like Bun on Linux they install a project that has none, without writing one. `--production` omits dev
+dependencies and preserves the full lockfile. A lockfile means the same here and on Linux
+([one lockfile for all computers](#one-lockfile-for-all-computers)).
 
 Tarballs and packuments are cached in `$BUN_INSTALL_CACHE_DIR`, or
 `$HOME/.bun/install/cache` (`node_modules/.bun-cache` when `HOME` is absent).
 `BUN_WASM_INSTALL_CACHE=off` redirects the installer's cache to an ephemeral temporary directory that is cleaned up on
 exit (including error exits), so no cache files persist in the workspace filesystem while extraction still works
-normally. The sandbox and the playground set it, because in the browser that cache lives in the IndexedDB
-workspace, where writing and reading archives back costs more than fetching them again through the browser's caches.
+normally. A page can set it to keep the archives out of the visitor's saved files.
 `bun x` still keeps its isolated installations under the cache directory's `bunx` folder, as native Bun keeps its own;
 they are installed tools, not downloads.
-The browser persists successful unauthenticated tarballs up to its 4 MiB cache-only capture budget in Cache Storage
-under `bun-wasm-install-v2`, after the response has been consumed. Larger downloads still stream to the guest and
-remain eligible for its integrity-checked cache. Metadata uses the guest cache, where configured credentials are
-checked before persistence. These caches can be removed to reclaim space.
+In the browser the page's `fetch` gets the packages, so the browser's own HTTP cache holds them too.
 `BUN_CONFIG_HTTP_IDLE_TIMEOUT` sets the download idle timeout in seconds, with a default of 300.
 
-Root lifecycle scripts and scripts on packages listed in `trustedDependencies` run through `/bin/sh` (the native
-launcher lazily registers sibling `bash-web-shell.wasm` and `bash-web-env.wasm` when present beside `--wasm`, unless
-explicitly overridden with `--shell` / `--env-utility`). Untrusted dependency install scripts are blocked by default
+Root lifecycle scripts and scripts on packages listed in `trustedDependencies` run through the system's `/bin/sh`.
+Untrusted dependency install scripts are blocked by default
 and report `Blocked N postinstalls`. Pass `--ignore-scripts` to skip all lifecycle scripts (including root scripts),
-for example in minimal hosts that do not register `/bin/sh`. `bun patch <pkg>` prepares an unlinked package copy
+for example in a system without a shell. `bun patch <pkg>` prepares an unlinked package copy
 and `bun install` applies existing `patchedDependencies`, while `bun patch --commit` and `bun patch-commit` (like
-`git+` dependencies) require a guest `git` executable on `PATH`, which is not bundled in the default launcher or
-browser guest. Workspace members, catalogs, root overrides, and npm aliases follow upstream Bun's installer semantics.
+`git+` dependencies) require a guest `git` executable on `PATH`, which the base system doesn't have. Workspace members, catalogs, root overrides, and npm aliases follow upstream Bun's installer semantics.
 
 ## Remote tarball dependencies
 
@@ -103,12 +97,9 @@ WebAssembly capabilities.
 
 ## Workspaces and commands
 
-Native hosts create workspace and package-bin links. The page filesystem does
-not yet support symbolic links, so workspace and local-link installs fail in the browser until it does.
-For package bins, ENOTSUP or EPERM from link creation produces a warning naming
-the package and bin. Installation continues and writes its lockfile. Other
-errors remain fatal. Node's native WASI also rejects some relative links under
-non-root preopens; the bounded upstream comparison records that separate limit.
+Workspace members and package bins are symbolic links, as in Bun. If a filesystem refuses a package-bin link with
+ENOTSUP or EPERM, the installer names the package and the bin in a warning, goes on and writes its lockfile. Other
+errors end the install.
 
 The installer discovers `workspaces` arrays and object-form `packages` patterns,
 along with `catalog:` and `catalog:<name>` definitions from `workspaces.catalog`/
@@ -129,8 +120,7 @@ Declared `bin` entries and `directories.bin` files get links under
 `node_modules/.bin`. When an entry is absent, `bun run <bin>` resolves installed
 package manifests, including scoped packages. `bun run dev` resolves a package script and executes its
 JavaScript or TypeScript binary in the selected engine. Quoted arguments,
-environment assignments and extra command arguments are supported. Shell
-pipelines, redirections and native commands remain unsupported.
+environment assignments and extra command arguments are supported.
 
 `bun update` refreshes selected dependencies within their declared ranges.
 `--latest` selects the latest tag. `bun x` and the `bunx` executable alias prefer an installed
@@ -143,252 +133,115 @@ Without `bun.lock`, the installer imports npm, pnpm, Yarn classic or Berry locks
 before resolving dependencies. `bun pm migrate` writes a converted lock without
 extracting packages. Both paths use the same canonical writer and retain workspace
 pins. See [migration behavior and native validation](lockfile-migration.md), including
-unsupported source protocols and the installed native Bun's Berry limitation.
+what it refuses.
 
-## Verification
+## Tests
 
-Package-manager unit tests in `crates/bunwasm-pm` cover platform substitutions,
-Wasm binding promotion, archive extraction containment, and CLI argument
-normalization. Run them with `cargo test --locked --offline -p bunwasm-pm`.
-End-to-end guest conformance runs against both the native Wasmtime launcher
-(QuickJS) and the Node-hosted browser engine:
-
-```bash
-INSTALL_ENGINES=quickjs,browser bun test scripts/install-conformance.test.ts
-bun tests/install/security.ts
-bun tests/install/migration-review.ts
-```
-
-`tests/install/run.mjs` starts a local CORS registry with deterministic tarballs.
-It tests aliases, add/remove, all dev flags, exact versions, hoisting conflicts,
-peers, optional dependencies, skipped lifecycle scripts, registry configuration,
-lock reuse/offline reinstall, byte-exact lock output, integrity and archive
-containment. A stalled registry checks the configurable HTTP idle timeout.
-Tests never contact npm. `web/tests/browser-install.mjs` drives
-`bun add is-odd` and a TS import in the playground across Chromium/WebKit and all
-three engines. The headless Node host uses a separate fetch worker during synchronous
-Rust CLI startup, then keeps its existing asynchronous network adapter for JS.
-See [the fixture README](install-fixtures.md).
-
-The install subset is
-`cli/install` (113 files), run unchanged with `scripts/bun-suite.sh --network
-loopback --jobs 2`. The checked-in full baseline is deliberately unchanged.
-
-The worker verification results are:
-
-| Check | Result |
-| --- | --- |
-| Local registry, QuickJS | 19 passed, 0 failed |
-| Local registry, JSC | 19 passed, 0 failed |
-| Local registry, Node host engine | 19 passed, 0 failed |
-| Existing fixtures, each engine | 85 passed, 0 failed |
-| Playground install workflow | 6 passed, 0 failed, Chromium/WebKit across three engines |
-| Native Bun reference | 18 passed, 0 failed, 1 host bridge check skipped |
-| Real npm, native launcher | React and React DOM 19.3.1 installed and imported |
-
-| Upstream install subset | Before | After |
-| --- | --- | --- |
-| Files | 113 | 113 |
-| Fully passing files | 0 | 0 |
-| Timeouts | 0 | 0 |
-| Observed passes | 200 | 233 |
-| Observed failures | 4235 | 4203 |
-| Skips | 83 | 83 |
-| Todos | 22 | 22 |
-| Errors | 42 | 42 |
-
-The upstream subset remains broader than this installer. Workspace layouts,
-package binaries, patches, migrations and additional commands still fail. The
-before/after results are bounded observations, not a complete assertion census.
-Installer requests use gzip; browsers select their own transport encoding.
-The checked-in upstream baseline remains unchanged.
+Unit tests in `crates/bunwasm-pm` cover the table of WebAssembly builds, archive extraction and the
+command line: `cargo test --locked --offline -p bunwasm-pm`. `tests/browser/cases/install-packages`
+adds, lists, reinstalls and removes packages in a page, against a registry that it starts itself.
+`tests/browser/cases/install-shared-lock` does so with lockfiles from Linux, and `install-page-builds` with what a page
+adds to them. Up to `# earlier` and `# overrides`, their output is what Bun on Linux prints for the same script.
+`install-scanned-builds` has a security scanner that refuses only what a page adds. The cases of `tests/browser/sandbox/` install real projects from npm.
 
 ## WebAssembly distributions
 
-On wasm32-wasip1, the installer selects official WebAssembly distributions at
-exactly the version selected for the requested dependency:
+Some packages come as a program for each kind of processor, and none of those runs in a page. For the packages below the
+installer puts the official WebAssembly build into `node_modules`:
 
-| Requested package | Official distribution |
+| Package | What a page gets |
 | --- | --- |
-| `rollup` 4.x | `@rollup/wasm-node` |
-| `esbuild` | `esbuild-wasm` |
+| `esbuild` | `esbuild-wasm`, in the folder `esbuild` |
+| `lightningcss` | `lightningcss-wasm`, in the folder `lightningcss` |
+| `rollup` 4.x | `@rollup/wasm-node`, in the folder `rollup` |
+| `next` 15 and 16 | also `@next/swc-wasm-nodejs` |
+| `rolldown`, `oxc-parser`, `oxc-transform` | also `@<name>/binding-wasm32-wasi`, for the versions that don't list it |
 
-This policy applies to root and transitive dependencies. Projects keep their
-existing dependency names and imports. Each distribution installs at the
-requested package path, such as `node_modules/esbuild`.
-The distribution's original package name, files, tarball integrity, and version remain intact.
-The lockfile records the actual distribution identity under that path. Frozen
-reinstalls use that identity. Rollup versions before 4 keep their original
-JavaScript distribution. A missing same-version wasm distribution fails install.
+A build comes from the npm registry and has exactly the version of the package that it stands for. Its files are
+unchanged. This holds for dependencies of dependencies too. Projects keep their names and imports. Rollup before version 4
+is JavaScript and stays as it is. With `--cpu` for another processor nothing is exchanged. The table is in
+`crates/bunwasm-pm/src/platform_manifest.rs`.
 
-QuickJS and JSC wasm execute published guest wasm through the Rust `wasmi`
-interpreter. The browser engine uses its native WebAssembly implementation.
-The interpreter adapter supports numeric functions, JavaScript function imports,
-exported 32-bit memories, and exported globals. It supports reentrant function imports,
-i64 values, and memory growth with detached old buffers. Imported memories,
-tables, standalone memory/global construction, shared memory, and JavaScript
-imports called by a module's start function are not yet supported. The adapter
-implements the listed subset of the WebAssembly JavaScript API. Aliased memory
-exports share one object and buffer. Successful growth detaches the old buffer,
-including zero-page growth from JavaScript or wasm; failed growth preserves it.
-Numeric arguments, imported results, and global assignments use the JavaScript
-API conversions. Invalid page counts throw TypeError, capacity failures throw
-RangeError, and execution traps throw WebAssembly.RuntimeError. Exceptions from
-JavaScript imports and coercion keep their original identity.
+- **The project's `overrides`, catalogs, aliases and workspaces don't apply to a build**, because the project didn't ask
+  for it. A rule for `esbuild-wasm` is not a rule for `esbuild`. What a build needs in turn is a dependency like others:
+  `overrides` for `napi-wasm`, which `lightningcss-wasm` needs, apply. Workspaces don't stand in for it.
+- **Only what is installed gets one.** `--production`, `--omit` and `--filter` leave out the builds of the packages that
+  they leave out.
+- **If the registry doesn't have it**, or something that it needs, the install fails and names both packages. An optional
+  dependency is left out with a warning. Another version is never taken.
+- **A patch for a package that is exchanged isn't applied**, because the build has other files. The installer warns and
+  names the patch. `patchedDependencies` stays in the lockfile, and Linux applies the patch.
 
-Compiled modules and instances are retained until the program exits, even after
-their JavaScript wrappers become unreachable. Reuse modules and instances in
-long-lived programs. Unbounded repeated compilation or instantiation is outside
-this adapter's supported subset until interpreter handles can be reclaimed.
-No upstream Rollup implementation is copied, patched, or replaced.
+A package with `wasm32` in its `cpu` field needs no entry in this table: `@rolldown/binding-wasm32-wasi` and its like are
+installed because they fit.
 
-`bun tests/rollup/run.mjs` replays the real Rollup 4.64.7 distribution from the
-app-matrix mirror. It checks the parser on Unicode and invalid syntax, the three
-hash exports, a complete bundle generation, and a frozen reinstall on each engine. Set `BUN_WASM_LAUNCHER` to
-your launcher and `ENGINES` to a comma-separated subset. This check never
-records or contacts the public registry.
+The browser compiles and runs their WebAssembly itself. `esbuild-wasm` starts its service as a child process: its Node
+API spawns `node`, which is Bun here, and that process runs `esbuild.wasm`. Parent and child talk over pipes and share the
+file system.
 
-The unchanged `esbuild-wasm` Node API starts its JavaScript CLI through
-`child_process.spawn("node", ...)`. Node commands use a fresh bun-wasm guest,
-with the same engine, filesystem, and environment. Go's published `wasm_exec.js`
-then runs `esbuild.wasm` through the guest WebAssembly API. The native launcher
-and browser subprocess host supply pipes. Callback stdin reads yield to the
-event loop while waiting for service packets. Browser workers share a live
-filesystem service, so parent edits and child output files are visible independently
-of stdin, stdout, or process exit. The service owns segmented storage growth, with
-a default 1 GiB total storage cap and a 16 MiB limit per file; there are no
-file-change snapshot messages. Plain wasmtime without a subprocess host cannot
-use this API.
+## One lockfile for all computers
 
-`MATRIX_CACHE=/path/to/mirror bun tests/esbuild/run.mjs` replays esbuild 0.25.12.
-It checks TypeScript and Unicode transforms, invalid syntax, file bundles,
-context rebuilds after a file change, plugin callbacks, the CLI, and frozen
-reinstalls across all three engines. `bun tests/esbuild/browser.mjs` runs the
-same API and CLI checks in the playground under Chromium and WebKit. Build
-`web/` first. Both tests use the app-matrix mirror without contacting npm.
+`bun.lock` is a file of the project. The people who work on it use Linux, macOS or a page, so a page reads and writes it
+as Bun on Linux does:
 
+- The lockfile names `esbuild`, not `esbuild-wasm`, and all the packages for other processors. An install in a page
+  leaves a lockfile alone that it can use, and otherwise writes what Bun on Linux would write.
+- `--frozen-lockfile` and `bun ci` refuse what they refuse on Linux: a `package.json` that the lockfile doesn't fit. An
+  install can still fail later, as every install can, if a WebAssembly build can't be had.
+- Versions are the locked ones.
 
-The esbuild port's local verification on 2026-10-16 passed:
+The WebAssembly builds are an addition for this computer. After resolving, and after the check of a frozen lockfile, the
+installer makes a copy of the lockfile in memory, exchanges the packages of the table above there, and installs from the
+copy. The lockfile itself is what it compares and saves.
 
-| Check | Result |
-| --- | --- |
-| Complete runtime fixtures | 117 passed, 0 failed per engine |
-| Deterministic installer fixtures | 20 passed, 0 failed per engine |
-| Published esbuild API and CLI, native hosts | All three engines passed |
-| Published esbuild API and CLI, Chromium and WebKit pages | All six engine/browser combinations passed |
-| Browser host gate | Passed |
-| Sandbox HMR | All six runs passed |
+### What pins a WebAssembly build
 
-The package check includes live browser filesystem changes and context rebuilds.
-The bounded upstream files `integration/esbuild/esbuild.test.ts` and
-`cli/install/bun-install-cpu-os.test.ts` remain at 0 passes, 3 failures, 1 error,
-and no timeouts before and after. The first file cannot download packages in
-its loopback namespace; the second requires the missing `Bun.jest` harness API.
-Those results do not exercise the published esbuild package, which has its own
-recorded-registry check above. The full upstream baseline is unchanged.
+A lockfile from Linux has no digest for a package that it doesn't name:
 
-[Framework results](app-matrix/esbuild-results.md) record the subsequent Vite,
-Astro, and SvelteKit blockers. The report does not measure TCP and ws changes made after that pinned integration.
+- **Named in the lockfile**, like `@rolldown/binding-wasm32-wasi`, which `rolldown` lists: the lockfile has its version and
+  its digest, and those of what it needs.
+- **Not named**, like `esbuild-wasm`: its version is the locked version of `esbuild`. The first install takes the SHA-512
+  digest that the registry has for that version and checks the archive against it. A package for which the registry names
+  no digest isn't pinned, and every install asks for it again. What it needs in turn resolves within its range.
+  `minimumReleaseAge` applies to those, and not to the WebAssembly build itself, whose version the lockfile has decided. If
+  no version of `napi-wasm` is old enough, the install fails, also a frozen one, or leaves an optional `lightningcss` out.
 
-The esbuild package checks cover synchronous APIs and watch edits without an
-explicit rebuild request on every engine, including Chromium and WebKit pages.
-See [the package-check instructions](esbuild-checks.md) for offline
-mirror requirements.
+The copy is made anew for every install, always in the same way. What `bun.lock` doesn't have for it is kept in
+`node_modules/.bun-wasm.lock`, as npm keeps `node_modules/.package-lock.json`: the packages that the installer has added,
+each with its version, digest and list of dependencies, and the registry's answers about `wasm32` (below).
 
-## Historical combined installer measurement, 2026-10-17
+- With it the next install asks no registry for versions, not even with an empty cache. Two things are resolved again each
+  time: what the project has `overrides` for, and peer dependencies of an added package.
+- An added package stays at its version and digest as long as `bun.lock` has the package that it is there for, also while
+  `--production`, `--omit` or `--filter` leave that one out, or a request fails. Other bytes for the same version fail the
+  integrity check, also if the registry no longer names a digest.
+- `bun.lock` decides. A package that it names is never taken from the record.
+- A record that is damaged or missing is not used. Then the registry is asked and trusted again, as for a new clone. A
+  record that can't be written has the same effect on the next install.
 
-This frozen comparison predates the split of workspace and command support from lockfile migration. Its migration counts describe the migration implementation.
+A new clone of a project has no `node_modules` and so trusts the registry once, as `bun add` does. To rule that out too,
+name the build in `package.json`: `"esbuild": "npm:esbuild-wasm@0.28.2"`. Then `bun.lock` has its digest, and other computers
+use the WebAssembly build as well.
 
-The fixed [25-file selection](bun-test-suite/installer-files.txt) covers every
-workspace, manifest-header, lock-migration, update and bunx failure causes.
-Each unchanged upstream file has a 15-second deadline and 2-second initial test
-timeout, one worker, with loopback-only networking. The paired artifacts are main
-`2759d45b` before and installer commit `9651da83` after, including the selected
-workspace update fix. Both sides use the same suite, launcher, host sources,
-dependencies and deadlines. Only the wasm hash differs within each engine pair.
+`bun prune` and the removal of packages after `bun remove` and `bun update` go by the copy, and so keep the
+WebAssembly builds that are in use. If the record doesn't have them, `bun prune` asks the registry too.
+If that gives no answer, `bun prune` fails and removes nothing.
 
-The tables describe the frozen pair, including its artifact sizes.
+A security scanner (`install.security.scanner` in `bunfig.toml`) sees the packages of `bun.lock`, as on Linux, and then
+runs again for the ones that the installer has added. If it refuses one of those, nothing is installed.
 
-| Engine | Observed passes before / after | Fully passing files before / after | Timeouts before / after |
-|---|---|---|---|
-| quickjs | 18 / 109 | 0 / 3 | 0 / 0 |
-| jsc | 18 / 109 | 0 / 3 | 0 / 0 |
-| browser | 18 / 34 | 0 / 1 | 1 / 2 |
+### Packages for `wasm32`
 
-| Cause | Files | QuickJS passes before / after | JSC passes before / after | Browser passes before / after |
-|---|---|---|---|---|
-| Workspaces | 9 | 3 / 73 | 3 / 73 | 3 / 3 |
-| Manifest Accept | 5 | 14 / 26 | 14 / 26 | 14 / 26 |
-| Lock migration | 4 | 1 / 9 | 1 / 9 | 1 / 4 |
-| Update | 4 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Bunx | 3 | 0 / 1 | 0 / 1 | 0 / 1 |
+Bun on Linux doesn't know `wasm32` and ignores it in a `cpu` list. It records `["wasm32"]` as `"none"`, like a list with
+only `riscv64`, and `["wasm32", "x64"]` as `"x64"`. A page writes the same. What it installs is another question, and the
+registry's own list answers it. A package that was just resolved has that list. For one from a lockfile the installer
+asks the registry, once, and keeps the answer in the record. It asks for
 
-| Artifact | Before bytes | After bytes | Change |
-|---|---|---|---|
-| bun.wasm | 14968707 | 15070118 | +101411 |
-| bun-jsc.wasm | 51468834 | 51639677 | +170843 |
-| bun-browser.wasm | 14256281 | 14359153 | +102872 |
+- packages recorded as `"none"`, and
+- packages for other processors that a dependency needs which isn't optional.
 
-These are observed counts. They include only tests that registered before a
-collection error or deadline. The browser counts have one additional timeout
-after the change. Its workspace files are blocked by native Node WASI link
-capabilities, so the browser and native pass gains are not interchangeable.
-Security scanners, interactive update tables, global links, additional lockfile
-protocols and exact upstream diagnostics remain outside this adapter.
+An optional package recorded as `"x64"` is not asked for: a project has dozens of those, and hardly any lists `wasm32`
+too. Such a package is installed when it is resolved, and left out after a new clone.
 
-At the measured revision, the focused synthetic checks passed on each engine:
-20 existing installer cases, both update regressions, and seven installer/command
-scenarios. Standard runtime fixtures passed 207/207 per engine. The full web
-script passed, including 859 unit tests and Chromium/WebKit checks; HMR passed all
-six engine/browser combinations. The separate `browser-installer-links.ts` scenario checks the
-browser-page filesystem prerequisite instead of treating headless results as
-proof of page support.
-
-The original Chromium page probe reproduced a plain package install succeeding,
-then a valid bin entry causing `error: Not supported (os error 58)`. The page
-regression now installs a scoped package with two bin entries from fixture
-tarballs. It requires warnings for both skipped links, a written lockfile,
-execution through `bun run`, a package script and `bunx --no-install`, and a
-fatal result for a broken `.bin` directory. Chromium and WebKit run the same
-scenario on all three engines. No filesystem-link implementation is changed.
-
-
-## Registry credentials and archive verification
-
-Registry and tarball URLs are normalized before requests, cache lookup, diagnostics
-and lock publication. URL userinfo is discarded and does not create an
-Authorization header. Query-bearing transports and embedded npm authentication
-options reject before a request.
-
-Configure authentication separately in `bunfig.toml`:
-
-```toml
-[install.registry]
-url = "https://registry.example.invalid/"
-token = "YOUR_TOKEN"
-```
-
-A `username` and `password` pair configures Basic authorization instead. Headers
-apply to the configured registry's full origin, including same-origin archives
-outside its metadata path. Scheme, host or port changes drop authentication.
-Package redirects containing userinfo, queries or embedded npm authentication
-reject before the next request. Browser redirects whose destination is opaque
-reject because the destination cannot be checked.
-Authentication values never become part of `bun.lock`, diagnostics or host traces.
-Tarball URL userinfo is stripped. A release is left out of resolution when its
-tarball URL has a query, fragment or embedded npm authentication, or when its
-`dependencies`, `optionalDependencies` or `peerDependencies` name a URL with a
-query, fragment or credentials. Installs never read a registry release's
-`devDependencies`, so a Git commit fragment such as `#47ab2626` is allowed there.
-Any other fragment, query or credential there still excludes the release, because
-`bun pm view` prints it.
-Metadata responses containing credential-bearing
-URLs or configured authentication values are not cached. Unsafe metadata cache
-entries are discarded before reuse. The lock writer checks decoded metadata
-strings and rejects echoed credentials before publication.
-
-Archive verification supports SHA-512, SHA-384, SHA-256 and legacy SHA-1. Migration
-and verification use the same accepted algorithms. The strongest supported digest
-wins. Serialized SRI padding matches native Bun; verification compares decoded
-bytes so the native lock survives a frozen installation. Supplied malformed or
-unsupported integrity rejects instead of becoming an absent checksum.
+An earlier version of the installer wrote `esbuild-wasm` into `bun.lock` itself. Such a lockfile installs as before, and
+is left as it is. Delete it and run `bun install` to get one for all computers.

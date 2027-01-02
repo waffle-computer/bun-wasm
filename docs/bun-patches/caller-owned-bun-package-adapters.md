@@ -9,13 +9,10 @@ content-addressed guest objects without replacing differing content. Process lau
 uses the generic `runtime_proc` bridge. The default descriptor points to the
 browser-engine guest built from implementation merge
 `06e089070491d0e0222b131425167ef08ec786c3`; its 15,174,690 decompressed bytes hash to
-`2a7dafbf3396f8472adffcf7e906266fa9df7dc5e185108102e2706a28a08cfc`.
-Publication verified raw gzip metadata, immutable cache directives, wildcard
-cross-origin access, decompressed size and SHA-256 before descriptor generation.
-The external-runtime gate has an explicit published-default mode that supplies
+`2a7dafbf3396f8472adffcf7e906266fa9df7dc5e185108102e2706a28a08cfc`. Publication verified raw gzip metadata, immutable cache directives, wildcard
+cross-origin access, decompressed size and SHA-256 before descriptor generation. The external-runtime gate has an explicit published-default mode that supplies
 only the worker URL, asserts exactly one public guest request without a local
-fallback, and executes the real Bun process scenarios. QuickJS/JSC remain
-explicit module/asset opt-ins; neither was published by this follow-up.
+fallback, and executes the real Bun process scenarios.
 
 Default executable registrations include `bun`, `node` and `nodejs` in the
 selected engine directory. The nodejs spelling uses the same engine module and
@@ -26,7 +23,6 @@ Waffle is consumed unchanged as a pinned Git peer/development dependency; the pa
 does not embed its implementation or create a second runtime. Existing worker and net
 imports use explicit extensions for strict module resolution. No upstream patch or
 copied implementation was introduced by this packaging work.
-
 
 ## Classification
 

@@ -1,10 +1,14 @@
+import { installNativeStreamState } from "../../web/src/native-stream-state.ts";
+import * as webStreams from "node:stream/web";
 import { spawnSync, type SpawnOptions, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { createContext, runInContext } from "node:vm";
 import type { Readable } from "node:stream";
+import { realmReadableStream } from "./realm-readable-stream.ts";
 import { nativeTextDecoderCodec } from "./native-text-decoder.ts";
+import { builtinNatives } from "../runtime-module.ts";
 
 type ConsumedBlob = {
   readonly size: number;
@@ -51,26 +55,19 @@ export function runOwned(command: string, args: string[], timeout = 4000) {
 
 export function sourceModuleTools(scratch: string) {
   const resolver = readFileSync(join(sourceRoot, "crates/bunwasm-runtime/src/resolve.rs"), "utf8");
-  const modules = readFileSync(join(sourceRoot, "crates/bunwasm-runtime/src/modules.rs"), "utf8");
   const tables = resolver.slice(resolver.indexOf("pub const NODE_BUILTINS:"), resolver.indexOf("pub fn builtin_name("));
   const builtin = resolver.slice(resolver.indexOf("pub fn builtin_name("), resolver.indexOf("/// Lexically normalize"));
-  const wrapper = modules.slice(modules.indexOf("fn is_plain_identifier("), modules.indexOf("/// ESM source for a module file:"));
-  if (!tables || !builtin || !wrapper) throw new Error("Missing production module functions");
+  if (!tables || !builtin) throw new Error("Missing production module functions");
   const source = join(scratch, "module-tools.rs");
   const binary = join(scratch, "module-tools");
-  writeFileSync(source, `${tables}\n${builtin}\n${wrapper}\nfn main() {
+  writeFileSync(source, `${tables}\n${builtin}\nfn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args[0] == "builtin" {
-      for spec in &args[1..] { println!("{}", builtin_name(spec).unwrap_or_default()); }
-      return;
-    }
-    print!("{}", wrapper_source(&args[1..]));
+    for spec in args { println!("{}", builtin_name(&spec).unwrap_or_default()); }
   }\n`);
-  const compile = runOwned("rustc", ["--crate-name", "module_tools", "--cfg", 'feature="engine-split"', source, "-o", binary], SOURCE_BUILD_HANG_CAP_MS);
+  const compile = runOwned("rustc", ["--crate-name", "module_tools", source, "-o", binary], SOURCE_BUILD_HANG_CAP_MS);
   if (compile.status !== 0) throw new Error(`Compile production module helpers: ${compile.stderr}`, { cause: compile.error });
-  return (mode: "builtin" | "wrapper", names: string[]) => {
-    const args: string[] = [mode];
-    const result = runOwned(binary, args.concat(names), 1000);
+  return (names: string[]) => {
+    const result = runOwned(binary, names, 1000);
     if (result.status !== 0) throw new Error(`Production module helper: ${result.stderr}`, { cause: result.error });
     return result.stdout;
   };
@@ -97,16 +94,20 @@ export function prepareSourceRuntime(scratch: string) {
   const script: string[] = [join(sourceRoot, "scripts/transpile-runtime.ts"), "--batch"];
   const result = runOwned("node", script.concat(pairs), SOURCE_BUILD_HANG_CAP_MS);
   if (result.status !== 0) throw new Error(`Emit runtime polyfills: ${result.stderr}`, { cause: result.error });
-  for (const name of names) emittedPolyfills.set(name, readFileSync(join(scratch, `${name}.js`), "utf8"));
+  const direct = runOwned("node", [join(sourceRoot, "scripts/generate-direct-stream.ts"),
+    join(sourceRoot, "web/src/native-direct-stream.ts"), join(scratch, "direct_stream.js")], SOURCE_BUILD_HANG_CAP_MS);
+  if (direct.status !== 0) throw new Error(`Emit direct stream adapter: ${direct.stderr}`, { cause: direct.error });
+  for (const name of names.concat("direct_stream")) emittedPolyfills.set(name, readFileSync(join(scratch, `${name}.js`), "utf8"));
 }
 
 export function sourceRuntime(scratch: string, options: {
   processIdentity?(): [number, number];
-  hostSignal?(signal: number, mode: number): number;
+  procKill?(pid: number, signal: number): number;
 } = {}) {
   prepareSourceRuntime(scratch);
   const emitted = new Map<string, string>();
-  const context = createContext({ queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder });
+  installNativeStreamState();
+  const context = createContext({ ...webStreams, queueMicrotask, setTimeout, clearTimeout, setInterval, clearInterval, TextEncoder, TextDecoder, ReadableStream: realmReadableStream(), WritableStream, TransformStream, TextEncoderStream, TextDecoderStream, URL });
   function loadPolyfill(name: string) {
     const source = emittedPolyfills.get(name) ?? readFileSync(join(polyfillDirectory, `${name}.js`), "utf8");
     emitted.set(name, source);
@@ -121,8 +122,10 @@ export function sourceRuntime(scratch: string, options: {
   const bootstrap: (native: object) => Runtime = loadPolyfill("bootstrap");
   let tick: () => void;
   const runtime = bootstrap({
+    ...builtinNatives(),
+    evalBuiltin: (source: string, filename: string): unknown => runInContext(source, context, { filename }),
     modulePath: (name: string) => name,
-    engine: "jsc",
+    preparedSourceName: () => undefined, preparedColumns: new Map(),
     platformInfo: { version: "1.4.4", arch: "wasm32", os: "linux", revision: "a145d020" },
     mainPath: () => "/entry.ts",
     cwd: () => "/",
@@ -130,8 +133,7 @@ export function sourceRuntime(scratch: string, options: {
     argv: () => ["bun", "/entry.ts"],
     execArgv: () => [], processIdentity: options.processIdentity ?? (() => [42, 7]),
     execPath: () => "/bun",
-    hostSignal: options.hostSignal ?? (() => 0),
-    hostCaps: {},
+    signalDisposition: () => 0, procKill: options.procKill,
     setAsyncContext: (_value: unknown) => {},
     isatty,
     now: () => performance.now(),

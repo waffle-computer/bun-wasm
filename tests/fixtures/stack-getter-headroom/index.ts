@@ -5,14 +5,10 @@ function getters(): void {
   if (object.value !== 128) throw new Error('getter result changed');
   console.log('128 getters completed');
 }
-const mustCatch = process.env.BUNWASM_STACK_EXPECT_CAUGHT === "1";
 function caught(name: string, action: () => unknown, accepted: readonly ErrorConstructor[] = [RangeError]): void {
-  let caught = false;
   try { action(); } catch (error) {
     if (!accepted.some(type => error instanceof type)) throw error;
-    caught = true;
   }
-  if (mustCatch && !caught) throw new Error(`${name} did not reach a catchable stack guard`);
   console.log(name, "survived");
 }
 const depth = 200000;

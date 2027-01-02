@@ -3,8 +3,8 @@
 //   <out>/__preview-origin/{sw.js,relay.html,bootstrap.html,top.html}   served by the preview host
 //   <out>/preview-frame.html                                            the IDE-origin new-tab wrapper
 //
-// BUN_WASM_PREVIEW_ORIGIN=<domain> (for example "waffleos.dev") makes the built pages use preview
-// origins. Without it they keep mounted `/__preview/` previews unless a local run asks otherwise.
+// BUN_WASM_PREVIEW_ORIGIN=<domain> (for example "waffleos.dev") names the domain of the built pages' preview origins.
+// Without it they are at `localhost`, for a page on the same computer.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { previewOriginShimScript } from "./preview-build";
@@ -30,7 +30,7 @@ function document(title: string, body: string): string {
     + `<body>${body}</body></html>`;
 }
 
-/** The domain a build bakes into its pages, or undefined for mounted previews. */
+/** The domain a build bakes into its pages, if it is given one. */
 export function builtPreviewOrigin(env: Record<string, string | undefined> = process.env): string | undefined {
   const value = env.BUN_WASM_PREVIEW_ORIGIN;
   if (!value) return undefined;

@@ -1,0 +1,1 @@
+docs/engine-browser.md: require() of an ES module makes a CommonJS copy, which is no module namespace.

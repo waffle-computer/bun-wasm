@@ -2,6 +2,7 @@ import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { types } from "node:util";
 import { runInThisContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const runtime = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 const fixture = new URL("../tests/fixtures/test-async-asymmetric/", import.meta.url);
@@ -27,7 +28,7 @@ test("async asymmetric comparisons through the actual util and expect factories"
   const output = factory("pretty_output.ts")({ primordials: { Boolean }, native: { isatty: () => false } });
   // Plain reports, whatever FORCE_COLOR the harness runs under.
   const pretty = { prettyFmt: output.prettyFmt, markup: output.markup, stdout: false, stderr: false };
-  const modules = { inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" }, test_matchers: support, pretty_output: pretty };
+  const modules = { lazy_exports: runtimeModule("lazy_exports"), inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" }, test_matchers: support, pretty_output: pretty };
   const util = factory("util.ts")({ ...intrinsic, require: (name: keyof typeof modules) => modules[name] });
   const extensions = factory("test_extensions.ts")({ ...intrinsic, require: (name: keyof typeof modules) => modules[name] });
   const available = { ...modules, util, test_extensions: extensions };

@@ -31,9 +31,7 @@ code can replace it. Bun's upstream harness replaces global `gc` with a wrapper
 around `Bun.gc`; looking up global `gc` on every call otherwise recurses.
 
 This replaces our duplicated semver host-function logic, while retaining the existing
-pure Bun semver parser used by package installation. See
-[the backend spike](../bun-jsc-backend.md) for the limits of this subset.
-
+pure Bun semver parser used by package installation.
 
 ## Classification
 

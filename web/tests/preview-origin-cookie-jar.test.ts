@@ -3,6 +3,62 @@ import { CookieJar } from "../src/preview-origin/cookie-jar";
 
 const NOW = Date.UTC(2026, 10, 25);
 const jar = (secure = true, initial: unknown[] = []) => new CookieJar("abc-5173-pv.waffleos.dev", secure, initial);
+const JAPAN_BYTES = "\xe6\x97\xa5\xe6\x9c\xac";
+
+test("a script writes and reads text while the server gets UTF-8 bytes", () => {
+  const cookies = jar();
+  cookies.setFromScript("a=日本; Path=/", "/", NOW);
+  expect(cookies.header("/", NOW)).toBe(`a=${JAPAN_BYTES}`);
+  expect(cookies.scriptString("/", NOW)).toBe("a=日本");
+  expect(cookies.scriptCookies(NOW)[0]?.value).toBe("日本");
+});
+
+test("server cookies reach the page mirror as text and keep their byte keys", () => {
+  const cookies = jar();
+  const pair = `${JAPAN_BYTES}=${JAPAN_BYTES}`;
+  const path = `/${JAPAN_BYTES}`;
+  cookies.setFromHeader(`${pair}; Path=${path}`, "/", NOW);
+  expect(cookies.scriptString(path, NOW)).toBe("日本=日本");
+  const visible = cookies.scriptCookies(NOW);
+  expect(visible).toEqual([{ name: "日本", value: "日本", path: "/日本", expires: null, secure: false }]);
+  const mirror = jar();
+  mirror.replaceScriptCookies(visible, NOW);
+  expect(mirror.header(path, NOW)).toBe(pair);
+  mirror.setFromScript("日本=new; Path=/日本", "/", NOW);
+  expect(mirror.scriptString(path, NOW)).toBe("日本=new");
+});
+
+test("invalid UTF-8 is replaced only in the script view", () => {
+  const cookies = jar();
+  cookies.setFromHeader("raw=\xff\x80\xa0", "/", NOW);
+  expect(cookies.scriptString("/", NOW)).toBe("raw=\ufffd\ufffd\ufffd");
+  expect(cookies.scriptCookies(NOW)[0]?.value).toBe("\ufffd\ufffd\ufffd");
+  expect(cookies.header("/", NOW)).toBe("raw=\xff\x80\xa0");
+});
+
+test("a saved jar drops old text cookies and keeps byte cookies", () => {
+  const saved = { name: "a", value: JAPAN_BYTES, path: "/", expires: null, secure: false, httpOnly: true, created: NOW };
+  const restored = jar(true, [saved, { ...saved, name: "日本" }, { ...saved, value: "日本" }, { ...saved, path: "/日本" }]);
+  expect(restored.serialize(NOW)).toEqual([{ ...saved, sameSite: null }]);
+  expect(restored.header("/", NOW)).toBe(`a=${JAPAN_BYTES}`);
+});
+
+test("a control byte anywhere rejects the whole cookie except for tabs", () => {
+  const cookies = jar();
+  expect(cookies.setFromHeader("a=one\ttwo", "/", NOW)).toBe(true);
+  for (const control of ["\0", "\x01", "\x08", "\n", "\v", "\f", "\r", "\x1f", "\x7f"]) {
+    expect(cookies.setFromScript("a=new" + control, "/", NOW)).toBe(false);
+    expect(cookies.setFromHeader("a=new; Max-Age=0; Other=" + control, "/", NOW)).toBe(false);
+  }
+  expect(cookies.header("/", NOW)).toBe("a=one\ttwo");
+});
+
+test("a saved jar drops cookies with control bytes and keeps tabs", () => {
+  const saved = { name: "a", value: "one\ttwo", path: "/", expires: null, secure: false, httpOnly: false, created: NOW };
+  const restored = jar(true, [saved, { ...saved, name: "b\x7f" }, { ...saved, value: "\x01b" },
+    { ...saved, path: "/\v" }, { ...saved, sameSite: "lax\f" }]);
+  expect(restored.serialize(NOW)).toEqual([{ ...saved, sameSite: null }]);
+});
 
 test("server cookies come back on matching paths, longest path first", () => {
   const cookies = jar();

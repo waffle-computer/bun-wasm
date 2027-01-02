@@ -1,0 +1,9 @@
+{
+  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },
+  "privacy": { "usageStatisticsEnabled": false },
+  "telemetry": { "enabled": false },
+  "security": { "auth": { "selectedType": "gemini-api-key" }, "folderTrust": { "enabled": false } },
+  "ui": { "hideTips": true, "hideBanner": true, "showHomeDirectoryWarning": false },
+  "tools": { "shell": { "enableInteractiveShell": false } },
+  "ide": { "enabled": false }
+}

@@ -1,0 +1,74 @@
+alloc Uint8Array5
+alloc- ! RangeError ERR_OUT_OF_RANGE The value of "size" is out of range. It must be >= 0 && <= 4294967295. Received -1
+allocx ! TypeError ERR_INVALID_ARG_TYPE The "size" argument must be of type number. Received type string ('a')
+alloc0 ! TypeError ERR_INVALID_ARG_TYPE The "size" argument must be of type number. Received undefined
+alloc1.5 ! RangeError ERR_OUT_OF_RANGE The value of "size" is out of range. It must be an integer. Received 1.5
+allocbig ! RangeError ERR_OUT_OF_RANGE The value of "size" is out of range. It must be >= 0 && <= 4294967295. Received 1_000_000_000_000
+emb []
+shrink undefined
+standalone false
+iol undefined 2
+iol 0 2
+iol 2 2
+iol 3 6
+iol -1 2
+iol 5 6
+iol 100 -1
+iol x 2
+iol NaN 2
+iol 1.7 2
+iol buf 2
+iol str ! TypeError ERR_INVALID_ARG_TYPE buffer must be an ArrayBuffer or ArrayBufferView
+iol none ! TypeError ERR_INVALID_ARG_TYPE buffer must be an ArrayBuffer or ArrayBufferView
+iol u16 0
+v5 ["www.example.com","dns"] 2ed6657d-e927-568b-95e1-2665a8aea6a2
+v5 ["www.example.com","url"] b63cdfa4-3df9-568e-97ae-006c5b8fd652
+v5 ["a","oid"] d720e32d-4765-5177-b65b-42dd7f6e6445
+v5 ["a","x500"] 54a0a790-c611-5b5b-b50e-ff01490ecdfa
+v5 ["a","6ba7b810-9dad-11d1-80b4-00c04fd430c8"] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+v5 ["a","dns","hex"] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+v5 ["a","dns","base64"] Tz8omGnjWg2CCsToeYfbzg==
+v5 ["a","dns","base64url"] Tz8omGnjWg2CCsToeYfbzg
+v5 ["a","dns","buffer"] <Buffer 4f 3f 28 98 69 e3 5a 0d 82 0a c4 e8 79 87 db ce>
+v5 ["a","DNS"] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+v5 ["a","nope"] ! TypeError ERR_INVALID_ARG_VALUE Invalid UUID format for namespace
+v5 ["a"] ! TypeError ERR_INVALID_ARG_TYPE namespace must be a string, ArrayBuffer or ArrayBufferView
+v5 [] ! TypeError ERR_INVALID_ARG_TYPE name must be a string, ArrayBuffer or ArrayBufferView
+v5 ["a",{"0":0,"1":0,"2":0,"3":0,"4":0,"5":0,"6":0,"7":0,"8":0,"9":0,"10":0,"11":0,"12":0,"13":0,"14":0,"15":0}] 35b65f33-a679-5e76-af3c-273ea349ede4
+v5 ["a",{"0":0,"1":0,"2":0}] ! TypeError ERR_INVALID_ARG_VALUE Namespace must be exactly 16 bytes
+v5 [{"0":97},"dns"] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+v5 ["a","dns","bogus"] ! TypeError ERR_UNKNOWN_ENCODING Encoding must be one of base64, base64url, hex, or buffer
+v5 [1,"dns"] ! TypeError ERR_INVALID_ARG_TYPE name must be a string, ArrayBuffer or ArrayBufferView
+v5 ["a",5] ! TypeError ERR_INVALID_ARG_TYPE namespace must be a string, ArrayBuffer or ArrayBufferView
+v5 [null,"dns"] ! TypeError ERR_INVALID_ARG_TYPE name must be a string, ArrayBuffer or ArrayBufferView
+v5 [{},"dns"] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+v5 ["","dns"] 4ebd0208-8328-5d69-8c44-ec50939c0967
+v5 ["a","6ba7b8109dad11d180b400c04fd430c8"] ! TypeError ERR_INVALID_ARG_VALUE Invalid UUID format for namespace
+v5 ["a","{6ba7b810-9dad-11d1-80b4-00c04fd430c8}"] ! TypeError ERR_INVALID_ARG_VALUE Invalid UUID format for namespace
+v5 ["a","dns","latin1"] O?(iãZ
+ÄèyÛÎ
+v5 ["a","dns","utf8"] O?(�i�Z�
+��y���
+v5 ["a","dns",5] 4f3f2898-69e3-5a0d-820a-c4e87987dbce
+fd1 [["a","1"],["b"," x"]]
+fd2 [["k","v"],["f","n.txt:text/plain;charset=utf-8"]]
+fd3 ! Error undefined missing final boundary while parsing FormData
+fd4 ! TypeError ERR_INVALID_ARG_TYPE The "stream" argument must be of type ReadableStream. Received type string ('x')
+fd5 ! Error undefined missing final boundary while parsing FormData
+fd6 ! Error undefined missing final boundary while parsing FormData
+timingSafeEqual true,false
+timingSafeEqual ! RangeError ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH Input buffers must have the same byte length
+ws ws://127.0.0.1:1/
+message [false,null,null,false,false,0]
+prefetch [] ! TypeError ERR_INVALID_ARG_TYPE hostname must be a string
+prefetch [1] ! TypeError ERR_INVALID_ARG_TYPE hostname must be a string
+prefetch ["localhost"] undefined
+prefetch ["localhost",80] undefined
+prefetch ["localhost","80"] ! TypeError ERR_INVALID_ARG_TYPE The "port" argument must be of type number. Received type string ('80')
+prefetch ["localhost",65536] ! RangeError ERR_OUT_OF_RANGE The value of "port" is out of range. It must be >= 0 && <= 65535. Received 65536
+parsers [] ! TypeError ERR_INVALID_ARG_TYPE The "max" argument must be of type number. Received undefined
+parsers ["x"] ! TypeError ERR_INVALID_ARG_TYPE The "max" argument must be of type number. Received type string ('x')
+parsers [0] ! RangeError ERR_OUT_OF_RANGE The value of "max" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+parsers [1.5] ! RangeError ERR_OUT_OF_RANGE The value of "max" is out of range. It must be an integer. Received 1.5
+parsers [1] undefined
+resolve [{"address":"127.0.0.1","ttl":0}]

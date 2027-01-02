@@ -21,19 +21,18 @@ function runtimeModules(useRuntimeBuffer = false) {
   };
   const internal = {
     primordials: { Boolean },
+    web: { DOMException, EventTarget },
     native: {
       base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
       base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),
       transferArrayBuffers: (buffers: ArrayBuffer[]) => structuredClone(undefined, { transfer: buffers }),
     },
-    builtinFactories: {},
     isMessagePort: (value: unknown) => value instanceof MessagePort,
     require(name: string): unknown {
       if (name === "buffer" && !useRuntimeBuffer) return { Buffer };
-      if (name === "dns") return {};
       if (name === "process") return process;
       if (cache.has(name)) return cache.get(name);
-      const extension = ["builtins", "buffer"].includes(name) ? "js" : "ts";
+      const extension = name === "buffer" ? "js" : "ts";
       const source = readFileSync(new URL(`../crates/bunwasm-runtime/src/js/${name}.${extension}`, import.meta.url), "utf8");
       const emitted = new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.factory = ${source}`);
       const factory = runInNewContext(emitted, context);
@@ -46,9 +45,8 @@ function runtimeModules(useRuntimeBuffer = false) {
 }
 
 function builtinSerializer(modules: ReturnType<typeof runtimeModules>): Serializer {
-  const registry = modules.require("builtins");
-  if (!registry || typeof registry !== "object" || !("node:v8" in registry) || typeof registry["node:v8"] !== "function") throw new Error("Missing v8 builtin factory");
-  return registry["node:v8"]();
+  // What bun:jsc hands to Bun's node:v8.
+  return modules.require("v8") as Serializer;
 }
 
 const modules = runtimeModules();
@@ -321,6 +319,83 @@ test("runtime rejects detached buffers and spoofed ArrayBuffer deserialization i
   expect(() => runtime.deserialize({ [Symbol.toStringTag]: "ArrayBuffer", byteLength: 4 })).toThrow(TypeError);
 });
 
+/** What the message is in Bun itself. */
+const natively = <T>(value: T): T => nativeV8.deserialize(nativeV8.serialize(value));
+
+test("a Buffer over shared memory arrives as a Buffer over a copy of all of it, as in Bun", () => {
+  const bytes = Buffer.from(new SharedArrayBuffer(8), 2, 3);
+  bytes.set([1, 2, 3]);
+  const shape = (value: Uint8Array) => ({ isBuffer: Buffer.isBuffer(value), bytes: Array.from(value), offset: value.byteOffset, backing: value.buffer.constructor.name, length: value.buffer.byteLength });
+  for (const value of [bytes, new Uint8Array(bytes.buffer, 2, 3)]) {
+    expect(shape(runtime.deserialize(runtime.serialize(value)) as Uint8Array)).toEqual(shape(natively(value)));
+  }
+});
+
+test("a chain is as long as the message allows, and getters run in the order of Bun", () => {
+  const LINKS = 100_000;
+  const links: Record<string, (rest: unknown) => unknown> = {
+    object: rest => ({ rest }), array: rest => [rest], "key of a map": rest => new Map([[rest, 1]]), "value of a map": rest => new Map([[1, rest]]),
+    set: rest => new Set([rest]), error: rest => new Error("link", { cause: rest }),
+  };
+  const next = (value: unknown): unknown => {
+    if (value instanceof Map) return Array.from(value).flat().find(part => part !== 1);
+    if (value instanceof Set) return Array.from(value)[0];
+    if (value instanceof Error) return value.cause;
+    return Object.values(value as object)[0];
+  };
+  for (const [name, link] of Object.entries(links)) {
+    let value: unknown = "end";
+    for (let count = 0; count < LINKS; count++) value = link(value);
+    value = runtime.deserialize(runtime.serialize(value));
+    let length = 0;
+    for (; value !== "end"; length++) value = next(value);
+    expect([name, length]).toEqual([name, LINKS]);
+  }
+  const orderOf = (clone: (value: unknown) => unknown) => {
+    const order: string[] = [];
+    const read = (name: string, value: unknown) => ({ enumerable: true, get() { order.push(name); return value; } });
+    const inner = (name: string) => Object.defineProperties({}, { first: read(`${name}.first`, 1), last: read(`${name}.last`, 2) });
+    clone(Object.defineProperties({}, { a: read("a", inner("a")), b: read("b", [inner("b0"), new Map([[inner("key"), inner("value")]])]), c: read("c", new Set([inner("c")])) }));
+    return order;
+  };
+  expect(orderOf(runtime.serialize)).toEqual(orderOf(nativeV8.serialize));
+  // A getter can change the collection that it is in, which decides what comes next.
+  const changing = () => {
+    const map = new Map<unknown, unknown>([["a", { get x() { map.delete("b"); map.set("d", 4); return 1; } }], ["b", 2], ["c", 3]]);
+    const set = new Set<unknown>([{ get x() { set.delete(2); set.add(4); return 1; } }, 2, 3]);
+    const key = { get x() { keyed.set(key, "changed"); keyed.delete("next"); return 1; } };
+    const keyed = new Map<unknown, unknown>([[key, "as it was"], ["next", 1], ["last", { get x() { keyed.clear(); return 2; } }], ["never", 3]]);
+    const inner = { get x() { outer.delete("gone"); return 1; } };
+    const outer = new Map<unknown, unknown>([["deep", [new Set([[inner]])]], ["gone", 1], ["stays", 2]]);
+    return { map, set, keyed, outer };
+  };
+  const expected = nativeV8.deserialize(nativeV8.serialize(changing())) as ReturnType<typeof changing>;
+  expect([Array.from(expected.map.keys()), Array.from(expected.set).slice(1), expected.keyed.size]).toEqual([["a", "c", "d"], [3, 4], 2]);
+  expect(runtime.deserialize(runtime.serialize(changing()))).toEqual(expected);
+});
+
+test("the members of a Map and a Set are sent, whatever their methods answer", () => {
+  class OtherMap extends Map<unknown, unknown> { override entries() { return new Map<unknown, unknown>([["wrong", 2]]).entries(); } }
+  class OtherSet extends Set<unknown> { override values() { return new Set<unknown>(["wrong"]).values(); } }
+  const membersOf = (value: { map: Map<unknown, unknown>; set: Set<unknown> }) => {
+    const copy = runtime.deserialize(runtime.serialize(value)) as typeof value;
+    return [Array.from(copy.map), Array.from(copy.set)];
+  };
+  expect(membersOf({ map: new OtherMap([["right", 1]]), set: new OtherSet(["right"]) })).toEqual([[["right", 1]], ["right"]]);
+  expect(membersOf({ map: Object.assign(new Map([["right", 1]]), { entries: 3 }), set: Object.assign(new Set(["right"]), { values: 3 }) })).toEqual([[["right", 1]], ["right"]]);
+
+  // The first member replaces `next` of both iterators while it is read.
+  const iterators = [new Map().entries(), new Set().values()].map(iterator => Object.getPrototypeOf(iterator) as { next: unknown });
+  const before = iterators.map(({ next }) => next);
+  const replacing = () => ({ get x() { for (const iterator of iterators) iterator.next = () => ({ done: true }); return 1; } });
+  const sent = (value: object) => {
+    try { return runtime.serialize(value); }
+    finally { iterators.forEach((iterator, at) => { iterator.next = before[at]; }); }
+  };
+  expect((runtime.deserialize(sent(new Map<unknown, unknown>([["a", replacing()], ["b", 2]]))) as Map<unknown, unknown>).size).toBe(2);
+  expect((runtime.deserialize(sent(new Set<unknown>([replacing(), 2]))) as Set<unknown>).size).toBe(2);
+});
+
 test("runtime Buffer factory restores overlapping views without copying their storage", () => {
   const implementation = runtimeModules(true);
   const { Buffer: RuntimeBuffer } = implementation.require("buffer") as { Buffer: typeof Buffer };
@@ -337,4 +412,15 @@ test("runtime Buffer factory restores overlapping views without copying their st
   expect(output.a.buffer).toBe(output.b.buffer);
   output.b[0] = 78;
   expect(output.a[2]).toBe(78);
+});
+
+test("the runtime reads what bun:jsc wrote to shared memory, and says what it cannot read", () => {
+  const bytes = runtime.serialize({ id: 123 });
+  const shared = new SharedArrayBuffer(bytes.byteLength);
+  new Uint8Array(shared).set(bytes);
+  expect(runtime.deserialize(shared)).toEqual({ id: 123 });
+  expect(runtime.deserialize(new Uint8Array(shared))).toEqual({ id: 123 });
+  expect(runtime.deserialize(new ArrayBuffer(0))).toBeNull();
+  expect(() => runtime.deserialize(new SharedArrayBuffer(4))).toThrow("Unable to deserialize data.");
+  expect(() => runtime.deserialize("text")).toThrow("First argument must be an ArrayBuffer");
 });

@@ -17,7 +17,7 @@ export function engineHostSource(): string {
 
 export function runInContextSource(): string {
   const bootstrap = readFileSync(new URL("../../../crates/bunwasm-runtime/src/js/bootstrap.js", import.meta.url), "utf8");
-  const start = bootstrap.indexOf("  function runInContext(context, fn, thisArg, args) {");
+  const start = bootstrap.indexOf("  const runInContext = function ");
   const end = bootstrap.indexOf("  internal.runInContext = runInContext;", start);
   assert(start >= 0 && end > start);
   return `${bootstrap.slice(start, end)}\n  internal.runInContext = runInContext;\n`;

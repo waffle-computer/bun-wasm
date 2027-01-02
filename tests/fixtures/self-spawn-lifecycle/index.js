@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
 
 // Every host takes the POSIX default action for an unhandled TERM.
 const stopSignal = "SIGTERM";
@@ -33,9 +34,14 @@ const stopped = await Promise.all(children.map((child) => child.exited));
 console.log("children stopped", stopped.every((code) => code === stopStatus), children.every((child) => child.signalCode === stopSignal));
 const inherited = Bun.spawnSync(cmd("const c = Bun.spawnSync(['bun', '-e', 'console.log(42)'], {stdout:'inherit'}); process.exit(c.exitCode)"));
 console.log("inherit", inherited.exitCode, inherited.stdout.toString().trim());
-const done = Bun.spawn(cmd(""), { stdout: "pipe", stderr: "pipe" });
+// The child says when it is at its end. No event reaches this program meanwhile, so it still counts the child as running.
+const marker = "late-kill-is-done";
+rmSync(marker, { force: true });
+const done = Bun.spawn(cmd(`require("node:fs").writeFileSync("${marker}", "")`), { stdout: "pipe", stderr: "pipe" });
+while (!existsSync(marker)) Bun.sleepSync(10);
 Bun.sleepSync(150);
 done.kill();
+rmSync(marker);
 console.log("late kill", await done.exited, done.signalCode);
 for (const code of [23, 126, 127, 143]) {
   const own = Bun.spawnSync(cmd(`process.exit(${code})`));

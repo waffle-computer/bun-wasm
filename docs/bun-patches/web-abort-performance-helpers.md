@@ -5,6 +5,7 @@ Class **Host feature**, **original adapter** in `crates/bunwasm-runtime/src/js/w
 - `AbortSignal.any(signals)` attaches `code: "ERR_INVALID_ARG_TYPE"` to the `TypeError` thrown when an element is not an `AbortSignal`.
 - `performance.clearResourceTimings()` validates its `Performance` receiver (`ERR_INVALID_THIS`) and removes recorded `"resource"` entries.
 - `performance.setResourceTimingBufferSize(maxSize)` validates its `Performance` receiver (`ERR_INVALID_THIS`), requires at least one argument (`ERR_MISSING_ARGS`), converts `maxSize` via Web IDL `unsigned long` (`>>> 0`), and leaves the resize as a no-op matching Bun's `Performance::setResourceTimingBufferSize`.
+- `performance.markResourceTiming()` answers `undefined` and records nothing, as `jsPerformancePrototypeFunction_markResourceTiming` does in Bun `f11d283c`. undici takes it off `performance` while it loads and calls it at the end of every `fetch()`, so without it the first response stops the program. `tests/fixtures/performance-mark-resource-timing` has the output of Bun on Linux.
 
 ## Classification
 

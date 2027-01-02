@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { parseConfig, parseNotice, parseStamp, readHtml } from "../src/dev-html-client";
 
 const stamp = { server: "instance_1", revision: 1 };
@@ -15,24 +15,28 @@ test("wire parsers accept only bounded committed stamps and same-instance scoped
   expect(() => parseConfig({ ...config, policy: [] })).toThrow();
 });
 
-test("bounded raw reader decodes UTF-8 split across wire chunks and releases its lock", async () => {
+test("bounded raw reader decodes UTF-8 split across wire chunks", async () => {
   const bytes = new TextEncoder().encode("שלום é");
   const stream = new ReadableStream<Uint8Array>({ start(controller) { for (const byte of bytes) controller.enqueue(new Uint8Array([byte])); controller.close(); } });
-  expect(await readHtml(new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } }), new AbortController().signal)).toBe("שלום é");
-  expect(stream.locked).toBe(false);
+  const release = spyOn(ReadableStreamDefaultReader.prototype, "releaseLock");
+  try {
+    expect(await readHtml(new Response(stream, { headers: { "content-type": "text/html; charset=utf-8" } }), new AbortController().signal)).toBe("שלום é");
+    expect(release).not.toHaveBeenCalled(); // Safari can hang in it: see `src/program-files.ts`.
+  } finally {
+    release.mockRestore();
+  }
 });
 
-test("oversize and invalid UTF-8 reads cancel once without retaining a locked reader", async () => {
+test("oversize and invalid UTF-8 reads cancel once", async () => {
   for (const bytes of [new Uint8Array(256 * 1024 + 1), new Uint8Array([0xc0, 0xaf])]) {
     let canceled = 0;
     const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); }, cancel() { canceled++; } });
     await expect(readHtml(new Response(stream, { headers: { "content-type": "text/html" } }), new AbortController().signal)).rejects.toThrow();
     expect(canceled).toBe(1);
-    expect(stream.locked).toBe(false);
-  }
+    }
 });
 
-test("abort while blocked in reader.read cancels and releases the pending reader", async () => {
+test("abort while blocked in reader.read cancels the pending reader", async () => {
   let canceled = 0;
   const controller = new AbortController();
   const stream = new ReadableStream<Uint8Array>({ cancel() { canceled++; } });
@@ -40,7 +44,6 @@ test("abort while blocked in reader.read cancels and releases the pending reader
   controller.abort();
   await expect(pending).rejects.toThrow("aborted");
   expect(canceled).toBe(1);
-  expect(stream.locked).toBe(false);
 });
 
 for (const [name, response] of [

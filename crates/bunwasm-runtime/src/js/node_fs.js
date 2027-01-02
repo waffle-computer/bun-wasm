@@ -16,7 +16,12 @@
     S_IXUSR: 64, S_IRWXG: 56, S_IRGRP: 32, S_IWGRP: 16, S_IXGRP: 8, S_IRWXO: 7, S_IROTH: 4,
     S_IWOTH: 2, S_IXOTH: 1, COPYFILE_EXCL: 1, COPYFILE_FICLONE: 2, COPYFILE_FICLONE_FORCE: 4,
     UV_FS_COPYFILE_EXCL: 1, UV_FS_COPYFILE_FICLONE: 2, UV_FS_COPYFILE_FICLONE_FORCE: 4,
+    O_DIRECT: 16384, O_NOATIME: 262144, UV_FS_O_FILEMAP: 0, UV_FS_SYMLINK_DIR: 1, UV_FS_SYMLINK_JUNCTION: 2,
+    UV_DIRENT_UNKNOWN: 0, UV_DIRENT_FILE: 1, UV_DIRENT_DIR: 2, UV_DIRENT_LINK: 3, UV_DIRENT_FIFO: 4,
+    UV_DIRENT_SOCKET: 5, UV_DIRENT_CHAR: 6, UV_DIRENT_BLOCK: 7,
+    EXTENSIONLESS_FORMAT_JAVASCRIPT: 0, EXTENSIONLESS_FORMAT_WASM: 1,
   };
+  Object.setPrototypeOf(constants, null);
 
   function invalidArg(name, expected, value) {
     const err = new TypeError(`The "${name}" argument must be ${expected}. Received ${internal.describe(value)}`);
@@ -25,7 +30,7 @@
   }
 
   // Paths may be strings, Buffers or file: URLs. Relative paths resolve
-  // against process.cwd() (WASI has no kernel cwd of its own).
+  // against process.cwd().
   // The bytes of a path given as bytes: a Uint8Array, or, as Bun's PathLike also takes, a DataView
   // or an ArrayBuffer. Any other form is not bytes.
   function pathBytes(path) {
@@ -338,10 +343,6 @@
     return internal.concatBytes(chunks);
   }
 
-  function currentUmask() {
-    return typeof process !== "undefined" && typeof process.umask === "function" ? process.umask() : 0o022;
-  }
-
   function writeAllFd(fd, data) {
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
     let offset = 0;
@@ -362,7 +363,7 @@
       writeAllFd(path, bytes);
       return;
     }
-    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666), currentUmask()));
+    withPath(path, (abs) => native.writeFileFlags(abs, bytes, flagsNumber(flag), parseFileMode(options && typeof options === "object" ? options.mode : undefined, "mode", 0o666)));
   }
 
   function appendFileSync(path, data, options) {
@@ -405,7 +406,7 @@
     }
     const recursive = given === true;
     const mode = parseFileMode(options && typeof options === "object" ? options.mode : options, "mode", 0o777);
-    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode, currentUmask()));
+    const created = withPath(path, (abs) => native.mkdir(abs, recursive, mode));
     return recursive ? (created === null ? undefined : created) : undefined;
   }
 
@@ -541,7 +542,7 @@
       const suffix = Array.from(native.randomBytes(6), (b) => chars[b % chars.length]).join("");
       const path = given + suffix;
       try {
-        native.mkdir(absolute(path), false, 0o700, 0);
+        native.mkdir(absolute(path), false, 0o700);
       } catch (err) {
         if (err && err.code === "EEXIST") continue;
         if (!err || typeof err.code !== "string") throw err;
@@ -552,7 +553,7 @@
   }
 
   function openSync(path, flags, mode) {
-    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666), currentUmask()));
+    return withPath(path, (abs) => native.open(abs, flagsNumber(flags), parseFileMode(mode, "mode", 0o666)));
   }
 
   function closeSync(fd) {
@@ -730,7 +731,7 @@
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const length = boundedVectorLength(views);
     // One bounded stdin read: after progress, never wait for another vector to fill.
-    if (fd === 0 && native.hostCaps.proc_spawn && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
+    if (fd === 0 && length > 0 && readvPosition(position) < 0 && !isRegularReadFd(fd)) return readvStdin(views, buffers, length, callback);
     const release = pinArguments(1, [fd, views]);
     let count = 0, error = null;
     try { count = readVectorViews(fd, views, readvPosition(position)); } catch (err) { error = err; }
@@ -885,7 +886,10 @@
     readFileSync, writeFileSync, appendFileSync, existsSync, statSync, lstatSync, mkdirSync, readdirSync,
     rmSync, rmdirSync, unlinkSync, renameSync, copyFileSync, cpSync, realpathSync, accessSync, mkdtempSync,
     openSync, closeSync, readSync, readvSync, writeSync, writevSync, globSync, opendirSync,
-    statfsSync: (path) => internal.require("fs_statfs")(statSync, toPath)(path),
+    statfsSync: (path, options) => {
+      const bigint = Boolean(options && options.bigint);
+      return internal.require("fs_statfs")(withPath(path, (abs) => native.statfs(abs, bigint)), bigint);
+    },
     fstatSync: (fd, options) => {
       validateFd(fd);
       return makeStats(native.fstat(fd, Boolean(options && options.bigint)), Boolean(options && options.bigint));
@@ -914,7 +918,8 @@
       const parsed = parseFileMode(mode, "mode");
       withPath(path, (abs) => native.chmod(abs, parsed));
     },
-    lchmodSync: (path, mode) => void parseFileMode(mode, "mode"),
+    // Linux has no such call, and Bun there has the name in node:fs/promises alone.
+    lchmodSync: () => { throw internal.require("node_checks").error("ERR_METHOD_NOT_IMPLEMENTED", "Error", "The lchmod() method is not implemented"); },
     fchmodSync: (fd, mode) => {
       validateFd(fd);
       native.fchmod(fd, parseFileMode(mode, "mode"));
@@ -1083,7 +1088,7 @@
 
   callbackApi.read = function read(...callArgs) {
     const args = readCallArguments(callArgs);
-    if (args[0] !== 0 || !native.hostCaps.proc_spawn || isRegularReadFd(args[0])) return readCallback(...args);
+    if (args[0] !== 0 || isRegularReadFd(args[0])) return readCallback(...args);
     const callback = args.pop();
     if (typeof callback !== "function") throw invalidArg("cb", "of type function", callback);
     const context = native.getAsyncContext();
@@ -1107,9 +1112,7 @@
       finish(null, chunk === 0 ? 0 : chunk.length);
       return true;
     };
-    // One 16-byte runtime_proc subscription: u32 READABLE (0), u32 fd, u64 userdata.
-    const subscription = new Uint8Array(16);
-    new DataView(subscription.buffer).setUint32(4, fd, true);
+    const subscription = internal.require("poll").readable(fd);
     try {
       internal.require("net");
       internal.addIoWaiter({ step, subscriptions: () => subscription, fail: error => finish(error, 0) });
@@ -1217,10 +1220,24 @@
   };
   promises.cp = async (from, to, options) => copyAsync(toPath(from, "src"), toPath(to, "dest"), options);
   promises.constants = constants;
-  delete promises.close;
-  delete promises.readv;
-  delete promises.fstat;
-  delete promises.ftruncate;
+  promises.readv = async (fd, buffers, position) => ({ bytesRead: sync.readvSync(fd, buffers, position), buffers });
+
+  // Bun's src/js/node/fs.ts and fs.promises.ts: a folder that goes when its owner disposes of it.
+  function disposableFolder(path) {
+    // The full path, as the program may change its folder.
+    const fullPath = absolute(path);
+    return { path, fullPath, options: { recursive: true, force: true } };
+  }
+  function mkdtempDisposableSync(prefix, options) {
+    const { path, fullPath, options: how } = disposableFolder(sync.mkdtempSync(prefix, options));
+    function remove() { sync.rmSync(fullPath, how); }
+    return { path, remove, [Symbol.dispose]: remove };
+  }
+  promises.mkdtempDisposable = async function mkdtempDisposable(prefix, options) {
+    const { path, fullPath, options: how } = disposableFolder(await promises.mkdtemp(prefix, options));
+    async function remove() { await promises.rm(fullPath, how); }
+    return { path, remove, [Symbol.asyncDispose]: remove };
+  };
 
   // --- file streams over the existing descriptor and Node stream adapters -----
 
@@ -1275,12 +1292,21 @@
     createWriteStream,
     watch,
     FSWatcher,
+    mkdtempDisposableSync,
     watchFile,
     unwatchFile,
     // Bun's src/js/node/fs.ts: a lazily read Bun.file Blob.
     openAsBlob: function openAsBlob(path, options) {
       return Promise.resolve(internal.builtin("bun").file(path, options));
     },
+    _toUnixTimestamp(time, name = "time") {
+      if (typeof time === "string" && Number(time) == time) return Number(time);
+      if (Number.isFinite(time)) return time < 0 ? Date.now() / 1000 : time;
+      if (internal.builtin("node:util").types.isDate(time)) return time.getTime() / 1000;
+      throw internal.require("node_checks").error("ERR_INVALID_ARG_TYPE", "TypeError", name, "number or Date", time);
+    },
+    lchmod: undefined,
+    lchmodSync: undefined,
     F_OK: 0,
     R_OK: 4,
     W_OK: 2,

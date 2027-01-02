@@ -1,0 +1,106 @@
+status 0
+P1 observations=34 mismatches=0
+P1 A c1.catch c1 store=A
+P1 A c1.finally store=A
+P1 A c2.inner-finally store=A
+P1 A c2.outer-catch c2 store=A
+P1 A c3.catch store=A
+P1 A c3.finally store=A
+P1 A c3.outer c3b store=A
+P1 A c4.catch c4 store=A:entered
+P1 A c5.catch c5 store=A
+P1 A c6.body store=A
+P1 A c6.catch c6 store=A
+P1 A c7.after-loop store=A
+P1 A c8.catch c8 store=A
+P1 A c8.finally store=A
+P1 A c9.body store=A
+P1 A c9.catch c9 store=A
+P1 A end store=A
+P1 B c1.catch c1 store=B
+P1 B c1.finally store=B
+P1 B c2.inner-finally store=B
+P1 B c2.outer-catch c2 store=B
+P1 B c3.catch store=B
+P1 B c3.finally store=B
+P1 B c3.outer c3b store=B
+P1 B c4.catch c4 store=B:entered
+P1 B c5.catch c5 store=B
+P1 B c6.body store=B
+P1 B c6.catch c6 store=B
+P1 B c7.after-loop store=B
+P1 B c8.catch c8 store=B
+P1 B c8.finally store=B
+P1 B c9.body store=B
+P1 B c9.catch c9 store=B
+P1 B end store=B
+P2 identity=true
+P2 value=1
+P2 ctorReads=1
+P2 thenable=2
+P2 thenReads=1
+P2 thenCalls=1
+P2 thenableIdentity=true
+P2 sub=3
+P2 subThenReads=1
+P2 rejectedIdentity=true
+P2 rejectedCtorReads=1
+P2 forAwaitProtocol=iter,next-get,next,body0,next,body1,return-get,return
+P2 forAwaitSyncProtocol=async-iter,iter,next-get,next,body0,next,body1,return-get,return
+P2 order=a0,t1,a1,t2,a2,t3,a3,a4,t4,t5
+P4 sync.enter=next1
+P4 sync.after-yield=next2
+P4 agen.enter=next1
+P4 agen.after-yield=next2
+P4 agen.after-await=next2
+P4 agen.yield-rejected-catch=next2
+P4 agen.after-yield-2=next3
+P4 delegate.catch=d1
+P4 throw.catch=t2
+P4 throw.finally=t2
+P4 return.finally=r1
+P5 a.catch=a-entered
+P5 b.try=b-entered
+P5 b.finally=b-entered
+P5 b.after-loop=b-entered
+P5 c.catch=c-entered
+P5 d.body=c-entered
+P5 d.body=d-entered
+P5 d.after-loop=d-entered
+P5 e.body=d-entered
+P5 e.catch=e-entered
+P5 f.inner=e-entered
+P5 f.inner=f-11
+P5 f.after-loop=f-21
+P5 g.body=f-21
+P5 g.body=g-1
+P5 g.after-loop=g-2
+P6 iterable.catch=iterator-entered
+P6 next.catch=next-entered-0
+P6 return.catch=return-entered
+P6 abrupt.catch=after-loop
+P6 break-block.after=block
+P6 continue.top0=continue
+P6 continue.top1=continue
+P6 continue.after=continue
+P6 break-sync.after=break
+P6 rejected-close.catch close=close
+P6 nested.body1=nested
+P6 nested.body2=nested
+P6 nested.after=nested
+P6 sync-break.after=sync-break
+P6 sync-next.catch=sync-next-entered
+P6 sync-return.catch=sync-return-entered
+TOP catch top=top
+TOP finally=top
+TOP end=top
+constructor: status 0
+constructor: the same lines
+eval: status 0
+eval: the same lines
+vm: status 0
+vm: the same lines
+PREPARE_OK
+PREPARE_LIVE_MAP_OK
+PREPARE_CACHE_OK
+{"dynamicRows":["loop","loop"],"printedRows":["loop","loop"]}

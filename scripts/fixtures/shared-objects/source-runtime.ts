@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 import { runInThisContext } from "node:vm";
-import type { SharedObjects } from "../../../web/src/shared-objects/protocol";
+import type { ObjectLink, SharedObjects } from "../../../web/src/shared-objects/program";
 import type { Channel, Codec, CodecHooks, Graph } from "./runtime-types";
 import type { ImmediateQueue } from "../../../crates/bunwasm-runtime/src/js/immediate_queue-types";
 
@@ -20,18 +20,21 @@ interface PortsRuntime {
   receiveMessageOnPort(port: SourcePort): { message: unknown } | undefined;
   initialize(): void;
   getEnvironmentData(key: unknown): unknown;
-  BroadcastChannel: new(name: string) => { postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
+  Worker: new(filename: string, options: object) => unknown;
+  BroadcastChannel: new(name: string) => { onmessage: ((event: MessageEvent) => unknown) | null; postMessage(value: unknown): void; close(): void; ref(): unknown; unref(): unknown };
   parentPort: SourcePort;
   workerData: SourcePort;
   __fixtureShutdown(): void;
   __fixtureChild(channel: Channel, graph: Graph, id?: number): void;
   /** Port ids the root's broker still has a record for. */
   __fixtureOwners(): string[];
-  /** Sets the last commit nonce this thread took, to reach the end of the range. */
-  __fixtureNonces(value: number): void;
-  __fixturePacket(port: SourcePort, sequence: number, graph: Graph): void;
+  /** Port ids that messages wait for there. */
+  __fixtureWaiting(): string[];
+  /** The ports that this program has itself. */
+  __fixturePorts(): string[];
 }
 const native = {
+  procAdopt: () => 0,
   utf8Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8"),
   base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
   base64Decode: (value: string) => new Uint8Array(Buffer.from(value, "base64")),
@@ -49,7 +52,7 @@ function factory(name: string, overlay?: (source: string) => string, extension =
   if (typeof value !== "function") throw new Error(`Missing ${name} factory`);
   return value;
 }
-/** Real web and events factories share the broker consumer's realm without replacing host globals. */
+/** Real web and events factories share the test's realm without replacing host globals. */
 function sourceWeb() {
   const globals: Record<string, unknown> = {};
   const internal = {
@@ -73,32 +76,29 @@ function sourceWeb() {
   const events = factory("events", undefined, "ts", globals)(internal);
   return { internal, events, globals };
 }
-export function sourceCodec(sharedObjects?: SharedObjects, hooks?: CodecHooks): Codec {
-  return factory("worker_codec")({ primordials: { Boolean }, native, sharedObjects }).create({ sharedObjects, ...(hooks ?? {
+/** What the codec asks its runtime for. */
+function codecModule(name: string): unknown {
+  if (name === "process") return { env: {} };
+  if (name === "message_lines") return factory(name)();
+  if (name === "structured_clone") return factory(name)({ primordials: { Boolean }, web: globalThis, native });
+  throw new Error(`Unexpected module ${name}`);
+}
+export function sourceCodec(copyShared?: SharedObjects["copy"], hooks: Partial<CodecHooks> = {}): Codec {
+  return factory("worker_codec")({ primordials: { Boolean }, web: globalThis, native, require: codecModule }).create({
     isPort: () => false,
     prepare() { throw new Error("Unexpected port transfer"); },
     restore() { throw new Error("Unexpected port restore"); },
     activate() {},
-  }) });
+    copyShared, ...hooks,
+  });
 }
 export function sourceV8(sharedObjects: SharedObjects): { serialize(value: unknown): Uint8Array; deserialize(value: Uint8Array): unknown } {
-  const internal = { primordials: { Boolean }, native, sharedObjects, require(name: string) {
+  const internal = { primordials: { Boolean }, web: globalThis, native, sharedObjects, require(name: string) {
     if (name === "buffer") return { Buffer };
-    if (name === "worker_codec") return factory(name)(internal);
-    throw new Error(`Unexpected module ${name}`);
+    if (name === "worker_codec" || name === "value_codec") return factory(name)(internal);
+    return codecModule(name);
   } };
   return factory("v8")(internal);
-}
-/** The runtime's own group-lane wrapper over a set of lane natives. */
-export function sourceLanes(wasm: object): BunWasm.GroupLanes {
-  return factory("worker_lane")({ primordials: { Boolean }, native: { wasm } });
-}
-/** One guest's worker_channel module: every channel it opens shares the module's state, as in a real guest. */
-export function sourceChannels(host: object): { open(input: number, output: number): Channel } {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays) });
-}
-export function sourceChannel(host: object): Channel {
-  return factory("worker_channel")({ primordials: { Boolean }, native: host, concatBytes: (arrays: Uint8Array[]) => Buffer.concat(arrays) }).open(3, 4);
 }
 function childOverlay(source: string) {
   const target = "return exports;";
@@ -106,12 +106,13 @@ function childOverlay(source: string) {
   return source.replace(target, `return Object.assign(exports, {
     __fixtureShutdown() { for (const port of Array.from(localPorts.values())) portOps.discard(port); },
     __fixtureChild(channel, graph, id = 0) {
-      children.set(id, { ref: true, send: frame => channel.send(frame), pump: () => channel.pump(incoming), watch: () => channel.subscriptions(), event() {} });
-      claimTransferred(graph, [id]);
+      children.set(id, { ref: true, channel, send: frame => channel.send(frame), pump: () => channel.pump(incoming), event() {} });
+      members.set(routeKey([id]), { route: [id], group: "fixture" });
+      claim(carriedPorts(graph), [id], true);
     },
     __fixtureOwners() { return Array.from(owners.keys()); },
-    __fixtureNonces(value) { nonces = value; },
-    __fixturePacket(port, sequence, graph) { portOps.receivePacket(port, "port-data", sequence, graph); }
+    __fixtureWaiting() { return Array.from(pending.keys()); },
+    __fixturePorts() { return Array.from(localPorts.keys()); }
   });`);
 }
 /**
@@ -122,6 +123,7 @@ function sourceLoop(internal: { native: object; web: object; require(name: strin
   const unused = () => { throw new Error("No networking in this fixture"); };
   modules.set("http_common", { validateHeaderName: unused, validateHeaderValue: unused, validateMethod: unused, validatePath: unused, validateStatus: unused, outgoingHeaders: unused });
   modules.set("websocket", { clientClass: () => class {} });
+  modules.set("poll", factory("poll")());
   modules.set("io_pump", factory("io_pump")(internal));
   Object.assign(internal.web, { Request, Response, Headers });
   modules.set("net", factory("net", undefined, "js")(internal));
@@ -129,35 +131,22 @@ function sourceLoop(internal: { native: object; web: object; require(name: strin
   if (!pumpIo) throw new Error("net.js installed no pumpIo");
   return { pumpIo };
 }
-/** The core natives the engine's transfer native calls itself. */
-type CommitNatives = Pick<BunWasm.WasmNative, "laneCommitCheck" | "laneCommitStaged">;
-/**
- * `beforeTransfer` runs on entry to a lane post's transfer call and may throw, as an engine may
- * on entering any call. `beforeDetach` runs at the point after which the real native runs no
- * JavaScript. `settled` counts `transferSettled` calls.
- */
-export interface TransferHooks { beforeTransfer?: () => void; beforeDetach?: () => void; settled?: () => void; }
-/**
- * A stand-in for the engine's transfer native (crates/bunwasm-engine-quickjs/src/transfer.rs),
- * in its order: the detach predicate on every buffer, the core's commit check, then the
- * detaches and the commit with nothing between them. A refusal throws what `refuse` makes.
- */
-function transferNative(hooks: TransferHooks, core?: CommitNatives) {
-  return function transferArrayBuffers(buffers: ArrayBuffer[], slot?: number, generation?: number, side?: number, high?: number, low?: number, refuse?: (message: string) => unknown) {
-    if (slot === undefined || generation === undefined || side === undefined || high === undefined || low === undefined) {
-      hooks.beforeDetach?.(); native.transferArrayBuffers(buffers);
-      return;
-    }
-    hooks.beforeTransfer?.();
-    if (!core) throw new TypeError("MessagePort lanes are not available");
-    const refused = (message: string) => refuse ? refuse(message) : new DOMException(message, "DataCloneError");
-    if (buffers.some(buffer => !(buffer instanceof ArrayBuffer) || buffer.detached)) throw refused("ArrayBuffer is not detachable");
-    if (core.laneCommitCheck(slot, generation, side, high, low) < 0) throw refused("MessagePort changed during transfer");
-    hooks.beforeDetach?.();
-    native.transferArrayBuffers(buffers);
-    core.laneCommitStaged(slot, generation, side, high, low);
-  };
+export interface TransferHooks {
+  beforeDetach?: () => void;
+  /** Runs when the program waits for something to happen. */
+  whileWaiting?: () => void;
+  /** The browser's own `Atomics.wait`, as this program finds it. */
+  wait?: typeof Atomics.wait;
 }
+/** The real worker_channel.ts over these natives. */
+export function sourceChannel(pipes: object, link?: ObjectLink): Channel {
+  const modules: Record<string, unknown> = { poll: factory("poll")(), message_lines: factory("message_lines")() };
+  return factory("worker_channel")({
+    primordials: { Boolean }, web: globalThis, native: { ...native, ...pipes }, concatBytes: (parts: Uint8Array[]) => Buffer.concat(parts),
+    require: (name: string) => modules[name],
+  }).open(0, 1, link);
+}
+
 type SourceImmediate = { callback: () => void; active: boolean };
 function dispatchImmediate(queue: ImmediateQueue<SourceImmediate>, active?: () => boolean) {
   for (let immediate = queue.shift(); immediate; immediate = queue.shift()) {
@@ -194,19 +183,23 @@ function sourceImmediateClock(active?: () => boolean) {
     queued: () => queue.length,
   };
 }
-export function sourcePorts(options: { sharedObjects?: SharedObjects | BunWasm.SharedObjects; channel?: Channel; graph?: Graph; route?: number[]; lanes?: { ledger: number; cell: [number, number] }; active?: () => boolean; realLoop?: boolean; core?: CommitNatives } & TransferHooks = {}) {
+/** With a channel it is a worker. The first frame there is that of its start, and `initialize` waits for it. */
+export function sourcePorts(options: { sharedObjects?: SharedObjects; channel?: Channel | ((link?: ObjectLink) => Channel); active?: () => boolean; realLoop?: boolean; route?: readonly number[] } & TransferHooks = {}) {
   const source = sourceWeb();
-  const runtimeNative = { ...native, transferArrayBuffers: transferNative(options, options.core), transferSettled() { options.settled?.(); } };
+  const runtimeNative = { ...native, now: () => performance.now(), procPoll() { options.whileWaiting?.(); return 1; }, transferArrayBuffers(buffers: ArrayBuffer[]) {
+    options.beforeDetach?.();
+    native.transferArrayBuffers(buffers);
+  } };
   let codec: Codec | undefined;
   let pump: (() => void) | undefined;
   // The runtime's own event-loop waiter, so a test can run real steps.
   let waiter: BunWasm.IoWaiter | undefined;
-  const env = options.graph ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: options.route ?? [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [], graph: options.graph, lanes: options.lanes }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
+  const env = options.channel ? { BUNWASM_WORKER_INIT: JSON.stringify({ route: options.route ?? [0], envGroup: "fixture", argv: ["bun", "child.ts"], execArgv: [] }), BUNWASM_WORKER_CONTROL: JSON.stringify({ input: 3, output: 4 }) } : {};
   const modules = new Map<string, unknown>([
     ["process", { env, execArgv: [], execPath: "bun", cwd: () => "/" }],
     ["events", source.events], ["structured_clone", { structuredClone }], ["net", {}],
-    ["worker_channel", { open: () => options.channel }], ["process_warning", { configure() {} }],
-    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, native: runtimeNative, sharedObjects: options.sharedObjects }).create(hooks); return codec; } }],
+    ["worker_channel", { open: (_input: number, _output: number, link?: ObjectLink) => typeof options.channel === "function" ? options.channel(link) : options.channel }], ["process_warning", { configure() {}, emitWarning() {} }], ["poll", factory("poll")()],
+    ["worker_codec", { create(hooks: CodecHooks) { codec = factory("worker_codec")({ primordials: { Boolean }, web: globalThis, native: runtimeNative, require: codecModule }).create(hooks); return codec; } }],
   ]);
   const lifecycle: Pick<BunWasm.Internal, "workerStartup" | "workerErrorData" | "clonePorts" | "workerExit"> = {};
   const clock = sourceImmediateClock(options.active);
@@ -215,6 +208,7 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects | BunWasm.S
     native: runtimeNative,
     realTimers: clock.timers, messagePortRefs: new Set<object>(), sharedObjects: options.sharedObjects,
     require(name: string) { if (!modules.has(name)) throw new Error(`Unexpected module ${name}`); return modules.get(name); },
+    concatBytes: (parts: Uint8Array[]) => Buffer.concat(parts),
     builtin: () => ({ createRequire: () => () => { throw new Error("No fixture preloads"); } }),
     addIoWaiter(value: BunWasm.IoWaiter) { waiter = value; return value; },
     set workerPump(callback: () => void) { pump = callback; },
@@ -223,13 +217,18 @@ export function sourcePorts(options: { sharedObjects?: SharedObjects | BunWasm.S
   Object.defineProperties(internal, Object.getOwnPropertyDescriptors(runtimeInternal));
   // The runtime's own I/O loop (net.js): its waiter set and the pumpIo the engine driver calls.
   const loop = options.realLoop ? sourceLoop(internal, modules) : undefined;
+  // It takes the place of the realm's own, and this realm is the test's.
+  const wait = Atomics.wait;
+  if (options.wait) Atomics.wait = options.wait;
   const runtime: PortsRuntime = factory("worker_threads", childOverlay, "ts", { ...source.globals, URL })(internal);
+  const atomicsWait = Atomics.wait;
+  Atomics.wait = wait;
   if (!codec || !pump) throw new Error("Missing codec or pump");
   /** One ordinary event-loop step of this runtime's waiter, housekeeping included. */
   const step = () => waiter?.step();
   /** One pass of the real I/O loop over every registered waiter, as the driver runs it. */
   const pumpIo = () => { if (!loop) throw new Error("This runtime was made without the real loop"); return loop.pumpIo(); };
-  return Object.assign(runtime, { codec, pump, step, pumpIo, internal,
+  return Object.assign(runtime, { codec, pump, step, pumpIo, internal, atomicsWait,
     pendingImmediateCallbacks: clock.pending,
     queuedImmediateTasks: clock.queued,
   });

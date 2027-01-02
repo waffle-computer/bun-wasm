@@ -7,13 +7,12 @@ type StructuredCloneInternal = BunWasm.Internal & {
   isProxy?: (value: unknown) => boolean;
   clonePorts?: (value: unknown, options: { transfer: unknown[] }) => unknown;
   isMessagePort?: (value: unknown) => boolean;
-  isWasmMemoryBuffer?: (value: unknown) => boolean;
-  isWasmCapability?: (value: unknown) => boolean;
   native: BunWasm.Native & { transferArrayBuffers(buffers: unknown[]): void };
 };
 (function (internal: StructuredCloneInternal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { DOMException, EventTarget } = internal.web;
 
   interface Callable { apply(receiver: unknown, args: unknown[]): unknown }
   interface CodedError extends Error { code?: string | number }
@@ -53,17 +52,20 @@ type StructuredCloneInternal = BunWasm.Internal & {
     "EventTarget",
     "AbortSignal",
     "AbortController",
+    "URL",
+    "URLSearchParams",
+    "Headers",
+    "Request",
+    "Response",
+    "FormData",
+    "TextEncoder",
+    "TextDecoder",
   ]);
 
   const kErrorNames: ErrorName[] = ["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError"];
 
-  function dataCloneError(message?: string): Error | DOMException {
-    const text = message || "The object can not be cloned.";
-    if (typeof DOMException === "function") return new DOMException(text, "DataCloneError");
-    const err: CodedError = new Error(text);
-    err.name = "DataCloneError";
-    err.code = 25;
-    return err;
+  function dataCloneError(message = "The object can not be cloned."): DOMException {
+    return new DOMException(message, "DataCloneError");
   }
 
   function brand(method: Callable | undefined, value: unknown, args?: unknown[]): boolean {
@@ -86,6 +88,8 @@ type StructuredCloneInternal = BunWasm.Internal & {
   const setSize = getter(Set.prototype, "size");
   const dvBuffer = getter(DataView.prototype, "buffer");
   const regexpSource = getter(RegExp.prototype, "source");
+  const tableLength = getter(WebAssembly.Table.prototype, "length");
+  const globalValue = getter(WebAssembly.Global.prototype, "value");
 
   const isArrayBuffer = (v: unknown): v is ArrayBuffer => brand(abByteLength, v);
   const isSharedArrayBuffer = (v: unknown): v is SharedArrayBuffer => brand(sabByteLength, v);
@@ -98,7 +102,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
       return true;
     }
     if (typeof WeakRef === "function" && brand(WeakRef.prototype.deref, value)) return true;
-    if (typeof EventTarget === "function" && value instanceof EventTarget) return true;
+    if (value instanceof EventTarget) return true;
     return kUncloneableTags.has(objectToString.call(value).slice(8, -1));
   }
 
@@ -169,6 +173,12 @@ type StructuredCloneInternal = BunWasm.Internal & {
       return copy;
     }
 
+    cloneException(value: DOMException): DOMException {
+      const copy = new DOMException(value.message, value.name);
+      Object.defineProperty(copy, "stack", { value: value.stack, writable: true, configurable: true, enumerable: false });
+      return copy;
+    }
+
     cloneSpecial(value: object): object | undefined {
       const boxed = this.cloneBoxed(value);
       if (boxed !== undefined) return boxed;
@@ -178,6 +188,7 @@ type StructuredCloneInternal = BunWasm.Internal & {
       if (isArrayBuffer(value)) return this.cloneArrayBuffer(value);
       if (isSharedArrayBuffer(value)) return value;
       if (isTypedArray(value) || isDataView(value)) return this.cloneView(value);
+      if (value instanceof DOMException) return this.cloneException(value);
       if (value instanceof Error || objectToString.call(value) === "[object Error]") return this.cloneError(value as ErrorValue);
       // A CryptoKey clones to a key over the same material, as in Bun. The crypto module may
       // not be installed in every embedding that loads this one.
@@ -185,7 +196,8 @@ type StructuredCloneInternal = BunWasm.Internal & {
     }
 
     cloneObject(value: object): unknown {
-      if (internal.isWasmCapability?.(value)) throw dataCloneError();
+      if (internal.isMarkedAsUncloneable?.(value)) throw dataCloneError();
+      if (brand(tableLength, value) || brand(globalValue, value)) throw dataCloneError();
       const special = this.cloneSpecial(value);
       if (special !== undefined) return this.remember(value, special);
       if (brand(mapSize, value)) return this.cloneMap(value as Map<unknown, unknown>);
@@ -248,11 +260,11 @@ type StructuredCloneInternal = BunWasm.Internal & {
     const buffers = transferList(options);
     if (internal.clonePorts && buffers.some((item) => internal.isMessagePort!(item))) return internal.clonePorts(value, { transfer: buffers });
     const result = new Cloner().clone(value);
-    for (const buffer of buffers) if (internal.isWasmMemoryBuffer?.(buffer)) throw dataCloneError("WebAssembly memory is not transferable");
+    for (const buffer of buffers) if (internal.native.isWasmMemoryBuffer?.(buffer)) throw dataCloneError("WebAssembly memory is not transferable");
     try { internal.native.transferArrayBuffers(buffers); }
     catch { throw dataCloneError("ArrayBuffer is not detachable"); }
     return result;
   }
 
-  return { structuredClone };
+  return { structuredClone, uncloneableTags: kUncloneableTags };
 });

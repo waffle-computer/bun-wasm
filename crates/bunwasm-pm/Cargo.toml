@@ -57,6 +57,8 @@ tar = "0.4"
 url = "2"
 
 bunwasm-glue = { path = "../bunwasm-glue" }
+bunwasm-net = { path = "../bunwasm-net" }
+bunwasm-process = { path = "../bunwasm-process" }
 
 [target.'cfg(target_os = "wasi")'.dependencies]
 bunwasm-posix = { path = "../bunwasm-posix" }

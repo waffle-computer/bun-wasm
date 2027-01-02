@@ -1,0 +1,22 @@
+status 0
+1
+2 packages installed
+one
+two
+one and two
+bun.lock
+two says 2
+status 0
+status 0
+status 0
+1
+status 0
+"two": "^2.0.1"
+status 1
+1
+status 0
+../packages/lib
+../two/say.js
+the member
+two says 2
+status 143

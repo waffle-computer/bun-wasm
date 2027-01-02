@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/util-function-types",
-  "engines": ["quickjs", "jsc", "browser"]
-}

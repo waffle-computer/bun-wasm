@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/node-url-legacy-parse-resolve",
-  "engines": ["quickjs", "jsc", "browser"]
-}

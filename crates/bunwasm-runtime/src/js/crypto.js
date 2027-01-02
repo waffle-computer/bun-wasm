@@ -866,6 +866,10 @@
     unwrapKey(format, wrapped, key, a, unwrapped, extractable, usages) {
       return settle(this, "unwrapKey", () => unwrapKey(format, wrapped, key, a, unwrapped, extractable, usages));
     }
+    static supports(operation, a) {
+      if (arguments.length < 2) typeError("Not enough arguments", "ERR_MISSING_ARGS");
+      return internal.require("subtle_supports")(String(operation), a, arguments[2]);
+    }
     get [Symbol.toStringTag]() {
       return "SubtleCrypto";
     }
@@ -935,6 +939,9 @@
       return subtleInstance;
     }
     set subtle(_value) {}
+    timingSafeEqual(a, b) {
+      return internal.builtin("node:crypto").timingSafeEqual(a, b);
+    }
     get [Symbol.toStringTag]() {
       return "Crypto";
     }
@@ -960,6 +967,7 @@
     defineGlobal("Crypto", Crypto);
     Object.setPrototypeOf(globalThis.crypto, Crypto.prototype);
     defineGlobal("CryptoKey", CryptoKey);
+    Object.defineProperty(SubtleCrypto, "supports", { enumerable: true });
     defineGlobal("SubtleCrypto", SubtleCrypto);
   };
 });

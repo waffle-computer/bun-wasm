@@ -177,5 +177,29 @@ unsafe extern "C" {
         key: *const EcKey,
         kdf: *const c_void,
     ) -> c_int;
+    pub fn EVP_PBE_validate_scrypt_params(
+        password: *const c_char,
+        password_len: usize,
+        salt: *const u8,
+        salt_len: usize,
+        n: u64,
+        r: u64,
+        p: u64,
+        max_mem: usize,
+        out: *mut u8,
+        out_len: usize,
+    ) -> c_int;
+    pub fn EVP_PBE_scrypt(
+        password: *const c_char,
+        password_len: usize,
+        salt: *const u8,
+        salt_len: usize,
+        n: u64,
+        r: u64,
+        p: u64,
+        max_mem: usize,
+        out: *mut u8,
+        out_len: usize,
+    ) -> c_int;
     pub fn X25519(out: *mut u8, private: *const u8, peer: *const u8) -> c_int;
 }

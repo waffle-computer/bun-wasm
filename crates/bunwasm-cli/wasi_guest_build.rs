@@ -16,13 +16,7 @@ pub fn configure_wasi_guest(bin_name: &str, max_memory_bytes: u64) {
         return;
     }
     let max_memory = format!("--max-memory={max_memory_bytes}");
-    for flag in [
-        "-zstack-size=8388608",
-        max_memory.as_str(),
-        "--export-table",
-        "--growable-table",
-        "--export=bun_wasm_host_slots",
-    ] {
+    for flag in ["-zstack-size=8388608", max_memory.as_str()] {
         println!("cargo:rustc-link-arg-bin={bin_name}={flag}");
     }
     let sysroot = std::env::var("BUN_WASM_SYSROOT").expect("source env.sh");

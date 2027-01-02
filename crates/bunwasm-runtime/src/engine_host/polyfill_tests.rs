@@ -1,3 +1,7 @@
+#[cfg(unix)]
+#[path = "io_copy_tests.rs"]
+mod io_copy_tests;
+
 use super::*;
 
 struct Fixture {
@@ -17,7 +21,6 @@ impl Fixture {
         ));
         let table = crate::natives::table(&state);
         let mut names: Vec<_> = table.functions.iter().map(|(name, _)| *name).collect();
-        names.extend(table.words.iter().map(|(name, _)| *name));
         names.extend([
             "hostModuleSource",
             "hostUseModuleRecords",
@@ -25,7 +28,6 @@ impl Fixture {
             "hostCjsSource",
             "hostEsmAsCjs",
             "polyfillSource",
-            "flushOutput",
         ]);
         init(
             Entry::File("entry.mjs".into()),
@@ -93,7 +95,7 @@ pub(crate) fn registration_and_dispatch() {
     assert_eq!(names, fixture.names);
     let index = fixture.index("polyfillSource");
     assert_eq!(host().polyfill_source, index as usize);
-    assert_eq!(index as usize, names.len() - 2);
+    assert_eq!(index as usize, names.len() - 1);
     assert_eq!(bunwasm_describe(), 0);
     let Val::Object(fields) = decode(&result_bytes()) else {
         panic!("expected native description");
@@ -103,7 +105,7 @@ pub(crate) fn registration_and_dispatch() {
         fields.iter().find(|(key, _)| key == "natives").unwrap().1,
         expected
     );
-    for name in ["cwd", "argv", "flushOutput"] {
+    for name in ["cwd", "argv"] {
         let ordinary = fixture.index(name);
         assert_eq!(call(ordinary, &[]), fixture.owned_response(ordinary, &[]));
     }

@@ -8,6 +8,11 @@
   const then = Promise.prototype.then;
   const resolved = Promise.resolve.bind(Promise);
 
+  // The names of `Loader` (transpiler.rs). The resolver decides where one counts.
+  const types: Partial<Record<string, BunWasm.ImportMode>> = Object.assign(Object.create(null), {
+    js: "js", jsx: "jsx", ts: "ts", tsx: "tsx", json: "json", jsonc: "jsonc", json5: "json5", toml: "toml", yaml: "yaml", text: "text", file: "file",
+  });
+
   function object(value: unknown): value is object {
     return value !== null && (typeof value === "object" || typeof value === "function");
   }
@@ -30,7 +35,7 @@
       const key = entries[index][0];
       const value = entries[index][1];
       if (typeof value !== "string") throw new NativeTypeError("Import attribute values must be strings");
-      if (key === "type" && value === "text") selected = "text";
+      if (key === "type") selected = types[value] ?? "inferred";
     }
     return selected;
   }
@@ -58,17 +63,5 @@
   if (initialize !== undefined) initialize(imports);
   delete globalThis.__bunwasm_initializeImportRequests;
   internal.defineGlobal("__bunwasm_importRequests", imports);
-  if (native.engine === "host") return imports;
-  internal.defineGlobal("__bunwasm_dynamicImport", (from: string) => (specifier: unknown, options?: unknown) =>
-    imports.request(specifier, options, (text, selected, resolve, reject) => {
-      const name = imports.resolve(text, from, selected);
-      // Both reactions are attached here; the derived promise is unused.
-      const load = (): void => { void apply(then, native.importModule(name), [resolve, reject]); };
-      // An async mock.module() factory settles before its module loads (bun_test.js).
-      const mocked = internal.mockImportReady?.(name);
-      // Both reactions are attached here; the derived promise is unused.
-      if (mocked) void apply(then, mocked, [load, reject]);
-      else load();
-    }));
   return imports;
 })

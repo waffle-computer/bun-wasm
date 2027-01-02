@@ -1,26 +1,33 @@
 import { Buffer } from "node:buffer";
 import { fstatSync, readFileSync, readSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { poll } from "../spawn-runtime-proc-fixture";
 
 // Owned by node-fs-readv.test.ts: the parent keeps the pipe's writer open until
 // this process exits, and kills/reaps this process on every failure or deadline.
 const factory = runInNewContext(readFileSync(process.argv[2]!, "utf8"), { Uint8Array, ArrayBuffer, DataView, URL });
 const reads: [number, number][] = [];
+function read(fd: number, length: number, position: number) {
+  reads.push([length, position]);
+  const bytes = Buffer.alloc(length);
+  const count = readSync(fd, bytes, 0, length, position < 0 ? null : position);
+  return bytes.subarray(0, count);
+}
 const { fs } = factory({
   primordials: { Boolean },
   native: {
-    hostCaps: { proc_spawn: false },
     fstat: fstatSync,
-    read(fd: number, length: number, position: number) {
-      reads.push([length, position]);
-      const bytes = Buffer.alloc(length);
-      const count = readSync(fd, bytes, 0, length, position < 0 ? null : position);
-      return bytes.subarray(0, count);
-    },
+    read,
+    procRead: (fd: number, length: number) => read(fd, length, -1),
+    getAsyncContext() {},
   },
+  runInContext: (_context: unknown, call: (...values: unknown[]) => void, self: unknown, values: unknown[]) => Reflect.apply(call, self, values),
+  addIoWaiter: (waiter: BunWasm.IoWaiter) => { setImmediate(() => waiter.step()); },
   require(name: string) {
     if (name === "fs_options") return runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.__factory = ${readFileSync(new URL("../../crates/bunwasm-runtime/src/js/fs_options.ts", import.meta.url), "utf8")}`))({ primordials: { Boolean } });
     if (name === "buffer") return { Buffer };
+    if (name === "poll") return poll;
+    if (name === "net") return {};
     if (name === "fs_watch") return () => ({});
     if (name === "fs_buffer_pins") return { pin: () => () => {} };
     throw new Error(`Unexpected pipe-fixture module ${name}`);

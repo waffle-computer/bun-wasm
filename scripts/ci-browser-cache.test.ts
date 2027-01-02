@@ -30,9 +30,9 @@ function fixture(run: (directory: string) => void): void {
   finally { rmSync(directory, { recursive: true, force: true }); }
 }
 
-test("Web host and every Processes leg use one browser dependency cache owner", () => {
+test("Every job with a browser uses one dependency cache owner", () => {
   const jobs = record(record(Bun.YAML.parse(workflow)).jobs);
-  for (const id of ["web-browser", "browser-guest"]) {
+  for (const id of ["web-browser", "fixtures"]) {
     const job = record(jobs[id]);
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect(JSON.stringify(job)).not.toContain("browser-apt-v2");
@@ -44,9 +44,19 @@ test("Web host and every Processes leg use one browser dependency cache owner", 
     expect(installing).toBeGreaterThan(entries.findIndex(step => step.uses === "./.github/actions/browser-deps"));
     expect(JSON.stringify(entries)).not.toContain("playwright install --with-deps");
     expect(setup).toHaveLength(1);
-    const expected = id === "web-browser" ? "chromium firefox webkit" : "${{ matrix.browser == 'chromium' && 'chromium firefox' || matrix.browser }}";
+    const expected = id === "web-browser" ? "chromium firefox webkit" : "${{ matrix.browser }}";
     expect(record(setup[0]?.with).browsers).toBe(expected);
   }
+});
+
+test("the fixture job installs the web Playwright CLI once before inspecting browser dependencies", () => {
+  const jobs = record(record(Bun.YAML.parse(workflow)).jobs);
+  const steps = record(jobs.fixtures).steps;
+  if (!Array.isArray(steps)) throw new Error("Expected fixture steps");
+  const entries = steps.map(record);
+  const installs = entries.filter(step => String(step.run).includes("ci-install.ts --cwd web"));
+  expect(installs).toHaveLength(1);
+  expect(entries.indexOf(installs[0]!)).toBeLessThan(entries.findIndex(step => step.uses === "./.github/actions/browser-deps"));
 });
 
 test("every browser dependency install goes through the HTTPS-selecting action", () => {
@@ -57,12 +67,6 @@ test("every browser dependency install goes through the HTTPS-selecting action",
     const direct = steps.map(record).filter(step => typeof step.run === "string" && step.run.includes("ci-browser-deps.ts"));
     expect({ id, direct }).toEqual({ id, direct: [] });
   }
-  const steps = record(jobs["shared-consumers"]).steps;
-  if (!Array.isArray(steps)) throw new Error("Expected shared Browser steps");
-  const entries = steps.map(record);
-  const setup = entries.findIndex(step => step.uses === "./.github/actions/browser-deps");
-  expect(record(entries[setup]?.with).browsers).toBe("chromium");
-  expect(entries.findIndex(step => step.name === "Install Chromium" && String(step.run).includes("bunx playwright install chromium"))).toBeGreaterThan(setup);
 });
 
 test("cache identity is browser-set independent and refreshed for runner and Playwright updates", () => {
@@ -141,6 +145,7 @@ function dependencyFixture(directory: string): void {
       process.stdout.write("All system dependencies are installed.\\n");
       process.exit(0);
     }
+    process.exitCode = 1;
     const packages = browsers.map(browser => "lib" + browser);
     process.stdout.write("Missing system dependencies (" + packages.length + "):\\n" + packages.join("\\n") + "\\n");
   `);
@@ -180,6 +185,18 @@ for (const browsers of [["chromium", "firefox", "webkit"], ["chromium", "webkit"
     });
   });
 }
+
+test("a missing Playwright CLI reports its exit status and stderr before parsing a package list", () => {
+  fixture(directory => {
+    dependencyFixture(directory);
+    rmSync(join(directory, "node_modules/playwright/cli.js"));
+    const result = setupDependencies(directory, ["chromium"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Playwright install-deps exited with status 1");
+    expect(result.stderr).toContain("node_modules/playwright/cli.js");
+    expect(result.stderr).not.toContain("Unexpected Playwright dependency report");
+  });
+});
 
 test("failed signed-index refresh stops before planning or installing any cached package", () => {
   fixture(directory => {

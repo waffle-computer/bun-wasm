@@ -1,7 +1,7 @@
 // Types for engine-host.js (plain JS): runs the program in the worker's own JS engine after
 // bun-browser.wasm's `_start` returned with `bunwasm_ready() === 1`.
 
-import type { SharedObjectService } from "./shared-objects/service";
+import type { ObjectPort } from "./shared-objects/program";
 
 export interface EngineHostOptions {
   /** The bun-browser.wasm instance, after `_start` returned. */
@@ -18,36 +18,17 @@ export interface EngineHostOptions {
    * loads as a registration record (module-records.ts), import cycles included.
    */
   modules?: { url(key: string): string; put(url: string, source: string): void | Promise<void> };
-  /** The attached terminal session's input mode, when this process reads keyboard input. Returns
-   * Waffle's failure code, or undefined once the mode changed. */
-  terminal?: { setRawMode(raw: boolean): string | undefined };
-  /** The fetch exposed to user code (without it, fetch rejects). */
-  fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Optional host garbage-collector hook (defaults to globalThis.gc captured before guest startup). */
   gc?: () => void;
   /** Yield once through setTimeout after explicit gc() so Node/V8 FinalizationRegistry callbacks run between MessageChannel turns. */
   yieldAfterGc?: boolean;
   /**
-   * Networking: the bun_wasm host ABI (docs/host-abi.md) as the functions the runtime's net.js
-   * calls (hostListen, hostRead, …), which slots they cover, and a way to wake the event loop.
-   * Without it (or without its fetch), user code gets `fetch` above and no servers.
+   * The word that the kernel moves when a child ends, a signal comes, or a descriptor changes that
+   * this process has looked at without waiting. An idle event loop waits on it.
    */
-  net?: {
-    natives: Record<string, (...args: never[]) => unknown>;
-    caps: Record<string, boolean>;
-    onNews(cb: () => void): void;
-  };
-  /** Optional shared watch generation cells (`word[3]` moves on every watch commit). */
-  fsWatchWord?: () => Int32Array | undefined;
-  /** Optional direct filesystem watch readiness check on the Browser engine, avoiding Wasm round trips. */
-  fsWatchReady?: () => boolean;
-  /**
-   * The process wake word that pipe and child changes publish on (Waffle's worker process state).
-   * While the program waits on I/O, the event loop wakes on it instead of only rescanning.
-   */
-  processWake?: Int32Array;
-  /** Private backing service. Supplying it does not enable guest codec/startup decoding. */
-  sharedObjects?: SharedObjectService;
+  news?: Int32Array;
+  /** Takes shared memory and modules to the parent and to workers (`worker_threads`). */
+  sharedObjects?: ObjectPort;
   /** Engine-native continuation slot. Promise and await jobs must capture and restore it. */
   asyncContext?: {
     get(): unknown;
@@ -55,8 +36,10 @@ export interface EngineHostOptions {
     /** Run a host-internal callback outside any guest async context (for example scheduling host timers). */
     runRoot?<T>(fn: () => T): T;
   };
-  /** Called exactly once when the program ends (process.exit, uncaught error, empty event loop). */
-  onExit(code: number): void;
+  /** Called exactly once when the program ends: `process.exit()`, an uncaught error, and an empty event loop if there is no `onEnd`. */
+  onExit?(code: number): void;
+  /** In place of `onExit` when the program has come to its end by itself, so that nothing of it is on the stack. */
+  onEnd?(code: number): void;
 }
 
 /** Resolves after ordinary exit; rejects with executor-owned native control after cleanup. */

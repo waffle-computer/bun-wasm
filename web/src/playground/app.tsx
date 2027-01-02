@@ -7,22 +7,13 @@ import { DemoBar } from "./demo-bar";
 import { PreviewDock } from "./preview-dock";
 import { copy } from "./showcase-copy";
 import { SiteBrand, SiteNav } from "../site-header";
-import { engineUnavailable, type Engine } from "../engine-loader";
 
 type Props = { playground: Playground };
 
-const ENGINE_OPTIONS = Object.entries(copy.engineOptions) as [Engine, string][];
 const RELOAD_TITLES = { startup: "Retry playground startup", ownership: "Open the latest saved workspace", shell: copy.run.runTitle };
 const PANES = ["code", "preview", "terminal"] as const satisfies readonly Pane[];
 /** The phone layout in style.css starts at the same width. */
 const PHONE_QUERY = "(max-width: 800px)";
-
-function engineOption(engine: Engine, label: string, playground: Playground) {
-  try {
-    const unavailable = engineUnavailable(engine, playground.profileForEngine(engine));
-    return { label: unavailable ? `${label} (not in this build)` : label, unavailable };
-  } catch (error) { return { label: `${label} (unsupported profile)`, unavailable: String(error) }; }
-}
 
 export function App(handle: Handle<Props>) {
   const { playground } = handle.props;
@@ -36,7 +27,7 @@ export function App(handle: Handle<Props>) {
       <>
         <Header playground={playground} compact={compact} />
         {examples ? <DemoBar playground={playground} /> : null}
-        {examples ? <PaneSwitch playground={playground} compact={compact} /> : null}
+        {examples ? <PaneSwitch playground={playground} /> : null}
         <main data-pane={examples ? playground.pane : undefined}>
           <EditorPane playground={playground} />
           <div class="output-column" data-preview={playground.dockedPreview ? "open" : undefined}>
@@ -44,13 +35,13 @@ export function App(handle: Handle<Props>) {
             <TerminalPane playground={playground} />
           </div>
         </main>
-        {examples ? <p class="compat compat-foot" title={copy.compat.title}>{copy.compat.text} <a href={copy.compat.href} target="_blank" rel="noopener">{copy.compat.linkText}</a></p> : null}
+        {examples ? <p class="compat compat-foot"><a href={copy.compat.href} target="_blank" rel="noopener">{copy.compat.linkText}</a></p> : null}
       </>
     );
   };
 }
 
-/** Opens a template workspace, keeping the chosen engine. */
+/** Opens a template workspace, using the current tab. */
 function chooseProject(value: string): void {
   const next = new URL(location.href);
   next.searchParams.delete("demo");
@@ -64,7 +55,7 @@ type HeaderProps = Props & { compact: boolean };
 /**
  * On a phone in the examples workspace (`compact`) the header keeps only the wordmark, the page
  * switch and Run: the page switch already leads back to the examples, so the Project picker is
- * left out, and the Engine picker moves to the pane switch row.
+ * left out.
  */
 function Header(handle: Handle<HeaderProps>) {
   return () => {
@@ -76,7 +67,6 @@ function Header(handle: Handle<HeaderProps>) {
         <SiteNav current="playground" sandboxHref="../" playgroundHref="./" />
         <span id="status" role="status" aria-live="polite" data-kind={status.kind}>{status.text}</span>
         {compact ? null : <ProjectField playground={playground} />}
-        {compact ? null : <EngineField playground={playground} />}
         {playground.unreadable ? <StartFreshButton playground={playground} /> : null}
         <RunButton playground={playground} />
       </header>
@@ -101,33 +91,10 @@ function ProjectField(handle: Handle<Props>) {
   };
 }
 
-function EngineField(handle: Handle<Props>) {
+/** Phones (800 px and narrower) show one pane at a time; Preview lights up while a server runs. */
+function PaneSwitch(handle: Handle<Props>) {
   return () => {
     const { playground } = handle.props;
-    return (
-      <label class="field engine-field">
-        <span class="label">{copy.engineLabel}</span>
-        <select
-          id="engine" aria-label="JavaScript engine" title={copy.engineTitle}
-          disabled={playground.locked}
-          mix={on("change", (event) => playground.chooseEngine(event.currentTarget.value))}
-        >
-          {ENGINE_OPTIONS.map(([value, label]) => {
-            const option = engineOption(value, label, playground);
-            return <option value={value} selected={value === playground.engine}
-              disabled={option.unavailable !== null} title={option.unavailable ?? undefined}
-            >{option.label}</option>;
-          })}
-        </select>
-      </label>
-    );
-  };
-}
-
-/** Phones (800 px and narrower) show one pane at a time; Preview lights up while a server runs. */
-function PaneSwitch(handle: Handle<HeaderProps>) {
-  return () => {
-    const { playground, compact } = handle.props;
     const live = playground.dockedPreview !== undefined;
     return (
       <div class="pane-switch">
@@ -142,7 +109,6 @@ function PaneSwitch(handle: Handle<HeaderProps>) {
             </button>
           ))}
         </div>
-        {compact ? <EngineField playground={playground} /> : null}
       </div>
     );
   };

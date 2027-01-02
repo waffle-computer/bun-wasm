@@ -2,3 +2,5 @@ function function function true
 ENOENT statfs missing-dir/inner ENOENT: no such file or directory, statfs 'missing-dir/inner'
 ENOENT statfs missing-dir ENOENT: no such file or directory, statfs 'missing-dir'
 ENOENT statfs missing-dir ENOENT: no such file or directory, statfs 'missing-dir'
+[object StatFs] type bsize frsize blocks bfree bavail files ffree true true
+[object BigIntStatFs] bigint true

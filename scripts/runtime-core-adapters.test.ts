@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import ts from "typescript-api";
+import { runtimeModule } from "./runtime-module.ts";
 import { withoutPrimordials } from "./runtime-syntax";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
@@ -60,7 +61,7 @@ function withoutBuiltinLoaderDeltas(source: string) {
   expect(property.getText(file).replace(/\s/g, "")).toBe('processBindingConstants:{getfs(){returninternal.require("node_fs").fs.constants;},}');
   expect(source[property.end]).toBe(",");
   // Internal modules the runtime serves itself (scripts/bun-builtins.json runtimeProvided).
-  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:errors":fetchInternal("internal:errors"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:validators":fetchInternal("internal:validators"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
+  expect(providedMap.getText(file).replace(/\s/g, "")).toBe('construntimeProvided={"internal:assert/utils":()=>{internal.require("assert");return{innerOk:internal.innerOk};},"internal:errors":fetchInternal("internal:errors"),"internal:fs/streams":()=>internal.require("terminal_streams"),"internal:repl/node-shims":fetchInternal("internal:repl/node-shims"),"internal:streams/add-abort-signal":fetchInternal("internal:streams/add-abort-signal"),"internal:streams/destroy":fetchInternal("internal:streams/destroy"),"internal:streams/duplex":()=>internal.builtin("node:stream").Duplex,"internal:streams/end-of-stream":fetchInternal("internal:streams/end-of-stream"),"internal:streams/readable":fetchInternal("internal:streams/readable"),"internal:streams/writable":fetchInternal("internal:streams/writable"),"internal:tls":fetchInternal("internal:tls"),"internal:util/inspect":fetchInternal("internal:util/inspect"),"internal:webstreams_adapters":fetchInternal("internal:webstreams_adapters"),};');
   expect(providedMap.end).toBeLessThan(property.pos);
   const providedLookup = "      const provided = runtimeProvided[name];\n      if (provided) return provided();\n";
   expect(source.split(providedLookup)).toHaveLength(2);
@@ -69,46 +70,6 @@ function withoutBuiltinLoaderDeltas(source: string) {
   return (source.slice(0, providedMap.pos) + source.slice(providedMap.end, property.pos) + source.slice(property.end + 1))
     .replace(providedLookup, "")
     .replace(builtinEvaluation, 'native.evalScript(source, `bun-builtin:${name}`)');
-}
-
-function withoutFrameKindPresentationDeltas(source: string) {
-  const parsed = "    toString() { return internal.formatCallSite(this, false, this.#frame.anonymousFunction === true); }\n";
-  const sharedTail = "    getPromiseIndex() { return null; },\n  }";
-  const quickjs = /    internal\.defineHidden\(prototype, \{\n      isAsync\(\) \{ return false; \},\n      toString\(\s*\) \{ return internal\.formatCallSite\(this\); \},\n    \}\);/g;
-  expect(source.split(parsed)).toHaveLength(2);
-  expect(source.split(sharedTail)).toHaveLength(2);
-  expect(source.match(quickjs)).toHaveLength(1);
-  // Invert only the reviewed move: parsed sites own the flag-aware method,
-  // while QuickJS still receives the original generic method explicitly.
-  return source.replace(parsed, "")
-    .replace(sharedTail, "    getPromiseIndex() { return null; },\n    toString() { return internal.formatCallSite(this); },\n  }")
-    .replace(quickjs, "    internal.defineHidden(prototype, { isAsync() { return false; } });");
-}
-
-function withoutStackCapabilityDeltas(source: string) {
-  source = withoutFrameKindPresentationDeltas(source);
-  const declaration = '  const parseCapturedStack = native.engine === "jsc" || native.engine === "spidermonkey" || native.engine === "host" && !internal.hasNativeStackTrace;\n';
-  const awaitingCaller = "/^async[ *]/.test(this.#frame.name)";
-  expect(source.split(declaration)).toHaveLength(2);
-  expect(source.split(awaitingCaller)).toHaveLength(2);
-  expect(source.split("custom && parseCapturedStack")).toHaveLength(2);
-  expect(source.split('native.engine === "quickjs" || parseCapturedStack')).toHaveLength(2);
-  const prototypeWrapper = /  if \(native.engine === "spidermonkey"\) \{\n[\s\S]*?\n  \}\n\n/;
-  const capturedFrames = /  function capturedFrames\(target[^)]*\) \{\n[\s\S]*?\n  \}\n\n/;
-  const jscWrapper = /  if \(native.engine === "jsc"\) \{\n[\s\S]*?\n  \}\n\n/;
-  const hostWrapper = /  if \(native.engine === "host" && internal.hasNativeStackTrace\) \{\n[\s\S]*?\n  \}\n\n/;
-  expect(source.match(prototypeWrapper)).not.toBeNull();
-  expect(source.match(jscWrapper)).not.toBeNull();
-  expect(source.match(hostWrapper)).not.toBeNull();
-  expect(source.match(capturedFrames)).not.toBeNull();
-  expect(source.split("capturedFrames(target, raw)")).toHaveLength(2);
-  return source.replace(prototypeWrapper, "").replace(capturedFrames, "").replace(jscWrapper, "").replace(hostWrapper, "").replace(declaration, "")
-    .replace("capturedFrames(target, raw)", 'internal.require("inspect").parseStack(raw)')
-    .replace(/function formatStack\(target\s*, raw\s*, materializing = false\)/, "function formatStack(target, raw)")
-    .replace("      if (!custom && materializing) return raw;\n", "")
-    .replace(awaitingCaller, 'this.#frame.name.startsWith("async ")')
-    .replace("custom && parseCapturedStack", 'custom && native.engine === "jsc"')
-    .replace('native.engine === "quickjs" || parseCapturedStack', 'native.engine === "quickjs" || native.engine === "jsc"');
 }
 
 function stackDescriptorRecords(source: string): { target: string; properties: string[]; nullPrototype: boolean }[] {
@@ -158,19 +119,18 @@ function defineStackWithNullPrototype(fields: PropertyDescriptor): { stack?: unk
   return target;
 }
 
-// Hashes pin original syntax; capability selection, structured frames, anonymous presentation, awaiting-caller names, descriptors and builtin changes have explicit deltas.
-// The stack_trace hash also covers the call-site predicates React's stack collector calls,
-// and the JSC default text rewritten in Bun's form (docs/bun-patches/error-stack-header.md),
-// without the runtime's own frames (docs/bun-patches/runtime-stack-frames.md).
 const originalTokens = {
-  stack_trace: "498778015efc8fb62977d849e0e7802dfebfa0cfb7598f74d0c9207f6ed3e34d",
+  // Re-pinned for Firefox's stack accessor and InternalError, the program's stack limit, and
+  // a formatter read from its data descriptor. WebKit maps uncaught blob frames before the worker exits.
+  stack_trace: "2af5b72a78e14f00413f5ba8d10f250a5ec634855d83bddbc6f91e54b6e4a26d",
   // Re-pinned for the thirdparty fetch modules, fast-utf8-stream, and node:stream/iter's
   // runtime-provided stream/error/validator internals and AbortError/makeErrorWithCode delegation.
-  bun_builtins: "341a3728030e1f67d86136785317e332213bab8e0ba90b35f0cb65c74c7bc6fa",
+  // Re-pinned for errors from Bun's own table, native hooks by name, and the intrinsics of node:test, node:dns and node:cluster.
+  // Re-pinned for node:readline and node:tty: the terminal's functions, and the code in the text of an error. The
+  // methods of Promise come with the globals that bun_builtin_globals.ts keeps.
+  bun_builtins: "c71b66af7c592c9c00efa95b17e2b0d7affee051185b7fcddcd1787a435b53d7",
 };
-// Allow the JSC formatter registration, host adapter dispatch, JSC default text rewrite with
-// its frame caches, hidden runtime frames and QuickJS's stack limit headroom (8193 bytes).
-const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 5250 };
+const originalEmbeddedBytes = { stack_trace: 9100, bun_builtins: 7651 };
 
 for (const [label, before, after] of [
   ["true names", "return this.#frame.name || null;", 'return this.#frame.name || "";'],
@@ -180,18 +140,17 @@ for (const [label, before, after] of [
   test(`frame-kind normalization still rejects an unrelated change to ${label}`, () => {
     const source = emit("stack_trace");
     expect(source.split(before)).toHaveLength(2);
-    expect(syntaxHash(withoutStackCapabilityDeltas(source.replace(before, after)))).not.toBe(originalTokens.stack_trace);
+    expect(syntaxHash(source.replace(before, after))).not.toBe(originalTokens.stack_trace);
   });
 }
 
 for (const [label, before, after] of [
   ["parsed anonymous flag", "this.#frame.anonymousFunction === true", "this.#frame.anonymousFunction !== true"],
-  ["QuickJS generic receiver", "return internal.formatCallSite(this);", "return internal.formatCallSite(undefined);"],
 ] satisfies [string, string, string][]) {
   test(`frame-kind normalization requires the reviewed ${label}`, () => {
     const source = emit("stack_trace");
     expect(source.split(before)).toHaveLength(2);
-    expect(() => withoutFrameKindPresentationDeltas(source.replace(before, after))).toThrow();
+    expect(syntaxHash(source.replace(before, after))).not.toBe(originalTokens.stack_trace);
   });
 }
 
@@ -207,8 +166,8 @@ test("emitted parsed CallSites keep true names and pass only the anonymous prese
       { name: "anonymous", file: "/same.ts", line: 1, column: 2 },
     ];
     (${emit("stack_trace")})({
-      primordials: { Boolean }, native: { engine: "spidermonkey" }, mappedCallSites: new WeakSet(), defineHidden: Object.assign,
-      require: () => ({ errorFrames: () => records }),
+      primordials: { Boolean }, native: {}, mappedCallSites: new WeakSet(), programStackLimit: () => undefined, defineHidden: Object.assign,
+      require: () => ({ parseStack: () => records }),
       formatCallSite: (site, identity, anonymous) => JSON.stringify([site.getFunctionName(), identity, anonymous]),
     });
     Error.prepareStackTrace = (_error, sites) => sites.map(site => [site.getFunctionName(), String(site)]);
@@ -221,13 +180,13 @@ test("emitted parsed CallSites keep true names and pass only the anonymous prese
   ]);
 });
 
-test("stack descriptor records are the only executable delta", () => {
+test("stack descriptor records use null prototypes", () => {
   const source = readFileSync(join(root, "crates/bunwasm-runtime/src/js/stack_trace.ts"), "utf8");
   const records = stackDescriptorRecords(source);
   expect(records).toEqual([
     { target: "target", properties: ["__proto__", "value", "writable", "configurable", "enumerable"], nullPrototype: true },
-    { target: "Error.prototype", properties: ["configurable", "get", "set"], nullPrototype: false },
-    { target: "Error.prototype", properties: ["__proto__", "configurable", "enumerable", "get", "set"], nullPrototype: true },
+    // Spreads the browser's own descriptor, whose fields are all its own.
+    { target: "Error.prototype", properties: ["<computed>", "get"], nullPrototype: false },
     { target: "target", properties: ["__proto__", "configurable", "enumerable", "get", "set"], nullPrototype: true },
   ]);
 });
@@ -262,7 +221,7 @@ test("null-prototype descriptors ignore synthetic inherited descriptor fields", 
 for (const [name, hash] of Object.entries(originalTokens)) {
   test(`stripped ${name} keeps every original executable token`, () => {
     const source = withoutPrimordials(emit(name));
-    expect(syntaxHash(name === "bun_builtins" ? withoutBuiltinLoaderDeltas(source) : withoutStackCapabilityDeltas(source))).toBe(hash);
+    expect(syntaxHash(name === "bun_builtins" ? withoutBuiltinLoaderDeltas(source) : source)).toBe(hash);
   });
 
   test(`embedded ${name} does not grow after TypeScript erasure`, () => {
@@ -289,12 +248,13 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   const builtin = { fallback: true };
   const loader = factory({
     primordials: { Boolean },
-    bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, TypeError, URIError },
+    bunBuiltinGlobals: { Array, Error, Function, Map, Object, Proxy, RangeError, Reflect, Set, String, Symbol, SyntaxError, TypeError, URIError },
+    require: (name: string) => ({ bun_native_errors: runtimeModule("bun_native_errors"), bun_native_hooks: () => () => undefined })[name],
     native: {
       bunBuiltinNames: () => ["selected", "node:fallback", "cycle"],
       bunBuiltinSource: (id: number) => id === 1 ? undefined : String(id),
       bunBuiltinHookName: () => "js2native_wrap_missing",
-      bunBuiltinErrorCode: () => "ERR_INVALID_URI",
+      bunBuiltinError: () => ["ERR_INVALID_URI", "URIError", "URIError", "URI malformed"],
       evalBuiltin(source: string) {
         evaluations++;
         if (source === "2") return (hooks: { createInternalModuleById(id: number): unknown }) => hooks.createInternalModuleById(2);
@@ -313,6 +273,7 @@ test("emitted builtin loader keeps caches, private symbols and unsupported error
   expect(hooks.privateName("key")).toBe(hooks.privateName("key"));
   expect(Object.keys(target)).toEqual([]);
   expect(hooks.makeErrorWithCode(0)).toMatchObject({ name: "URIError", code: "ERR_INVALID_URI" });
+  expect(String(hooks.makeErrorWithCode(0))).toBe("URIError [ERR_INVALID_URI]: URI malformed");
   expect(() => hooks.lazy(0)()).toThrow("not implemented");
   expect(() => loader.require("missing")).toThrow("module -1");
   expect(() => loader.require("cycle")).toThrow("circular initialization of cycle");

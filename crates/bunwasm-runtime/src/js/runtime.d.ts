@@ -1,6 +1,6 @@
 declare namespace BunWasm {
   type FunctionKind = "normal" | "async" | "generator" | "async-generator";
-  type PrepareGoal = "script" | "eval" | "wrapper" | "vm-context";
+  type PrepareGoal = "script" | "eval" | "wrapper";
   interface PreparedSource {
     version: number;
     alreadyPrepared: boolean;
@@ -9,13 +9,13 @@ declare namespace BunWasm {
     fallback: string | null;
     spreadEval: number;
     unhookedAwaitUsing: number;
-    /** Goal "vm-context": the scope parameter no declaration in the source shadows. */
-    scope?: string;
   }
   interface PreparedColumns { version: number; columns: Int32Array; }
   /** Builtins captured by bootstrap.js before user code can replace the globals. */
   interface Primordials {
     readonly Boolean: BooleanConstructor;
+    readonly FinalizationRegistry: FinalizationRegistryConstructor;
+    readonly objectEntries: typeof Object.entries;
   }
   interface Internal {
     readonly primordials: Primordials;
@@ -35,7 +35,6 @@ declare namespace BunWasm {
     /** `(function (scope, scope_typeof) {…})` source for `evalScript(text, name, 0)`: references the
      * source leaves free read their scope parameter, and the final top-level expression statement
      * returns. Throws SyntaxError before anything runs when the parser rejects the source. */
-    prepareContextScript(source: string, name: string): string;
     preparedColumns: Map<string, PreparedColumns>;
     preparation: {
       version: number; realm: string; counters: Record<string, number>;
@@ -44,7 +43,6 @@ declare namespace BunWasm {
     };
   }
   interface Native {
-    fsWatchReady(): boolean;
     readonly prepareVersion: number;
     readonly contextHooks: boolean;
     readonly preparedColumns: Map<string, PreparedColumns>;
@@ -55,10 +53,10 @@ declare namespace BunWasm {
     prepareSource(source: string, goal: PrepareGoal): string;
     prepareFunction(args: readonly string[], kind: FunctionKind, hooks: boolean): string;
     resolve(specifier: string, referrer: string, require: boolean): string;
-    resolveImport(specifier: string, referrer: string, mode: "inferred" | "text"): string;
+    resolveImport(specifier: string, referrer: string, mode: import("./import_mode_types").ImportMode): string;
     experimentalStreamIter?(): boolean;
     modulePath(name: string): string;
-    importModule(path: string): Promise<unknown>;
+    importModule(path: string, started?: () => void): Promise<unknown>;
     utf8Encode(value: string): Uint8Array<ArrayBuffer>;
     nodePath: {
       resolveWindows(cwd: Uint8Array, paths: Uint8Array[]): Uint8Array;
@@ -74,16 +72,21 @@ declare namespace BunWasm {
       relativeString(from: string, to: string): string;
       relativeUnits(from: Uint8Array, to: Uint8Array): Uint8Array;
     };
-    hostCaps: Record<string, boolean>;
+    /** Whether the host's own `ReadableStream` takes `type: "direct"`. */
+    hasDirectStreams?: boolean;
+    /** The host's own `Request`, whose constructor checks a request's options. */
+    PlatformRequest?: typeof Request;
+    // Network handles (network_natives.rs). A result below zero is -1 for a failure that
+    // `hostError` tells, -2 for "nothing yet", or -3 for a handle that nobody has.
     hostLocalAddr(handle: number): string | number;
-    hostListenPath(path: string, flags: number): number;
+    /** A leading NUL makes it a name without a file. The file goes when the server closes. */
+    hostListenPath(path: string): number;
     hostConnectPath(path: string): number;
-    hostLookupStart?(hostname: string, family: 0 | 4 | 6, hints: number): number;
-    hostLookupHead?(handle: number): string | number;
-    /** Browser host only: switch the attached terminal session between raw and cooked input.
-     * Returns a Waffle terminal failure code, or undefined when the mode changed. */
-    terminalSetRawMode?(raw: boolean): string | undefined;
-    hostLookup?: (hostname: string, family: 0 | 4 | 6, hints: number) => Promise<Array<{ address: string; family: 4 | 6 }>>;
+    /** 0, or a negated error number. */
+    terminalSetRawMode(fd: number, raw: boolean): number;
+    terminalSize(fd: number): readonly [columns: number, rows: number] | number;
+    /** `[{ address, family }]` as JSON. Why there is none, `hostError(0)` tells. */
+    hostLookup(hostname: string, family: 0 | 4 | 6, hints: number): string | number;
     hostClose(handle: number): number;
     registerObjectModule(name: string): string;
     /** mock.module(spec) from `from`: later imports and requires of its target load the returned module key. */
@@ -95,11 +98,12 @@ declare namespace BunWasm {
     /** Bun.color (bunwasm-build color.rs): (format, CSS text) or (format, undefined, r, g, b, a). */
     color(format: string, css?: Uint8Array, red?: number, green?: number, blue?: number, alpha?: number): unknown;
     clearObjectModules(): void;
-    readonly engine: "quickjs" | "jsc" | "host" | "hermes" | "spidermonkey";
     /** The running engine's `process.versions` entry; absent when the host reports none. */
     readonly engineVersion?: readonly [key: string, version: string];
-    /** Optional slot 18: 0/0 dequeues; modes 0/1/2 publish DEFAULT/IGNORE/HANDLE, 3 raises. */
-    hostSignal(signal: number, disposition: number): number;
+    /** 0 lets a signal do what it does by itself, 1 ignores it, 2 keeps it for `nextSignal`. 0, or a negated error number. */
+    signalDisposition(signal: number, disposition: number): number;
+    /** The next signal that came for a handler, or 0. */
+    nextSignal(): number;
     globMatch(pattern: string, path: string): boolean;
     globScan(pattern: string, cwd: string, dot: boolean, absolute: boolean, followSymlinks: boolean,
       throwErrorOnBrokenSymlink: boolean, onlyFiles: boolean, followMatchedSymlinks?: boolean): string[];
@@ -107,8 +111,8 @@ declare namespace BunWasm {
     setAsyncContext(context: unknown): void;
     runMicrotasks(): void;
     isExecutionUnwind?(error: unknown): boolean;
-    stringIs8Bit?(value: unknown): boolean | undefined;
     exit(code?: number): never;
+    abort(): never;
   }
 
   type GlobScanOptions = Parameters<Native["globScan"]> extends [pattern: string, ...options: infer Options] ? Options : never;
@@ -127,16 +131,10 @@ declare namespace BunWasm {
       isLatin1String(value: unknown): boolean;
       isUTF16String(value: unknown): boolean;
     };
-    require(name: "builtins"): { "bun:jsc": () => { callerSourceOrigin(): string | null } };
     require(name: "node_url"): { fileURLToPath(url: string | URL): string };
-    /** QuickJS's process.env.TZ: the zone ID now in use, or null for an unknown zone. */
-    require(name: "time_zone"): (zone: string) => string | null;
-    /** ICU's long zone names, generated by scripts/generate-zone-names.ts. */
-    require(name: "zone_names"): { names: string[]; zones: Record<string, string> };
-    /** The zone Bun reports for the names whose zone differs from FormatJS's (scripts/generate-zone-names.ts). */
-    require(name: "zone_ids"): Record<string, string>;
     readonly native: Native;
     readonly builtinFactories: Record<string, () => object>;
+    isRegisteredBuiltin(spec: unknown): boolean;
     /** bun_test.js: settles async mock.module() factories before a module graph that loads `name` links. */
     mockImportReady?: (name: string) => Promise<void> | undefined;
     /** Drops a cached builtin so its factory's settled value replaces it. */
@@ -144,10 +142,12 @@ declare namespace BunWasm {
     /** Builtins whose `default` key is their default export: mock.module() results. */
     readonly esmShapedBuiltins: Set<string>;
     /** A builtin's exports and default export, for import. */
-    builtinImport(id: string): [unknown, unknown];
+    builtinImport(id: string): [exports: unknown, defaultExport: unknown, late?: ReadonlySet<string>];
     /** bun_test.js: a mock.module() key's exports for import. */
     mockImport?: (id: string) => unknown;
     readonly realTimers: import("./immediate_queue-types").ImmediateTimers;
+    /** What programs call as the globals of these names. Fake timers do not change them. */
+    readonly timers: { setInterval(callback: () => void, delay: number): { unref(): void }; clearInterval(handle: unknown): void };
     require(name: "net_address"): {
       isIP(value: string): 0 | 4 | 6;
       isIPv6(value: string): boolean;
@@ -193,11 +193,12 @@ declare namespace BunWasm {
   interface Internal {
     require(name: "events"): { new(options?: { captureRejections?: boolean }): NodeEmitter; call(target: object): void; prototype: NodeEmitter };
     require(name: "v8"): { serialize(value: unknown): BufferBytes; deserialize(value: unknown): unknown };
-    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown };
+    require(name: "structured_clone"): { structuredClone(value: unknown, options?: unknown): unknown; readonly uncloneableTags: ReadonlySet<string> };
     /** The ports and broadcast channels that keep the loop alive. A set, so that taking and
      * dropping a reference are each one operation that does nothing when repeated. */
     messagePortRefs: Set<object>;
     isMarkedAsUntransferable?: (value: unknown) => boolean;
+    isMarkedAsUncloneable?: (value: object) => boolean;
   }
 }
 
@@ -306,6 +307,11 @@ declare namespace BunWasm {
       constructNativeReadable(target: Function, args: unknown[], newTarget: Function, original: unknown, onController: (controller: object, error: (reason: unknown) => void) => void): object;
     };
     require(name: "node_stream_core"): Record<string, unknown>;
+    builtin(name: "node:readline"): { Interface: new(options: { input: unknown; crlfDelay: number }) => object };
+    builtin(name: "node:tty"): {
+      ReadStream: new (fd: number) => ProcessReader;
+      WriteStream: { prototype: { getColorDepth(env?: unknown): number; hasColors(count?: unknown, env?: unknown): boolean } };
+    };
     builtin(name: "node:stream"): {
       Duplex: unknown;
       Transform: CompressionConstructor;
@@ -314,7 +320,7 @@ declare namespace BunWasm {
       addAbortSignal: unknown;
     };
   }
-  interface Internal { web: { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream } }
+  interface Internal { web: Pick<typeof globalThis, "AbortSignal" | "Blob" | "CloseEvent" | "DOMException" | "ErrorEvent" | "Event" | "EventTarget" | "MessageEvent" | "TextDecoder" | "URL"> & { Response: { _setUrl(response: Response, url: string): void }; URLSearchParams: new (init: object) => URLSearchParams; ReadableStream: typeof ReadableStream; parseForm(bytes: Uint8Array, contentType: string, fail: (reason: string) => Error): FormData } }
   type HTMLHandlerKind = "element" | "comments" | "text" | "doctype" | "end" | "endTag";
   interface HTMLStepEvent { handler: number; kind: HTMLHandlerKind }
   interface HTMLStep { output: Uint8Array; event?: HTMLStepEvent }
@@ -336,7 +342,7 @@ declare namespace BunWasm {
 }
 
 declare namespace BunWasm {
-  type DataFormat = "JSON" | "JSONC" | "JSON5" | "TOML" | "YAML";
+  type DataFormat = "XML" | "XML-bytes" | "XML-nodes" | "XML-nodes-bytes" | "JSON" | "JSONC" | "JSON5" | "TOML" | "YAML";
   type TestCallback = () => unknown;
   type TestRegistrar = (name: string, callback?: TestCallback, timeout?: number) => unknown;
   type TestHook = (callback: TestCallback, timeout?: number) => unknown;
@@ -349,7 +355,8 @@ declare namespace BunWasm {
     require(name: "bun_test"): { exports: {
       test: TestRegistrar & Record<"skip" | "todo" | "only", TestRegistrar>;
       describe(name: string, callback: () => unknown): unknown;
-    } & Record<"beforeAll" | "afterAll" | "beforeEach" | "afterEach", TestHook> };
+    } & Record<"beforeAll" | "afterAll" | "beforeEach" | "afterEach", TestHook>;
+      nodeTest: { fileGeneration(): number; markResult(todo: boolean, done: Function): void } };
   }
   interface Native {
     /** Host of `http://<domain>/` as the URL crate parses it, or "" when it does not parse. */
@@ -411,7 +418,6 @@ declare namespace BunWasm {
   interface ConsoleInspector {
     nodeInspect: InspectFunction;
     parseStack(raw: unknown): StackFrame[];
-    errorFrames(error: unknown, raw: unknown): StackFrame[];
     frameText(frame: StackFrame): string;
   }
   interface StackCallSite {
@@ -431,7 +437,8 @@ declare namespace BunWasm {
     bunBuiltinNames(): string[];
     bunBuiltinSource(id: number): string | undefined;
     bunBuiltinHookName(id: number): string;
-    bunBuiltinErrorCode(id: number): string;
+    /** Code, constructor, name, and the message with `{}` for each argument (empty when it takes more). */
+    bunBuiltinError(id: number): [code: string, constructor: string, name: string, message: string] | undefined;
     evalScript(source: string, filename: string, firstLine?: number): (intrinsics: Record<string, unknown>) => unknown;
     evalBuiltin(source: string, filename: string, firstLine?: number): (intrinsics: Record<string, unknown>) => unknown;
     isPromise(value: unknown): boolean;
@@ -446,23 +453,35 @@ declare namespace BunWasm {
       Map: MapConstructor; Object: ObjectConstructor; Proxy: ProxyConstructor;
       RangeError: RangeErrorConstructor; Reflect: typeof Reflect; Set: SetConstructor;
       String: StringConstructor; Symbol: SymbolConstructor; TypeError: TypeErrorConstructor;
-      URIError: URIErrorConstructor;
+      SyntaxError: SyntaxErrorConstructor; Uint8Array: Uint8ArrayConstructor; URIError: URIErrorConstructor;
+      promiseResolve<T>(value: T | PromiseLike<T>): Promise<Awaited<T>>;
     };
     builtin(name: "node:fs"): ShellFs;
     builtin(name: "node:os" | "node:crypto" | "node:zlib"): { readonly constants: object };
     builtin(name: string): unknown;
     defineHidden(target: object, values: object): void;
     hasNativeStackTrace: boolean;
+    /** Whether the runtime makes the text of every error's stack, and not only of captured ones. */
+    formatsEveryStack: boolean;
     displayName?(file: string | null, isEval: boolean): string | null;
     pathToFileHref(path: string): string;
     require(name: "caller_origin"): () => string | null;
     mappedCallSites: WeakSet<object>;
+    /** Of the program's own source, before Bun's transpiler. */
+    callSiteLocation(site: StackCallSite): { file: string; line: number; column: number };
+    /** For an error that the runtime makes: keeps the program's frames when Error.stackTraceLimit is small. */
+    withStackRoom<Made extends Error>(make: () => Made): Made;
+    /** The program's limit when `error` was captured with more frames than that. */
+    programStackLimit(error: object): number | undefined;
     formatCallSite(site: StackCallSite, keepIdentity?: boolean, anonymousFunction?: boolean): string;
     stackHeader(error: object): string;
+    isRuntimeCallSite(site: StackCallSite): boolean;
+    isNativeCallSite(site: StackCallSite): boolean;
     showRuntimeFrames(): boolean;
+    /** Begins the names of the functions of the runtime that call the program in Safari's stack text, which has no file for it. */
+    runtimeFrameMark: string;
     /** Bun's frame for its tick pass, printed in place of the runtime's own. */
     tickPassFrame: string;
-    capturedStackLimit?(sites: object): number | undefined;
     hotErrorStacks: WeakMap<object, string>;
     require(name: "inspect"): ConsoleInspector;
     require(name: "host_call_sites"): object;
@@ -502,6 +521,7 @@ declare namespace BunWasm {
 interface Blob { _bytes(): Uint8Array }
 
 declare var Bun: {
+  readonly stdin: { stream(): ReadableStream<Uint8Array<ArrayBuffer>> };
   inspect(value: unknown): string;
   stringWidth(value: string, options?: { ambiguousIsNarrow?: boolean; countAnsiEscapeCodes?: boolean }): number;
 };
@@ -518,32 +538,47 @@ declare namespace BunWasm {
   type ProcessWriteCallback = Function;
   type ProcessCursorCallback = (error?: unknown) => void;
   interface ProcessWriter extends NodeEmitter {
-    fd: number; writable: boolean; destroyed: boolean; isTTY: boolean; columns: number; rows: number;
+    fd: number; writable: boolean; destroyed: boolean; isTTY?: boolean; columns?: number; rows?: number;
+    _refreshSize?(): void;
     write(chunk: unknown, encoding?: unknown, callback?: unknown): boolean;
     end(chunk?: unknown, encoding?: unknown, callback?: unknown): ProcessWriter;
+    readonly readable: boolean;
     cork(): void; uncork(): void; setDefaultEncoding(): ProcessWriter;
+    destroy(error?: unknown): ProcessWriter; destroySoon(error?: unknown): ProcessWriter;
+    _writableState: { ended: boolean };
+  }
+  /** What process.stdout and process.stderr have on a terminal, and nowhere else until node:tty is loaded. */
+  interface ProcessTerminalWriter extends ProcessWriter {
     clearLine(direction: number, callback?: ProcessCursorCallback): boolean;
     clearScreenDown(callback?: ProcessCursorCallback): boolean;
     cursorTo(x?: number, y?: number | ProcessCursorCallback, callback?: ProcessCursorCallback): boolean;
     moveCursor(dx: number, dy: number, callback?: ProcessCursorCallback): boolean;
-    getColorDepth(): number; hasColors(): boolean; getWindowSize(): number[];
-    _writableState: { ended: boolean };
+    getColorDepth(env?: unknown): number; hasColors(count?: unknown, env?: unknown): boolean; getWindowSize(): (number | undefined)[];
   }
   interface NodeReadable extends WorkerReadable {
     readonly destroyed: boolean;
     readonly readableLength: number;
     readonly readableEnded: boolean;
+    readonly readableFlowing: boolean | null;
     readable: boolean;
     setEncoding(encoding: unknown): this;
     resume(): this; pause(): this;
     read(size?: number): string | BufferBytes | null;
     [Symbol.asyncIterator](): AsyncGenerator<string | BufferBytes>;
   }
+  /** What reads a descriptor for everybody who has the stream (input_source.ts). */
+  interface InputSource {
+    readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>;
+    updateRef(isReferenced: boolean): void;
+  }
   interface ProcessReader extends NodeReadable {
-    fd: number; isTTY: boolean; readable: boolean;
-    isRaw: boolean;
-    setRawMode(raw: boolean): ProcessReader;
-    ref(): ProcessReader; unref(): ProcessReader;
+    fd: number; isTTY?: boolean; readable: boolean;
+    isRaw?: boolean;
+    setRawMode?(raw: boolean): ProcessReader;
+    ref?(): ProcessReader; unref?(): ProcessReader;
+    isPaused(): boolean;
+    readonly _readableState: { reading: boolean };
+    _undestroy(): void;
     [Symbol.asyncIterator](): AsyncGenerator<string | BufferBytes>;
   }
   interface ProcessWarningOptions { type?: unknown; code?: unknown }
@@ -570,36 +605,26 @@ declare namespace BunWasm {
     env(): Record<PropertyKey, unknown>;
     /** Dotenv text to name/value pairs in file order (util.parseEnv, process.loadEnvFile). */
     parseEnv(content: string): [string, string][];
-    /**
-     * process.env.TZ: make `zone` the zone of local time ("" restores the host's). The zone ID
-     * the engine now uses, null when it rejected `zone`, and undefined (or absent) where the
-     * engine has no settable zone.
-     */
-    setTimeZone?(zone: string): string | null | undefined;
-    /** QuickJS's local time from offsets (`[offset, time, offset, ...]`, seconds); null restores UTC. */
-    setLocalTimeOffsets?(offsets: number[] | null): boolean;
-    /** The zone a name stands for and its FormatJS `time,abbreviation,offset,dst` entries, read from the embedded tz_data.js. */
-    timeZoneEntries?(name: string): [zone: string, entries: string | undefined] | undefined;
-    /** FormatJS's offset list (base 36 seconds, `|`-separated) from the embedded tz_data.js. */
-    timeZoneOffsets?(): string | undefined;
     /** The size of the core's linear memory in bytes, where the core runs as wasm32. */
-    linearMemoryBytes?(): number;
+    linearMemoryBytes(): number;
     argv(): string[];
     execArgv(): string[];
     execPath(): string;
     chdir(path: string): void;
     nanoseconds(): number;
     isatty(fd: number): boolean;
-    writeStdout(bytes: string | Uint8Array, flush?: boolean): void;
-    writeStderr(bytes: string | Uint8Array, flush?: boolean): void;
+    writeStdout(bytes: string | Uint8Array, throws?: boolean): void;
+    writeStderr(bytes: string | Uint8Array, throws?: boolean): void;
     readStdin(): Uint8Array;
-    memoryUsage(): { rss: number | null; heapTotal: number | null; heapUsed: number | null; external: number | null; arrayBuffers: number | null; arrayBufferCount?: number | null; wasmCapacity?: number | null; failedAllocation?: { size: number | null; category: string } | null };
+    memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number; arrayBuffers: number };
   }
   interface Internal {
     nextTick(callback: Function, ...args: unknown[]): void;
-    fakeTimers?: { elapsedNanoseconds: number; installIntl(intl: Pick<typeof Intl, "DateTimeFormat">): void };
+    fakeTimers?: { active: boolean; elapsedNanoseconds: number; timeOrigin?: number; installIntl(intl: Pick<typeof Intl, "DateTimeFormat">): void };
     emitExit(code: number): void;
     /** The uncaught exception handlers of bootstrap.js; true when one claimed the error. */
+    /** An uncaught exception: the program's handlers get it, or it is printed and counted. */
+    reportError(error: unknown): void;
     dispatchUncaught(error: unknown, isRejection: boolean): boolean;
     /**
      * Set just before the guest exits. Where native.exit unwinds with a throw (the browser
@@ -612,7 +637,21 @@ declare namespace BunWasm {
     traceExit(reason: string, code: number): void;
     getMainModule(): unknown;
     listenerChanged?: (target: object, name?: string | symbol) => void;
+    require(name: "live_input"): {
+      readonly CHUNK_BYTES: number;
+      readonly FileKind: { readonly Pipe: number; readonly Regular: number; readonly Socket: number };
+      kindOf(fd: number): number | undefined;
+      readError(result: number, syscall?: string): Error & { errno?: number };
+      takeInput(fd: number): Uint8Array<ArrayBuffer> | null | undefined;
+      readiness(fd: number): Uint8Array;
+      waitForInput(fd: number, deliver: (chunk: Uint8Array<ArrayBuffer> | null) => void, fail: (error: unknown) => void): () => void;
+    };
+    require(name: "input_source"): { open(fd: number): InputSource; standard(): InputSource };
+    require(name: "terminal_streams"): object;
     require(name: "process_stdin"): () => ProcessReader;
+    /** Gives process.stdout and process.stderr the prototype of `tty.WriteStream`. */
+    adoptWriters(prototype: object): void;
+    require(name: "console_lines"): (console: object) => AsyncGenerator<string>;
     require(name: "process_signals"): (process: NodeEmitter, names: ReadonlyMap<number, readonly string[]>, handled?: () => boolean) => () => boolean;
     /** Loading it installs the default 'warning' listener on the process global. */
     require(name: "process_warning"): {
@@ -638,6 +677,9 @@ declare namespace BunWasm {
       cpuUsage(usage: { user: number; system: number }, previous: unknown): { user: number; system: number };
     };
     require(name: "uv_errors"): {
+      errorMap(): Map<number, [name: string, message: string]>;
+      /** The name of a negative errno, or what libuv says of one that it does not know. */
+      name(errno: unknown): string;
       binding(process: { pendingDeprecation?: boolean; emitWarning(message: string, type: string, code: string): void }): Record<string, unknown>;
       message(name: string): string | undefined;
     };
@@ -653,7 +695,6 @@ declare namespace BunWasm {
     "WritableStreamDefaultController" | "TransformStream" | "TransformStreamDefaultController" |
     "ByteLengthQueuingStrategy" | "CountQueuingStrategy" | "TextEncoderStream" | "TextDecoderStream" |
     "CompressionStream" | "DecompressionStream">;
-  type PortableStreams = Omit<StreamGlobals, "TextEncoderStream" | "TextDecoderStream" | "CompressionStream" | "DecompressionStream">;
   interface CompressionStreamPair {
     readonly readable: ReadableStream<Uint8Array>;
     readonly writable: WritableStream<unknown>;
@@ -667,7 +708,7 @@ declare namespace BunWasm {
     DecompressionStream: WebCompressionConstructor;
   };
   interface Internal {
-    require(name: "streams_polyfill"): PortableStreams;
+    require(name: "streams"): Omit<StreamGlobals, keyof CompressionAdapters> & CompressionAdapters;
     require(name: "compression_streams"): {
       create(Transform: typeof TransformStream, Readable?: typeof ReadableStream, Writable?: typeof WritableStream): CompressionAdapters;
       decode(body: ReadableStream<Uint8Array>, encoding: string | null | undefined): ReadableStream<Uint8Array>;

@@ -62,9 +62,8 @@ dispatch, and explicit file paths keep their existing interpretation. Shell
 builtins and reserved words retain shell precedence even when an installed
 manifest declares a bin with the same name and no link. The
 original lifecycle text, cwd and environment are retained. No failed-spawn
-fallback or additional PATH is introduced. This original adapter repair is
-covered by the real-Bash regression in `scripts/package-scripts.test.ts` and the
-unchanged `web/tests/browser-installer-links.ts` consumer.
+fallback or additional PATH is introduced. `scripts/package-scripts.test.ts` runs the
+prepared command in Bash and checks which executable it selects.
 
 Default bunx bin-map selection follows Bun's first-valid-entry behavior in
 `src/runtime/cli/bunx_command.rs`, `get_bin_name_from_subpath`, at the Bun pin.
@@ -108,7 +107,6 @@ completes an unregistered program. Both asynchronous completion and synchronous
 failure are checked. Its source is TypeScript. The spawn-facade unit harness loads
 the real TypeScript command dispatcher with an explicitly empty filesystem.
 
-
 ## Root string overrides
 
 Class **Host feature**, original adapters in
@@ -132,8 +130,6 @@ Lock metadata keeps flat strings and version-selected `{".": "replacement"}`
 entries. The resolver preserves original dependency declarations, invalidates
 pins only for changed logical edge names, and compares override metadata even for
 production frozen installs. Nested object rules are explicitly unsupported.
-`tests/install/root-overrides.ts` uses only a local fixture registry and owns
-its child processes, listener and scratch directory.
 
 Explicit `alias@npm:target@range` selectors match the alias target identity and
 use the same range intersection, including scoped target names. Plain rules
@@ -142,7 +138,6 @@ replacements retain the root origin; parent-local declarations are still rebased
 under their declaring package. Alias recursion carries the logical edge's lock
 lookup decision without invalidating a pin by its physical target name.
 Native Bun controls and resolver regressions cover these review corrections.
-
 
 ## Classification
 
@@ -238,9 +233,7 @@ with exact reservations clamped to the remaining prefetch budget and to the
 from an oversized body. A failed request frees its body at once and still counts
 once in the install trace. Their idle timers still start only on
 consumption. No parsed packument cache is added.
-`install-metadata.test.ts` uses real delayed registry I/O, including responses
-larger than the host body window, to check overlap, bounds, cancellation and
-request-free locked, local and no-op installs. No upstream code is copied.
+No upstream code is copied.
 
 Each browser filesystem call crosses to the filesystem worker, so extraction and
 publication keep the call count low without changing what lands on disk. Each
@@ -284,7 +277,6 @@ with an armed inotify control, covering root lists and selected local parents.
 This avoids quadratic filesystem work without changing package selection or the
 reserved demand slot. No upstream code is copied.
 
-
 ## HTTP and HTTPS tarball specifiers
 
 Class **Host feature**, original adapter changes in `install/resolve/tarball.rs`,
@@ -300,21 +292,17 @@ remain in the existing resolver.
 
 The existing four-element lock row keeps identity, explicit URL, dependency
 metadata and SRI. First resolution records an observed SHA-512 digest; locked
-resolution verifies the existing expected digest before inspecting package data.
-Refresh and update retain a same-source digest. URL changes invalidate an
+resolution verifies the existing expected digest before inspecting package data. Refresh and update retain a same-source digest. URL changes invalidate an
 existing installed package even when its name and version match. A separate
 installer-owned sibling sidecar records the actual installed name, version,
-source URL and integrity. Its path follows the placement name, including aliases.
-Only successful archive extraction writes it. Lockfile-only resolution cannot
+source URL and integrity. Its path follows the placement name, including aliases. Only successful archive extraction writes it. Lockfile-only resolution cannot
 change installed provenance. Reuse requires both matching provenance and package
 identity, so returning to a registry source or changing a URL through a
 lockfile-only operation cannot retain different installed files. Replacement,
-pruning and local linking clear the old record before changing the files.
-Explicit URL failures are fatal rather than optional warnings. The source Rust regressions
+pruning and local linking clear the old record before changing the files. Explicit URL failures are fatal rather than optional warnings. The source Rust regressions
 cover HTTPS parsing, identity, aliases, overrides, cycles, archive safety,
 cache/lock replay and tamper. `scripts/install-tarballs.test.ts` adds a controlled
-loopback HTTP provider. Its blocking runtime check selects QuickJS, JSC and
-Browser explicitly, consuming the already-built engine artifacts. CI stages the
+loopback HTTP provider. CI stages the
 existing source-cache Browser fixture before that check; this is not the normal
 W1/default-profile Browser delivery. An explicit INSTALL_ENGINE limits local
 source controls without narrowing the normal CI default.

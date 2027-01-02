@@ -13,7 +13,6 @@
     "scripts/tls-probe-server.ts",
     "scripts/tls-probe-wasi.ts",
     "tests/native/tls-probe.cpp",
-    "scripts/src/program-profile.ts",
     "scripts/quality-command.ts",
     "scripts/quality-rust.ts",
     "scripts/quality-wasi.ts",
@@ -21,6 +20,6 @@
     "crates/bunwasm-crypto-sys/src/tls.rs",
     "scripts/guest-source-manifest.ts",
     "scripts/sync-crypto.sh",
-    "jsc/wasi-jsc.cmake"
+    "scripts/wasi.cmake"
   ]
 }

@@ -1,0 +1,11 @@
+true true [ "own", 3, "own" ]
+3
+false
+undefined null null
+addEventListener function true true
+removeEventListener function true true
+dispatchEvent function true true
+postMessage function true true
+reportError function true true
+reported one
+goes on

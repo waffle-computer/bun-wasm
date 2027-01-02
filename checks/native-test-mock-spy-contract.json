@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/test-mock-spy-contract",
-  "engines": ["quickjs", "jsc", "browser", "spidermonkey"]
-}

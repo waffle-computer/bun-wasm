@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -25,6 +26,7 @@ const stringIntrinsics = { slice: Function.prototype.call.bind(String.prototype.
 // bootstrap.js resolves the shared received-value formatter onto internal.
 const { describeReceived } = receivedValueFactory({ primordials: { Boolean }, stringIntrinsics }) as { describeReceived: unknown };
 function require(name: string): unknown {
+  if (name === "lazy_exports") return runtimeModule(name);
   throw new Error(`Unexpected util dependency: ${name}`);
 }
 const inputs: string[] = [];
@@ -72,7 +74,7 @@ test("the browser's generic builtin wrapper links Vite's published node:util imp
   writeFileSync(probe, `
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-const utility = runInNewContext(readFileSync(${JSON.stringify(output)}, "utf8"))({ primordials: { Boolean }, native: {} });
+const utility = runInNewContext(readFileSync(${JSON.stringify(output)}, "utf8"))({ primordials: { Boolean }, native: {}, require: () => target => target });
 const wrapper = runInNewContext(${JSON.stringify(`(() => {\n${host.slice(start)}\nreturn wrapperSource;\n})()`)});
 Reflect.set(globalThis, "__bunwasm_wrap", () => ({ value: utility, default: utility }));
 const builtin = "data:text/javascript," + encodeURIComponent(wrapper("node:util", utility));

@@ -1,0 +1,196 @@
+DatabaseSync,Session,StatementSync,backup,constants,default 45 2 null
+Symbol(Symbol.dispose),Symbol(Symbol.toStringTag),aggregate,applyChangeset,close,constructor,createSession,createTagStore,deserialize,enableDefensive,enableLoadExtension,exec,function,loadExtension,location,open,prepare,serialize,setAuthorizer Symbol(Symbol.toStringTag),all,columns,constructor,get,iterate,run,setAllowBareNamedParameters,setAllowUnknownNamedParameters,setReadBigInts,setReturnArrays Symbol(Symbol.dispose),changeset,close,constructor,patchset
+open [ true, false, null ]
+exec undefined
+run {
+  changes: 1,
+  lastInsertRowid: 2,
+}
+run2 {
+  changes: 1,
+  lastInsertRowid: 3,
+}
+run3 throws Error | Unknown named parameter 'e' | ERR_INVALID_STATE |  | 
+run3 kept INSERT INTO t (b, c, d) VALUES (NULL, NULL, NULL)
+run4 throws TypeError | Provided value cannot be bound to SQLite parameter 2. | ERR_INVALID_ARG_TYPE |  | 
+run4 kept INSERT INTO t (b, c, d) VALUES ('z', NULL, 3.0)
+all [
+  [Object: null prototype] {
+    a: 1,
+    b: "x",
+    c: Uint8Array(2) [ 1, 2 ],
+    d: 1.5,
+  }, [Object: null prototype] {
+    a: 2,
+    b: "y",
+    c: Uint8Array(1) [ 3 ],
+    d: 2.5,
+  }, [Object: null prototype] {
+    a: 3,
+    b: "z",
+    c: null,
+    d: 3,
+  }
+]
+get [Object: null prototype] {
+  a: 1,
+  b: "x",
+  c: Uint8Array(2) [ 1, 2 ],
+  d: 1.5,
+}
+proto null
+iter [
+  [Object: null prototype] {
+    done: false,
+    value: [Object: null prototype] {
+      a: 1,
+      b: "x",
+      c: Uint8Array(2) [ 1, 2 ],
+      d: 1.5,
+    },
+  }, 2, "[object Iterator]"
+]
+cols [
+  [Object: null prototype] {
+    column: "a",
+    database: "main",
+    name: "a",
+    table: "t",
+    type: "INTEGER",
+  }, [Object: null prototype] {
+    column: "b",
+    database: "main",
+    name: "b",
+    table: "t",
+    type: "TEXT",
+  }, [Object: null prototype] {
+    column: "c",
+    database: "main",
+    name: "c",
+    table: "t",
+    type: "BLOB",
+  }, [Object: null prototype] {
+    column: "d",
+    database: "main",
+    name: "d",
+    table: "t",
+    type: "REAL",
+  }
+]
+src [ "INSERT INTO t (b, c, d) VALUES (?, ?, $d)", "INSERT INTO t (b, c, d) VALUES ('z', NULL, 3.0)" ]
+arrays [
+  [ 1, "x", Uint8Array(2) [ 1, 2 ], 1.5 ], [ 2, "y", Uint8Array(1) [ 3 ], 2.5 ], [ 3, "z", null, 3 ]
+]
+bigint [Object: null prototype] {
+  a: 1n,
+  b: "x",
+  c: Uint8Array(2) [ 1, 2 ],
+  d: 1.5,
+}
+get none undefined
+big throws RangeError | Value is too large to be represented as a JavaScript number: 9007199254740993 | ERR_OUT_OF_RANGE |  | 
+bigrun {
+  changes: 1n,
+  lastInsertRowid: 4n,
+}
+bad sql throws Error | near "NOPE": syntax error | ERR_SQLITE_ERROR | 1 | SQL logic error
+bad prep throws Error | no such table: missing | ERR_SQLITE_ERROR | 1 | SQL logic error
+constraint throws Error | UNIQUE constraint failed: t.a | ERR_SQLITE_ERROR | 1555 | constraint failed
+bad bind throws TypeError | Provided value cannot be bound to SQLite parameter 1. | ERR_INVALID_ARG_TYPE |  | 
+bad bind2 throws TypeError | Provided value cannot be bound to SQLite parameter 1. | ERR_INVALID_ARG_TYPE |  | 
+bad bind3 throws TypeError | Provided value cannot be bound to SQLite parameter 1. | ERR_INVALID_ARG_TYPE |  | 
+many throws Error | column index out of range | ERR_SQLITE_ERROR | 25 | column index out of range
+few [Object: null prototype] {
+  a: 1,
+  b: null,
+}
+undef throws TypeError | Provided value cannot be bound to SQLite parameter 1. | ERR_INVALID_ARG_TYPE |  | 
+bare throws Error | Unknown named parameter 'a' | ERR_INVALID_STATE |  | 
+unknown ok [Object: null prototype] {
+  a: 1,
+}
+prep arg throws TypeError | The "sql" argument must be a string. | ERR_INVALID_ARG_TYPE |  | 
+exec arg throws TypeError | The "sql" argument must be a string. | ERR_INVALID_ARG_TYPE |  | 
+ctor throws TypeError | The "path" argument must be a string, Uint8Array, or URL without null bytes. | ERR_INVALID_ARG_TYPE |  | 
+ctor2 throws TypeError | The "path" argument must be a string, Uint8Array, or URL without null bytes. | ERR_INVALID_ARG_TYPE |  | 
+ctor3 throws TypeError | The "options" argument must be an object. | ERR_INVALID_ARG_TYPE |  | 
+ctor4 throws TypeError | The "options.open" argument must be a boolean. | ERR_INVALID_ARG_TYPE |  | 
+ctor5 throws TypeError | Cannot call constructor without `new` | ERR_CONSTRUCT_CALL_REQUIRED |  | 
+sctor throws TypeError | Illegal constructor | ERR_ILLEGAL_CONSTRUCTOR |  | 
+sessctor throws TypeError | Illegal constructor | ERR_ILLEGAL_CONSTRUCTOR |  | 
+tx [ true, false ]
+fk [Object: null prototype] {
+  foreign_keys: 1,
+}
+fk off [Object: null prototype] {
+  foreign_keys: 0,
+}
+dqs throws Error | no such column: "nope" - should this be a string literal in single-quotes? | ERR_SQLITE_ERROR | 1 | SQL logic error
+dqs on [Object: null prototype] {
+  n: "nope",
+}
+timeout [Object: null prototype] {
+  timeout: 1234,
+}
+opts [
+  [ 1n, 2n ]
+]
+dup [Object: null prototype] {
+  a: 2,
+}
+empty throws Error | statement has been finalized | ERR_INVALID_STATE |  | 
+empty run undefined
+prep opts [
+  [ 1n ]
+]
+file [ "/tmp/node-sqlite-check.db", false ]
+ro [
+  [
+    [Object: null prototype] {
+      v: 7,
+    }
+  ], "Error | attempt to write a readonly database | ERR_SQLITE_ERROR | 8 | attempt to write a readonly database"
+]
+url [Object: null prototype] {
+  v: 7,
+}
+buf [Object: null prototype] {
+  v: 7,
+}
+late [ false, true, [Object: null prototype] {
+    v: 7,
+  } ]
+closed throws Error | database is not open | ERR_INVALID_STATE |  | 
+closed2 throws Error | database is not open | ERR_INVALID_STATE |  | 
+open2 throws Error | database is already open | ERR_INVALID_STATE |  | 
+stale throws Error | statement has been finalized | ERR_INVALID_STATE |  | 
+dispose false
+nofile throws Error | unable to open database file | ERR_SQLITE_ERROR | 14 | unable to open database file
+ser [ "Uint8Array", 0, [Object: null prototype] {
+    n: 4,
+  } ]
+backup 2 true [Object: null prototype] {
+  n: 4,
+}
+backup bad throws TypeError | The "sourceDb" argument must be an object. | ERR_INVALID_ARG_TYPE |  | 
+backup bad2 throws TypeError | The "path" argument must be a string, Uint8Array, or URL without null bytes. | ERR_INVALID_ARG_TYPE |  | 
+{
+  totalPages: 2,
+  remainingPages: 1,
+}
+rate 2
+backup err Error | unable to open database file | ERR_SQLITE_ERROR | 14 | unable to open database file
+limits [
+  [ "length", 1000000000 ], [ "sqlLength", 1000000000 ], [ "column", 2000 ], [ "exprDepth",
+    1000
+  ], [ "compoundSelect", 500 ], [ "vdbeOp", 250000000 ], [ "functionArg", 1000 ],
+  [ "attach", 10 ], [ "likePatternLength", 50000 ], [ "variableNumber", 250000 ],
+  [ "triggerDepth", 1000 ]
+]
+ext throws Error | Cannot enable extension loading because it was disabled at database creation. | ERR_INVALID_STATE |  | 
+ext2 throws Error | extension loading is not allowed | ERR_INVALID_STATE |  | 
+def undefined
+def2 throws TypeError | The "active" argument must be a boolean. | ERR_INVALID_ARG_TYPE |  | 
+own [
+  [ "isOpen: boolean", "isTransaction: boolean", "limits: object", "Symbol(sqlite-type): string" ], [ "sourceSQL: string", "expandedSQL: string" ]
+]

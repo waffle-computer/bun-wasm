@@ -1,17 +1,15 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
-  const { native } = internal;
   const global = globalThis;
   const helper = "__bunwasmFunctionImport";
   Object.defineProperty(Function.prototype, helper, {
     value: (from: string) => (spec: unknown, options?: unknown) => global.__bunwasm_dynamicImport(from)(spec, options),
   });
 
-  if (native.engine === "host") Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
+  Object.defineProperty(Function.prototype, "__bunwasmModuleMeta", {
     value: (meta: object, path: string) => global.__bunwasm_meta(meta, path),
   });
-  if (native.engine === "jsc") return {};
-  const callerSourceOrigin = internal.require("builtins")["bun:jsc"]().callerSourceOrigin;
+  const callerSourceOrigin = internal.require("caller_origin");
 
   function prepareArguments(args: readonly unknown[], kind: BunWasm.FunctionKind): string[] {
     const strings = Array.from(args, value => `${value}`);
@@ -33,9 +31,11 @@
     return wrapped;
   }
 
-  internal.defineGlobal("Function", constructor(Function, "normal"));
+  const NativeFunction = Function;
+  internal.defineGlobal("Function", constructor(NativeFunction, "normal"));
   constructor(Object.getPrototypeOf(async function () {}).constructor, "async");
   constructor(Object.getPrototypeOf(function* () {}).constructor, "generator");
   constructor(Object.getPrototypeOf(async function* () {}).constructor, "async-generator");
-  return {};
+  /** The constructor of the engine: it takes a body as it is. */
+  return { NativeFunction };
 })

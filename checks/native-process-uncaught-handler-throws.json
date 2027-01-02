@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/process-uncaught-handler-throws",
-  "engines": ["quickjs", "jsc", "browser"]
-}

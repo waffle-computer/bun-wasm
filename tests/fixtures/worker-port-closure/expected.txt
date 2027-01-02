@@ -2,4 +2,5 @@ local close suppresses queued delivery
 disentanglement happens after the current turn
 unstarted peer keeps its queue until drained
 closing inside a delivery preserves its current batch
+ports in the messages before that close work
 promise continuations run between selected messages

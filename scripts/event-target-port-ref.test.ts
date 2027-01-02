@@ -14,98 +14,6 @@ test("actual web/events/port factories satisfy shared native ref and membership 
   } finally { runInContext("cleanup();", source.context); }
 });
 
-for (const mode of ["automatic", "explicit-ref", "explicit-unref"]) {
-  for (const remains of [false, true]) {
-    test(`restore recomputes ${mode} from canonical detached demand, remaining=${remains}`, () => {
-      const source = eventTargetPortSource();
-      Object.assign(source.context, { mode, remains });
-      try {
-        runInContext(`
-          const { port2: port } = new ports.MessageChannel();
-          const controller = new AbortController();
-          port.addEventListener('message', () => {}, { signal: controller.signal });
-          if (mode === 'explicit-ref') port.ref();
-          if (mode === 'explicit-unref') port.unref();
-          const stage = ports.__fixturePrepare(port).stage();
-          stage.detach();
-          controller.abort();
-          if (remains) port.addEventListener('message', () => {});
-          assert(!port.hasRef(), 'detached ref');
-          stage.restore();
-          assert(port.hasRef() === (mode === 'explicit-ref' || mode === 'automatic' && remains), 'restored logical ref');
-        `, source.context);
-        expect(source.ticks).toHaveLength(0);
-      } finally { runInContext("cleanup();", source.context); }
-    });
-  }
-}
-
-for (const operation of ["add", "delete"]) {
-  for (const when of ["before", "after"]) {
-    test(`restore propagates ${when} ${operation} failure then rereads latest mode`, () => {
-      const source = eventTargetPortSource();
-      Object.assign(source.context, { operation, when });
-      try {
-        runInContext(`
-          const { port2: port } = new ports.MessageChannel(), refs = internal.messagePortRefs;
-          port.addEventListener('message', () => {});
-          const stage = ports.__fixturePrepare(port).stage();
-          stage.detach();
-          if (operation === 'delete') port.unref();
-          const original = refs[operation], failure = {};
-          refs[operation] = function(state) {
-            refs[operation] = original;
-            if (when === 'before') throw failure;
-            Reflect.apply(original, refs, [state]);
-            throw failure;
-          };
-          let caught;
-          try { stage.restore(); } catch (error) { caught = error; }
-          assert(caught === failure, 'original restore error');
-          assert(port.hasRef() === (operation === 'add' && when === 'after'), 'physical membership');
-          if (operation === 'add') port.unref(); else port.ref();
-          stage.restore();
-          assert(port.hasRef() === (operation === 'delete'), 'latest mode on retry');
-        `, source.context);
-      } finally { runInContext("cleanup();", source.context); }
-    });
-  }
-}
-
-for (const change of ["remove", "add", "unref", "ref", "close"]) {
-  for (const when of ["before", "after"]) {
-    test(`restore reconciles reentrant ${change} ${when} physical write`, () => {
-      const source = eventTargetPortSource();
-      Object.assign(source.context, { change, when });
-      try {
-        runInContext(`
-          const { port2: port } = new ports.MessageChannel(), refs = internal.messagePortRefs;
-          const listener = () => {};
-          if (change !== 'add' && change !== 'ref') port.addEventListener('message', listener);
-          const stage = ports.__fixturePrepare(port).stage();
-          stage.detach();
-          const operation = change === 'add' || change === 'ref' ? 'delete' : 'add';
-          const original = refs[operation];
-          const mutate = () => {
-            if (change === 'remove') port.removeEventListener('message', listener);
-            else if (change === 'add') port.addEventListener('message', listener);
-            else port[change]();
-          };
-          refs[operation] = function(state) {
-            refs[operation] = original;
-            if (when === 'before') mutate();
-            const result = Reflect.apply(original, refs, [state]);
-            if (when === 'after') mutate();
-            return result;
-          };
-          stage.restore();
-          assert(port.hasRef() === (change === 'add' || change === 'ref'), 'reentrant choice lost');
-        `, source.context);
-      } finally { runInContext("cleanup();", source.context); }
-    });
-  }
-}
-
 test("real worker initializer privately excludes one forwarder, keeps waiter demand and original forwarding", () => {
   const source = eventTargetPortSource();
   try {
@@ -179,9 +87,7 @@ test("moved and closed wrappers cannot acquire refs, receiving wrappers start au
     runInContext(`
       const { port2: port } = new ports.MessageChannel();
       port.ref();
-      const plan = ports.__fixturePrepare(port);
-      const stage = plan.stage();
-      stage.detach(); stage.moved();
+      ports.__fixturePrepare(port).commit();
       port.addEventListener('message', () => {}); port.ref();
       assert(!port.hasRef(), 'moved ref');
       const { port2: closed } = new ports.MessageChannel();
@@ -193,6 +99,34 @@ test("moved and closed wrappers cannot acquire refs, receiving wrappers start au
       assert(receiver.hasRef(), 'automatic receiver add');
       receiver.removeEventListener('message', listener);
       assert(!receiver.hasRef(), 'automatic receiver remove');
+    `, source.context);
+  } finally { runInContext("cleanup();", source.context); }
+});
+
+for (const kind of ["automatic", "ref", "unref"]) test(`a transfer that is refused keeps the reference of a port (${kind})`, () => {
+  const source = eventTargetPortSource();
+  Object.assign(source.context, { kind, DOMException });
+  try {
+    runInContext(`
+      const { port1, port2: port } = new ports.MessageChannel(), other = new ports.MessageChannel(), listener = () => {};
+      port.on('message', listener);
+      if (kind !== 'automatic') port[kind]();
+      const before = port.hasRef();
+      assert(before === (kind !== 'unref'), 'reference before');
+      const buffer = new ArrayBuffer(8);
+      internal.native.transferArrayBuffers = () => { throw new Error('The engine keeps this buffer'); };
+      let refused = false;
+      try { other.port1.postMessage(port, [port, buffer]); } catch (error) { assert(error.name === 'DataCloneError', String(error)); refused = true; }
+      internal.native.transferArrayBuffers = () => {};
+      assert(refused, 'the transfer went through');
+      assert(port.hasRef() === before, 'reference after');
+      // What was chosen still holds when the listeners change, and only the automatic one follows them.
+      port.off('message', listener);
+      assert(port.hasRef() === (kind === 'ref'), 'without a listener');
+      port.on('message', listener);
+      assert(port.hasRef() === before, 'with a listener again');
+      other.port1.postMessage(port, [port, buffer]);
+      assert(!port.hasRef(), 'moved');
     `, source.context);
   } finally { runInContext("cleanup();", source.context); }
 });

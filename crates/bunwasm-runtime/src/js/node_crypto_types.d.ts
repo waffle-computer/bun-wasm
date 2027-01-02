@@ -38,6 +38,9 @@ declare namespace NodeCrypto {
 declare namespace BunWasm {
   interface Native {
     nodeCrypto: {
+      scryptValid(cost: number, blockSize: number, parallelization: number, maxMemory: number): boolean;
+      scrypt(password: Uint8Array, salt: Uint8Array, cost: number, blockSize: number, parallelization: number, maxMemory: number, length: number): Uint8Array | null;
+      argon2(...args: unknown[]): Uint8Array | null;
       cipherInfo(nameOrNid: string | number, keyLength?: number, ivLength?: number): NodeCrypto.CipherInfo | undefined;
       cipher(name: string, decrypt: boolean, key: Uint8Array, iv: Uint8Array | null, authTagLength?: number): NodeCrypto.CipherHandle;
       update(id: number, data: Uint8Array): Uint8Array;

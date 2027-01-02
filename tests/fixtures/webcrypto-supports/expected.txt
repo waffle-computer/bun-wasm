@@ -1,0 +1,56 @@
+encrypt AES-CBC[iv] AES-CTR[counter,length] AES-GCM[iv] ChaCha20-Poly1305[iv] RSA-OAEP
+decrypt AES-CBC[iv] AES-CTR[counter,length] AES-GCM[iv] ChaCha20-Poly1305[iv] RSA-OAEP
+sign RSASSA-PKCS1-v1_5 RSA-PSS[saltLength] ECDSA[hash] Ed25519 HMAC ML-DSA-44 ML-DSA-65 ML-DSA-87
+verify RSASSA-PKCS1-v1_5 RSA-PSS[saltLength] ECDSA[hash] Ed25519 HMAC ML-DSA-44 ML-DSA-65 ML-DSA-87
+digest SHA-1 SHA-256 SHA-384 SHA-512 SHA3-256 SHA3-384 SHA3-512
+generateKey AES-CBC[length] AES-CTR[length] AES-GCM[length] AES-KW[length] ChaCha20-Poly1305 RSA-OAEP[hash,modulusLength,publicExponent] RSASSA-PKCS1-v1_5[hash,modulusLength,publicExponent] RSA-PSS[hash,modulusLength,publicExponent] ECDSA[namedCurve] ECDH[namedCurve] Ed25519 X25519 HMAC[hash] ML-KEM-768 ML-KEM-1024 ML-DSA-44 ML-DSA-65 ML-DSA-87
+deriveKey X25519[public] HKDF[hash,salt,info] PBKDF2[hash,salt,iterations]
+deriveBits X25519[public] HKDF[hash,salt,info] PBKDF2[hash,salt,iterations]
+importKey AES-CBC AES-CTR AES-GCM AES-KW ChaCha20-Poly1305 RSA-OAEP[hash] RSASSA-PKCS1-v1_5[hash] RSA-PSS[hash] ECDSA[namedCurve] ECDH[namedCurve] Ed25519 X25519 HMAC[hash] HKDF PBKDF2 ML-KEM-768 ML-KEM-1024 ML-DSA-44 ML-DSA-65 ML-DSA-87
+exportKey AES-CBC AES-CTR AES-GCM AES-KW ChaCha20-Poly1305 RSA-OAEP[hash] RSASSA-PKCS1-v1_5[hash] RSA-PSS[hash] ECDSA[namedCurve] ECDH[namedCurve] Ed25519 X25519 HMAC[hash] ML-KEM-768 ML-KEM-1024 ML-DSA-44 ML-DSA-65 ML-DSA-87
+wrapKey AES-CBC[iv] AES-CTR[counter,length] AES-GCM[iv] AES-KW ChaCha20-Poly1305[iv] RSA-OAEP
+unwrapKey AES-CBC[iv] AES-CTR[counter,length] AES-GCM[iv] AES-KW ChaCha20-Poly1305[iv] RSA-OAEP
+getPublicKey RSA-OAEP[hash] RSASSA-PKCS1-v1_5[hash] RSA-PSS[hash] ECDSA[namedCurve] ECDH[namedCurve] Ed25519 X25519 ML-KEM-768 ML-KEM-1024 ML-DSA-44 ML-DSA-65 ML-DSA-87
+encapsulateKey ML-KEM-768 ML-KEM-1024
+encapsulateBits ML-KEM-768 ML-KEM-1024
+decapsulateKey ML-KEM-768 ML-KEM-1024
+decapsulateBits ML-KEM-768 ML-KEM-1024
+deriveBits [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"},null] false
+deriveBits [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"}] false
+deriveBits [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"},7] false
+deriveBits [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"},256.5] true
+deriveBits [{"n":"X25519","l":128,"c":"P-256","h":"SHA-256"}] true
+deriveBits [{"n":"X25519","l":128,"c":"P-256","h":"SHA-256"},null] true
+deriveBits [{"n":"X25519","l":128,"c":"P-256","h":"SHA-256"},512] false
+deriveBits [{"n":"PBKDF2","l":128,"c":"P-256","h":"SHA-256"},0] false
+deriveBits [{"n":"PBKDF2","l":128,"c":"P-256","h":"SHA-256"},null] false
+generateKey [{"n":"AES-GCM","l":129}] true
+generateKey [{"n":"HMAC","l":0,"h":"SHA-256"}] false
+generateKey [{"n":"ECDSA","c":"P-999"}] true
+encrypt [{"n":"AES-CBC"}] true
+encrypt [{"n":"AES-GCM","t":3}] true
+encrypt [{"n":"AES-CTR","l":0}] true
+generateKey [{"n":"RSA-PSS","l":128,"c":"P-256","h":"SHA-256"}] true
+generateKey [{"n":"RSA-PSS","l":128,"c":"P-256","h":"MD5"}] false
+wrapKey [{"n":"AES-KW"}] false
+wrapKey [{"n":"AES-KW"},"HMAC"] false
+wrapKey [{"n":"AES-KW"},"HKDF"] false
+wrapKey [{"n":"AES-KW"},"Ed25519"] true
+unwrapKey [{"n":"AES-KW"},"HMAC"] false
+unwrapKey [{"n":"AES-KW"},{"n":"HMAC","h":"SHA-1"}] true
+unwrapKey [{"n":"AES-KW"},"nope"] false
+unwrapKey [{"n":"AES-KW"}] false
+deriveKey [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"},{"n":"HMAC","h":"SHA-256"}] true
+deriveKey [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"},"HKDF"] false
+deriveKey [{"n":"HKDF","l":128,"c":"P-256","h":"SHA-256"}] false
+deriveKey [{"n":"X25519","l":128,"c":"P-256","h":"SHA-256"},{"n":"AES-GCM","l":256}] true
+encapsulateKey ["ML-KEM-768","AES-GCM"] true
+encapsulateKey ["ML-KEM-768",{"n":"AES-GCM","l":256}] true
+encapsulateKey ["ML-KEM-768","HKDF"] true
+encapsulateBits ["ML-KEM-768"] true
+Digest ["SHA-1"] false
+importKey [{"n":"ECDSA","c":"P-256"}] true
+importKey ["ECDSA"] false
+importKey ["HMAC"] false
+importKey [{"n":"RSA-PSS","h":"SHA-1"}] true
+importKey [{"n":"HMAC","l":0,"h":"SHA-1"}] true

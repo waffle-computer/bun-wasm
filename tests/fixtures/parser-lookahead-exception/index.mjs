@@ -1,5 +1,5 @@
-// QuickJS's arrow-function lookahead reads `/ v,` after the `else` keyword as an
-// unterminated regexp. The real parse succeeds, and the guess must not leave a
+// A speculative parse can mistake division after an else key for a regex.
+// The real parse succeeds, and the guess must not leave a
 // SyntaxError for the next module import to throw (@vercel/nft's static-eval.js).
 import divided from "./lib/divided.cjs";
 

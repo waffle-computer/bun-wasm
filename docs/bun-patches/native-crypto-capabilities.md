@@ -16,7 +16,7 @@ and tracks each host promise so pending crypto keeps the program alive.
 
 The former adapters `web/src/crypto-host.js` and `crypto-inputs.js`, which exposed the host's
 SubtleCrypto itself as the browser engine's provider, are removed. The runtime's provider owns
-AES-192, AES-KW JWK padding and the 2 GiB input bound on every engine.
+AES-192, AES-KW JWK padding and the 2 GiB input bound in the browser.
 No upstream source was copied or changed.
 
 ## Classification

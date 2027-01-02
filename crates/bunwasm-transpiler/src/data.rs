@@ -22,6 +22,35 @@ impl From<&str> for Error {
     }
 }
 
+/// `Bun.XML.parse`'s two result shapes, from decoded text or from bytes whose
+/// encoding the parser detects.
+#[derive(Clone, Copy)]
+struct XmlFormat {
+    compact: bool,
+    encoding: bun_parsers::xml::InputEncoding,
+}
+
+impl XmlFormat {
+    fn parse(format: &str) -> Option<Self> {
+        use bun_parsers::xml::InputEncoding;
+        let (compact, encoding) = match format {
+            "XML" => (true, InputEncoding::Text),
+            "XML-bytes" => (true, InputEncoding::Bytes),
+            "XML-nodes" => (false, InputEncoding::Text),
+            "XML-nodes-bytes" => (false, InputEncoding::Bytes),
+            _ => return None,
+        };
+        Some(Self { compact, encoding })
+    }
+
+    fn options(self) -> bun_parsers::xml::Options {
+        bun_parsers::xml::Options {
+            compact: self.compact,
+            encoding: self.encoding,
+        }
+    }
+}
+
 pub fn parse(source: &[u8], format: &str) -> Result<String, Error> {
     check_depth(source, format)?;
     let arena = Arena::new();
@@ -51,17 +80,26 @@ pub fn parse(source: &[u8], format: &str) -> Result<String, Error> {
             .map_err(|e| matches!(e, bun_parsers::Error::StackOverflow)),
         "JSON" => bun_parsers::json::parse_json_into_arena(&source, &mut log, &arena)
             .map_err(|e| matches!(e, bun_parsers::Error::StackOverflow)),
-        _ => return Err(Error::Syntax(format!("Unknown data format: {format}"))),
+        _ => match XmlFormat::parse(format) {
+            Some(xml) => bun_parsers::xml::XML::parse(&source, &mut log, &arena, xml.options())
+                .map_err(|e| matches!(e, bun_parsers::Error::StackOverflow)),
+            None => return Err(Error::Syntax(format!("Unknown data format: {format}"))),
+        },
     };
     let root = parsed
         .and_then(|root| {
-            if matches!(format, "JSON" | "JSONC") {
+            if matches!(format, "JSON" | "JSONC") || XmlFormat::parse(format).is_some() {
                 return bun_parsers::json::materialize(&root, &source, &mut log, &arena)
                     .map_err(|e| matches!(e, bun_parsers::Error::StackOverflow));
             }
             Ok(root)
         })
         .map_err(|range| {
+            let format = if XmlFormat::parse(format).is_some() {
+                "XML"
+            } else {
+                format
+            };
             let msg = log
                 .msgs
                 .iter()
@@ -326,6 +364,9 @@ fn wtf8(bytes: &[u8]) -> Vec<u16> {
 // Wasm engines have a call-stack limit independent of the linear-memory stack
 // Bun's StackCheck measures. Bound recursive parser input before entering it.
 fn check_depth(source: &[u8], format: &str) -> Result<(), Error> {
+    if XmlFormat::parse(format).is_some() {
+        return check_xml_depth(source);
+    }
     let mut depth = 0usize;
     let mut i = 0;
     while i < source.len() {
@@ -363,11 +404,56 @@ fn check_depth(source: &[u8], format: &str) -> Result<(), Error> {
         if matches!(c, b']' | b'}') {
             depth = depth.saturating_sub(1);
         }
-        if depth > 256 {
-            return Err(Error::Range(format!(
-                "{format} Parse error: Document is too deeply nested"
-            )));
+        if depth > MAX_DEPTH {
+            return Err(too_deep(format));
         }
+    }
+    Ok(())
+}
+
+const MAX_DEPTH: usize = 256;
+
+fn too_deep(format: &str) -> Error {
+    Error::Range(format!(
+        "{format} Parse error: Document is too deeply nested"
+    ))
+}
+
+/// Where the text after `start` ends with `end`, or the end of the source.
+fn after(source: &[u8], start: usize, end: &[u8]) -> usize {
+    source[start..]
+        .windows(end.len())
+        .position(|part| part == end)
+        .map_or(source.len(), |found| start + found + end.len())
+}
+
+fn check_xml_depth(source: &[u8]) -> Result<(), Error> {
+    let mut depth = 0usize;
+    let mut i = 0;
+    while let Some(found) = source[i..].iter().position(|&byte| byte == b'<') {
+        i += found;
+        let rest = &source[i..];
+        if rest.starts_with(b"<!--") {
+            i = after(source, i + 4, b"-->");
+            continue;
+        }
+        if rest.starts_with(b"<![CDATA[") {
+            i = after(source, i + 9, b"]]>");
+            continue;
+        }
+        let end = after(source, i, b">");
+        if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+        } else if !rest.starts_with(b"<!")
+            && !rest.starts_with(b"<?")
+            && !source[i..end].ends_with(b"/>")
+        {
+            depth += 1;
+        }
+        if depth > MAX_DEPTH {
+            return Err(too_deep("XML"));
+        }
+        i = end;
     }
     Ok(())
 }
@@ -418,6 +504,21 @@ mod tests {
             .find(|pair| pair[0] == Value::Array(vec![Value::from(0), Value::from(key)]))
             .unwrap();
         entry[1][2].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn xml_parses_into_both_shapes() {
+        let source = b"<a x=\"1\"><b>one</b><b/><!-- <c> --></a>";
+        let compact = parse(source, "XML").unwrap();
+        assert!(compact.contains(r#"[[0,"@x"],[0,"1"]]"#), "{compact}");
+        let nodes = parse(source, "XML-nodes-bytes").unwrap();
+        assert!(nodes.contains(r#"[[0,"name"],[0,"a"]]"#), "{nodes}");
+        assert!(matches!(parse(b"<a>", "XML"), Err(super::Error::Syntax(_))));
+        let deep = "<a>".repeat(super::MAX_DEPTH + 1);
+        assert!(matches!(
+            parse(deep.as_bytes(), "XML"),
+            Err(super::Error::Range(_))
+        ));
     }
 
     #[test]

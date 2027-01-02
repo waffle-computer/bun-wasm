@@ -1,0 +1,15 @@
+~/terminal $ bun keys.ts; echo status $?
+press true
+"a" a 
+undefined up 
+"日" undefined 
+"\u0003" c ctrl
+"é" undefined 
+"👍" undefined 
+"\r" return 
+"q" q 
+status 0
+~/terminal $ read -p "shell? " answer; echo "shell has $answer"
+shell? typed
+shell has typed
+~/terminal $

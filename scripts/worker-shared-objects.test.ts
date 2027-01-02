@@ -1,412 +1,466 @@
-import { afterEach, expect, test } from "bun:test";
-import { installRuntimeSharedObjects } from "../web/src/shared-objects/runtime";
-import { processRuntimeFixture } from "../web/tests/process-runtime-fixture";
-import { createSharedObjectBroker } from "../web/src/shared-objects/broker";
-import { createSharedObjects, exportSharedObjects } from "../web/src/shared-objects/service";
-import type { SharedPort, SharedRequest, SharedResponse } from "../web/src/shared-objects/protocol";
-import { sourceCodec, sourcePorts } from "./fixtures/shared-objects/source-runtime";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { Worker } from "node:worker_threads";
+import { shareObjects } from "../web/src/shared-objects/page";
+import { openObjectPort } from "../web/src/shared-objects/program";
+import { replaceConstructor } from "../web/src/shared-objects/ready-buffers";
+import { PARENT, Sent, UNANSWERED_LIMIT } from "../web/src/shared-objects/protocol";
+import type { SourcePort } from "./fixtures/shared-objects/source-runtime";
+import { received, type TestProgram, testKernel, tick, until, workerPair } from "./fixtures/shared-objects/programs";
 
+// The page hands shared memory from a program to its workers and back. The page, the program's part and the
+// runtime's own sources are the real ones here. The kernel and the pipes are stand-ins.
+
+// The limit only catches a hang.
+setDefaultTimeout(60_000);
 const cleanup = new Set<() => void>();
-afterEach(() => { for (const close of cleanup) close(); cleanup.clear(); });
-const tick = () => new Promise<void>(resolve => setTimeout(resolve, 5));
-function setup() {
-  const broker = createSharedObjectBroker();
-  cleanup.add(broker.dispose);
-  function client(wrap: (port: MessagePort) => SharedPort = port => port) {
-    const lease = broker.register();
-    const channel = new MessageChannel();
-    cleanup.add(() => { channel.port1.close(); channel.port2.close(); });
-    lease.attach(channel.port2);
-    const service = createSharedObjects(lease.id, wrap(channel.port1));
-    cleanup.add(service.close);
-    return { lease, service };
-  }
-  return { broker, client };
+afterEach(() => { for (const close of Array.from(cleanup).toReversed()) close(); cleanup.clear(); });
+
+function buffer(first = 0) {
+  const value = new SharedArrayBuffer(4);
+  new Int32Array(value)[0] = first;
+  return value;
 }
-function intercept(port: SharedPort, send: (packet: SharedRequest | SharedResponse) => void): SharedPort {
-  return { postMessage: send, start: () => port.start(), close: () => port.close(),
-    addEventListener: (type, listener) => port.addEventListener(type, listener),
-    removeEventListener: (type, listener) => port.removeEventListener(type, listener) };
+const first = (objects: readonly unknown[] | null | undefined) => new Int32Array(objects?.[0] as SharedArrayBuffer)[0];
+/** What the page has handed to a program, as its port gets it. */
+function heard(port: MessagePort) {
+  const messages: { from: number; objects: SharedArrayBuffer[] | null }[] = [];
+  port.onmessage = ({ data }) => { if ("objects" in data) messages.push(data); };
+  return messages;
+}
+/** What a worker holds of the buffers that it gets before the program uses them. */
+function heldReady(port: MessagePort) {
+  const held = new Map<number, SharedArrayBuffer>();
+  port.onmessage = ({ data }) => {
+    for (const number of data.ready?.forget ?? []) held.delete(number);
+    for (const [number, ready] of data.ready?.buffers ?? []) held.set(number, ready);
+  };
+  return held;
 }
 
-test("publication is staged, abortable and absent-service SAB stays rejected", async () => {
-  const { broker, client } = setup();
-  const { service } = client();
-  const codec = sourceCodec(service);
-  const sab = new SharedArrayBuffer(16);
-  expect(() => sourceCodec().encode(sab)).toThrow();
-  expect(() => sourceCodec().decode({ root: 0, nodes: [["shared", "owner/id", 16]] })).toThrow();
-  const plan = codec.prepare({ sab, alias: sab, view: new Int32Array(sab, 4, 2) });
-  expect(service.inspect().staged).toBe(1);
-  expect(broker.inspect().objects).toBe(0);
-  plan.abort();
-  expect(service.inspect().staged).toBe(0);
-  expect(() => codec.prepare({ sab, bad() {} })).toThrow();
-  expect(service.inspect().staged).toBe(0);
+test("objects reach a worker and its parent in order, and the memory is the same", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent);
+  const above = openObjectPort(parent.run().port), below = openObjectPort(worker.run().port);
+  const down = above.linkToWorker(worker.pid), up = below.linkToParent();
+  const sent = [buffer(1), buffer(2)];
+  down.send([sent[0]!]);
+  down.send([sent[1]!, new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })]);
+  up.send([buffer(3)]);
+  expect(up.next()).toBeUndefined();
   await tick();
-  expect(broker.inspect().objects).toBe(0);
+  const [one, two] = [up.next(), up.next()];
+  expect([first(one), first(two), first(down.next())]).toEqual([1, 2, 3]);
+  expect(two![1]).toBeInstanceOf(WebAssembly.Memory);
+  expect(up.next()).toBeUndefined();
+  new Int32Array(one![0] as SharedArrayBuffer)[0] = 11;
+  expect(new Int32Array(sent[0]!)[0]).toBe(11);
 });
 
-test("native port preserves backing aliases, views and identity across messages", async () => {
-  const { broker, client } = setup();
-  const sender = client(), receiver = client();
-  const sab = new SharedArrayBuffer(16);
-  const first = sourceCodec(sender.service).encode({ sab, alias: sab, view: new Int32Array(sab, 4, 2) });
-  const codec = sourceCodec(receiver.service);
-  await new Promise<void>(resolve => codec.wait(first, resolve));
-  const value = codec.decode(first);
-  if (!value || typeof value !== "object" || !("sab" in value) || !(value.sab instanceof SharedArrayBuffer)
-    || !("alias" in value) || !(value.alias instanceof SharedArrayBuffer) || !("view" in value) || !(value.view instanceof Int32Array)) throw new Error("Invalid shared graph result");
-  expect(value.sab).toBe(value.alias);
-  expect(value.view.buffer).toBe(value.sab);
-  expect(value.view.byteOffset).toBe(4);
-  Atomics.store(value.view, 0, 42);
-  expect(Atomics.load(new Int32Array(sab), 1)).toBe(42);
-  const second = sourceCodec(sender.service).encode(sab);
-  expect(codec.wait(second, () => { throw new Error("Already attached"); })).toBeNull();
-  expect(codec.decode(second)).toBe(value.sab);
-  expect(broker.inspect().objects).toBe(1);
-  sender.service.close(); receiver.service.close();
+test("nothing gets to a program of another family, to a brother or to a grandchild", async () => {
+  const kernel = testKernel(cleanup);
+  const parent = kernel.start(), worker = kernel.start(parent), brother = kernel.start(parent), grandchild = kernel.start(worker);
+  const other = kernel.start(), otherWorker = kernel.start(other);
+  const liar = worker.run();
+  // This one connects before its own parent does.
+  const programs = [grandchild, brother, other, otherWorker].map(process => process.run());
+  const messages = programs.map(({ port }) => heard(port));
+  const all = [parent, brother, other, otherWorker, grandchild];
+  for (const { pid } of all) liar.say({ kind: Sent.Objects, to: pid, objects: [buffer()] });
+  liar.say({ kind: Sent.Objects, to: PARENT, objects: [buffer()] });
   await tick();
-  expect(broker.inspect().objects).toBe(0);
-  expect(Atomics.load(value.view, 0)).toBe(42);
+  const late = kernel.start(other);
+  liar.say({ kind: Sent.Objects, to: late.pid, objects: [buffer()] });
+  await tick();
+  const lateMessages = heard(late.run().port);
+  await tick();
+  expect(messages).toEqual([[{ from: PARENT, objects: [expect.any(SharedArrayBuffer)] }], [], [], []]);
+  expect(lateMessages).toEqual([]);
 });
 
-test("publication and delivery failure leave transfers attached and staged refs zero", async () => {
-  const { broker, client } = setup();
-  const sender = client(port => intercept(port, packet => {
-    if (packet.kind === "publish") throw new Error("publish failed");
-    port.postMessage(packet);
-  }));
-  const codec = sourceCodec(sender.service);
-  const buffer = new ArrayBuffer(8), sab = new SharedArrayBuffer(8);
-  expect(() => codec.prepare({ buffer, sab }, [buffer]).commit()).toThrow("publish failed");
-  expect(buffer.byteLength).toBe(8);
-  expect(sender.service.inspect().staged).toBe(0);
-  const other = client();
-  expect(() => sourceCodec(other.service).prepare({ sab, buffer }, [buffer]).commit(() => { throw new Error("send failed"); })).toThrow("send failed");
-  expect(buffer.byteLength).toBe(8);
-  expect(other.service.inspect()).toMatchObject({ staged: 0, buffers: 0 });
-  await tick();
-  expect(broker.inspect().objects).toBe(0);
-});
-
-test("failed transaction does not revoke an earlier committed identity", async () => {
-  const { broker, client } = setup();
-  const { service } = client();
-  const codec = sourceCodec(service), sab = new SharedArrayBuffer(8);
-  const first = codec.encode(sab);
-  expect(() => codec.prepare(sab).commit(() => { throw new Error("send failed"); })).toThrow();
-  expect(codec.decode(first)).toBe(sab);
-  await tick();
-  expect(broker.inspect().objects).toBe(1);
-});
-
-test("ready/missing/ready source-port queue drains exactly once in order", async () => {
-  const { client } = setup();
-  const { service } = client();
-  const runtime = sourcePorts({ sharedObjects: service });
-  const { port1, port2 } = new runtime.MessageChannel();
-  cleanup.add(() => { port1.close(); port2.close(); });
-  const external = client();
-  const sab = new SharedArrayBuffer(8);
-  const plan = sourceCodec(external.service).prepare({ data: sab, ports: [] });
-  const graph = plan.graph;
-  const received: unknown[] = [];
-  port2.on("message", value => received.push(value));
-  runtime.__fixturePacket(port2, 0, runtime.codec.encode({ data: "first", ports: [] }));
-  runtime.__fixturePacket(port2, 1, graph);
-  runtime.__fixturePacket(port2, 2, runtime.codec.encode({ data: "third", ports: [] }));
-  await tick();
-  expect(received).toEqual(["first"]);
-  plan.commit();
-  await tick(); await tick();
-  expect(received[0]).toBe("first");
-  expect(received[1]).toBeInstanceOf(SharedArrayBuffer);
-  expect(received[2]).toBe("third");
-  expect(received.length).toBe(3);
-  expect(service.inspect().pending).toBe(0);
-});
-
-test("service and broker close cancel waits once and release all owned references", async () => {
-  const { broker, client } = setup();
-  const sender = client(), receiver = client();
-  const staged = sender.service.begin();
-  const reference = staged.reference(new SharedArrayBuffer(8));
-  let wakeups = 0;
-  receiver.service.wait([reference], () => wakeups++);
-  await tick();
-  expect(broker.inspect().waiting).toBe(1);
-  sender.lease.close();
-  await tick();
-  expect(wakeups).toBe(1);
-  expect(() => receiver.service.read(reference)).toThrow();
-  receiver.service.close(); broker.dispose(); broker.dispose();
-  expect(broker.inspect()).toEqual({ clients: 0, objects: 0, waiting: 0 });
-  expect(receiver.service.inspect()).toEqual({ buffers: 0, pending: 0, staged: 0, closed: true });
-});
-
-test("own native host exports its live port and closes failed export", () => {
-  let received: MessagePort | undefined;
-  const service = exportSharedObjects("owner", { postMessage(message, transfer) {
-    expect(transfer).toEqual([message.port]); received = message.port;
-  } });
-  cleanup.add(service.close); cleanup.add(() => received?.close());
-  expect(received).toBeDefined();
-  expect(() => exportSharedObjects("owner", { postMessage() { throw new Error("export failed"); } })).toThrow("export failed");
-});
-
-test("local source-port transfer retains the new endpoint and detached sender semantics", async () => {
-  const { client } = setup();
-  const { service } = client();
-  const runtime = sourcePorts({ sharedObjects: service });
-  const transport = new runtime.MessageChannel(), reply = new runtime.MessageChannel();
-  cleanup.add(() => { transport.port1.close(); transport.port2.close(); reply.port1.close(); reply.port2.close(); });
-  transport.port1.postMessage({ port: reply.port2 }, [reply.port2]);
-  const received = runtime.receiveMessageOnPort(transport.port2)?.message;
-  if (!received || typeof received !== "object" || !("port" in received)) throw new Error("Missing transferred port");
-  reply.port2.postMessage("detached");
-  expect(runtime.receiveMessageOnPort(reply.port1)).toBeUndefined();
-  const port = received.port as typeof reply.port2;
-  cleanup.add(() => port.close());
-  port.postMessage("answer");
-  expect(runtime.receiveMessageOnPort(reply.port1)).toEqual({ message: "answer" });
-  reply.port1.postMessage("second");
-  expect(runtime.receiveMessageOnPort(port)).toEqual({ message: "second" });
-  await tick();
-});
-
-test("exact esbuild source call wakes across real native workers after 80ms backing delay", async () => {
-  const { Worker, MessagePort: NativeMessagePort } = await import("node:worker_threads");
-  const { PipeController } = await import("../node_modules/waffle/proc/pipes.ts");
-  const { readFileSync } = await import("node:fs");
-  const { once } = await import("node:events");
-  const { broker } = setup();
-  const first = new PipeController({ capacity: 65536 }), second = new PipeController({ capacity: 65536 });
-  const endpoints = [first.retain(1, "write"), first.retain(2, "read"), second.retain(2, "write"), second.retain(1, "read")] as const;
-  const workers: InstanceType<typeof Worker>[] = [];
-  const timers = new Set<ReturnType<typeof setTimeout>>();
-  const nativePorts = new Set<import("node:worker_threads").MessagePort>();
-  const states: unknown[] = [];
-  let decoded = 0;
-  const { promise: done, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
-  let receiver: InstanceType<typeof Worker> | undefined;
-  function attach(lease: ReturnType<typeof broker.register>, port: import("node:worker_threads").MessagePort, delay: boolean) {
-    nativePorts.add(port);
-    lease.attach(intercept(port, packet => {
-      if (packet.kind !== "attached" || !delay) { port.postMessage(packet); return; }
-      const timer = setTimeout(() => { timers.delete(timer); port.postMessage(packet); }, 80);
-      timers.add(timer);
-    }));
-  }
-  function message(lease: ReturnType<typeof broker.register>, role: string, value: Record<string, unknown>) {
-    if (value.type === "bun-shared-connect") {
-      if (value.owner !== lease.id || !(value.port instanceof NativeMessagePort)) throw new Error("Invalid exported native port");
-      attach(lease, value.port, role === "receiver"); return;
-    }
-    if (value.kind === "initial") { receiver!.postMessage(value); return; }
-    if (value.kind === "ready") {
-      const sender = workers[1];
-      if (!sender) throw new Error("Missing sender");
-      sender.postMessage({ kind: "run" }); return;
-    }
-    if (value.kind === "result") { resolve(value); return; }
-    if (value.kind === "cleanup") { states.push(value.state); return; }
-    if (value.kind !== "decoded") throw new Error("Unknown fixture message");
-    decoded++;
-  }
-  const timeout = Promise.withResolvers<never>();
-  const deadline = setTimeout(() => timeout.reject(new Error("Source atomic fixture exceeded 5 seconds")), 5000);
-  try {
-    const exact = readFileSync(new URL("./fixtures/shared-objects/esbuild-run-call-sync.txt", import.meta.url), "utf8");
-    for (const role of ["receiver", "sender"]) {
-      const lease = broker.register();
-      const worker = new Worker(new URL("./fixtures/shared-objects/atomic-worker.ts", import.meta.url), { workerData: {
-        owner: lease.id, role, exact, input: endpoints[role === "sender" ? 3 : 1].handle(), output: endpoints[role === "sender" ? 0 : 2].handle(),
-      } });
-      workers.push(worker);
-      if (role === "receiver") receiver = worker;
-      worker.on("error", reject);
-      worker.on("message", value => { try { message(lease, role, value); } catch (error) { reject(error instanceof Error ? error : new Error(String(error))); } });
-      worker.once("exit", () => lease.close());
-    }
-    const result = await Promise.race([done, timeout.promise]);
-    expect(result.elapsedMs).toBeGreaterThanOrEqual(75);
-    expect(result.exactValue).toBe(42);
-    expect(result.aliasValue).toBe(73);
-    expect(result.senderTimer).toBe(false);
-    expect(result.callbacksWhileBlocked).toBe(0);
-    const exits = workers.map(worker => once(worker, "exit"));
-    for (const worker of workers) worker.postMessage({ kind: "stop" });
-    expect(await Promise.race([Promise.all(exits), timeout.promise])).toEqual([[0], [0]]);
-    expect(states).toEqual([{ buffers: 0, pending: 0, staged: 0, closed: true }, { buffers: 0, pending: 0, staged: 0, closed: true }]);
-    expect(broker.inspect()).toEqual({ clients: 0, objects: 0, waiting: 0 });
-    expect(decoded).toBe(2);
-    console.info(JSON.stringify({ sourceAtomic: result, decoded, cleanup: broker.inspect() }));
-  } finally {
-    clearTimeout(deadline);
-    for (const timer of timers) clearTimeout(timer);
-    await Promise.all(workers.map(worker => worker.terminate()));
-    for (const port of nativePorts) port.close();
-    for (const endpoint of endpoints) endpoint.close();
-    first.dispose(); second.dispose(); broker.dispose();
-  }
-}, 7000);
-
-test("closing a source receiver cancels only its missing attachment subscription", async () => {
-  const { broker, client } = setup();
-  const sender = client(), receiver = client();
-  const runtime = sourcePorts({ sharedObjects: receiver.service });
-  const { port1, port2 } = new runtime.MessageChannel();
-  cleanup.add(() => { port1.close(); port2.close(); });
-  const plan = sourceCodec(sender.service).prepare({ data: new SharedArrayBuffer(8), ports: [] });
-  const messages: unknown[] = [];
-  port2.on("message", value => messages.push(value));
-  runtime.__fixturePacket(port2, 0, plan.graph);
-  await tick();
-  expect(broker.inspect().waiting).toBe(1);
-  port2.close();
-  await tick();
-  expect(receiver.service.inspect().pending).toBe(0);
-  expect(broker.inspect().waiting).toBe(0);
-  plan.commit();
+test("what is no shared object and what is no message goes nowhere", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent);
+  const liar = parent.run(), messages = heard(worker.run().port);
+  const { pid } = worker;
+  for (const nonsense of [null, {}, [], { kind: "else" }, { kind: Sent.Objects }, { kind: Sent.Counter, word: 7 }, { kind: Sent.Gone, worker: "x" },
+    { kind: Sent.Counter, word: new SharedArrayBuffer(8) }, { kind: Sent.Objects, to: pid, objects: buffer() }, { kind: Sent.Objects, to: pid, objects: [new ArrayBuffer(4)] },
+    { kind: Sent.Objects, to: pid, objects: [buffer(), "text"] }, { kind: Sent.Objects, to: String(pid), objects: [buffer()] }]) liar.say(nonsense);
   await tick();
   expect(messages).toEqual([]);
-  expect(receiver.service.inspect().buffers).toBe(0);
-});
-
-test("transfer validation keeps SAB, port and ArrayBuffer attached on rejected graphs and native publication", async () => {
-  const { broker, client } = setup();
-  const { service } = client(port => intercept(port, packet => {
-    if (packet.kind === "publish") throw new Error("native publication failed");
-    port.postMessage(packet);
-  }));
-  const runtime = sourcePorts({ sharedObjects: service });
-  const transport = new runtime.MessageChannel(), reply = new runtime.MessageChannel();
-  cleanup.add(() => { transport.port1.close(); transport.port2.close(); reply.port1.close(); reply.port2.close(); });
-  const sab = new SharedArrayBuffer(8), buffer = new ArrayBuffer(8);
-  expect(() => transport.port1.postMessage({ sab, port: reply.port2, buffer }, [reply.port2, buffer, buffer])).toThrow("duplicate");
-  expect(() => transport.port1.postMessage({ sab, port: reply.port2, bad() {} }, [reply.port2, buffer])).toThrow();
-  expect(() => transport.port1.postMessage({ sab, port: reply.port2, buffer }, [reply.port2, buffer])).toThrow("native publication failed");
-  expect(buffer.byteLength).toBe(8);
-  expect(runtime.receiveMessageOnPort(transport.port2)).toBeUndefined();
-  reply.port2.postMessage("still attached");
-  expect(runtime.receiveMessageOnPort(reply.port1)).toEqual({ message: "still attached" });
-  expect(service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
+  liar.say({ kind: Sent.Objects, to: pid, objects: [buffer(5)] });
   await tick();
-  expect(broker.inspect().objects).toBe(0);
+  expect(messages.map(({ objects }) => first(objects))).toEqual([5]);
 });
 
-test("a missing shared backing rejects decoding before any port restoration", () => {
-  const { client } = setup();
-  const { service } = client();
-  let restored = 0;
-  const codec = sourceCodec(service, { isPort: () => false, prepare() { throw new Error("Unexpected transfer"); },
-    restore() { restored++; }, activate() {} });
-  const snapshot = { id: "a", peer: "b", version: 1, sent: 0, received: 0, pending: [], closing: null, closed: false };
-  expect(() => codec.decode({ root: 0, nodes: [["array", 2, [["0", 1], ["1", 2]]], ["port", snapshot, 3], ["shared", "unknown/id", 8], ["array", 0, []]] })).toThrow("not attached");
-  expect(restored).toBe(0);
-});
-
-test("aborted publication cannot be acquired again but delivered native aliases remain live", async () => {
-  const { broker, client } = setup();
-  const sender = client(), receiver = client(), late = client();
-  const publication = sender.service.begin(), sab = new SharedArrayBuffer(8);
-  const reference = publication.reference(sab);
-  publication.publish();
-  await new Promise<void>(resolve => receiver.service.wait([reference], resolve));
-  const delivered = receiver.service.read(reference);
-  publication.abort();
+test("objects wait for a worker that hasn't connected yet, and not for one that is given up", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), early = kernel.start(parent), givenUp = kernel.start(parent);
+  const objects = openObjectPort(parent.run().port);
+  const toEarly = objects.linkToWorker(early.pid), toGivenUp = objects.linkToWorker(givenUp.pid);
+  toEarly.send([buffer(1)]);
+  toEarly.send([buffer(2)]);
+  toGivenUp.send([buffer(3)]);
+  toGivenUp.close();
+  toGivenUp.close();
   await tick();
-  await new Promise<void>(resolve => late.service.wait([reference], resolve));
-  expect(() => late.service.read(reference)).toThrow("released");
-  Atomics.store(new Int32Array(delivered), 0, 42);
-  expect(Atomics.load(new Int32Array(sab), 0)).toBe(42);
-  expect(broker.inspect().objects).toBe(1);
-  receiver.service.close(); await tick();
-  expect(broker.inspect().objects).toBe(0);
-});
-
-test("concurrent reservation of the same backing rejects without corrupting an earlier plan", async () => {
-  const { client } = setup();
-  const { service } = client();
-  const codec = sourceCodec(service), sab = new SharedArrayBuffer(8);
-  const first = codec.prepare(sab);
-  expect(() => codec.prepare(sab)).toThrow("pending publication");
-  expect(service.inspect().staged).toBe(1);
-  first.commit();
-  expect(codec.decode(first.graph)).toBe(sab);
+  const [earlyMessages, givenUpMessages] = [early, givenUp].map(process => heard(process.run().port));
   await tick();
+  expect(earlyMessages!.map(({ objects }) => first(objects))).toEqual([1, 2]);
+  expect(givenUpMessages).toEqual([]);
 });
 
-test("a thrown source delivery aborts publication without detaching port or buffer", async () => {
-  const { broker, client } = setup();
-  const { service } = client();
-  const runtime = sourcePorts({ sharedObjects: service });
-  const control = new runtime.MessageChannel(), reply = new runtime.MessageChannel();
-  cleanup.add(() => { control.port1.close(); control.port2.close(); reply.port1.close(); reply.port2.close(); });
-  const graph = runtime.codec.encode(control.port2, [control.port2]);
-  const transferred = graph.nodes.find(node => node[0] === "port");
-  if (!transferred || transferred[0] !== "port") throw new Error("Missing port snapshot");
-  let bound = false, failSend = true;
-  runtime.__fixtureChild({ send() { if (failSend) throw new Error("byte graph send failed"); },
-    pump(receive) {
-      if (bound) return false;
-      bound = true;
-      receive({ kind: "up", body: { kind: "bind", snapshot: transferred[1], owner: [0] } });
-      return true;
-    }, subscriptions: () => new Uint8Array(), drain() {}, close() {}, pending: false, ended: false }, graph);
-  runtime.pump();
-  const sab = new SharedArrayBuffer(8), buffer = new ArrayBuffer(8);
-  expect(() => control.port1.postMessage({ sab, buffer, port: reply.port2 }, [buffer, reply.port2])).toThrow("byte graph send failed");
-  failSend = false;
-  expect(buffer.byteLength).toBe(8);
-  reply.port2.postMessage("still attached");
-  expect(runtime.receiveMessageOnPort(reply.port1)).toEqual({ message: "still attached" });
-  expect(service.inspect()).toMatchObject({ buffers: 0, staged: 0 });
+test("after an exec a process is nobody's worker, whoever of the two did it", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent);
+  const parentProgram = parent.run(), link = openObjectPort(parentProgram.port).linkToWorker(worker.pid);
+  worker.run().end();
+  const next = worker.run(), nextMessages = heard(next.port);
   await tick();
-  expect(broker.inspect().objects).toBe(0);
+  expect(link.next()).toBeNull();
+  link.send([buffer()]);
+  parentProgram.say({ kind: Sent.Objects, to: worker.pid, objects: [buffer()] });
+  next.say({ kind: Sent.Objects, to: PARENT, objects: [buffer()] });
+  await tick();
+  expect(nextMessages).toEqual([]);
+  expect(link.next()).toBeNull();
+
+  const other = kernel.start(parent), otherMessages = heard(other.run().port);
+  await tick();
+  parentProgram.end();
+  const second = parent.run(), secondMessages = heard(second.port);
+  await tick();
+  second.say({ kind: Sent.Objects, to: other.pid, objects: [buffer()] });
+  await tick();
+  expect(otherMessages).toEqual([]);
+  // Its own new workers are workers as ever.
+  const child = kernel.start(parent), childMessages = heard(child.run().port);
+  second.say({ kind: Sent.Objects, to: child.pid, objects: [buffer(8)] });
+  await tick();
+  expect(childMessages.map(({ objects }) => first(objects))).toEqual([8]);
+  expect(secondMessages).toEqual([]);
 });
 
-test("installation close publishes the disposal barrier before its first lease retirement", async () => {
-  const runtime = processRuntimeFixture({}), installation = installRuntimeSharedObjects(runtime);
-  const channels: MessageChannel[] = [], services: ReturnType<typeof createSharedObjects>[] = [];
-  let probe: (() => void) | undefined, retirements = 0;
-  function observeRetirement(packet: SharedRequest | SharedResponse) {
-    if (packet.kind !== "closed") return;
-    retirements++; probe?.();
+test("a worker ends with its program, and its own workers with it, but no other child does", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), nested = kernel.start(worker), child = kernel.start(parent);
+  const [parentProgram, workerProgram, nestedProgram, childProgram] = [parent, worker, nested, child].map(process => process.run()) as [TestProgram, TestProgram, TestProgram, TestProgram];
+  for (const { port } of [workerProgram, nestedProgram]) openObjectPort(port).linkToParent();
+  // Sending something to a child doesn't make it a worker.
+  openObjectPort(parentProgram.port).linkToWorker(child.pid).send([buffer()]);
+  await tick();
+  expect([workerProgram, nestedProgram].map(program => program.wasKilled)).toEqual([false, false]);
+  parentProgram.end();
+  await tick();
+  expect([workerProgram, nestedProgram, childProgram].map(program => program.wasKilled)).toEqual([true, true, false]);
+});
+
+test("a worker that starts after the end of its program ends at once, and another child doesn't", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), child = kernel.start(parent);
+  parent.run().end();
+  const [workerProgram, childProgram] = [worker.run(), child.run()];
+  openObjectPort(childProgram.port);
+  await tick();
+  expect(workerProgram.wasKilled).toBe(false);
+  openObjectPort(workerProgram.port).linkToParent();
+  await tick();
+  expect([workerProgram, childProgram].map(program => program.wasKilled)).toEqual([true, false]);
+});
+
+test("the workers of a worker end in the same step, also when nobody hears of its own end", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent), nested = kernel.start(worker), child = kernel.start(worker), late = kernel.start(worker);
+  const parentProgram = parent.run(), workers = [worker, nested].map(process => process.run({ endsWhenKilled: false })), childProgram = child.run();
+  for (const { port } of workers) openObjectPort(port).linkToParent();
+  await tick();
+  parentProgram.end();
+  expect(workers.map(program => program.wasKilled)).toEqual([true, true]);
+  // It was made before that and connects only now.
+  const lateProgram = late.run();
+  openObjectPort(lateProgram.port).linkToParent();
+  await tick();
+  expect([lateProgram, childProgram].map(program => program.wasKilled)).toEqual([true, false]);
+});
+
+test("a worker that is killed leaves what it sent, and then the end", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), worker = kernel.start(parent);
+  const link = openObjectPort(parent.run().port).linkToWorker(worker.pid);
+  const program = worker.run();
+  program.say({ kind: Sent.Objects, to: PARENT, objects: [buffer(6)] });
+  await tick();
+  program.end();
+  await tick();
+  expect(first(link.next())).toBe(6);
+  expect(link.next()).toBeNull();
+  expect(link.next()).toBeNull();
+});
+
+test("the page keeps nothing of programs that have ended", async () => {
+  const connect = shareObjects(), gone: WeakRef<object>[] = [];
+  async function runFamily() {
+    const life = new AbortController(), channels = [new MessageChannel(), new MessageChannel()];
+    const [parent, worker] = [Symbol("parent"), Symbol("worker")];
+    const programs = [{ pid: 1, process: parent, parent: Symbol("shell") }, { pid: 2, process: worker, parent }].map((identity, index) =>
+      ({ ...identity, port: channels[index]!.port1, ended: life.signal, kill() {} }));
+    for (const program of programs) { connect(program); gone.push(new WeakRef(program)); }
+    channels[0]!.port2.postMessage({ kind: Sent.Objects, to: 77, objects: [buffer()] });
+    await tick();
+    life.abort();
+    for (const { port2 } of channels) port2.close();
   }
-  function member() {
-    const route = installation.open(), channel = new MessageChannel();
-    channels.push(channel);
-    const send = channel.port2.postMessage.bind(channel.port2);
-    channel.port2.postMessage = packet => {
-      observeRetirement(packet); send(packet);
-    };
-    route.accept({ type: "bun-shared-connect", owner: route.owner, port: channel.port2 });
-    const service = createSharedObjects(route.owner, channel.port1); services.push(service);
-    return service;
+  for (let index = 0; index < 20; index++) await runFamily();
+  for (let round = 0; round < 10; round++) { await tick(); Bun.gc(true); }
+  // The collector may take a word on the stack for one of them.
+  expect(gone.filter(program => program.deref()).length).toBeLessThan(5);
+});
+
+test("a program that doesn't wait for the page is killed, and one that does may send as much as it likes", async () => {
+  const kernel = testKernel(cleanup), rude = kernel.start().run();
+  for (let index = 0; index <= UNANSWERED_LIMIT; index++) rude.say({ kind: "noise" });
+  await tick();
+  expect(rude.wasKilled).toBe(true);
+
+  const parent = kernel.start(), polite = kernel.start(parent), count = UNANSWERED_LIMIT * 20;
+  const messages = heard(parent.run().port), program = polite.run();
+  const busy = new Worker(new URL("./fixtures/shared-objects/busy-worker.ts", import.meta.url), { workerData: { port: program.port, count }, transferList: [program.port as never] });
+  const exited = new Promise(resolve => busy.once("exit", resolve));
+  await new Promise((resolve, reject) => { busy.once("message", resolve); busy.once("error", reject); });
+  // It has waited until the page had everything, so its end loses nothing.
+  await busy.terminate();
+  await exited;
+  expect(program.wasKilled).toBe(false);
+  await tick();
+  expect(messages.map(({ objects }) => first(objects))).toEqual(Array.from({ length: count }, (_, index) => index));
+});
+
+test("messages with and without shared memory keep their order in both directions", async () => {
+  const { child, toChild, pump } = workerPair(cleanup);
+  const below = received(child.parentPort), above = received(toChild);
+  const shared = buffer(1);
+  const messages = ["before", { shared, view: new Int32Array(shared) }, "between", { shared, alias: shared }, "after"];
+  for (const message of messages) toChild.postMessage(message);
+  for (const message of messages) child.parentPort.postMessage(message);
+  await until(() => below.length === 5 && above.length === 5, pump);
+  const kinds = (list: unknown[]) => list.map(message => typeof message === "string" ? message : Object.keys(message as object).join());
+  expect(kinds(below)).toEqual(["before", "shared,view", "between", "shared,alias", "after"]);
+  expect(kinds(above)).toEqual(kinds(below));
+  const [, viewed, , aliased] = below as [string, { shared: unknown; view: Int32Array }, string, { shared: unknown; alias: unknown }];
+  expect(viewed.view.buffer).toBe(viewed.shared as SharedArrayBuffer);
+  expect(aliased.alias).toBe(aliased.shared);
+  viewed.view[0] = 21;
+  expect(new Int32Array(shared)[0]).toBe(21);
+});
+
+test("a port that goes along with shared memory works, with the messages that wait in it", async () => {
+  const { parent, child, toChild, pump } = workerPair(cleanup);
+  const below = received(child.parentPort), shared = buffer(1);
+  const { port1, port2 } = new parent.MessageChannel();
+  port1.postMessage({ shared, order: 1 });
+  port1.postMessage({ order: 2 });
+  toChild.postMessage({ shared, port: port2 }, [port2]);
+  await until(() => below.length === 1, pump);
+  const { shared: sharedBelow, port } = below[0] as { shared: SharedArrayBuffer; port: typeof port1 };
+  expect(child.receiveMessageOnPort(port)).toEqual({ message: { shared: expect.any(SharedArrayBuffer), order: 1 } });
+  expect(child.receiveMessageOnPort(port)).toEqual({ message: { order: 2 } });
+  new Int32Array(sharedBelow)[0] = 5;
+  const replies = received(port1);
+  port.postMessage(sharedBelow);
+  await until(() => replies.length === 1, pump);
+  expect(new Int32Array(replies[0] as SharedArrayBuffer)[0]).toBe(5);
+});
+
+test("a message whose sender was killed before its objects got out is an error of its port, and the next ones come", async () => {
+  const { child, toChild, childProgram, pump } = workerPair(cleanup);
+  const above = received(toChild), errors: unknown[] = [];
+  toChild.on("messageerror", error => errors.push(error));
+  child.parentPort.postMessage("before");
+  child.parentPort.postMessage({ shared: buffer() });
+  child.parentPort.postMessage("after");
+  // The pipe has all of it. What was on its way to the page is lost with the program.
+  childProgram.end();
+  await until(() => above.length === 2, pump);
+  expect(above).toEqual(["before", "after"]);
+  expect(errors).toHaveLength(1);
+});
+
+test("workerData has shared memory before the worker's script runs, and the order of what follows is kept", async () => {
+  const shared = buffer(3), { child, toChild, pump } = workerPair(cleanup, { shared, alias: shared });
+  toChild.postMessage({ shared });
+  toChild.postMessage("after");
+  expect(child.internal.workerStartup).toBeDefined();
+  expect(child.parentPort).toBeNull();
+  await until(() => child.parentPort !== null, pump);
+  await child.internal.workerStartup!.ready;
+  const data = child.workerData as unknown as { shared: SharedArrayBuffer; alias: unknown };
+  expect(data.alias).toBe(data.shared);
+  new Int32Array(data.shared)[0] = 31;
+  expect(new Int32Array(shared)[0]).toBe(31);
+  const below = received(child.parentPort);
+  await until(() => below.length === 2, pump);
+  expect(below).toEqual([{ shared: expect.any(SharedArrayBuffer) }, "after"]);
+});
+
+test("a synchronous read says when the next message needs the event loop, and takes nothing away", async () => {
+  const { child, toChild, pump } = workerPair(cleanup);
+  // Its parent hasn't heard anything from it yet, and may never do so before it waits for an answer.
+  toChild.postMessage("first");
+  toChild.postMessage({ shared: buffer(4) });
+  toChild.postMessage("last");
+  const read = () => child.receiveMessageOnPort(child.parentPort)?.message;
+  expect(read()).toBe("first");
+  expect(read).toThrow(expect.objectContaining({ code: "ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED" }));
+  let message: unknown;
+  await until(() => { try { message = read(); return true; } catch { return false; } }, pump);
+  expect(new Int32Array((message as { shared: SharedArrayBuffer }).shared)[0]).toBe(4);
+  expect(read()).toBe("last");
+  expect(read()).toBeUndefined();
+});
+
+test("a synchronous read takes a message whose end is still being written, as esbuild's transformSync needs", () => {
+  let rest: Uint8Array[] = [];
+  const { child, parent, toChild, upward, pump } = workerPair(cleanup, null, { whileWaiting: () => upward.put(rest.splice(0)) });
+  pump();
+  child.parentPort.postMessage("x".repeat(100_000));
+  const [whole] = upward.take();
+  upward.put([whole!.subarray(0, 5000)]);
+  rest = [whole!.subarray(5000)];
+  expect(parent.receiveMessageOnPort(toChild)).toEqual({ message: "x".repeat(100_000) });
+});
+
+test("Atomics.wait first lets a port that was just given away have what was posted to it", () => {
+  const word = new Int32Array(new SharedArrayBuffer(4));
+  let given: unknown;
+  // The worker answers as soon as it has the question. It gets no turn but while its parent waits.
+  function wait(view: Int32Array, index: number, value: number, timeout?: number) {
+    child.pump();
+    given ??= child.receiveMessageOnPort(child.parentPort)?.message;
+    const port = given as SourcePort, question = child.receiveMessageOnPort(port)?.message as string | undefined;
+    if (question) { port.postMessage(`${question}!`); Atomics.store(view, index, 1); }
+    return Atomics.wait(view, index, value, timeout);
   }
+  const { parent, child, toChild } = workerPair(cleanup, null, { wait: wait as typeof Atomics.wait });
+  const { port1, port2 } = new parent.MessageChannel();
+  toChild.postMessage(port2, [port2]);
+  port1.postMessage("question");
+  expect(parent.atomicsWait(word, 0, 0)).toBe("not-equal");
+  expect(parent.receiveMessageOnPort(port1)).toEqual({ message: "question!" });
+});
+
+test("Atomics.wait first empties what a full pipe didn't take, and ends in time when nobody reads", () => {
+  let room = 0;
+  const { parent, child, toChild, downward, pump } = workerPair(cleanup, null, { whileWaiting: () => { room = Infinity; } });
+  pump();
+  downward.limit(() => room);
+  const word = new Int32Array(new SharedArrayBuffer(4));
+  toChild.postMessage("question");
+  expect(child.receiveMessageOnPort(child.parentPort)).toBeUndefined();
+  expect(parent.atomicsWait(word, 0, 0, 100)).toBe("timed-out");
+  expect(child.receiveMessageOnPort(child.parentPort)).toEqual({ message: "question" });
+
+  downward.limit(() => 0);
+  toChild.postMessage("nobody reads this");
+  expect(parent.atomicsWait(word, 0, 1)).toBe("not-equal");
+  expect(parent.atomicsWait(word, 0, 0, 100)).toBe("timed-out");
+  expect(parent.atomicsWait(word, 0, 0, 0)).toBe("timed-out");
+  expect(() => parent.atomicsWait(new Int32Array(1) as never, 0, 0, 0)).toThrow(TypeError);
+});
+
+test("a worker that stands still gets a new signal with its task, as Angular's build needs", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const read = () => child.receiveMessageOnPort(child.parentPort)?.message as { first: Int32Array; again: Int32Array; second: Int32Array };
+  pump();
+  await tick();
+  const [first, second] = [stock.take(4)!, stock.take(8)!].map(memory => new Int32Array(memory));
+  toChild.postMessage({ first, again: first, second });
+  // From here on it gets no turn of its event loop.
+  const task = read();
+  expect([task.first.byteLength, task.second.byteLength]).toEqual([4, 8]);
+  expect(task.again.buffer).toBe(task.first.buffer);
+  Atomics.store(task.first, 0, 6);
+  Atomics.store(task.second, 1, 7);
+  expect([first![0], second![1]]).toEqual([6, 7]);
+  // It has each of them for one message. The next ones go as all others do.
+  toChild.postMessage({ first });
+  expect(read).toThrow(expect.objectContaining({ code: "ERR_WORKER_MESSAGE_BACKING_NOT_ATTACHED" }));
+  let later: Int32Array | undefined;
+  await until(() => { try { later = read().first; return true; } catch { return false; } }, pump);
+  expect(later![0]).toBe(6);
+});
+
+test("the stock is filled again whenever the worker has a turn, and one buffer without a number sends all of a message the usual way", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const read = () => child.receiveMessageOnPort(child.parentPort)?.message as SharedArrayBuffer | SharedArrayBuffer[];
+  pump();
+  for (let round = 0; round < 40; round++) {
+    await tick();
+    for (let index = 0; index < 10; index++) {
+      const signal = stock.take(4)!;
+      new Int32Array(signal)[0] = round;
+      toChild.postMessage(signal);
+      expect(new Int32Array(read() as SharedArrayBuffer)[0]).toBe(round);
+    }
+  }
+  toChild.postMessage([stock.take(4), buffer(3)]);
+  expect(read).toThrow("event loop");
+  let mixed: SharedArrayBuffer[] = [];
+  await until(() => { try { mixed = read() as SharedArrayBuffer[]; return true; } catch { return false; } }, pump);
+  expect(mixed.map(memory => new Int32Array(memory)[0])).toEqual([0, 3]);
+});
+
+test("workers hold a limited number of ready buffers, also of those that are never sent to them", async () => {
+  const kernel = testKernel(cleanup), parent = kernel.start(), workers = [kernel.start(parent), kernel.start(parent)];
+  const objects = openObjectPort(parent.run().port);
+  expect(objects.stock.take(4)).toBeUndefined();
+  // The second one connects only after everything has been sent to it.
+  const held = [heldReady(workers[0]!.run().port)];
+  const links = workers.map(({ pid }) => objects.linkToWorker(pid));
+  for (let index = 0; index < 1000; index++) {
+    const signal = objects.stock.take(4)!;
+    expect(signal.byteLength).toBe(4);
+    if (index % 10 === 0) await tick();
+    if (index % 2 === 0) continue;
+    // The first worker takes this one with the message that names it.
+    const [number] = links[0]!.numbersOf(objects.copy([signal]))!;
+    expect(held[0]!.delete(number!)).toBe(true);
+  }
+  held.push(heldReady(workers[1]!.run().port));
+  await tick();
+  for (const { size } of held) expect(size).toBeLessThan(300);
+  expect(objects.stock.take(12)).toBeUndefined();
+  for (const link of links) link.close();
+  // Without a worker nothing is made in advance.
+  while (objects.stock.take(4));
+  expect(new SharedArrayBuffer(4).byteLength).toBe(4);
+});
+
+test("scripts get the browser's own buffers from a constructor that behaves like the browser's", async () => {
+  const native = Object.getOwnPropertyDescriptor(globalThis, "SharedArrayBuffer")!, { prototype } = SharedArrayBuffer;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")!;
+  const ready = new SharedArrayBuffer(4), asked: number[] = [];
   try {
-    const a = member(), b = member(); await Promise.all([a.ready, b.ready]);
-    const backing = a.lanes!.create();
-    if (backing.poolIndex === null) throw new Error("Expected a pooled lane");
-    const left = a.lanes!.open(backing, 0);
-    const right = b.lanes!.open({ poolIndex: backing.poolIndex, buffer: b.read({ id: `pool/l${backing.poolIndex}`, byteLength: backing.buffer.byteLength }) }, 1);
-    left.reserve("committed")!.commit();
-    probe = () => {
-      expect(() => left.reserve("inline after disposal")).toThrow("runtime is closed");
-      expect(() => right.drain(() => {})).toThrow("runtime is closed");
-    };
-    installation.close(); installation.close();
-    expect(retirements).toBe(2);
-    expect(installation.inspect()).toEqual({ clients: 0, objects: 0, waiting: 0 });
-    expect(installation.inspectTransfers()).toEqual({ pins: 0, attaching: 0 });
-    expect(() => installation.open()).toThrow("closed");
+    replaceConstructor({ take(length) { asked.push(length); return length === 4 ? ready : undefined; } });
+    expect(new SharedArrayBuffer(4)).toBe(ready);
+    expect(ready).toBeInstanceOf(SharedArrayBuffer);
+    expect(ready.constructor).toBe(SharedArrayBuffer);
+    expect(new SharedArrayBuffer(5).byteLength).toBe(5);
+    expect(asked).toEqual([4, 5]);
+    const growable = new SharedArrayBuffer(4, { maxByteLength: 8 });
+    expect([growable.growable, growable.maxByteLength]).toEqual([true, 8]);
+    class Own extends SharedArrayBuffer {}
+    expect(new Own(4)).toBeInstanceOf(Own);
+    expect(new SharedArrayBuffer("4" as never).byteLength).toBe(4);
+    expect(() => new SharedArrayBuffer(-1)).toThrow(RangeError);
+    expect(() => Reflect.apply(SharedArrayBuffer, undefined, [4])).toThrow(TypeError);
+    expect([SharedArrayBuffer.name, SharedArrayBuffer.length, SharedArrayBuffer.prototype === prototype]).toEqual(["SharedArrayBuffer", 1, true]);
+    expect(asked).toEqual([4, 5, -1]);
   } finally {
-    installation.close();
-    for (const service of services) service.close();
-    for (const channel of channels) { channel.port1.close(); channel.port2.close(); }
-    await runtime.dispose();
+    Object.defineProperty(globalThis, "SharedArrayBuffer", native);
+    Object.defineProperty(prototype, "constructor", constructor);
   }
+});
+
+test("a message that names ready buffers waits until they are there, when it is faster than the page", async () => {
+  const { child, toChild, stock, pump } = workerPair(cleanup);
+  const signal = new Int32Array(stock.take(4)!), received: Int32Array[] = [];
+  child.parentPort.on("message", message => received.push(message as Int32Array));
+  toChild.postMessage(signal);
+  // Its text is there, and the page has had no turn yet.
+  pump();
+  expect(received).toEqual([]);
+  await until(() => received.length > 0, pump);
+  Atomics.store(received[0]!, 0, 12);
+  expect(signal[0]).toBe(12);
 });

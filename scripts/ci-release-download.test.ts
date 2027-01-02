@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { spawnSync } from "node:child_process";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises";
@@ -127,7 +127,7 @@ test("the supported Bun cache uses a workspace-relative archive path on both run
   const workflow = expandedCiWorkflow();
   expect(workflow).toContain("BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.ci-bun-cache");
   expect(workflow).not.toContain("path: ~/.bun/install/cache");
-  expect(workflow.match(/path: \.ci-bun-cache/g)).toHaveLength(11);
+  expect(workflow.match(/path: \.ci-bun-cache/g)).toHaveLength(8);
 });
 
 

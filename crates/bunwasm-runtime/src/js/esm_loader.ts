@@ -1,5 +1,4 @@
-// ES modules as registration records, for engines without a native module loader
-// (Hermes) and for the browser engine's workers, whose import cycles cannot use
+// A Worker loads cyclic graphs as records because it cannot create circular
 // native module URLs. Each module arrives as a registration record
 // (bunwasm-transpiler's register.rs): its requests, imports and re-exports as
 // data, and its body as a generator whose first two steps register export
@@ -45,7 +44,16 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     asyncParents: Mod[];
     pendingAsync: number;
     capability: Capability | null;
-    error: { value: unknown } | null;
+    error: Failure | null;
+    /** What the body declared with `using` and `await using` outside of blocks, if it has an `await using` there. */
+    resources: Resource[];
+  };
+  type Failure = { value: unknown };
+  type Resource = {
+    value: unknown;
+    isAsync: boolean;
+    /** Nothing for `await using x = null`, which only awaits. */
+    dispose: (() => unknown) | undefined;
   };
   // A resolved export: the module and local binding that hold it, or the
   // module itself for `export * as ns`.
@@ -73,6 +81,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   const NativeNumber = Number;
   const min = Math.min;
   const { toStringTag, iterator: iteratorSymbol, asyncIterator: asyncIteratorSymbol } = Symbol;
+  const { dispose: disposeSymbol, asyncDispose: asyncDisposeSymbol } = Symbol as unknown as { dispose: symbol; asyncDispose: symbol };
+  const NativeTypeError = TypeError;
+  const { SuppressedError: NativeSuppressedError } = globalThis as { SuppressedError?: new (error: unknown, suppressed: unknown, message: string) => Error };
   // oxlint-disable-next-line no-eval -- A module's `arguments` is resolved in the global scope (ModuleApi.ga).
   const globalEval = eval;
   const rejectPromise = Promise.reject.bind(Promise) as (error: unknown) => Promise<never>;
@@ -109,15 +120,6 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   }
 
   function capability(): Capability {
-    const owned = native.owned;
-    if (owned !== undefined) {
-      const promise = owned.create<void>();
-      return {
-        promise,
-        resolve: () => owned.resolve(promise, undefined),
-        reject: error => owned.reject(promise, error),
-      };
-    }
     let resolve!: () => void;
     let reject!: (error: unknown) => void;
     const promise = new NativePromise<void>((res, rej) => {
@@ -160,6 +162,12 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     import(specifier: unknown, options?: unknown): Promise<object> {
       return dynamicImport(specifier, this.mod.name, options);
     }
+    // A resource of the module's own `using` or `await using`, disposed once the body has ended.
+    u(value: unknown, isAsync: 0 | 1): unknown {
+      const resource = resourceOf(value, isAsync === 1);
+      if (resource !== null) arrayPush(this.mod.resources, resource);
+      return value;
+    }
     // A module's `arguments` is the global binding, read in the global scope.
     ga(): unknown {
       return globalEval("arguments");
@@ -176,6 +184,56 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       const close = iterator.return;
       return close === undefined ? undefined : apply(close, iterator, []);
     }
+  }
+
+  // CreateDisposableResource. `await using` falls back to a sync method, whose result it doesn't await.
+  function resourceOf(value: unknown, isAsync: boolean): Resource | null {
+    if (value === null || value === undefined) return isAsync ? { value, isAsync, dispose: undefined } : null;
+    if (typeof value !== "object" && typeof value !== "function") throw new NativeTypeError("Object expected to be assigned to \"using\" declaration");
+    const own = isAsync ? disposer(value, asyncDisposeSymbol) : undefined;
+    if (own !== undefined) return { value, isAsync, dispose: own };
+    const sync = disposer(value, disposeSymbol);
+    if (sync === undefined) throw new NativeTypeError("Object not disposable");
+    return { value, isAsync, dispose: isAsync ? function (this: unknown) { apply(sync, this, []); } : sync };
+  }
+
+  function disposer(value: object, symbol: symbol): (() => unknown) | undefined {
+    const method = reflectGet(value, symbol) as unknown;
+    if (method === null || method === undefined) return undefined;
+    if (typeof method !== "function") throw new NativeTypeError("Object not disposable");
+    return method as () => unknown;
+  }
+
+  // DisposeResources after a body that ended with `failure`, if any: a body of its own, which throws the last error.
+  function* disposal(resources: Resource[], failure: Failure | null): RecordBody {
+    let needsAwait = false;
+    let hasAwaited = false;
+    for (let resource = arrayPop(resources); resource !== undefined; resource = arrayPop(resources)) {
+      const { value, isAsync, dispose } = resource;
+      if (!isAsync && needsAwait && !hasAwaited) {
+        yield;
+        needsAwait = false;
+      }
+      if (dispose === undefined) {
+        needsAwait = true;
+        continue;
+      }
+      try {
+        const result = apply(dispose, value, []);
+        if (!isAsync) continue;
+        hasAwaited = true;
+        yield result;
+      } catch (error) {
+        failure = { value: failure === null ? error : suppressed(error, failure.value) };
+      }
+    }
+    if (needsAwait && !hasAwaited) yield;
+    if (failure !== null) throw failure.value;
+  }
+
+  function suppressed(error: unknown, earlier: unknown): unknown {
+    const message = "An error was suppressed during disposal";
+    return NativeSuppressedError === undefined ? error : new NativeSuppressedError(error, earlier, message);
   }
 
   function fromSyncIterator(iterator: Iterator<unknown>): AsyncIterator<unknown> {
@@ -210,6 +268,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       pendingAsync: 0,
       capability: null,
       error: null,
+      resources: [],
     };
     return mod;
   }
@@ -318,9 +377,13 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     for (let i = 0; i < fresh.length; i++) fresh[i]!.status = "linked";
   }
 
-  // The body runs as a strict function called without a receiver: module code's `this`.
   function start(mod: Mod): void {
-    mod.body = apply(mod.record.f, undefined, [mod.api]);
+    if (hasOwn(mod.record, "c") && mod.record.c) {
+      const { main } = (mod.api.meta as { require: { main: { exports: unknown } } }).require;
+      mod.body = apply(mod.record.f, main.exports, [mod.api, main, main.exports]);
+    } else {
+      mod.body = apply(mod.record.f, undefined, [mod.api]);
+    }
     generatorNext(mod.body!);
   }
 
@@ -526,7 +589,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
 
   // --- evaluation ----------------------------------------------------------
 
-  function evaluate(root: Mod): Promise<void> {
+  const evaluate = function __bunwasm_runtime__evaluate(root: Mod): Promise<void> {
     const mod = root.status === "evaluating-async" || root.status === "evaluated" ? root.cycleRoot ?? root : root;
     if (mod.capability !== null) return mod.capability.promise;
     const cap = capability();
@@ -546,9 +609,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     if (!active()) return abandoned();
     if (mod.asyncOrder === null || mod.asyncOrder === "done") cap.resolve();
     return cap.promise;
-  }
+  };
 
-  function innerEvaluate(mod: Mod, stack: Mod[], index: number): number {
+  const innerEvaluate = function __bunwasm_runtime__innerEvaluate(mod: Mod, stack: Mod[], index: number): number {
     if (mod.status === "evaluating-async" || mod.status === "evaluated") {
       if (mod.error !== null) throw mod.error.value;
       return index;
@@ -569,9 +632,9 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     }
     if (mod.dfsAncestorIndex === mod.dfsIndex) popCycle(mod, stack);
     return index;
-  }
+  };
 
-  function evaluateDependency(mod: Mod, required: Mod, stack: Mod[], index: number): number {
+  const evaluateDependency = function __bunwasm_runtime__evaluateDependency(mod: Mod, required: Mod, stack: Mod[], index: number): number {
     index = innerEvaluate(required, stack, index);
     if (required.status === "evaluating") {
       mod.dfsAncestorIndex = min(mod.dfsAncestorIndex, required.dfsAncestorIndex);
@@ -584,7 +647,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       arrayPush(required.asyncParents, mod);
     }
     return index;
-  }
+  };
 
   function popCycle(mod: Mod, stack: Mod[]): void {
     for (;;) {
@@ -595,39 +658,47 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     }
   }
 
-  function executeSync(mod: Mod): void {
+  const executeSync = function __bunwasm_runtime__executeSync(mod: Mod): void {
     stillActive();
     const body = mod.body!;
     mod.body = null;
     generatorNext(body);
-  }
+  };
 
   // Run the body like an async function: a yielded value is awaited. Its
   // completion settles a promise whose reaction, one job later, releases the
   // importers (ExecuteAsyncModule). Nothing resumes after the process exited.
-  function executeAsync(mod: Mod): void {
+  const executeAsync = function __bunwasm_runtime__executeAsync(mod: Mod): void {
     stillActive();
     const body = mod.body!;
     mod.body = null;
     const done = capability();
     then(done.promise, () => asyncFulfilled(mod), error => asyncRejected(mod, error));
-    const step = (resume: () => IteratorResult<unknown, void>) => {
+    const settle = (failure: Failure | null) => failure === null ? done.resolve() : done.reject(failure.value);
+    drive(body, failure => {
+      if (mod.resources.length === 0) settle(failure);
+      else drive(disposal(mod.resources, failure), settle);
+    });
+  };
+
+  const drive = function __bunwasm_runtime__drive(body: RecordBody, ended: (failure: Failure | null) => void): void {
+    const step = function __bunwasm_runtime__step(resume: () => IteratorResult<unknown, void>) {
       if (!active()) return;
       let result: IteratorResult<unknown, void>;
       try {
         result = resume();
       } catch (error) {
-        done.reject(error);
+        ended({ value: error });
         return;
       }
       if (result.done) {
-        done.resolve();
+        ended(null);
         return;
       }
       then(resolvePromise(result.value), value => step(() => generatorNext(body, value)), error => step(() => generatorThrow(body, error)));
     };
     step(() => generatorNext(body));
-  }
+  };
 
   function gatherAncestors(mod: Mod, list: Mod[]): void {
     for (let i = 0; i < mod.asyncParents.length; i++) {
@@ -682,18 +753,24 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
   // A promise `run` settles. Reactions here never return a promise, so settling one looks up
   // no `then` that user code could have replaced; only a namespace (as natively) is resolved
   // with. After the exit nothing is published, neither a namespace nor an error.
-  function settled<T>(run: (resolve: (value: T) => void, reject: (error: unknown) => void) => void): Promise<T> {
+  const settled = function __bunwasm_runtime__settled<T>(run: (resolve: (value: T) => void, reject: (error: unknown) => void) => void): Promise<T> {
     return new NativePromise<T>((resolve, reject) => {
       run(value => { if (active()) resolve(value); }, error => { if (active()) reject(error); });
     });
-  }
+  };
 
-  function settleNamespace(mod: Mod): Promise<object> {
+  const settleNamespace = function __bunwasm_runtime__settleNamespace(mod: Mod): Promise<object> {
     return settled<object>((resolve, reject) => then(evaluate(mod), () => resolve(namespaceOf(mod)), reject));
-  }
+  };
 
   function track(operation: Promise<object>): Promise<object> {
     return native.track === undefined ? operation : native.track(operation);
+  }
+
+  function resolveRequest(requests: BunWasm.ImportRequests, text: string, referrer: string, mode: BunWasm.ImportMode): string {
+    if (native.resolveImport) return native.resolveImport(text, referrer, mode);
+    if (mode !== "inferred") return requests.resolve(text, referrer, mode);
+    return native.resolve(text, referrer);
   }
 
   // `import()` inside a module: loads in a later job, like a host fetch, once the
@@ -706,7 +783,7 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
       let name: string;
       let ready: Promise<unknown>;
       try {
-        name = native.resolveImport ? native.resolveImport(text, referrer, mode) : mode === "text" ? requests.resolve(text, referrer, mode) : native.resolve(text, referrer);
+        name = resolveRequest(requests, text, referrer, mode);
         ready = native.prepare === undefined ? resolvePromise() : native.prepare(name);
         // An async mock.module() factory settles before its module loads (bun_test.js).
         const mocked = (globalThis as { __bunwasm_mockImportReady?: (name: string) => Promise<void> | undefined }).__bunwasm_mockImportReady?.(name);
@@ -727,44 +804,28 @@ type RecordSessionBindings = BunWasm.RecordSessionBindings;
     configurable: true,
   }));
 
-  function settleGraph(start: (added: Mod[]) => Mod, scope?: unknown): Promise<object> {
+  const settleGraph = function __bunwasm_runtime__settleGraph(start: (added: Mod[]) => Mod, scope?: unknown): Promise<object> {
     if (!active()) return abandoned();
     try {
       return settleNamespace(loadGraph(start, scope));
     } catch (error) {
       return error === EXITED || !active() ? abandoned() : rejectPromise(error);
     }
-  }
+  };
 
-  function requireModule(specifier: string, referrer: string): Promise<object> {
-    const owned = native.owned!;
-    const bridge = owned.create<object>();
-    let mod: Mod;
-    let source: Promise<void>;
-    try {
-      if (!active()) return bridge;
-      mod = loadGraph(added => load(specifier, referrer, added));
-      source = evaluate(mod);
-    } catch (error) {
-      if (error !== EXITED && active()) owned.reject(bridge, error);
-      return bridge;
-    }
-    owned.forward(source, () => namespaceOf(mod), bridge);
-    return bridge;
-  }
 
   const api = {
     // The engine's `import_module`: loads, links and starts evaluating now.
-    importModule(specifier: string, referrer: string): Promise<object> {
+    importModule: function __bunwasm_runtime__importModule(specifier: string, referrer: string): Promise<object> {
       return settleGraph(added => load(specifier, referrer, added));
     },
-    importName(name: string, scope?: unknown): Promise<object> {
+    importName: function __bunwasm_runtime__importName(name: string, scope?: unknown): Promise<object> {
       return settleGraph(added => loadName(name, added), scope);
     },
     dynamicImport,
     newSession,
   };
-  return native.owned === undefined ? api : { ...api, requireModule };
+  return api;
   }
   return newSession(native, installHook !== false);
 })

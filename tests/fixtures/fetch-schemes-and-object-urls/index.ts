@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 // http), object URLs answer with their Blob, and other schemes are refused.
 const failure = (error: any) => `${error.name} ${error.code} ${JSON.stringify(String(error.message).replace(/blob:[0-9a-f-]{36}/, "blob:<uuid>"))}`;
 
-await using server = Bun.serve({ port: 0, fetch: req => new Response(`${req.method} ${new URL(req.url).pathname} ${req.headers.get("hello")}`) });
+using server = Bun.serve({ port: 0, fetch: req => new Response(`${req.method} ${new URL(req.url).pathname} ${req.headers.get("hello")}`) });
 const res = await fetch(`localhost:${server.port}/hello`, { headers: { hello: "world" } });
 console.log("host:port without a scheme:", res.status, await res.text(), res.url === `localhost:${server.port}/hello`);
 const viaRequest = await fetch(new Request(`localhost:${server.port}/request`, { method: "POST", body: "x" }));

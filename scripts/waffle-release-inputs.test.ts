@@ -1,9 +1,9 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import release from "./waffle-release-inputs.json";
-import { prepareWaffleNativeInputs, prepareWaffleReleaseArchive, waffleRuntimeName, waffleRuntimePin } from "./waffle-release-inputs";
+import { prepareWaffleNativeInputs, prepareWaffleReleaseArchive, waffleNativeInputs, waffleRuntimeName, waffleRuntimePin } from "./waffle-release-inputs";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
@@ -15,32 +15,26 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "waffle-native-inputs-"));
   const repository = join(root, "repository");
   const installed = join(repository, "node_modules/waffle");
-  const directory = join(root, "native", "packages/waffle");
+  const directory = join(root, "native");
   const files = {
     "package.json": encode(JSON.stringify({ name: waffleRuntimeName, version: release.version, waffleHostInterface: 1 })),
     "scripts/build-wasi-libc.sh": encode("exact released builder"),
-    "patches/wasi-libc/preopen-scan.patch": encode("exact reviewed source patch"),
-    "patches/wasi-libc/command-cwd-startup.patch": encode("exact reviewed command cwd patch"),
+    "scripts/wasi-libc.json": encode("exact released pin of the library"),
   };
   await Bun.write(join(root, "package/package.json"), files["package.json"]);
   const packed = Bun.spawnSync(["tar", "-czf", join(root, "release.tgz"), "-C", root, "package"]);
   expect(packed.exitCode).toBe(0);
   const archive = await Bun.file(join(root, "release.tgz")).bytes();
   const selected = { ...release, hostInterface: 1, sha256: digest(archive), bytes: archive.length, packageManifestSha256: digest(files["package.json"]), files: {
-    "package.json": digest(files["package.json"]),
     "scripts/build-wasi-libc.sh": digest(files["scripts/build-wasi-libc.sh"]),
-    "patches/wasi-libc/preopen-scan.patch": digest(files["patches/wasi-libc/preopen-scan.patch"]),
-    "patches/wasi-libc/command-cwd-startup.patch": digest(files["patches/wasi-libc/command-cwd-startup.patch"]),
+    "scripts/wasi-libc.json": digest(files["scripts/wasi-libc.json"]),
   } };
   await mkdir(join(installed, "scripts"), { recursive: true });
   await mkdir(join(repository, "node_modules/@waffle-os"));
   await symlink(installed, join(repository, "node_modules", waffleRuntimeName));
   await writeFile(join(repository, "package.json"), JSON.stringify({ waffleHostInterface: 1, devDependencies: { [waffleRuntimeName]: selected.version, waffle: waffleRuntimePin } }));
-  await writeFile(join(installed, "package.json"), files["package.json"]);
-  await writeFile(join(installed, "scripts/build-wasi-libc.sh"), files["scripts/build-wasi-libc.sh"]);
+  for (const [path, bytes] of Object.entries(files)) await writeFile(join(installed, path), bytes);
   const downloads = new Map<string, Uint8Array<ArrayBuffer>>([[selected.url, archive]]);
-  for (const [path, bytes] of Object.entries(files))
-    downloads.set(`https://raw.githubusercontent.com/waffle-computer/kernel/${selected.sourceCommit}/${selected.packagePath}/${path}`, bytes);
   const requests: string[] = [];
   const download = async (url: string) => {
     requests.push(url);
@@ -50,44 +44,39 @@ async function fixture() {
   return { root, repository, installed, directory, selected, files, downloads, requests, download };
 }
 
-test("the release and reviewed monorepo native inputs are verified and reused without archive writes", async () => {
+test("the installed release is verified and its archive is downloaded once", async () => {
   const f = await fixture();
   try {
-    expect(await prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).toBe(f.directory);
-    expect(await readFile(join(f.directory, "patches/wasi-libc/preopen-scan.patch"), "utf8")).toBe("exact reviewed source patch");
-    expect(await Bun.file(join(f.installed, "patches/wasi-libc/preopen-scan.patch")).exists()).toBe(false);
-    expect(f.requests).toHaveLength(5);
-    await prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected);
-    expect(f.requests).toHaveLength(5);
-    await writeFile(join(f.directory, "patches/wasi-libc/preopen-scan.patch"), "corrupt cached input");
+    for (let round = 0; round < 2; round++) expect(await prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).toBe(f.installed);
+    expect(f.requests).toEqual([f.selected.url]);
+    await writeFile(join(f.directory, "runtime.tgz"), "corrupt cached archive");
     await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("checksum mismatch");
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test("a different archive or source file cannot satisfy the release binding", async () => {
-  for (const member of ["archive", "patch"]) {
-    const f = await fixture();
-    try {
-      const url = member === "archive" ? f.selected.url : `https://raw.githubusercontent.com/waffle-computer/kernel/${f.selected.sourceCommit}/${f.selected.packagePath}/patches/wasi-libc/preopen-scan.patch`;
-      f.downloads.set(url, encode("unselected bytes"));
-      await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("checksum mismatch");
-      expect(await Bun.file(join(f.directory, "patches/wasi-libc/preopen-scan.patch")).exists()).toBe(false);
-    } finally { await rm(f.root, { recursive: true, force: true }); }
-  }
-});
-
-test("an unselected dependency or installed builder fails before source preparation", async () => {
+test("a different archive cannot satisfy the release binding", async () => {
   const f = await fixture();
   try {
-    await writeFile(join(f.repository, "package.json"), JSON.stringify({ waffleHostInterface: 1, devDependencies: { waffle: "git+https://github.com/waffle-computer/kernel.git#unselected" } }));
-    await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("release pin");
-    expect(f.requests).toEqual([]);
-    await writeFile(join(f.repository, "package.json"), JSON.stringify({ waffleHostInterface: 1, devDependencies: { [waffleRuntimeName]: f.selected.version, waffle: waffleRuntimePin } }));
-    await writeFile(join(f.installed, "scripts/build-wasi-libc.sh"), "different builder");
-    await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("builder differs");
-    expect(await Bun.file(join(f.directory, "scripts/build-wasi-libc.sh")).exists()).toBe(false);
+    f.downloads.set(f.selected.url, encode("unselected bytes"));
+    await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("checksum mismatch");
+    expect(await Bun.file(join(f.directory, "runtime.tgz")).exists()).toBe(false);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
+
+for (const path of ["scripts/build-wasi-libc.sh", "scripts/wasi-libc.json"]) {
+  test(`an unselected dependency or another installed ${path} fails before any download`, async () => {
+    const f = await fixture();
+    try {
+      const manifest = await Bun.file(join(f.repository, "package.json")).text();
+      await writeFile(join(f.repository, "package.json"), JSON.stringify({ waffleHostInterface: 1, devDependencies: { waffle: "git+https://github.com/waffle-computer/kernel.git#unselected" } }));
+      await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow("release pin");
+      await writeFile(join(f.repository, "package.json"), manifest);
+      await writeFile(join(f.installed, path), "different bytes");
+      await expect(prepareWaffleNativeInputs(f.repository, f.directory, f.download, f.selected)).rejects.toThrow(`differs from its released source: ${path}`);
+      expect(f.requests).toEqual([]);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+}
 
 test("archive-only staging rejects a different peer and enforces the release byte count", async () => {
   const f = await fixture();
@@ -138,32 +127,31 @@ for (const value of [undefined, 0, 1.5, "1", 2]) {
   });
 }
 
-test("public adoption keeps the exact build pin separate from wildcard placement", async () => {
+test("every package pins the recorded runtime and leaves its place in an app to the app", async () => {
   const root = join(import.meta.dir, "..");
   const metadata = await Bun.file(join(root, "package.json")).json();
-  expect(metadata.peerDependencies.waffle).toBe("*");
+  expect(metadata.peerDependencies).toEqual({ waffle: "*" });
   expect(metadata.devDependencies.waffle).toBe(waffleRuntimePin);
   expect(metadata.devDependencies[waffleRuntimeName]).toBe(release.version);
-  expect(metadata.peerDependencies["@waffle-os/base"]).toBe(release.programs.base.version);
-  expect(metadata.devDependencies["@waffle-os/base"]).toBe(release.programs.base.version);
-  expect(metadata.peerDependencies["@waffle-os/relay"]).toBe(release.relay.version);
-  expect(metadata.devDependencies["@waffle-os/relay"]).toBe(release.relay.version);
-  expect(release.relay.hostInterface).toBe(release.hostInterface);
-  expect(release.relay.sourceCommit).toMatch(/^[a-f0-9]{40}$/);
-  expect(release.relay.sha256).toMatch(/^[a-f0-9]{64}$/);
-  expect(release.relay.bytes).toBeGreaterThan(0);
-  expect(release.hostInterface).toBe(metadata.waffleHostInterface);
-  expect(release.programs.schema).toBe("waffle-program-release/3");
-  expect(release.programs.toolCommit).toMatch(/^[a-f0-9]{40}$/);
-  expect(release.programs.sourceCommit).toMatch(/^[a-f0-9]{40}$/);
-  expect(release.programs.base.sourceTree).toMatch(/^[a-f0-9]{40}$/);
-  expect(release.programs.base.sourceDirectory).toMatch(/^packages\/[^/]+$/);
   for (const scope of ["web", "sandbox"]) {
     const consumer = await Bun.file(join(root, scope, "package.json")).json();
     expect(consumer.dependencies.waffle).toBe(waffleRuntimePin);
-    expect(consumer.dependencies["@waffle-os/base"]).toBe(release.programs.base.version);
-    if (scope !== "web") continue;
     expect(consumer.dependencies[waffleRuntimeName]).toBe(release.version);
-    expect(consumer.dependencies["@waffle-os/relay"]).toBe(release.relay.version);
+  }
+});
+
+test("a local kit is taken without a release, but only with Bun's own host interface", async () => {
+  const f = await fixture();
+  const previous = process.env.BUN_WASM_KIT;
+  try {
+    process.env.BUN_WASM_KIT = join(f.root, "kit");
+    const manifest = join(f.root, "kit/runtime/package.json");
+    await Bun.write(manifest, JSON.stringify({ name: waffleRuntimeName, version: "0.0.0", waffleHostInterface: 1 }));
+    expect(await waffleNativeInputs(f.repository)).toBe(join(f.root, "kit/runtime"));
+    await Bun.write(manifest, JSON.stringify({ name: waffleRuntimeName, version: "0.0.0", waffleHostInterface: 2 }));
+    await expect(waffleNativeInputs(f.repository)).rejects.toThrow("waffleHostInterface 1 does not match runtime 2");
+  } finally {
+    if (previous === undefined) delete process.env.BUN_WASM_KIT; else process.env.BUN_WASM_KIT = previous;
+    await rm(f.root, { recursive: true, force: true });
   }
 });

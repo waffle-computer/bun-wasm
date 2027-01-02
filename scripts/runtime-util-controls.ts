@@ -7,7 +7,7 @@ interface Result { values: Record<PropertyKey, unknown>; positionals: unknown[];
 interface Parser { parseArgs(config: unknown): Result }
 
 function parser(text: string): Parser {
-  return runInNewContext(text)({ primordials: { Boolean }, require: () => ({ nodeInspect: (value: unknown) => String(value) }) });
+  return runInNewContext(text)({ primordials: { Boolean }, require: (name: string) => name === "lazy_exports" ? (target: object) => target : { nodeInspect: (value: unknown) => String(value) } });
 }
 
 function captureParseError(parseArgs: Parser["parseArgs"], raw: null | undefined): unknown {

@@ -50,7 +50,7 @@ test("process setup schedules no lifecycle work and loads only its own modules",
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun", "fixture.ts"], execArgv: () => [], processIdentity: () => [49, 7], execPath: () => "/bin/bun",
-      hostSignal(number: number, mode: number) { assert.deepEqual([number, mode], [13, 1]); return 0; },
+      signalDisposition(number: number, mode: number) { assert.deepEqual([number, mode], [13, 1]); return 0; },
     },
     nextTick() { throw new Error("setup must not schedule lifecycle work"); },
     require(name: string) {
@@ -70,7 +70,7 @@ test("process setup schedules no lifecycle work and loads only its own modules",
 test("process lifecycle, stdio, environment, exit and signal controls hold", async () => {
   const result = await controls(emitted);
   expect(result.controls.length).toBeGreaterThan(0);
-  expect(result.shapes.stdout).toContain("clearLine");
+  expect(result.shapes.stdout).toContain("setDefaultEncoding");
 });
 
 test("stdout fixture pins the complete emitter capture-state key list", async () => {
@@ -99,7 +99,7 @@ function contract(source: string) {
   const config = join(scratch, "tsconfig.json");
   writeFileSync(probe, source);
   writeFileSync(config, JSON.stringify({ extends: join(root, "crates/bunwasm-runtime/tsconfig.json"), include: [], files: [
-    join(root, "crates/bunwasm-runtime/src/js/runtime.d.ts"), join(root, "crates/bunwasm-runtime/src/js/worker_protocol.d.ts"), probe,
+    join(root, "crates/bunwasm-runtime/src/js/runtime.d.ts"), join(root, "crates/bunwasm-runtime/src/js/worker_protocol.d.ts"), join(root, "crates/bunwasm-runtime/src/js/node_exports.d.ts"), join(root, "crates/bunwasm-runtime/src/js/module_compile_cache_types.d.ts"), probe,
   ] }));
   return Bun.spawnSync([join(root, "web/node_modules/.bin/tsc"), "-p", config]);
 }
@@ -154,14 +154,15 @@ for (const engine of ["bun", "node"]) {
   });
 }
 
-// A guest engine reports no rss of its own; its linear memory is its resident memory.
-for (const [usage, rss] of [[{ rss: null, wasmCapacity: 131072 }, 131072], [{ rss: 2048, wasmCapacity: 131072 }, 2048]] as const) test(`derived process memory uses ${usage.rss === null ? "the linear memory" : "a known RSS"}`, () => {
+for (const heapUsed of [0, 2048]) test(`process memory reads the guest size with a reported heap of ${heapUsed}`, () => {
+  const rss = 131072;
+  const usage = { rss: heapUsed, heapUsed, heapTotal: heapUsed, external: 0, arrayBuffers: 0 };
   const internal = {
     primordials: { Boolean },
     native: {
       platformInfo: { version: "test", revision: "test", arch: "wasm32" },
       env: () => ({}), argv: () => ["bun"], execArgv: () => [], processIdentity: () => [49, 7], execPath: () => "/bin/bun",
-      hostSignal() { return 0; }, memoryUsage: () => usage,
+      signalDisposition() { return 0; }, memoryUsage: () => usage, linearMemoryBytes: () => rss,
     },
     require(name: string) {
       if (name === "events") return function EventEmitter() {};
@@ -178,5 +179,6 @@ for (const [usage, rss] of [[{ rss: null, wasmCapacity: 131072 }, 131072], [{ rs
   assert(resources !== null && typeof resources === "object");
   expect(Reflect.get(resources, "maxRSS")).toBe(rss / 1024);
   expect(Reflect.get(process, "availableMemory")()).toBe(4294967296 - rss);
+  expect(Reflect.get(process, "memoryUsage")()).toEqual({ ...usage, rss });
   expect(Reflect.get(process, "memoryUsage").rss()).toBe(rss);
 });

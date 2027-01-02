@@ -70,4 +70,4 @@ Matching a promise makes the assertion return a Promise, as other asynchronous
 asymmetric matches do under the [awaited comparison
 contract](test-awaited-asymmetric.md); native Bun instead drains the event loop
 and returns undefined. The `test-asymmetric-factories` fixture covers these
-rules on every engine.
+rules in the browser.

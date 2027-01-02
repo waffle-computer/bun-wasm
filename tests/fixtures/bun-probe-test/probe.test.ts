@@ -1,4 +1,4 @@
-// The bun:test features a Bun author reaches for first (docs/bun-api-probe.md).
+// The bun:test features a Bun author reaches for first.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
 
 const order: string[] = [];

@@ -21,7 +21,7 @@ is sent only to the API. Cold CI requests fail without a token rather than falli
 back to public downloads. Cached bytes remain usable without a token. Node and Bun
 execute the same transport. CMake, Ninja, Binaryen, SDK, Wasmtime and wasm-tools keep
 their existing archive checksums and version checks. ICU 78.3 now uses this transport
-before its unchanged SHA-256 check in `jsc/build-icu.sh`.
+before its unchanged SHA-256 check in `yarr/build-icu.sh`.
 
 The sccache adapter replaces acquisition in mozilla-actions/sccache-action
 `src/setup.ts` at `d651010b8da762cde178750d8eda7b5febfe147a`. That action's pinned

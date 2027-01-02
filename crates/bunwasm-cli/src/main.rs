@@ -1,7 +1,7 @@
 //! `bun` for wasm32-wasip1: argument parsing and wiring of the transpiler
 //! into the runtime.
 
-use bunwasm_runtime::{Entry, Options, RunMode, Transpiler};
+use bunwasm_runtime::{Entry, Options, RunMode, Transpiler, WatchOptions};
 
 const HELP: &str = "\
 Bun is a fast JavaScript runtime. This is bun.wasm: Bun's runtime on WebAssembly (WASI).
@@ -30,6 +30,8 @@ Flags:
   -v, --version                  Print version and exit
       --revision                 Print version with revision and exit
   -h, --help                     Display this menu and exit
+      --watch                    Start the program again when a file that it loaded changes
+      --no-clear-screen          Keep the terminal's text when --watch starts the program again
       --hot                      Reload an ESM server in the same process
       --conditions <condition>   Add a package-export resolution condition
 
@@ -37,24 +39,12 @@ Not available in bun.wasm: upgrade.
 ";
 
 fn transpiler() -> Box<dyn Transpiler> {
-    #[cfg(feature = "bun-transpiler")]
-    {
-        Box::new(bun_transpiler::BunTranspiler)
-    }
-    #[cfg(not(feature = "bun-transpiler"))]
-    {
-        Box::new(bunwasm_runtime::PassthroughTranspiler)
-    }
+    Box::new(bun_transpiler::BunTranspiler)
 }
 
-#[cfg(feature = "bun-transpiler")]
 mod bun_transpiler {
     use bunwasm_runtime::{Loader, RecordError, Transpiled, Transpiler};
     use bunwasm_transpiler::Loader as BunLoader;
-
-    /// The browser engine (feature engine-host) runs on a host JS engine
-    /// without AsyncContext: `await`s get hooks that carry AsyncLocalStorage.
-    const AWAIT_HOOKS: bool = cfg!(feature = "engine-host");
 
     /// A registration record and its mappings back to the registered source.
     fn record(
@@ -104,17 +94,23 @@ mod bun_transpiler {
             Loader::Yaml => Yaml,
             Loader::Json5 => Json5,
             Loader::Jsonc => Jsonc,
-            Loader::Text => Text,
+            // The runtime makes the module for an address by itself.
+            Loader::Text | Loader::File => Text,
         }
+    }
+
+    /// What an import attribute asks for. Of the types that only the bundler has, the runtime knows none.
+    fn requested_mode(loader: &str) -> bunwasm_runtime::import_requests::ImportMode {
+        use bunwasm_runtime::import_requests::ImportMode;
+        ImportMode::named(loader).unwrap_or(ImportMode::Inferred)
     }
 
     fn preserve_source(source: &str, loader: BunLoader) -> bool {
         loader == BunLoader::Js
-            && !(AWAIT_HOOKS
-                && (source.contains("await")
-                    || source.contains("yield")
-                    || source.contains("eval")
-                    || source.contains("\\u")))
+            && !(source.contains("await")
+                || source.contains("yield")
+                || source.contains("eval")
+                || source.contains("\\u"))
     }
 
     fn runtime_output(out: bunwasm_transpiler::Transpiled) -> Transpiled {
@@ -130,6 +126,77 @@ mod bun_transpiler {
                 ParsedKind::Esm => ModuleKind::Esm,
             }),
         }
+    }
+
+    /// Bun's bundler on the one file, every import external: `bun build
+    /// --format=cjs --target=bun --external '*' --sourcemap=inline`.
+    /// Imports become `require()` calls read through live getters. No
+    /// outdir: with one, the bundler writes the files itself. `entry` is what it
+    /// reads for the module `path`.
+    fn entry_to_cjs(entry: &str, path: &str, source: &str) -> Result<Transpiled, String> {
+        use bunwasm_build::{BuildArgs, Format, SourceMap, Target};
+        let meta = bunwasm_transpiler::commonjs_metadata_name(source);
+        let args = BuildArgs {
+            entry_points: vec![entry.to_owned()],
+            // Without one, the bundler opens the folder of the entry. An address has none.
+            root: (entry != path).then(|| ".".to_owned()),
+            target: Some(Target::Bun),
+            format: Format::Cjs,
+            external: vec!["*".to_owned()],
+            define: vec![("import.meta".to_owned(), meta.clone())],
+            sourcemap: SourceMap::Inline,
+            write: false,
+            ..BuildArgs::default()
+        };
+        let bundle = || bunwasm_build::build(&args);
+        let namespace = || bunwasm_transpiler::with_require_esm_namespace(&meta, bundle);
+        let compile = || bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
+        let out = bunwasm_transpiler::with_await_hooks(true, compile)
+            .map_err(|log| log.trim_end().to_owned())?;
+        let code = out
+            .stdout
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+        if code.is_empty() {
+            return Err(format!("bun build produced no output for {path}"));
+        }
+        // Named like the runtime's own CommonJS wrapper, so a frame of the module's top
+        // level prints as a bare location (bootstrap.js `formatCallSite`).
+        let code = code.replacen(
+            "(function(exports, require, module, __filename, __dirname) {",
+            &format!(
+                "(function __bunwasm_cjs__(exports, require, module, __filename, __dirname, {meta}) {{"
+            ),
+            1,
+        );
+        const MARK: &str = "\n//# sourceMappingURL=data:application/json;base64,";
+        let (code, mappings) = match code.rfind(MARK) {
+            Some(at) => {
+                let map = base64_decode(code[at + MARK.len()..].trim_end());
+                (
+                    code[..at].to_owned(),
+                    map.and_then(|json| json_string_field(&json, "mappings")),
+                )
+            }
+            None => (code, None),
+        };
+        Ok(Transpiled {
+            code,
+            mappings,
+            ..Default::default()
+        })
+    }
+
+    /// The bundler takes what an address holds for plain JavaScript, whatever its end says. So what it
+    /// can't read is TypeScript or JSX, and it gets that without them.
+    fn address_to_cjs(url: &str) -> Result<Transpiled, String> {
+        use bunwasm_runtime::data_url;
+        let source = data_url::text(url)?;
+        let convert = |code: &str| entry_to_cjs(&data_url::javascript(code), url, code);
+        convert(&source).or_else(|_| {
+            let code = bunwasm_transpiler::transpile(&source, url, BunLoader::Tsx)?;
+            convert(&code)
+        })
     }
 
     /// Bun's real parser and printer (crates/bunwasm-transpiler).
@@ -171,11 +238,7 @@ mod bun_transpiler {
         }
 
         fn hooks_version(&self) -> u32 {
-            if AWAIT_HOOKS {
-                bunwasm_transpiler::HOOKS_VERSION
-            } else {
-                0
-            }
+            bunwasm_transpiler::HOOKS_VERSION
         }
 
         fn parse_data(
@@ -223,11 +286,7 @@ mod bun_transpiler {
                 return Ok(Transpiled {
                     code: source.to_owned(),
                     mappings: None,
-                    imports: if AWAIT_HOOKS {
-                        self.module_imports(source, path)?
-                    } else {
-                        Vec::new()
-                    },
+                    imports: self.module_imports(source, path)?,
                     module_kind: Some(if path.ends_with(".mjs") {
                         ModuleKind::Esm
                     } else {
@@ -235,7 +294,7 @@ mod bun_transpiler {
                     }),
                 });
             }
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, || {
+            let out = bunwasm_transpiler::with_await_hooks(true, || {
                 bunwasm_transpiler::transpile_with_source_map(source, path, loader, preserve_source)
             })?;
             Ok(runtime_output(out))
@@ -248,19 +307,19 @@ mod bun_transpiler {
             loader: Loader,
             intern: &mut bunwasm_runtime::import_requests::InternImport<'_>,
         ) -> Result<Transpiled, RecordError> {
-            use bunwasm_runtime::import_requests::{ImportMode, ImportRequest};
+            use bunwasm_runtime::import_requests::ImportRequest;
             let loader = compiler_loader(loader);
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, || {
+            let out = bunwasm_transpiler::with_await_hooks(true, || {
                 bunwasm_transpiler::prepare_module(
                     source,
                     path,
                     loader,
                     preserve_source(source, loader),
-                    !AWAIT_HOOKS,
-                    &mut |specifier| {
+                    false,
+                    &mut |specifier, loader| {
                         intern(ImportRequest {
                             specifier,
-                            mode: ImportMode::Text,
+                            mode: requested_mode(loader),
                         })
                         .as_str()
                         .to_owned()
@@ -279,11 +338,18 @@ mod bun_transpiler {
             record(bunwasm_transpiler::register(source, path, BunLoader::Js))
         }
 
-        fn register_module(&self, source: &str, path: &str) -> Result<Transpiled, RecordError> {
+        fn register_module(
+            &self,
+            prologue: &str,
+            source: &str,
+            path: &str,
+            entry: Option<&bunwasm_runtime::transpiler::EvalEntry>,
+            print: bool,
+        ) -> Result<Transpiled, RecordError> {
+            let loader = entry
+                .map(|entry| BunLoader::inline(entry.filename.as_deref(), entry.mime.as_deref()));
             record(bunwasm_transpiler::register_module(
-                source,
-                path,
-                BunLoader::Js,
+                prologue, source, path, loader, print,
             ))
         }
 
@@ -295,70 +361,16 @@ mod bun_transpiler {
             bunwasm_transpiler::module_imports(source, path).map(runtime_imports)
         }
 
-        /// Bun's bundler on the one file, every import external: `bun build
-        /// --format=cjs --target=bun --external '*' --sourcemap=inline`.
-        /// Imports become `require()` calls read through live getters. No
-        /// outdir: with one, the bundler writes the files itself.
-        #[cfg(feature = "bun-build")]
+        /// An ES module as CommonJS, by Bun's bundler.
         fn esm_to_cjs(&self, path: &str) -> Result<Transpiled, String> {
-            use bunwasm_build::{BuildArgs, Format, SourceMap, Target};
-            let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-            let meta = bunwasm_transpiler::commonjs_metadata_name(&source);
-            let args = BuildArgs {
-                entry_points: vec![path.to_owned()],
-                target: Some(Target::Bun),
-                format: Format::Cjs,
-                external: vec!["*".to_owned()],
-                define: vec![("import.meta".to_owned(), meta.clone())],
-                sourcemap: SourceMap::Inline,
-                write: false,
-                ..BuildArgs::default()
-            };
-            let bundle = || bunwasm_build::build(&args);
-            let namespace = || bunwasm_transpiler::with_require_esm_namespace(&meta, bundle);
-            let compile = || {
-                if AWAIT_HOOKS {
-                    return bunwasm_transpiler::with_dynamic_import_referrer(path, namespace);
-                }
-                namespace()
-            };
-            let out = bunwasm_transpiler::with_await_hooks(AWAIT_HOOKS, compile)
-                .map_err(|log| log.trim_end().to_owned())?;
-            let code = out
-                .stdout
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
-            if code.is_empty() {
-                return Err(format!("bun build produced no output for {path}"));
+            use bunwasm_runtime::data_url;
+            if data_url::is_data_url(path) {
+                return address_to_cjs(path);
             }
-            // Named like the runtime's own CommonJS wrapper, so a frame of the module's top
-            // level prints as a bare location (bootstrap.js `formatCallSite`).
-            let code = code.replacen(
-                "(function(exports, require, module, __filename, __dirname) {",
-                &format!(
-                    "(function __bunwasm_cjs__(exports, require, module, __filename, __dirname, {meta}) {{"
-                ),
-                1,
-            );
-            const MARK: &str = "\n//# sourceMappingURL=data:application/json;base64,";
-            let (code, mappings) = match code.rfind(MARK) {
-                Some(at) => {
-                    let map = base64_decode(code[at + MARK.len()..].trim_end());
-                    (
-                        code[..at].to_owned(),
-                        map.and_then(|json| json_string_field(&json, "mappings")),
-                    )
-                }
-                None => (code, None),
-            };
-            Ok(Transpiled {
-                code,
-                mappings,
-                ..Default::default()
-            })
+            let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+            entry_to_cjs(path, path, &source)
         }
 
-        #[cfg(feature = "bun-build")]
         fn build(
             &self,
             request: &bunwasm_runtime::BuildRequest,
@@ -366,12 +378,10 @@ mod bun_transpiler {
             build(request)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_open(&self, path: &str) -> Result<bunwasm_runtime::DevServerResult, String> {
             bunwasm_build::dev_server::open(path).map(dev_server_result)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_rebuild(
             &self,
             id: u32,
@@ -380,12 +390,10 @@ mod bun_transpiler {
             bunwasm_build::dev_server::rebuild(id, changed).map(dev_server_result)
         }
 
-        #[cfg(feature = "bun-build")]
         fn dev_server_close(&self, id: u32) {
             bunwasm_build::dev_server::close(id);
         }
 
-        #[cfg(feature = "bun-build")]
         fn color(
             &self,
             input: bunwasm_runtime::ColorInput<'_>,
@@ -406,7 +414,6 @@ mod bun_transpiler {
             })
         }
 
-        #[cfg(feature = "bun-build")]
         fn markdown(
             &self,
             request: &bunwasm_runtime::MarkdownRequest<'_>,
@@ -425,7 +432,6 @@ mod bun_transpiler {
         }
     }
 
-    #[cfg(feature = "bun-build")]
     fn dev_server_result(
         output: bunwasm_build::dev_server::Output,
     ) -> bunwasm_runtime::DevServerResult {
@@ -452,7 +458,6 @@ mod bun_transpiler {
     /// `Bun.build`: the options map onto `bun build`'s flags. Without an
     /// `outdir` nothing is written: the outputs only come back in memory,
     /// named `./<name>.js` like native Bun's.
-    #[cfg(feature = "bun-build")]
     pub(super) fn build(
         request: &bunwasm_runtime::BuildRequest,
     ) -> Result<bunwasm_runtime::BuildResult, String> {
@@ -566,7 +571,6 @@ mod bun_transpiler {
         })
     }
 
-    #[cfg(feature = "bun-build")]
     fn base64_decode(text: &str) -> Option<String> {
         let mut out = Vec::with_capacity(text.len() * 3 / 4);
         let (mut acc, mut bits) = (0u32, 0u32);
@@ -593,7 +597,6 @@ mod bun_transpiler {
 
     /// The string value of `"key"` in a JSON object (source map fields have
     /// no nesting before `mappings`, and VLQ needs no unescaping).
-    #[cfg(feature = "bun-build")]
     fn json_string_field(json: &str, key: &str) -> Option<String> {
         let at = json.find(&format!("\"{key}\""))? + key.len() + 2;
         let rest = json[at..]
@@ -605,18 +608,10 @@ mod bun_transpiler {
     }
 }
 
-#[cfg(feature = "bun-build")]
 mod build_command;
 
-#[cfg(feature = "bun-build")]
 fn build(args: Vec<String>) -> i32 {
     build_command::run(args)
-}
-
-#[cfg(not(feature = "bun-build"))]
-fn build(_: Vec<String>) -> i32 {
-    eprintln!("error: this bun.wasm was built without the bundler (feature bun-build)");
-    1
 }
 
 mod tool_args;
@@ -624,11 +619,40 @@ mod tool_args;
 enum Command {
     Run(Entry, Vec<String>, Vec<String>, Vec<String>, RunFlags),
     Build(Vec<String>),
-    Lint,
-    Install,
+    HandOver(Companion),
     X(Vec<String>),
     Init(Vec<String>),
     Exit(i32),
+}
+
+/// Commands that are programs of their own, because they are too large to be a part of this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Companion {
+    PackageManager,
+    Tools,
+}
+
+impl Companion {
+    fn path(self) -> &'static str {
+        match self {
+            Companion::PackageManager => "/usr/lib/bun/bun-pm",
+            Companion::Tools => "/usr/lib/bun/bun-tools",
+        }
+    }
+
+    /// Becomes this program, which reads the same arguments again and finds Bun's own path as its
+    /// `argv[0]`. Comes back with the status to exit with when that fails.
+    fn take_over(self, mut argv: Vec<String>) -> i32 {
+        let path = self.path();
+        if let (Some(name), Ok(bun)) = (argv.first_mut(), bunwasm_process::executable()) {
+            *name = bun;
+        }
+        let error = std::io::Error::from_raw_os_error(bunwasm_process::exec(path, &argv));
+        eprintln!(
+            "error: this command is a program of its own, and {path} does not start: {error}"
+        );
+        1
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -637,7 +661,20 @@ struct RunFlags {
     experimental_stream_iter: bool,
 }
 
-/// `bun exec <script>`: the script runs in the system shell (bash-web), as package scripts do.
+impl RunFlags {
+    /// For a program of ours, which has no file that somebody edits.
+    fn unwatched(self) -> RunFlags {
+        match self.mode {
+            RunMode::Watch => RunFlags {
+                mode: RunMode::Once,
+                ..self
+            },
+            RunMode::Once | RunMode::Hot => self,
+        }
+    }
+}
+
+/// `bun exec <script>` prefers bash over sh, as package scripts do.
 const EXEC: &str = "const shell = Bun.which(\"bash\") ?? Bun.which(\"sh\") ?? \"/bin/sh\";\n\
     const child = Bun.spawn([shell, \"-c\", process.argv[1]], { stdio: [\"inherit\", \"inherit\", \"inherit\"] });\n\
     process.exitCode = await child.exited;";
@@ -733,7 +770,10 @@ fn parse(args: Vec<String>, executable: &str) -> Command {
         return node_command(args);
     }
     if tool_args::before_command(&args).is_some() {
-        return Command::Lint;
+        return Command::HandOver(Companion::Tools);
+    }
+    if tool_args::is_pm_command(&args) {
+        return Command::HandOver(Companion::PackageManager);
     }
     parse_command(args, false)
 }
@@ -755,7 +795,7 @@ fn node_command(args: Vec<String>) -> Command {
     match parse_command(args, true) {
         Command::Run(Entry::File(file), args, conditions, exec_argv, flags) => {
             // Node operands are files even when their names match Bun commands or package scripts.
-            let path = std::env::current_dir().unwrap_or_default().join(file);
+            let path = starting_folder(&exec_argv).join(file);
             Command::Run(
                 Entry::File(path.to_string_lossy().into_owned()),
                 args,
@@ -768,16 +808,18 @@ fn node_command(args: Vec<String>) -> Command {
     }
 }
 
-fn direct_file(file: &str) -> String {
-    let path = std::path::Path::new(file);
+/// Where the program will run: the process goes there only after all options are read.
+fn starting_folder(exec_argv: &[String]) -> std::path::PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    here.join(tool_args::folder(&tool_args::options(exec_argv)).unwrap_or_default())
+}
+
+fn direct_file(file: &str, exec_argv: &[String]) -> String {
+    let path = starting_folder(exec_argv).join(file);
     if !path.is_file() {
         return file.to_owned();
     }
-    std::env::current_dir()
-        .unwrap_or_default()
-        .join(path)
-        .to_string_lossy()
-        .into_owned()
+    path.to_string_lossy().into_owned()
 }
 
 fn take_eval_code(
@@ -803,24 +845,12 @@ fn eval_command(
     exec_argv: Vec<String>,
     flags: RunFlags,
 ) -> Command {
-    if is_print {
-        let wrapped = format!(
-            "const __bunwasm_print = await (0, eval)({code:?}); \
-             console.log(typeof __bunwasm_print === 'string' ? __bunwasm_print : Bun.inspect(__bunwasm_print));"
-        );
-        return run_command(
-            Entry::Eval(wrapped),
-            Vec::new(),
-            conditions,
-            exec_argv,
-            flags,
-        );
-    }
-    run_command(Entry::Eval(code), args, conditions, exec_argv, flags)
-}
-
-fn takes_value_arg(flag: &str) -> bool {
-    matches!(flag, "--cwd" | "--eval" | "--print") || tool_args::takes_next_argument(flag)
+    let entry = if is_print {
+        Entry::Print(code)
+    } else {
+        Entry::Eval(code)
+    };
+    run_command(entry, args, conditions, exec_argv, flags)
 }
 
 fn has_entry_operand(args: &[String]) -> bool {
@@ -833,7 +863,7 @@ fn has_entry_operand(args: &[String]) -> bool {
         if s == "-" || !s.starts_with('-') {
             return true;
         }
-        at += 1 + usize::from(takes_value_arg(s));
+        at += 1 + usize::from(tool_args::takes_value(s));
     }
     false
 }
@@ -886,6 +916,13 @@ fn run_info_flag(flag: InfoFlag) -> Command {
     Command::Exit(0)
 }
 
+/// `bun x --version` asks for Bun's. With a package, the flag is for `bun x` or for the package.
+fn x_command(args: Vec<String>) -> Command {
+    let names_nothing = args.iter().all(|arg| arg.starts_with('-'));
+    let info = trailing_info_flag(&args).filter(|_| names_nothing);
+    info.map_or_else(|| Command::X(args), run_info_flag)
+}
+
 fn trailing_info_flag(args: &[String]) -> Option<InfoFlag> {
     let mut found: Option<InfoFlag> = None;
     let mut at = 0;
@@ -913,7 +950,7 @@ fn trailing_info_flag(args: &[String]) -> Option<InfoFlag> {
             }
             found = Some(InfoFlag::Version);
         }
-        at += 1 + usize::from(takes_value_arg(s));
+        at += 1 + usize::from(tool_args::takes_value(s));
     }
     found
 }
@@ -923,28 +960,9 @@ fn resolve_info_flag(initial: InfoFlag, flag: &str, rest: &[String]) -> InfoFlag
         return InfoFlag::Help;
     }
     let after_value = rest
-        .get(usize::from(takes_value_arg(flag))..)
+        .get(usize::from(tool_args::takes_value(flag))..)
         .unwrap_or_default();
     trailing_info_flag(after_value).map_or(initial, |later| initial.max(later))
-}
-
-fn finish_eval_outcome(
-    outcome: Result<(bool, String), String>,
-    rest: std::vec::IntoIter<String>,
-    conditions: Vec<String>,
-    exec_argv: Vec<String>,
-    flags: RunFlags,
-) -> Command {
-    match outcome {
-        Ok((is_print, code)) => {
-            if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                return run_info_flag(info);
-            }
-            let tail = if is_print { Vec::new() } else { rest.collect() };
-            eval_command(is_print, code, tail, conditions, exec_argv, flags)
-        }
-        Err(message) => usage_error(&message),
-    }
 }
 
 fn parse_command(args: Vec<String>, run_file: bool) -> Command {
@@ -970,7 +988,15 @@ fn parse_command_with_flags(
     let mut conditions = conditions;
     let mut exec_argv = exec_argv;
     let mut flags = flags;
+    // `-e CODE` is an option among others: what the program gets begins after the last of them.
+    let mut code: Option<(bool, String)> = None;
     while let Some(arg) = rest.next() {
+        let is_last_option = arg == "--" || arg == "-" || !arg.starts_with('-');
+        if let Some((is_print, code)) = code.take_if(|_| is_last_option) {
+            let operand = Some(arg).filter(|arg| arg != "--");
+            let args = operand.into_iter().chain(rest).collect();
+            return eval_command(is_print, code, args, conditions, exec_argv, flags);
+        }
         // `bun -` runs standard input, like `bun run -`; `bun - check` passes it `check`.
         if arg == "-" || run_file && !arg.starts_with('-') {
             return run_command(
@@ -980,6 +1006,17 @@ fn parse_command_with_flags(
                 exec_argv,
                 flags,
             );
+        }
+        let reader = if after_run {
+            tool_args::Reader::Run
+        } else {
+            tool_args::Reader::Bun
+        };
+        // `node` has letters of its own.
+        let is_bun = after_run || !run_file;
+        let refusal = tool_args::refusal(reader, &arg, rest.as_slice());
+        if let Some(message) = refusal.filter(|_| is_bun) {
+            return usage_error(&message);
         }
         if arg == "--conditions" {
             let Some(value) = rest.next() else {
@@ -1035,7 +1072,14 @@ fn parse_command_with_flags(
                 exec_argv.push(arg);
                 continue;
             }
-            "--watch" => return usage_error("--watch restart mode is not supported in bun-wasm"),
+            // As in Bun, `--hot` wins over `--watch`.
+            tool_args::WATCH => {
+                if flags.mode == RunMode::Once {
+                    flags.mode = RunMode::Watch;
+                }
+                exec_argv.push(arg);
+                continue;
+            }
             "-v" | "--version" => {
                 return run_info_flag(resolve_info_flag(
                     InfoFlag::Version,
@@ -1051,37 +1095,6 @@ fn parse_command_with_flags(
                 ));
             }
             "-h" | "--help" | "help" => return run_info_flag(InfoFlag::Help),
-            // After `run`, these flags and their values are kept in process.execArgv, as Bun does,
-            // when an entry file follows (`bun run -e CODE -b entry.ts`). With nothing after them
-            // they still evaluate CODE.
-            "-e" | "--eval" | "-p" | "--print"
-                if after_run && has_entry_operand(rest.as_slice().get(1..).unwrap_or_default()) =>
-            {
-                let Some(value) = rest.next() else {
-                    return usage_error(&format!("{arg} requires a value"));
-                };
-                exec_argv.push(arg);
-                exec_argv.push(value);
-                continue;
-            }
-            "-e" | "--eval" => {
-                let Some(code) = rest.next() else {
-                    return usage_error("--eval requires code");
-                };
-                if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                    return run_info_flag(info);
-                }
-                return eval_command(false, code, rest.collect(), conditions, exec_argv, flags);
-            }
-            "-p" | "--print" => {
-                let Some(code) = rest.next() else {
-                    return usage_error("--print requires code");
-                };
-                if let Some(info) = trailing_info_flag(rest.as_slice()) {
-                    return run_info_flag(info);
-                }
-                return eval_command(true, code, Vec::new(), conditions, exec_argv, flags);
-            }
             _ if let Some(ch) = tool_args::short_version_or_help(arg.as_str()) => {
                 let initial = if ch == b'v' {
                     InfoFlag::Version
@@ -1092,31 +1105,45 @@ fn parse_command_with_flags(
             }
             _ if let Some((is_print, inline)) = tool_args::eval_or_print(arg.as_str()) => {
                 let inline_owned = inline.map(str::to_owned);
-                let Some(outcome) = resolve_eval_or_print_arg(
+                let found = resolve_eval_or_print_arg(
                     arg,
                     (is_print, inline_owned.as_deref()),
                     after_run,
                     &mut rest,
                     &mut exec_argv,
-                ) else {
-                    continue;
-                };
-                return finish_eval_outcome(outcome, rest, conditions, exec_argv, flags);
-            }
-            "lint" | "fmt" | "check" => return Command::Lint,
-            "test" => {
-                return run_command(
-                    Entry::Test(rest.collect()),
-                    Vec::new(),
-                    conditions,
-                    exec_argv,
-                    flags,
                 );
+                match found {
+                    // As in Bun, `-p` wins over `-e`.
+                    Some(Ok((false, _))) if matches!(code, Some((true, _))) => {}
+                    Some(Ok(found)) => code = Some(found),
+                    Some(Err(message)) => return usage_error(&message),
+                    None => continue,
+                }
+                if let Some(info) = trailing_info_flag(rest.as_slice()) {
+                    return run_info_flag(info);
+                }
             }
-            "build" | "bun" => return Command::Build(rest.collect()),
+            "lint" | "fmt" | "check" => return Command::HandOver(Companion::Tools),
+            "test" => {
+                let args = match tool_args::test_arguments(rest.as_slice()) {
+                    Ok(args) => args,
+                    Err(message) => return usage_error(&message),
+                };
+                let options = tool_args::test_options(&args);
+                let is_watched = options.iter().any(|(name, _)| *name == tool_args::WATCH);
+                if flags.mode == RunMode::Once && is_watched {
+                    flags.mode = RunMode::Watch;
+                }
+                return run_command(Entry::Test(args), Vec::new(), conditions, exec_argv, flags);
+            }
+            // `bun --watch build` is `bun build --watch`.
+            "build" | "bun" => {
+                let watch = (flags.mode == RunMode::Watch).then(|| tool_args::WATCH.to_owned());
+                return Command::Build(watch.into_iter().chain(rest).collect());
+            }
             "install" | "i" | "ci" | "add" | "a" | "remove" | "rm" | "r" | "uninstall" | "pm"
-            | "update" | "up" => return Command::Install,
-            "x" | "bunx" => return Command::X(rest.collect()),
+            | "update" | "up" => return Command::HandOver(Companion::PackageManager),
+            "x" | "bunx" => return x_command(rest.collect()),
             "create" | "c" => return create_command(rest.collect()),
             "init" => return Command::Init(rest.collect()),
             "repl" => {
@@ -1125,7 +1152,7 @@ fn parse_command_with_flags(
                     rest.collect(),
                     conditions,
                     exec_argv,
-                    flags,
+                    flags.unwatched(),
                 );
             }
             "exec" => {
@@ -1137,7 +1164,7 @@ fn parse_command_with_flags(
                     vec![script],
                     conditions,
                     exec_argv,
-                    flags,
+                    flags.unwatched(),
                 );
             }
             "upgrade" | "link" | "unlink" | "outdated" | "publish" | "patch" | "patch-commit"
@@ -1179,14 +1206,14 @@ fn parse_command_with_flags(
             // are accepted and kept in process.execArgv, so forked children receive them too.
             // `bun run --silent` reaches package scripts this way and hides their `$ command` lines.
             // A value in the next argument stays with its flag: `bun --title check x.ts` runs x.ts.
-            flag if tool_args::takes_next_argument(flag) => {
+            flag if tool_args::takes_value(flag) => {
                 exec_argv.push(arg);
                 exec_argv.extend(rest.next());
             }
             flag if flag.starts_with('-') => exec_argv.push(flag.to_owned()),
             file => {
                 return run_command(
-                    Entry::File(direct_file(file)),
+                    Entry::File(direct_file(file, &exec_argv)),
                     rest.collect(),
                     conditions,
                     exec_argv,
@@ -1194,6 +1221,9 @@ fn parse_command_with_flags(
                 );
             }
         }
+    }
+    if let Some((is_print, code)) = code {
+        return eval_command(is_print, code, Vec::new(), conditions, exec_argv, flags);
     }
     if run_file {
         return usage_error("bun run needs a file to run");
@@ -1203,13 +1233,11 @@ fn parse_command_with_flags(
 }
 
 // Referenced so the linker keeps the host-engine exports (docs/engine-browser.md).
-#[cfg(feature = "engine-host")]
 #[used]
 static KEEP_HOST_ENGINE: [extern "C" fn() -> i32; 2] = [
     bunwasm_runtime::engine_host::bunwasm_ready,
     bunwasm_runtime::engine_host::bunwasm_describe,
 ];
-#[cfg(feature = "engine-host")]
 #[used]
 static KEEP_HOST_CALL: (
     extern "C" fn(u32) -> *mut u8,
@@ -1223,23 +1251,49 @@ static KEEP_HOST_CALL: (
     bunwasm_runtime::engine_host::bunwasm_result_len,
 );
 
-// Referenced so the linker keeps the exported slot table (docs/host-abi.md).
-#[used]
-static KEEP_HOST_SLOTS: extern "C" fn() -> *mut bunwasm_runtime::host::HostSlots =
-    bunwasm_runtime::host::bun_wasm_host_slots;
+/// Next.js reports its use to its makers unless told not to. A page's visitors haven't been asked, so
+/// it stays off until the environment says otherwise.
+#[cfg(target_os = "wasi")]
+fn leave_telemetry_off() {
+    const NEXT_TELEMETRY: &str = "NEXT_TELEMETRY_DISABLED";
+    if std::env::var_os(NEXT_TELEMETRY).is_some() {
+        return;
+    }
+    // SAFETY: `main` calls this before the program has a second thread.
+    unsafe { std::env::set_var(NEXT_TELEMETRY, "1") };
+}
+
+/// How `--watch` starts the program again.
+fn watch_options(given: &[tool_args::Given]) -> WatchOptions {
+    let mut options = WatchOptions::default();
+    for (name, value) in given {
+        match *name {
+            tool_args::NO_CLEAR_SCREEN => options.keeps_screen = true,
+            tool_args::WATCH_KILL_SIGNAL => options.kill_signal = value.map(str::to_owned),
+            _ => {}
+        }
+    }
+    options
+}
+
+/// The options that the runtime acts on. They may also be among those of `bun test`.
+fn given_options<'a>(exec_argv: &'a [String], entry: &'a Entry) -> Vec<tool_args::Given<'a>> {
+    let mut given = tool_args::options(exec_argv);
+    if let Entry::Test(args) = entry {
+        given.extend(tool_args::test_options(args));
+    }
+    given
+}
 
 fn main() {
     // Sets the parser's stack limit and keeps Bun's C/POSIX shims linked.
     #[cfg(target_os = "wasi")]
     bunwasm_glue::init();
+    #[cfg(target_os = "wasi")]
+    leave_telemetry_off();
 
-    // WASI has no working directory of its own; hosts pass the intended one
-    // as $PWD (the browser host and scripts/test.sh do).
-    if let Ok(pwd) = std::env::var("PWD") {
-        let _ = std::env::set_current_dir(&pwd);
-    }
-
-    let mut argv = std::env::args();
+    let given: Vec<String> = std::env::args().collect();
+    let mut argv = given.iter().cloned();
     let executable = argv.next().unwrap_or_default();
     // Like Bun, BUN_OPTIONS arguments come right after argv[0], before what was typed.
     let argv: Vec<String> = std::env::var("BUN_OPTIONS")
@@ -1262,19 +1316,8 @@ fn main() {
     let command = parse(args, &executable);
     let (entry, args, conditions, exec_argv, flags) = match command {
         Command::Exit(code) => std::process::exit(code),
-        Command::Lint => {
-            eprintln!(
-                "error: bun lint, fmt and check require a host that loads dist/bun-tools.wasm"
-            );
-            std::process::exit(1);
-        }
+        Command::HandOver(companion) => std::process::exit(companion.take_over(given)),
         Command::Build(args) => std::process::exit(build(args)),
-        Command::Install => {
-            eprintln!(
-                "error: bun install, add, remove, update and pm require a host that loads dist/bun-pm.wasm"
-            );
-            std::process::exit(1);
-        }
         Command::Init(args) => {
             std::process::exit(bunwasm_runtime::init::run(args, transpiler().as_ref()))
         }
@@ -1295,6 +1338,19 @@ fn main() {
             (entry, args, conditions, exec_argv, flags)
         }
     };
+    let is_worker = bunwasm_runtime::is_worker();
+    // The program that made this worker starts it anew.
+    let flags = if is_worker { flags.unwatched() } else { flags };
+    let given = given_options(&exec_argv, &entry);
+    let watch = watch_options(&given);
+    // `BUN_OPTIONS` is for the program. It is in the folder already and has its preloads when it makes a
+    // worker, which gets neither.
+    let (folder, preloads) = if is_worker {
+        (None, Vec::new())
+    } else {
+        let folder = tool_args::folder(&given).map(str::to_owned);
+        (folder, tool_args::preloads(&given))
+    };
     let code = bunwasm_runtime::run(Options {
         entry,
         args,
@@ -1303,6 +1359,9 @@ fn main() {
         experimental_stream_iter: flags.experimental_stream_iter,
         transpiler: transpiler(),
         mode: flags.mode,
+        watch,
+        folder,
+        preloads,
     });
     // The host engine runs the program after `_start` returns.
     if code == 0 && bunwasm_runtime::host_engine_ready() {
@@ -1335,6 +1394,16 @@ mod tests {
         for (env, expected) in cases {
             assert_eq!(tool_args::bun_options(env), expected, "{env:?}");
         }
+    }
+
+    #[test]
+    fn bun_x_answers_questions_about_bun_only_without_a_package() {
+        for flag in ["--version", "-v", "--revision", "--help"] {
+            let command = parse_command(vec!["x".into(), flag.into()], false);
+            assert!(matches!(command, Command::Exit(0)), "{flag}");
+        }
+        let command = parse_command(vec!["x".into(), "tool".into(), "--version".into()], false);
+        assert!(matches!(command, Command::X(args) if args == ["tool", "--version"]));
     }
 
     #[test]
@@ -1474,8 +1543,9 @@ mod tests {
         ];
         for argv in eval_cases {
             let args: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
-            let Command::Run(Entry::Eval(_), ..) = parse_command(args, false) else {
-                panic!("expected Entry::Eval for {argv:?}");
+            let Command::Run(Entry::Eval(_) | Entry::Print(_), ..) = parse_command(args, false)
+            else {
+                panic!("expected eval or print for {argv:?}");
             };
         }
     }

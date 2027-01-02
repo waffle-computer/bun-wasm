@@ -1,0 +1,67 @@
+# fatal
+bun install → 1, processes: 3, requests: 5
+scan: helper@1.0.0 lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+scan: lightningcss-wasm@1.0.0 napi-wasm@1.0.0
+  FATAL: lightningcss-wasm
+    via app › lightningcss-wasm
+    An advisory of the test.
+1 advisory (1 fatal)
+Installation aborted due to fatal security advisories
+ls: cannot access 'node_modules': No such file or directory
+ls: cannot access 'bun.lock': No such file or directory
+# warn
+bun install → 1, processes: 3, requests: 5
+scan: helper@1.0.0 lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+scan: lightningcss-wasm@1.0.0 napi-wasm@1.0.0
+  WARNING: lightningcss-wasm
+    via app › lightningcss-wasm
+    An advisory of the test.
+1 advisory (1 warning)
+Installation cancelled.
+ls: cannot access 'node_modules': No such file or directory
+ls: cannot access 'bun.lock': No such file or directory
+# below
+bun install → 1, processes: 3, requests: 0
+scan: lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+scan: lightningcss-wasm@1.0.0 napi-wasm@1.0.0
+  FATAL: napi-wasm
+    via lightningcss-wasm › napi-wasm
+    An advisory of the test.
+1 advisory (1 fatal)
+Installation aborted due to fatal security advisories
+ls: cannot access 'node_modules': No such file or directory
+ls: cannot access 'bun.lock': No such file or directory
+# named
+bun install → 1, processes: 2, requests: 0
+scan: lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+  FATAL: lightningcss
+    via app › lightningcss
+    An advisory of the test.
+1 advisory (1 fatal)
+Installation aborted due to fatal security advisories
+ls: cannot access 'node_modules': No such file or directory
+ls: cannot access 'bun.lock': No such file or directory
+# pass
+bun install → 0, processes: 3, requests: 6
+scan: lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+scan: lightningcss-wasm@1.0.0 napi-wasm@1.0.0
+lightningcss 1.0.0 runs
+bun add helper → 0, processes: 2, requests: 2
+scan: helper@1.0.0
+bun add esbuild@0.1.0 → 0, processes: 3, requests: 4
+scan: @esbuild/linux-x64@0.1.0 esbuild@0.1.0
+scan: esbuild-wasm@0.1.0
+lightningcss 1.0.0 runs
+esbuild 0.1.0 runs
+helper 1.0.0 runs
+bun install → 0, processes: 3, requests: 0
+scan: @esbuild/linux-x64@0.1.0 esbuild@0.1.0 helper@1.0.0 lightningcss-linux-x64@1.0.0 lightningcss@1.0.0
+scan: esbuild-wasm@0.1.0 lightningcss-wasm@1.0.0 napi-wasm@1.0.0
+# nothing-added
+bun install → 0, processes: 2, requests: 0
+scan: helper@1.0.0
+helper 1.0.0 runs
+# without-scanner
+bun install → 0, processes: 1, requests: 6
+lightningcss 1.0.0 runs
+registry → 143

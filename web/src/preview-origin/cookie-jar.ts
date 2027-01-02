@@ -1,6 +1,7 @@
 // The cookie jar of one preview origin, after RFC 6265 section 5. Browsers drop Set-Cookie from
 // service-worker responses and hide Cookie from service-worker requests, so the IDE page keeps the
 // jar of record for each preview origin and the page shim keeps a script-visible mirror of it.
+import { latin1, latin1Bytes } from "../net/http-exchange.js";
 import type { ScriptCookie } from "./protocol.js";
 
 export interface Cookie extends ScriptCookie {
@@ -12,6 +13,16 @@ export interface Cookie extends ScriptCookie {
 
 const MAX_COOKIES = 180;
 const MAX_COOKIE_BYTES = 4096;
+
+// Scripts see UTF-8 text. The jar and HTTP headers have one letter per byte.
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const lettersOf = (text: string) => latin1(encoder.encode(text));
+const textOf = (letters: string) => decoder.decode(latin1Bytes(letters));
+// RFC 6265bis rejects the entire cookie for any ASCII control byte except HTAB.
+const cookieBytes = (value: unknown) => typeof value === "string" && /^[\t\x20-\x7e\x80-\xff]*$/.test(value);
+// String.trim() also removes 0xa0, which may be part of a UTF-8 sequence.
+const trimSpaces = (value: string) => value.replace(/^[ \t]+|[ \t]+$/g, "");
 
 function defaultPath(requestPath: string): string {
   if (!requestPath.startsWith("/")) return "/";
@@ -47,17 +58,17 @@ function expiry(attributes: Map<string, string>, now: number): number | null {
 }
 
 function parse(line: string, requestPath: string, now: number): Parsed | null {
-  if (line.length > MAX_COOKIE_BYTES || /[\0\r\n]/.test(line)) return null;
+  if (line.length > MAX_COOKIE_BYTES || !cookieBytes(line)) return null;
   const parts = line.split(";");
   const pair = parts[0]!;
   const equals = pair.indexOf("=");
-  const name = equals < 0 ? "" : pair.slice(0, equals).trim();
-  const value = (equals < 0 ? pair : pair.slice(equals + 1)).trim();
+  const name = equals < 0 ? "" : trimSpaces(pair.slice(0, equals));
+  const value = trimSpaces(equals < 0 ? pair : pair.slice(equals + 1));
   if (name === "" && value === "") return null;
   const attributes = new Map<string, string>();
   for (const part of parts.slice(1)) {
     const at = part.indexOf("=");
-    attributes.set((at < 0 ? part : part.slice(0, at)).trim().toLowerCase(), at < 0 ? "" : part.slice(at + 1).trim());
+    attributes.set(trimSpaces(at < 0 ? part : part.slice(0, at)).toLowerCase(), at < 0 ? "" : trimSpaces(part.slice(at + 1)));
   }
   const path = attributes.get("path");
   const explicitPath = path !== undefined && path.startsWith("/");
@@ -87,7 +98,8 @@ function prefixAllows(parsed: Parsed): boolean {
 function isCookie(value: unknown): value is Cookie {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
-  return typeof item.name === "string" && typeof item.value === "string" && typeof item.path === "string"
+  return cookieBytes(item.name) && cookieBytes(item.value) && cookieBytes(item.path)
+    && (item.sameSite == null || cookieBytes(item.sameSite))
     && (item.expires === null || typeof item.expires === "number") && typeof item.secure === "boolean"
     && typeof item.httpOnly === "boolean" && typeof item.created === "number";
 }
@@ -114,7 +126,7 @@ export class CookieJar {
 
   /** Applies a `document.cookie = line` write: it can neither set nor replace an HttpOnly cookie. */
   setFromScript(line: string, documentPath: string, now = Date.now()): boolean {
-    return this.store(parse(line, documentPath, now), true, now);
+    return this.store(parse(lettersOf(line), documentPath, now), true, now);
   }
 
   private store(parsed: Parsed | null, fromScript: boolean, now: number): boolean {
@@ -165,21 +177,23 @@ export class CookieJar {
 
   /** What `document.cookie` reads on a page at `path`. */
   scriptString(path: string, now = Date.now()): string {
-    return this.pairs(path, now, true) ?? "";
+    return textOf(this.pairs(path, now, true) ?? "");
   }
 
   /** Every cookie page script may see, without any HttpOnly cookie. */
   scriptCookies(now = Date.now()): ScriptCookie[] {
     return this.live(now)
       .filter(cookie => !cookie.httpOnly)
-      .map(({ name, value, path, expires, secure }) => ({ name, value, path, expires, secure }));
+      .map(({ name, value, path, expires, secure }) => ({ name: textOf(name), value: textOf(value), path: textOf(path), expires, secure }));
   }
 
   /** Replaces the script-visible cookies with the IDE's view, keeping nothing else. */
   replaceScriptCookies(cookies: readonly ScriptCookie[], now = Date.now()): void {
     this.cookies.clear();
     for (const cookie of cookies) {
-      this.cookies.set(`${cookie.name}\n${cookie.path}`, { ...cookie, httpOnly: false, sameSite: null, created: now });
+      const name = lettersOf(cookie.name);
+      const path = lettersOf(cookie.path);
+      this.cookies.set(`${name}\n${path}`, { ...cookie, name, path, value: lettersOf(cookie.value), httpOnly: false, sameSite: null, created: now });
     }
     this.scriptVersion++;
   }

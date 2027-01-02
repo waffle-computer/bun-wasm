@@ -1,0 +1,17 @@
+["60000 bytes",60000,0,5]
+"60000 bytes got the first message"
+["120000 bytes",120000,0,5]
+"120000 bytes got the first message"
+["1048576 bytes",1048576,0,5]
+"1048576 bytes got the first message"
+["large",104857601,0,5]
+"large got the first message"
+given away: true
+["with a port",5242880,0,5]
+"with a port got the first message"
+with a port has its port
+["outer",0,2097152,3145728]
+["nested",3145728,2097152,3145728]
+"nested got the first message"
+"outer got the first message"
+the program waited: true 5242880

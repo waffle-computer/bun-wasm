@@ -1,10 +1,6 @@
 # Preview origins
 
-By default, a preview runs under the IDE's origin at `/__preview/<port>/`. An app that expects to
-own `/`, using root-relative assets, `fetch('/api')`, `history.pushState('/dashboard')`, or cookies
-on `/`, needs per-template fixes and shares the IDE's cookies and storage.
-
-With preview origins, each listening port in a workspace gets its own origin:
+Each port that a program in a workspace listens on gets an origin of its own:
 
 ```
 https://<id>-<port>-pv.<domain>/        https://k3q9...x2m4-5173-pv.waffleos.dev/
@@ -13,7 +9,6 @@ https://<id>-<port>-pv.<domain>/        https://k3q9...x2m4-5173-pv.waffleos.dev
 The app runs at `/` with its own cookies, storage, and service worker scope. The app needs no
 changes, and no request hits a remote server. A service worker on the preview origin relays
 requests over a `MessagePort`, a direct browser channel, to the IDE tab running the dev server.
-Mounted `/__preview/` previews stay the default without a preview domain.
 
 ## Try it locally
 
@@ -21,14 +16,12 @@ Mounted `/__preview/` previews stay the default without a preview domain.
 bun web/build.ts && bun web/serve.ts      # or the sandbox: ROOT=sandbox/dist bun web/serve.ts
 ```
 
-Open the printed address on `localhost` with `?preview-origin`. Previews load from
-`<id>-<port>-pv.localhost:<port>`, which browsers resolve locally. You can pass a domain, like
-`?preview-origin=app.localhost:4173` from `ide.app.localhost:4173`. The IDE honors `?preview-origin`
-only on `.test` or loopback hosts like `localhost`, `127.0.0.1`, and `[::1]`, and only for preview
-domains under `localhost` or `.test`. Because the IDE gives each preview origin a channel to its dev
-server, URL parameters cannot pick public hosts. Set a public domain at build time with
-`BUN_WASM_PREVIEW_ORIGIN=waffleos.dev bun web/build.ts`. `site/build.ts` sets it from
-`site/wrangler.preview.jsonc`.
+Previews load from `<id>-<port>-pv.localhost:<port>`, which browsers resolve to this computer. You can pass
+another local domain, like `?preview-origin=app.localhost:4173` from `ide.app.localhost:4173`. The page takes one only
+on `.test` or loopback hosts like `localhost`, `127.0.0.1` and `[::1]`, and only a domain under `localhost` or `.test`.
+Because the page gives each preview origin a channel to its dev server, a parameter cannot name a public host. Set a
+public domain at build time with `BUN_WASM_PREVIEW_ORIGIN=waffleos.dev bun web/build.ts`. `site/build.ts` sets it from
+`site/wrangler.preview.jsonc`. A page on another host without a domain has no previews, and says so.
 
 ## How a request travels
 
@@ -96,9 +89,9 @@ The jar records `SameSite` without enforcing it because a preview is always firs
 ## Names
 
 The `<id>` label is the 52-character lowercase base32 SHA-256 hash of the IDE origin and workspace
-identity. Persistent sandbox workspaces store a random UUID in `~/.bun-wasm/preview-identity`, so
-all tabs compute the same origins and deleting the workspace resets its origins and cookies. Memory
-workspaces and the playground use the tab's identity.
+identity. Each sandbox project keeps a random UUID in its `.sandbox-preview` file, so its previews
+have the same origins and cookies after a reload, share them with no other project, and get new ones
+when the project starts over from its template. The playground uses the tab's identity.
 
 ## New tabs
 
@@ -117,6 +110,11 @@ script restores the link's `href` right after. Custom wrapper pages must read th
 the `url` query parameter, as `showPreviewFrame` does.
 
 ## Hosting
+
+Whoever hosts the page needs a domain for its previews, with a wildcard DNS record and a certificate for
+`*.<domain>`, and builds the page with `BUN_WASM_PREVIEW_ORIGIN=<domain>`. On your own computer `*.localhost`
+needs neither. Previews never run on the page's own origin: an app there could read what the page has stored
+and reach its runtime.
 
 `handlePreviewOriginRequest` serves four fixed files for preview hosts and nothing else:
 
@@ -204,8 +202,7 @@ worker skips injection and leaves the policies unchanged. The page still loads, 
 ## Limits
 
 - Web Workers inside a preview cannot open WebSockets to the dev server yet.
-- Unlike mounted previews, preview origins do not use a loading page to hold open responses slower
-  than WebKit's service-worker fetch limit, about 70 seconds before headers.
+- In WebKit an answer has to begin within about 70 seconds, the limit for a service worker's `fetch`.
 - The preview blocks the app from registering its own service worker because the preview worker
   handles every request.
 - Tabs the app opens load the IDE wrapper page on another origin, so the app cannot script them. The
@@ -214,10 +211,9 @@ worker skips injection and leaves the policies unchanged. The page still loads, 
   Forms with `target="_blank"`, the context menu's "open link in new
   tab", and later navigations of an `about:blank` popup hit the preview origin directly and get the
   `403` page. A `target="_top"` link navigates the IDE tab itself.
-- The older loopback host enabled by `?root-previews` and `PREVIEW_ORIGINS=1` stays unchanged for
-  native runs that use it.
 
-Tests live in `web/tests/preview-origin-*.test.ts` and
-`scripts/isolated-preview-origins-browser.test.ts` for Chromium, Firefox, and WebKit across
-same-site, cross-site, and public-shaped hostnames. The browser test reads preview documents through
-a `postMessage` probe in the app because Playwright does not see every preview frame in Firefox.
+Tests live in `web/tests/preview-origin-*.test.ts` and `tests/browser/playground/preview-cases.ts`,
+which `bun tests/browser/playground/run.ts` runs in Chromium, Firefox or WebKit. The page is at
+`localhost` there, another site than its previews. With `--public`, for Chromium only, both are parts of
+one site with a made-up name, over HTTPS. The cases read a previewed document through messages, because
+Playwright doesn't see every preview frame in Firefox.

@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/require-ts-stack-positions",
-  "engines": ["quickjs", "jsc", "browser"]
-}

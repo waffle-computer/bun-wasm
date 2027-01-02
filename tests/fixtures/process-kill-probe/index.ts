@@ -24,7 +24,7 @@ try {
   assert.equal(probeCode(sibling.pid), "ok");
   assert.equal(probeCode(999999), "ESRCH");
 
-  // Direct child of root must see EPERM (not ESRCH) when probing process.ppid (logical PID 1).
+  // Processes of the same user may signal each other, whoever started them.
   const direct = Bun.spawn([process.execPath, "-e", `
     function probe(pid) {
       try {
@@ -53,12 +53,12 @@ try {
   assert.deepEqual(directResult, {
     self: "ok",
     ppid: process.pid,
-    parent: "EPERM",
-    sibling: "EPERM",
+    parent: "ok",
+    sibling: "ok",
     missing: "ESRCH",
   });
 
-  // A worker_threads.Worker shares process.pid; its private execution handle must report ESRCH.
+  // A worker_threads.Worker shares process.pid.
   const worker = new Worker(`
     const { parentPort } = require("node:worker_threads");
     function probe(pid) {
@@ -77,18 +77,6 @@ try {
       worker.once("error", reject);
     });
     assert.deepEqual(workerInfo, { pid: process.pid, self: "ok" });
-    const afterWorker = Bun.spawn([process.execPath, "-e", ""], {
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 10000,
-      killSignal: "SIGKILL",
-    });
-    assert.equal(await afterWorker.exited, 0);
-    // Between direct.pid and afterWorker.pid lies the live worker's private execution handle.
-    assert.ok(afterWorker.pid > direct.pid + 1);
-    for (let handle = direct.pid + 1; handle < afterWorker.pid; handle++) {
-      assert.equal(probeCode(handle), "ESRCH");
-    }
     assert.equal(probeCode(process.pid), "ok");
     worker.postMessage("stop");
     await new Promise<void>((resolve) => worker.once("exit", () => resolve()));
@@ -130,8 +118,8 @@ try {
     };
     assert.deepEqual(result, {
       self: "ok",
-      parent: "EPERM",
-      sibling: "EPERM",
+      parent: "ok",
+      sibling: "ok",
       missing: "ESRCH",
     });
     // Probing a live child succeeds without ending it.
@@ -150,7 +138,7 @@ try {
   sibling.stdin.end();
   assert.equal(await sibling.exited, 0);
   assert.equal(probeCode(sibling.pid), "ESRCH");
-  console.log("process.kill(pid, 0): ok, EPERM, ESRCH");
+  console.log("process.kill(pid, 0): ok, ESRCH");
 } finally {
   sibling.kill("SIGKILL");
   await sibling.exited;

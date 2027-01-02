@@ -1,11 +1,9 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { createRelayConnect } from "@waffle-os/relay";
 import { createRuntime as scopedRuntime } from "@waffle-os/runtime";
 import { createRuntime as aliasedRuntime } from "waffle";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { browserBuildConfig, resolveRuntimePackage } from "./browser-build";
 import { stageReleasePackages, verifyStagedResolutions } from "./ci-stage-release-packages";
 import release from "./waffle-release-inputs.json";
 import { waffleRuntimeName } from "./waffle-release-inputs";
@@ -61,9 +59,8 @@ function cleanup(): Promise<void> {
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => { void cleanup().finally(() => process.exit(1)); });
 
-test("the root install shares a runtime between the relay and the legacy peer", () => {
+test("both names of the runtime lead to one package", () => {
   expect(scopedRuntime).toBe(aliasedRuntime);
-  expect(typeof createRelayConnect).toBe("function");
 });
 
 test("a clean consumer installs prepared Waffle Node exports without lifecycle scripts", async () => {
@@ -116,63 +113,34 @@ test("a clean consumer installs prepared Waffle Node exports without lifecycle s
     const script = `
       import assert from "node:assert/strict";
       import { realpathSync } from "node:fs";
-      import { createRequire } from "node:module";
-      const require = createRequire(import.meta.url);
       const runtime = realpathSync("node_modules/waffle/package.json");
       assert.equal(realpathSync("node_modules/@waffle-os/runtime/package.json"), runtime);
       const alias = await import("waffle");
       const scoped = await import("@waffle-os/runtime");
       assert.equal(alias.createRuntime, scoped.createRuntime);
-      const relay = createRequire(require.resolve("@waffle-os/relay"));
-      const shell = createRequire(require.resolve("bash-web"));
-      assert.equal(relay.resolve("@waffle-os/runtime"), shell.resolve("@waffle-os/runtime"));
-      assert.equal(typeof (await import("@waffle-os/relay")).createRelayConnect, "function");
       for (const specifier of ${JSON.stringify(specifiers)}) await import(specifier);
       for (const specifier of ${JSON.stringify(browserOnlySpecifiers)}) {
         await assert.rejects(import(specifier), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
       }
-      const { Wasi } = await import("waffle/adapter/node");
-      const text = value => [value.length].concat(Array.from(new TextEncoder().encode(value)));
-      const section = (id, bytes) => [id, bytes.length].concat(bytes);
-      const module = new WebAssembly.Module(Uint8Array.from(
-        [0, 97, 115, 109, 1, 0, 0, 0].concat(
-          section(1, [1, 0x60, 0, 1, 0x7f]),
-          section(2, [1].concat(text("runtime_fs"), text("watch_ready"), [0, 0])),
-          section(7, [1].concat(text("ready"), [0, 0])),
-        ),
-      ));
-      assert.throws(() => new WebAssembly.Instance(module, { runtime_fs: {} }), WebAssembly.LinkError);
-      const wasi = new Wasi({ args: [], env: {}, fs: {}, preopens: {}, stdout() {}, stderr() {}, sleep() {} });
-      const instance = new WebAssembly.Instance(module, wasi.imports(module));
-      assert.equal(instance.exports.ready(), 0);
+      // (module (import "wasi_snapshot_preview1" "proc_exit" (func (param i32)))
+      //   (memory (export "memory") 1) (func (export "_start") i32.const 7 call 0))
+      const source = Buffer.from("AGFzbQEAAAABCAJgAX8AYAAAAiQBFndhc2lfc25hcHNob3RfcHJldmlldzEJcHJvY19leGl0AAADAgEBBQMBAAEHEwIGbWVtb3J5AgAGX3N0YXJ0AAEKCAEGAEEHEAAL", "base64");
+      assert.throws(() => new WebAssembly.Instance(new WebAssembly.Module(source), { wasi_snapshot_preview1: {} }), WebAssembly.LinkError);
+      const system = scoped.createRuntime();
+      try {
+        await system.programs.ready;
+        system.registerProgram("/probe", { source });
+        const { exit } = await system.run("/probe");
+        assert.equal(exit.kind, "exited");
+        assert.equal(exit.code, 7);
+      } finally {
+        await system.dispose();
+      }
     `;
-    await expect(run("node", ["--input-type=module", "--eval", script], consumer)).resolves.toBeString();
+    await run("node", ["--input-type=module", "--eval", script], consumer);
     expect(existsSync(join(root, "runtime"))).toBe(false);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     scratches.delete(scratch);
   }
 }, 270_000);
-
-test("browser builds resolve Waffle through the installed consumer package", async () => {
-  const root = resolve(import.meta.dir, "..");
-  const scratch = mkdtempSync(join(process.env.TMPDIR ?? (existsSync("/work/tmp") ? "/work/tmp" : tmpdir()), "bun-wasm-waffle-build-"));
-  scratches.add(scratch);
-  try {
-    const entry = join(root, "web/src/main.ts");
-    const installed = resolveRuntimePackage(entry);
-    expect(installed.metadata.name).toBe(waffleRuntimeName);
-    expect(installed.source("@waffle-os/runtime/adapter/worker")).toBe(installed.source("waffle/adapter/worker"));
-    expect(installed.relativeInput(installed.source("waffle/adapter/worker"))).toBe("adapter/worker.ts");
-    const { outdir: _outdir, ...config } = browserBuildConfig([entry], join(scratch, "dist"), { runtimeWorker: true });
-    const result = await Bun.build(config);
-    if (!result.success) throw new Error(result.logs.map(String).join("\n"));
-    const inputs = Object.keys(result.metafile!.inputs);
-    expect(inputs.some(input => installed.relativeInput(input)?.startsWith("core/"))).toBe(true);
-    // No copy of the retired in-repo runtime/ tree; installed packages (bash-web's src/runtime/) are fine.
-    expect(inputs.some(input => !input.includes("node_modules/") && input.split("/").includes("runtime"))).toBe(false);
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-    scratches.delete(scratch);
-  }
-});

@@ -17,6 +17,6 @@ Limits: `blobFrom` and `fileFrom` in node-fetch call `Promise.$resolve`, a JSC p
 | --- | --- | --- |
 | [`crates/bunwasm-runtime/generated/builtins/196.js` to `199.js`](#bun-thirdparty-fetch-builtins) | Port | Bun's generated thirdparty fetch modules, unchanged. |
 | [`src/js/bun_provided_internals.ts`](#bun-thirdparty-fetch-builtins) | Port | `_ReadableFromWeb` and `nodeClientTlsToNative`, adapted from Bun over bun-wasm's `node:stream`. |
-| [Resolver names, registry entries, binding hooks and `runtimeProvided` entries](#bun-thirdparty-fetch-builtins) | Host feature | Original glue that resolves the four package names to Bun's modules on every engine. |
+| [Resolver names, registry entries, binding hooks and `runtimeProvided` entries](#bun-thirdparty-fetch-builtins) | Host feature | Original glue that resolves the four package names to Bun's modules in the browser. |
 
 [Ledger scope and pinned revisions](scope.md).

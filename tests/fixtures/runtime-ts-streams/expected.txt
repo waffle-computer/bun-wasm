@@ -1,4 +1,4 @@
-conversion and property-read order
+conversion and property reads, each once
 coercion and getter error identity
 dictionary and label validation
 views, BOM, split bytes and flush

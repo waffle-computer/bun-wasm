@@ -1,7 +1,7 @@
 export {};
 declare global {
 namespace BunWasm {
-  type ImportMode = "inferred" | "text";
+  type ImportMode = import("./import_mode_types").ImportMode;
   type ImportJob<T> = (specifier: string, mode: ImportMode, resolve: (value: T) => void, reject: (error: unknown) => void) => void;
   interface ImportRequests {
     request<T>(specifier: unknown, options: unknown, load: ImportJob<T>): Promise<T>;

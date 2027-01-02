@@ -240,7 +240,7 @@ export async function readHtml(response: Response, signal: AbortSignal): Promise
     throw error;
   } finally {
     signal.removeEventListener("abort", abort);
-    reader.releaseLock();
+    // No `releaseLock()`: see `src/program-files.ts`.
   }
 }
 

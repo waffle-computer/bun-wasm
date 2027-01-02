@@ -1,0 +1,20 @@
+// Bun's own node:test, on the runner of `bun test`.
+import test, {describe,it,mock,before,after,beforeEach,afterEach,snapshot,getTestContext,run} from "node:test"; import assert from "node:assert";
+const log=[];
+before(()=>log.push("before")); after(()=>console.log("log",log.join()));
+beforeEach(()=>log.push("be"));
+test("sync",t=>{assert.equal(t.name,"sync");t.diagnostic("hi");log.push("sync")});
+test("async",async t=>{await 1; await t.test("sub",()=>{log.push("sub")}); log.push("async")});
+test("cb",(t,done)=>setTimeout(done,5));
+test("skip opt",{skip:true},()=>{throw 1}); test("todo opt",{todo:"later"},()=>{throw new Error("todo")}); test.skip("skip fn"); test.todo("todo fn");
+test("runtime skip",t=>{t.skip("no")}); test("runtime todo",t=>{t.todo("no")});
+test("plan",t=>{t.plan(2);t.assert.ok(1);t.assert.equal(1,1)});
+test("plan bad",t=>{t.plan(2);t.assert.ok(1)});
+test("fails",()=>{assert.strictEqual(1,2)});
+test("sub fails",async t=>{await t.test("inner",()=>{throw new Error("inner")})});
+test("timeout",{timeout:20},()=>new Promise(r=>setTimeout(r,200)));
+describe("suite",()=>{ beforeEach(()=>log.push("sbe")); it("a",()=>{log.push("a")}); it("b",()=>{}); describe("nested",()=>{it("c",()=>{})}) });
+test("mock fn",()=>{const f=mock.fn((a,b)=>a+b);assert.equal(f(1,2),3);assert.equal(f.mock.callCount(),1);assert.deepEqual(f.mock.calls[0].arguments,[1,2]);const o={m(){return 1}};mock.method(o,"m",()=>2);assert.equal(o.m(),2);mock.restoreAll();assert.equal(o.m(),1)});
+test("mock timers",t=>{t.mock.timers.enable({apis:["setTimeout","Date"]});let n=0;setTimeout(()=>n++,1000);t.mock.timers.tick(999);assert.equal(n,0);t.mock.timers.tick(1);assert.equal(n,1);assert.equal(Date.now(),1000)});
+test("ctx",t=>{assert.equal(getTestContext()?.name,"ctx");assert.ok(t.signal instanceof AbortSignal);assert.equal(t.fullName,"ctx")});
+test("snap",t=>{try{snapshot.setResolveSnapshotPath(()=>{})}catch(e){assert.equal(e.code,"ERR_NOT_IMPLEMENTED")}});

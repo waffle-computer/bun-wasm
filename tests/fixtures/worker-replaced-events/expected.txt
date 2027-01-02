@@ -1,0 +1,15 @@
+a worker that replaced them: [ "from the parent", "through a port of its own" ]
+exit: 0
+with their stack: true
+copies: [ "true AbortError: late", "refused by DataCloneError, true", "refused by DataCloneError, true" ]
+a port: {
+  map: Map(1) {
+    1: 2n,
+  },
+}
+closed
+a web worker: [ "to a web worker", "back" ]
+refused: [ true, "InvalidStateError", 11 ]
+refused: [ true, "InvalidAccessError", 15 ]
+a socket: echo hello
+the program keeps its own: true

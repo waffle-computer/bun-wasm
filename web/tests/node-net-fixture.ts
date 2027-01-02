@@ -4,33 +4,19 @@ import { existsSync, readFileSync } from "node:fs";
 import type * as NodeNet from "node:net";
 import { STATUS_CODES } from "node:http";
 import type * as NodeHttp from "node:http";
-import { Readable, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
+import { Readable, Stream, Writable, Duplex, getDefaultHighWaterMark } from "node:stream";
 import { runInNewContext } from "node:vm";
-import { NetHost } from "../src/net/host";
-import { createRing } from "../src/net/ring";
+import { runtimeInternal } from "../../scripts/runtime-module";
+import { fakeNetwork } from "./network-fake";
 
-// Real Node adapters, waiter scheduler, streams and Waffle TCP pipes.
-// No host ports or workers are opened.
-export function networkFixture(overrides: Record<string, unknown> = {}) {
-  const host = new NetHost(createRing(), () => {});
-  const closed: number[] = [];
-  const natives = host.engineNet().natives;
-  const invoke = (name: string, ...args: unknown[]): unknown => {
-    const fn = natives[name];
-    if (!fn) throw new Error(`Missing native ${name}`);
-    return Reflect.apply(fn, null, args);
-  };
-  const native = new Proxy({ hostCaps: { connect: true }, wake() {}, getAsyncContext: () => undefined }, {
-    get(target, name: string) {
-      if (name in overrides) return overrides[name];
-      if (name === "latin1Decode") return (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1");
-      if (name === "cwd") return () => "/work/project";
-      if (name in target) return Reflect.get(target, name);
-      if (name === "hostClose") return (handle: number) => { closed.push(handle); return invoke(name, handle); };
-      return (...args: unknown[]) => invoke(name, ...args);
-    },
-  });
-  const cache = new Map<string, unknown>();
+// The real node:net and node:http, waiter scheduler and streams over a network in memory.
+export function networkFixture() {
+  const network = fakeNetwork();
+  const native = Object.assign({
+    wake() {}, getAsyncContext: () => undefined, cwd: () => "/work/project",
+    latin1Decode: (bytes: Uint8Array) => Buffer.from(bytes).toString("latin1"),
+  }, network.natives);
+  const cache = new Map<string, unknown>([["node_checks", runtimeInternal().require("node_checks")]]);
   const internal = {
     primordials: { Boolean },
     native, web: { Request, Response, Headers }, builtinFactories: {}, nextTick: queueMicrotask,
@@ -39,7 +25,7 @@ export function networkFixture(overrides: Record<string, unknown> = {}) {
     ioPending: () => 0, pumpIo: () => false,
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => fn.apply(receiver, args),
     builtin: (name: string) => {
-      if (name === "node:stream") return { Readable, Writable, Duplex, getDefaultHighWaterMark: () => getDefaultHighWaterMark(false) };
+      if (name === "node:stream") return Object.assign(class extends Stream {}, { Readable, Writable, Duplex, getDefaultHighWaterMark: () => getDefaultHighWaterMark(false) });
       if (name === "node:net") return net;
       if (name === "node:http") return { ...http, STATUS_CODES, maxHeaderSize: 16384 };
       throw new Error(`Unexpected builtin ${name}`);
@@ -82,5 +68,5 @@ export function networkFixture(overrides: Record<string, unknown> = {}) {
     if (!address || typeof address === "string") throw new Error("Missing TCP listener address");
     return address.port;
   }
-  return { net, http, own, pump, dispose, closed, port, invoke };
+  return { net, http, own, pump, dispose, port, closed: network.closed, paths: network.paths, pathCalls: network.pathCalls };
 }

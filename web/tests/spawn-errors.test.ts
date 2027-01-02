@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { service, load } from "../../scripts/spawn-runtime-proc-fixture.ts";
 
-// Synchronous runtime_proc admission failures. Registry/worker startup failures arrive later;
-// those are separately exercised below through the typed wait result.
+// The kernel answers a start that cannot happen from the start itself, so there is never a child.
 function fixture(failure: "ENOENT" | "EACCES" = "ENOENT") {
   const fake = service({ failSpawn: failure === "ENOENT" ? -44 : -2 });
   const { module: api } = load(fake);
@@ -135,67 +134,36 @@ const startupErrors = [
 ] as const;
 
 for (const [code, wasiErrno, errno] of startupErrors) {
-  function startupFixture() {
-    const fake = service({ onSpawn(child) { fake.select(child, [2, wasiErrno]); fake.publish(child); } });
-    let waits = 0;
-    const wait = fake.native.procWait;
-    fake.native.procWait = (pid: number) => { waits++; return wait(pid); };
-    return { fake, ...load(fake), waits: () => waits };
-  }
-  test(`Bun asynchronous ${code} startup rejects with typed errno and releases every capability`, async () => {
-    const { fake, module: api, pump, waits } = startupFixture();
-    const exits: unknown[][] = [];
-    const child = api.spawn(["/bin/bun", "argument"], { stdin: "pipe", stderr: "pipe", detached: true,
-      onExit(...args: unknown[]) { exits.push(args); } });
-    const failure = child.exited.catch((error: unknown) => error);
-    await pump();
-    expect(await failure).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawn" });
-    expect(exits).toHaveLength(1);
-    expect(exits[0]!.slice(1, 3)).toEqual([null, null]);
-    expect(exits[0]![3]).toMatchObject({ code, errno });
-    expect(child.exitCode).toBeNull(); expect(child.signalCode).toBeNull();
-    expect(await child.stdout.text()).toBe(""); expect(await child.stderr.text()).toBe("");
-    expect(waits()).toBe(1); expect(fake.open()).toBe(0);
-    expect(fake.calls.filter(call => call.startsWith("kill"))).toEqual([]);
-    expect(fake.calls.filter(call => call === "reap")).toHaveLength(1);
-  });
-  test(`Bun synchronous ${code} startup throws after cleanup and Node preserves error metadata`, () => {
-    for (const node of [false, true]) {
-      const { fake, module: api, waits } = startupFixture();
-      if (node) {
-        const result = api.nodeChildProcess().spawnSync("/bin/bun", ["argument"], { detached: true });
-        expect(result.error).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawnSync /bin/bun", spawnargs: ["argument"] });
-        expect(result.status).toBeNull(); expect(result.signal).toBeNull();
-      } else {
-        let failure: unknown;
-        try { api.spawnSync(["/bin/bun", "argument"], { detached: true }); } catch (error) { failure = error; }
-        expect(failure).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawn" });
-      }
-      expect(waits()).toBe(1); expect(fake.open()).toBe(0);
-      expect(fake.calls.filter(call => call.startsWith("kill"))).toEqual([]);
+  test(`Bun.spawn and Bun.spawnSync throw ${code} and release every descriptor`, () => {
+    for (const method of ["spawn", "spawnSync"]) {
+      const fake = service({ failSpawn: -wasiErrno });
+      const { module: api, waiters } = load(fake);
+      let failure: unknown;
+      try { api[method](["/bin/bun", "argument"], { stderr: "pipe", detached: true }); } catch (error) { failure = error; }
+      expect(failure).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawn" });
+      expect(waiters).toEqual([]); expect(fake.open()).toBe(0);
+      expect(fake.calls).toEqual(["spawn"]);
     }
   });
-  test(`Node asynchronous ${code} startup emits error then close and never exit`, async () => {
-    const { fake, module: api, pump } = startupFixture();
+  test(`Node spawnSync returns ${code} with the arguments of the start`, () => {
+    const fake = service({ failSpawn: -wasiErrno });
+    const result = load(fake).module.nodeChildProcess().spawnSync("/bin/bun", ["argument"], { detached: true });
+    expect(result.error).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawnSync /bin/bun", spawnargs: ["argument"] });
+    expect(result.status).toBeNull(); expect(result.signal).toBeNull();
+    expect(fake.open()).toBe(0); expect(fake.calls).toEqual(["spawn"]);
+  });
+  test(`Node spawn emits ${code} as error and then close, never spawn or exit`, async () => {
+    const fake = service({ failSpawn: -wasiErrno });
+    const { module: api } = load(fake);
     const events: string[] = [];
     const child = api.nodeChildProcess().spawn("/bin/bun", ["argument"]);
     let failure: unknown;
-    for (const event of ["exit", "error", "close"]) child.on(event, () => events.push(event));
+    for (const event of ["spawn", "exit", "error", "close"]) child.on(event, () => events.push(event));
     child.on("error", (error: unknown) => { failure = error; });
-    const closed = new Promise(resolve => child.once("close", (code: number, signal: string | null) => resolve([code, signal])));
-    await pump();
-    expect(await closed).toEqual([errno, null]);
+    const closed = await new Promise(resolve => child.once("close", (status: number, signal: string | null) => resolve([status, signal])));
+    expect(closed).toEqual([errno, null]);
     expect(failure).toMatchObject({ code, errno, path: "/bin/bun", syscall: "spawn /bin/bun", spawnargs: ["argument"] });
     expect(events).toEqual(["error", "close"]); expect(child.exitCode).toBe(errno); expect(fake.open()).toBe(0);
-  });
-  test(`asynchronous ${code} startup emits error/close, not spawn/exit`, async () => {
-    const { fake, module: api, pump } = startupFixture();
-    const events: string[] = [];
-    const child = api.nodeChildProcess().spawn("/bin/bun", ["argument"]);
-    for (const event of ["spawn", "exit", "error", "close"]) child.on(event, () => events.push(event));
-    const closed = new Promise(resolve => child.once("close", resolve));
-    await pump(); await closed;
-    expect(events).toEqual(["error", "close"]); expect(fake.open()).toBe(0);
   });
 }
 
@@ -217,29 +185,23 @@ for (const code of [126, 127]) test(`real guest exit ${code} stays an ordinary B
   }
 });
 
-test("Node spawn waits for entry, then allows stdin from its spawn listener without output or completion", async () => {
-  const fake = service({ deferStart: true });
-  const { module: api, waiters, pumpTurn, pump } = load(fake);
+test("Node spawn announces the child before its output or its end, and its listener can write to it", async () => {
+  const fake = service();
+  const { module: api, pumpTurn, pump } = load(fake);
   const events: string[] = [];
   const child = api.nodeChildProcess().spawn("/bin/bun", ["read-stdin"]);
   child.on("error", (error: unknown) => { throw error; });
   child.on("spawn", () => { events.push("spawn"); child.stdin.end("from-spawn"); });
   child.on("exit", () => events.push("exit"));
   const closed = new Promise(resolve => child.once("close", () => { events.push("close"); resolve(undefined); }));
-  const admitted = Array.from(fake.children.values())[0]!;
-  pumpTurn(); await Promise.resolve();
+  const started = Array.from(fake.children.values())[0]!;
   expect(events).toEqual([]);
-  const subscriptions = new DataView(waiters[0]!.subscriptions!().buffer);
-  const kinds = Array.from({ length: subscriptions.byteLength / 16 }, (_, index) => subscriptions.getUint32(index * 16, true));
-  expect(kinds).toContain(6);
-  admitted.started = true;
-  pumpTurn(); await Promise.resolve();
+  await Promise.resolve();
   expect(events).toEqual(["spawn"]);
-  expect(fake.childRead(admitted, 0)).toBe("from-spawn");
-  expect(admitted.status).toBeNull();
-  const afterStart = waiters[0]!.subscriptions!();
-  expect(Array.from({ length: afterStart.length / 16 }, (_, index) => new DataView(afterStart.buffer).getUint32(index * 16, true))).not.toContain(6);
-  fake.exit(admitted, 0);
+  pumpTurn(); await Promise.resolve();
+  expect(fake.childRead(started, 0)).toBe("from-spawn");
+  expect(started.status).toBeNull();
+  fake.exit(started, 0);
   await pump(); await closed;
   expect(events).toEqual(["spawn", "exit", "close"]);
   expect(fake.open()).toBe(0);

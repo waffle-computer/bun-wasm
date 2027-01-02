@@ -137,12 +137,19 @@
       emit(native.writeStdout, renderTable(data, columns, colors().stdout));
     },
     clear() {},
+    // Bun's do nothing either while no debugger is attached.
+    record() {},
+    recordEnd() {},
+    screenshot() {},
+    takeHeapSnapshot: () => internal.require("unsupported").thrower("console.takeHeapSnapshot", "a browser does not show its heap")(),
     profile() {},
     profileEnd() {},
     timeStamp() {},
+    // The only one here that tells of an error, as in Bun.
     write(...args: unknown[]) {
-      for (const a of args) native.writeStdout(typeof a === "string" ? a : internal.toUint8(a));
+      for (const a of args) native.writeStdout(typeof a === "string" ? a : internal.toUint8(a), true);
     },
+    [Symbol.asyncIterator](this: object) { return internal.require("console_lines")(this); },
   };
 
   // --- console.table: Bun's box-drawing layout ------------------------------

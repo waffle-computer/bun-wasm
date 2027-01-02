@@ -37,3 +37,37 @@ try { assert.throws(() => fs.readSync(writeonly, Buffer.alloc(65536)), { code: "
 finally { fs.closeSync(writeonly); }
 assert.throws(() => fs.readFileSync(2147483647), { code: "EBADF" });
 console.log("regular tail, EOF, stream position and descriptor errors passed");
+
+// Exercise both the cursor and positional paths across multiple native reads.
+const piece = 1 << 20;
+const data = Buffer.alloc(4 * piece);
+for (let i = 0; i < data.length; i++) data[i] = i % 251;
+fs.writeFileSync(path, data);
+const input = fs.openSync(path, "r");
+try {
+  const target = Buffer.alloc(data.length + 5, 0x9d);
+  assert.equal(fs.readSync(input, target, 0, target.length, 0), data.length);
+  assert(target.subarray(0, data.length).equals(data));
+  assert(target.subarray(data.length).every(value => value === 0x9d));
+  const cursor = Buffer.alloc(2 * piece);
+  for (const offset of [0, cursor.length]) {
+    assert.equal(fs.readSync(input, cursor, 0, cursor.length, null), cursor.length);
+    assert(cursor.equals(data.subarray(offset, offset + cursor.length)));
+  }
+  let synchronous = true;
+  const done = new Promise<void>((resolve, reject) => {
+    fs.read(input, target, 0, data.length, piece, (error, count, returned) => {
+      if (error) return reject(error);
+      assert.equal(synchronous, false);
+      assert.equal(returned, target);
+      assert.equal(count, data.length - piece);
+      assert(target.subarray(0, count).equals(data.subarray(piece)));
+      resolve();
+    });
+  });
+  synchronous = false;
+  await done;
+  const view = new DataView(target.buffer, target.byteOffset + 7, piece + 3);
+  assert.equal(fs.readSync(input, view, 0, view.byteLength, 2 * piece), view.byteLength);
+  assert(target.subarray(7, 7 + view.byteLength).equals(data.subarray(2 * piece, 3 * piece + 3)));
+} finally { fs.closeSync(input); }

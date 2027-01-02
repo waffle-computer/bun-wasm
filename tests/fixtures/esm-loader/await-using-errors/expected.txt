@@ -1,0 +1,8 @@
+~b
+~a
+body (a over (b over body))
+~a
+dispose b
+~a
+number TypeError
+method TypeError

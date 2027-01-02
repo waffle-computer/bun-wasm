@@ -17,24 +17,18 @@
   const processBase: BunWasm.NodeEmitter = Object.create(EventEmitter.prototype);
   EventEmitter.call(processBase);
 
-  function errnoException(syscall: string) {
-    const err: Error & { code?: string; errno?: number; syscall?: string } = new Error(`ENOSYS: function not implemented, ${syscall}`);
-    err.code = "ENOSYS";
-    err.errno = -38;
-    err.syscall = syscall;
-    return err;
-  }
-
-  // runtime_proc.signal and runtime_proc.kill report negated WASI errnos: -28 EINVAL,
-  // -52 ENOSYS, -58 ENOTSUP, -63 EPERM, and -71 ESRCH. Node reports the same codes from
+  // The signal natives answer negated WASI errnos. Node reports the same codes from
   // uv_signal_start and kill, with libuv's errno values.
+  const NO_SUCH_PROCESS = -71;
   const signalErrors: Record<number, readonly [string, number]> = {
     [-28]: ["EINVAL", -22],
-    [-52]: ["ENOSYS", -38],
-    [-58]: ["ENOTSUP", -95],
     [-63]: ["EPERM", -1],
-    [-71]: ["ESRCH", -3],
+    [NO_SUCH_PROCESS]: ["ESRCH", -3],
   };
+  /** Beyond it a number is no process ID, and would lose bits on its way to the kernel. */
+  const MAX_PID = 0x7fffffff;
+  /** What a shell says of a process that SIGABRT has ended. */
+  const ABORT_STATUS = 134;
   function signalFailure(result: number, syscall: string) {
     const [code, errno] = signalErrors[result] ?? ["EIO", -5];
     return Object.assign(new Error(`${syscall} ${code}`), { code, errno, syscall });
@@ -51,6 +45,8 @@
     return target;
   }
 
+  /** What Bun's process._kill returns for a pid that names no process. */
+  const NO_SUCH_PROCESS_ERRNO = 3;
   let execveWarned = false;
   let bindingWarned = false;
   let bindingConstants: object | undefined;
@@ -89,29 +85,10 @@
     if (key === "") return true;
     const text = `${value as string}`;
     target[key] = text;
-    if (key === "TZ") timeZoneChanged(text);
     if (internal.workerEnvChange) internal.workerEnvChange(key, text);
     return true;
   }
-  // Node's RealEnvStore::Set and ::Delete reset the time zone on every TZ write, on the main
-  // thread only (a worker's env is a map), and so does Bun. Updates another thread made
-  // to a shared environment do not, as in Bun. Names over 31 characters are ignored, as in Bun.
   const envTarget = native.env();
-  const workerProcess = Object.hasOwn(envTarget, "BUNWASM_WORKER_INIT");
-  // The engine answers with the zone ID ICU resolved (GMT and Etc/UTC are UTC, EST5EDT is
-  // America/New_York), and the Intl fallback takes that ID rather than the raw name.
-  function applyTimeZone(zone: string | undefined) {
-    let resolved = native.setTimeZone?.(zone ?? "");
-    // QuickJS has no zones of its own: time_zone.ts gives it one zone's offsets from the Intl
-    // fallback's zone data, read natively without loading that data (1 to 2 ms).
-    if (resolved === undefined && native.setLocalTimeOffsets) resolved = internal.require("time_zone")(zone ?? "");
-    if (typeof resolved === "string") internal.setIntlTimeZone?.(resolved);
-  }
-  function timeZoneChanged(zone: string | undefined) {
-    if (!workerProcess && !internal.envFromPeer) applyTimeZone(zone);
-  }
-  // The zone a process or worker starts with applies to the Intl fallback as well as to local time.
-  if (typeof envTarget.TZ === "string") applyTimeZone(envTarget.TZ);
   function defineError(message: string) {
     return Object.assign(new TypeError(message), { code: "ERR_INVALID_OBJECT_DEFINE_PROPERTY" });
   }
@@ -124,7 +101,6 @@
     },
     deleteProperty(target, key) {
       delete target[key];
-      if (key === "TZ") timeZoneChanged(undefined);
       if (typeof key === "string" && internal.workerEnvChange) internal.workerEnvChange(key, undefined);
       return true;
     },
@@ -170,29 +146,12 @@
   }
   hrtime.bigint = () => BigInt(Math.floor(internal.fakeTimers?.elapsedNanoseconds ?? native.nanoseconds()));
 
-  // A guest's resident memory is the core's linear memory, which every engine shares (on the
-  // Browser engine too, whose JS heap is the page's). The core reads its size directly, without
-  // the engine's heap counters; where it cannot, the engine record's figures stand in.
-  function residentBytes(usage?: ReturnType<BunWasm.Native["memoryUsage"]>) {
-    const linear = native.linearMemoryBytes?.();
-    if (typeof linear === "number") return linear;
-    const record = usage ?? native.memoryUsage();
-    return record.rss ?? record.wasmCapacity ?? 0;
-  }
-  // Node's five counters, as numbers. The engine's own extras stay readable but are not
-  // enumerable, so the result compares and prints like Node's and Bun's.
+  // The process owns its Wasm memory. The Worker supplies the JavaScript heap counters.
   function memoryUsage() {
-    const usage = native.memoryUsage();
-    const result = {
-      rss: residentBytes(usage), heapTotal: usage.heapTotal ?? 0, heapUsed: usage.heapUsed ?? 0,
-      external: usage.external ?? 0, arrayBuffers: usage.arrayBuffers ?? 0,
-    };
-    for (const key of ["arrayBufferCount", "wasmCapacity", "failedAllocation"] as const) {
-      if (key in usage) Object.defineProperty(result, key, { value: usage[key], writable: true, configurable: true, enumerable: false });
-    }
-    return result;
+    const { heapTotal, heapUsed, external, arrayBuffers } = native.memoryUsage();
+    return { rss: native.linearMemoryBytes(), heapTotal, heapUsed, external, arrayBuffers };
   }
-  memoryUsage.rss = () => residentBytes();
+  memoryUsage.rss = () => native.linearMemoryBytes();
 
   // Bun's lazily built process properties (PropertyCallback): the first read or write leaves an
   // ordinary writable data property behind.
@@ -257,8 +216,9 @@
 
   // stdout/stderr: synchronous writers with the bits of the stream API that
   // CLI programs actually touch.
+  let writerPrototype: object = EventEmitter.prototype;
   function makeWriter(fd: number) {
-    const streamBase: BunWasm.NodeEmitter = Object.create(EventEmitter.prototype);
+    const streamBase: BunWasm.NodeEmitter = Object.create(writerPrototype);
     EventEmitter.call(streamBase);
     const write = fd === 1 ? native.writeStdout : native.writeStderr;
     type Failure = { error: unknown; callbacks: BunWasm.ProcessWriteCallback[] };
@@ -276,9 +236,6 @@
       fd,
       writable: true,
       destroyed: false,
-      isTTY: native.isatty(fd),
-      columns: Number(env.COLUMNS) || 80,
-      rows: Number(env.LINES) || 24,
       write(chunk: unknown, encoding?: unknown, callback?: unknown) {
         if (typeof encoding === "function") callback = encoding;
         if (failure) {
@@ -286,8 +243,6 @@
           return false;
         }
         try {
-          // This API is synchronous: surface a buffered stdout failure to this write's
-          // callback/listener path, not to an unrelated later event-loop flush.
           write(typeof chunk === "string" ? chunk : internal.toUint8(chunk), true);
         } catch (error) {
           const pending: Failure = { error, callbacks: typeof callback === "function" ? [callback] : [] };
@@ -305,25 +260,58 @@
         if (typeof callback === "function") internal.nextTick(callback);
         return stream;
       },
+      readable: false,
       cork() {},
       uncork() {},
       setDefaultEncoding() {
         return stream;
       },
-      clearLine,
-      clearScreenDown,
-      cursorTo,
-      moveCursor,
-      getColorDepth: () => (stream.isTTY ? 8 : 1),
-      hasColors: () => stream.isTTY,
-      getWindowSize: () => [stream.columns, stream.rows],
+      destroy,
+      destroySoon: destroy,
       _writableState: { ended: false },
     });
+    /** As in Bun, these streams stay open, whatever closes them. */
+    function destroy(error?: unknown) {
+      internal.nextTick(() => {
+        if (error) stream.emit("error", error);
+        stream.emit("close");
+      });
+      return stream;
+    }
+    if (native.isatty(fd)) makeTerminal(stream);
     return stream;
   }
 
-  function makeReader() {
-    return internal.require("process_stdin")();
+  function makeTerminal(stream: BunWasm.ProcessWriter) {
+    const terminal = () => internal.builtin("node:tty").WriteStream.prototype;
+    Object.assign(stream, {
+      isTTY: true,
+      clearLine, clearScreenDown, cursorTo, moveCursor,
+      getColorDepth: (env?: unknown) => terminal().getColorDepth.call(stream, env),
+      hasColors: (count?: unknown, env?: unknown) => terminal().hasColors.call(stream, count, env),
+      getWindowSize: () => [stream.columns, stream.rows],
+    });
+    followSize(stream);
+  }
+
+  // The writers are no streams of node:fs, but answer to `instanceof` as those of Bun do. Only node:tty is worth the time
+  // that loading the streams takes, and it calls this.
+  internal.adoptWriters = prototype => {
+    writerPrototype = prototype;
+    for (const writer of [stdout, stderr]) if (writer) Object.setPrototypeOf(writer, prototype);
+  };
+
+  // As Bun's tty.WriteStream and getStdioWriteStream: the size is the terminal's own, whatever COLUMNS says.
+  function followSize(stream: BunWasm.ProcessWriter) {
+    const readSize = () => {
+      const size = native.terminalSize(stream.fd);
+      if (typeof size === "number" || (size[0] === stream.columns && size[1] === stream.rows)) return false;
+      [stream.columns, stream.rows] = size;
+      return true;
+    };
+    readSize();
+    stream._refreshSize = () => { if (readSize()) stream.emit("resize"); };
+    process.on("SIGWINCH", () => stream._refreshSize?.());
   }
 
   let stdout: BunWasm.ProcessWriter | undefined;
@@ -346,7 +334,7 @@
     signalNames.get(number)!.push(name);
   }
   const dispositions = new Map<number, number>();
-  // Signals whose disposition is "handled" (2): the only ones the host queues for pumpSignals.
+  // Signals whose disposition is "handled" (2): the only ones that pumpSignals gets.
   let handledSignals = 0;
   function publishSignalDisposition(number: number) {
     if (number === 9) return; // SIGKILL cannot acquire a handler or ignored disposition.
@@ -356,7 +344,7 @@
     const handled = signalNames.get(number)!.some((name) => processBase.listenerCount(name) > 0);
     const disposition = handled ? 2 : dispositions.get(number) === 1 ? 1 : 0;
     if ((dispositions.get(number) || 0) === disposition) return;
-    const result = native.hostSignal(number, disposition);
+    const result = native.signalDisposition(number, disposition);
     if (result < 0) throw signalFailure(result, "uv_signal_start");
     // Plain operators: guest code can replace globals such as Number.
     handledSignals += (disposition === 2 ? 1 : 0) - (dispositions.get(number) === 2 ? 1 : 0);
@@ -371,7 +359,7 @@
     } else if (Object.hasOwn(signals, name)) publishSignalDisposition(signals[name]);
   };
   // Publish the runtime's JS-only startup default before user code can write to stdio.
-  const startup = native.hostSignal(13, 1);
+  const startup = native.signalDisposition(13, 1);
   if (startup < 0) throw signalFailure(startup, "uv_signal_start");
   dispositions.set(13, 1);
   internal.pumpSignals = internal.require("process_signals")(processBase, signalNames, () => handledSignals > 0);
@@ -439,15 +427,19 @@
   }
   let finalization: ReturnType<typeof createFinalization> | undefined;
 
-  const [pid, ppid] = native.processIdentity();
+  // A Worker is a child process, but it shows the numbers of the program that it is a thread of.
+  const control = envTarget.BUNWASM_WORKER_CONTROL as string | undefined;
+  const thread = control ? JSON.parse(control) as { program: [number, number] } : undefined;
+  internal.programIdentity = () => thread?.program ?? native.processIdentity();
   const props = {
     title: "bun",
     version: `v${NODE_VERSION}`,
     versions: {
       node: NODE_VERSION,
       bun: info.version,
-      // Only the running engine names itself (quickjs, webkit, spidermonkey, hermes, or the
-      // Node host's v8), so `process.versions.quickjs` detects QuickJS and nothing else.
+      // The BoringSSL that scripts/sync-crypto.sh pins, and the OpenSSL that it says it is.
+      boringssl: "41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f",
+      openssl: "1.1.0",
       ...(native.engineVersion ? { [native.engineVersion[0]]: native.engineVersion[1] } : {}),
       modules: "147",
       wasi: "preview1",
@@ -462,13 +454,12 @@
     execPath: native.execPath(),
     env,
     loadEnvFile,
-    pid,
-    ppid,
+    pid: internal.programIdentity()[0],
     noDeprecation: false,
     isBun: true,
     browser: false,
     config: processConfig(),
-    features: { inspector: false, debug: false, uv: false, ipv6: false, tls_alpn: false, tls_sni: false, tls_ocsp: false, tls: false, cached_builtins: true, typescript: "transform" },
+    features: { inspector: false, debug: false, uv: false, ipv6: false, tls_alpn: false, tls_sni: false, tls_ocsp: false, tls: false, cached_builtins: true, openssl_is_boringssl: true, quic: false, require_module: true, typescript: "transform" },
     // Node's legacy and private members, as Bun stubs them (BunProcess.cpp processObjectTable).
     _getActiveRequests: () => [],
     _getActiveHandles: () => [],
@@ -489,6 +480,21 @@
     _stopProfilerIdleNotifier() {},
     moduleLoadList: [],
     _preload_modules: [],
+    _eval: undefined,
+    _kill: (pid: number, signal: number) => native.procKill(pid, signal) < 0 ? NO_SUCH_PROCESS_ERRNO : 0,
+    // Those of a child with an IPC channel, which child_ipc.ts sets.
+    channel: undefined,
+    connected: false,
+    disconnect: undefined,
+    send: undefined,
+    assert(value: unknown, message?: unknown) { internal.require("process_extras").assert(value, message); },
+    openStdin() {
+      const input = process.stdin as { resume(): void };
+      input.resume();
+      return input;
+    },
+    ref(value: unknown) { internal.require("process_extras").callRef(value, "ref"); },
+    unref(value: unknown) { internal.require("process_extras").callRef(value, "unref"); },
     cwd: () => native.cwd(),
     chdir: (dir: unknown) => native.chdir(internal.require("path").resolve(String(dir))),
     // Bun's Process_functionExit: set the code, emit 'exit' (which sets _exiting), then call
@@ -508,7 +514,14 @@
       internal.exitStarted = true;
       native.exit(byte);
     },
-    abort: () => { internal.traceExit("process.abort", 134); internal.exitStarted = true; native.exit(134); },
+    abort() {
+      if (!internal.require("worker_threads").isMainThread) {
+        throw Object.assign(new TypeError("process.abort() is not supported in workers"), { code: "ERR_WORKER_UNSUPPORTED_OPERATION" });
+      }
+      internal.traceExit("process.abort", ABORT_STATUS);
+      internal.exitStarted = true;
+      native.abort();
+    },
     // Bun's contract where the process image cannot be replaced (its Windows build):
     // workers are rejected first, then the main thread warns once and throws.
     execve() {
@@ -525,19 +538,9 @@
       if (!Number.isInteger(number) || number < 0 || number > 64) {
         throw Object.assign(new TypeError(`Unknown signal: ${signal}`), { code: "ERR_UNKNOWN_SIGNAL" });
       }
-      if (target === process.pid) {
-        if (number === 0) return true;
-        const result = native.hostSignal(number, 3);
-        if (result < 0) throw signalFailure(result, "kill");
-        return true;
-      }
-      if (number === 0 && target > 0) {
-        if (target > 0x7fffffff) throw signalFailure(-71, "kill");
-        const result = native.procProbeProcess(target);
-        if (result < 0) throw signalFailure(result, "kill");
-        return true;
-      }
-      throw errnoException("kill");
+      const result = Math.abs(target) > MAX_PID ? NO_SUCH_PROCESS : native.procKill(target, number);
+      if (result < 0) throw signalFailure(result, "kill");
+      return true;
     },
     nextTick: internal.nextTick,
     hrtime,
@@ -545,6 +548,8 @@
     // maxRSS is kilobytes. Linear memory never shrinks, so its current size is the peak.
     resourceUsage: () => ({ userCPUTime: 0, systemCPUTime: 0, maxRSS: memoryUsage.rss() / 1024 }),
     cpuUsage: (previous?: unknown) => internal.require("process_args").cpuUsage({ user: Math.floor(native.now() * 1000), system: 0 }, previous),
+    // The system's clocks of CPU time count the time that this program waits, too.
+    threadCpuUsage(_previous?: unknown) { throw internal.require("unsupported").error("process.threadCpuUsage", "the system doesn't measure the CPU time of a thread"); },
     uptime: () => native.now() / 1000,
     umask: (mask?: unknown) => internal.require("process_args").umask(mask),
     // The credentials live in process_ids, which loads on first use.
@@ -569,6 +574,14 @@
         process.emitWarning("process.binding() is deprecated. Please use public APIs instead.", "DeprecationWarning", "DEP0111");
       }
       return (bindingLookup ??= internal.require("process_binding"))(name, ownBindings);
+    },
+    // Bun's Process_functionLoadBuiltinModule: the module, or undefined for a name that isn't built in.
+    getBuiltinModule(id: unknown) {
+      if (typeof id !== "string") {
+        throw Object.assign(new TypeError(`The "moduleName" argument must be of type string. Received ${internal.describe(id)}`), { code: "ERR_INVALID_ARG_TYPE" });
+      }
+      if (!internal.isRegisteredBuiltin(id)) return undefined;
+      return internal.builtin(Object.hasOwn(internal.builtinFactories, id) ? id : `node:${id}`);
     },
     dlopen() {
       throw new Error("process.dlopen is not supported in bun-wasm");
@@ -617,13 +630,16 @@
   Object.defineProperties(process, {
     stdout: { get: () => stdout || (guardedStdio() ? (stdout = makeWriter(1)) : undefined), configurable: true, enumerable: true },
     stderr: { get: () => stderr || (guardedStdio() ? (stderr = makeWriter(2)) : undefined), configurable: true, enumerable: true },
-    stdin: { get: () => stdin || (guardedStdio() ? (stdin = makeReader()) : undefined), configurable: true, enumerable: true },
+    stdin: { get: () => stdin || (guardedStdio() ? (stdin = internal.require("process_stdin")()) : undefined), configurable: true, enumerable: true },
+    // Another program becomes the parent when the first one ends.
+    ppid: { get: () => internal.programIdentity()[1], configurable: true, enumerable: true },
     mainModule: lazyData("mainModule", () => internal.getMainModule()),
     exitCode: { get: () => exitByte, set: setExitCode, configurable: true, enumerable: true },
-    finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: false },
+    finalization: { get: () => finalization ??= createFinalization(), configurable: true, enumerable: true },
+    debugPort: { get: () => internal.require("process_extras").debugPort(), set(value: unknown) { internal.require("process_extras").setDebugPort(value); }, configurable: true, enumerable: true },
     allowedNodeEnvironmentFlags: lazyData("allowedNodeEnvironmentFlags", () => internal.require("process_allowed_flags")),
     report: lazyData("report", () => internal.require("process_report")(process)),
-    _exiting: { value: false, writable: true, configurable: true, enumerable: false },
+    _exiting: { value: false, writable: true, configurable: true, enumerable: true },
     [Symbol.toStringTag]: { value: "process", configurable: true },
   });
 

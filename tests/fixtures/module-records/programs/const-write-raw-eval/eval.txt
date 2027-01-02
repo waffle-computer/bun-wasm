@@ -1,0 +1,1 @@
+const a = 1; try { (() => { a = 2; })(); } catch (error) { console.log(error.constructor.name); } console.log(a);

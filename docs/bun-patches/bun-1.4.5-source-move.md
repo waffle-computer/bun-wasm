@@ -40,23 +40,11 @@ Each owning record has the detail.
 
 ## What did not move
 
-- **WebKit.** `jsc/common.sh` stays at `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`.
-  Bun 1.4.5 pins `d6375c72affe0f70222cdcb45012b10f0bf3a9d5`. On that commit
-  five hunks of `jsc/webkit-wasi.patch` no longer apply, in
-  `heap/Collector.cpp` and `heap/Heap.cpp` (one collector now serves several
-  heaps), `bytecompiler/NodesCodegen.cpp` (the block and `if` emitters that the
-  [statement spine](jsc-statement-spine.md) replaces changed) and
-  `yarr/YarrInterpreter.cpp`, and hunks that still apply call the old
-  single-heap collector (`Collector::requestCollection(request)`). bun-wasm does not compile Bun's C++ bindings
-  against JavaScriptCore, apart from the two files `bunwasm-lint-native`
-  extracts, so the engine version and the Bun source version are independent.
-- **BoringSSL.** `scripts/sync-crypto.sh` stays at
-  `41bf9b59c2ebf277a7aa427e1ecad5cc80dd4d4f`. Bun 1.4.5 pins
+- **WebKit.** `yarr/common.sh` stays at `3d3257150c40a1aabdc5f8b48d5b33d0413674cb`. Bun 1.4.5 pins `d6375c72affe0f70222cdcb45012b10f0bf3a9d5`. Bun 1.4.5 pins
   `fe703e9faa3bfd22b04eb192066856557b7e015c`.
 - **Other records.** Records of adapted implementations that name
   `9510e74152073d850a18758ca41114d8f214ffa6` say which revision the adaptation
   was compared with. They were not compared again at 1.4.5.
-
 
 ## Classification
 

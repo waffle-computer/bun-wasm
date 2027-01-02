@@ -2,14 +2,13 @@
 
 Class **Port**, implemented in the original build boundary. `scripts/check-cmake-cache.cmake` is a
 read-only, fail-closed validator for existing Ninja CMake build directories. Before BoringSSL or
-JavaScriptCore configure/build, it resolves the recorded C and C++ compiler paths, toolchain file,
+WebKit configuration, it resolves the recorded C and C++ compiler paths, toolchain file,
 CMake system and processor, compiler target flags in `rules.ninja`, and effective compile/link
 sysroots, including `CMAKE_SYSROOT_COMPILE` and `CMAKE_SYSROOT_LINK` overrides. Native builds reject
 an unexpected toolchain or sysroot; WASI builds require the requested paths to match and exist. A missing or malformed cache is rejected with a fresh-directory diagnostic; a fresh
 directory is allowed to configure normally. The validator never edits or removes the caller's cache.
 `crates/bunwasm-crypto-sys/build.rs` checks before configure and build; the original shared shell
-adapter `scripts/check-wasi-cmake-cache.sh` covers `jsc/configure.sh`, `jsc/build.sh`, and
-`scripts/real-runtime-network-tls.sh` before shim, configure or Ninja work. Regression fixtures use
+adapter `scripts/check-wasi-cmake-cache.sh` covers `yarr/configure.sh` and `yarr/build.sh` before CMake or Ninja runs. Regression fixtures use
 actual C/C++ Ninja caches, cover matching reuse and compiler/toolchain/target/system/processor/
 sysroot mismatches, deleted toolchain files, incomplete metadata, and byte-for-byte preservation.
 Build-command sentinels verify the real shell entry points refuse mismatches without launching

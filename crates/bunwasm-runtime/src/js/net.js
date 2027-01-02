@@ -1,32 +1,49 @@
-// Networking over the bun_wasm host ABI (docs/host-abi.md): fetch, Bun.serve,
-// node:http and node:net. Only loaded when the host provides the slots.
+// Networking over the network natives (docs/network.md): fetch, Bun.serve, node:http and node:net.
 //
-// Everything here is non-blocking. Operations that must wait register a
-// "waiter" with a step() function; the Rust event loop calls pumpIo() (which
-// runs every waiter's step once) whenever the host's poll() reports news, and
-// keeps the process alive while ioPending() is non-zero.
+// Nothing here waits. An operation that must registers a "waiter" with a step() function and the
+// subscriptions() that say what it waits for; the event loop calls pumpIo() (which runs every
+// waiter's step once) when there is news, and keeps the process alive while ioPending() is
+// non-zero.
 (function (internal) {
   "use strict";
   const { Boolean } = internal.primordials;
   const native = internal.native;
-  const caps = native.hostCaps;
   const { Request, Response, Headers } = internal.web;
 
   const AGAIN = -2;
+  /** How soon to look again when nothing tells that there is news. */
+  const LATER_MS = 10;
 
   // --- I/O core -------------------------------------------------------------
 
-  // Waiters: { step(): boolean (true = done), ref: boolean, fail(err), permanent?: boolean }.
-  // Filesystem watches stay in their own set so pumpIo never sorts or scans them while idle.
+  // Waiters: { step(), ref: boolean, fail(err), subscriptions?(), permanent?: boolean }. A step answers true when
+  // the waiter is done, and "progress" whenever anything of the program may have run or can go on, such as a
+  // callback or an `await`. Otherwise the loop may wait before it has seen what that has changed.
+  // Filesystem watches are stepped before the others (see pumpIo).
   const waiters = new Set();
   const watchWaiters = new Set();
+
+  // Has the event loop step the waiters soon. A host-owned one (engine-host) steps them only when woken.
+  function lookAgain() {
+    if (internal.markIoDirty) internal.markIoDirty();
+    if (native.wake) native.wake(0);
+  }
+
+  // The same for a waiter that nothing in the kernel would wake.
+  let looksLater = false;
+  function lookLater() {
+    if (looksLater) return;
+    looksLater = true;
+    internal.realTimers.setTimeout(() => {
+      looksLater = false;
+      lookAgain();
+    }, LATER_MS);
+  }
 
   function addWaiter(waiter) {
     if (waiter.ref === undefined) waiter.ref = true;
     (waiter.watch === true ? watchWaiters : waiters).add(waiter);
-    // A host-owned event loop (engine-host) steps waiters only when woken.
-    if (internal.markIoDirty) internal.markIoDirty();
-    if (native.wake) native.wake(0);
+    lookAgain();
     return waiter;
   }
 
@@ -55,33 +72,43 @@
     return n;
   };
 
-  // Sleeps in procPoll when every referenced waiter names what it waits on (runtime_proc
-  // descriptors and children); returns false when the caller should use the host poll instead.
-  internal.ioWait = function ioWait(timeout) {
-    for (const waiter of watchWaiters) if (waiter.ref) return false;
-    const watched = [];
-    for (const waiter of waiters) {
-      if (!waiter.ref) continue;
-      const subscriptions = waiter.subscriptions && waiter.subscriptions();
-      if (!subscriptions || !subscriptions.length) return false;
-      watched.push(subscriptions);
+  /** What all the waiters wait for. One that names nothing goes on when this program does something. */
+  function subscriptions() {
+    const lists = [];
+    for (const waiter of Array.from(watchWaiters).concat(Array.from(waiters))) {
+      if (waiter.subscriptions) lists.push(waiter.subscriptions());
     }
-    if (!watched.length) return false;
-    return typeof native.procPoll(internal.concatBytes(watched), timeout) !== "number";
-  };
+    return internal.concatBytes(lists);
+  }
+
+  // The sleep of a loop that has its thread to itself.
+  internal.ioWait = (timeout) => native.procPoll(subscriptions(), timeout) >= 0;
+
+  // A loop that belongs to the host waits for the kernel's news instead, and there is news only of
+  // descriptors that somebody has looked at. What came since their waiters' last step is found too.
+  function lookAtAll() {
+    const all = subscriptions();
+    return all.length > 0 && native.procPoll(all, 0) > 0;
+  }
 
   // Run each waiter once; returns whether anything made progress. Filesystem watches step
   // first: a socket step can run a request handler synchronously, so a change already
   // readable this turn reaches its listeners, and queues their deferred work, ahead of it.
-  const pumpIo = internal.require("io_pump");
+  const { stepAll } = internal.require("io_pump");
+  const stepWaiters = function __bunwasm_runtime__stepWaiters() {
+    const heard = stepAll(watchWaiters);
+    return stepAll(waiters) || heard;
+  };
   internal.pumpIo = (force) => {
-    if (internal.ioBeginPump && !internal.ioBeginPump(force)) return false;
-    let progressed = false;
+    if (!internal.ioBeginPump) return stepWaiters();
+    if (!internal.ioBeginPump(force)) return false;
+    // A waiter that throws leaves the ones after it for the next turn.
+    let progressed = true;
     try {
-      progressed = pumpIo(waiters, watchWaiters);
+      progressed = stepWaiters() || lookAtAll();
       return progressed;
     } finally {
-      if (internal.ioEndPump) internal.ioEndPump(progressed);
+      internal.ioEndPump(progressed);
     }
   };
 
@@ -114,18 +141,19 @@
   // Promise of the response head JSON for a fetch handle.
   function waitHead(handle, signal, close) {
     return internal.require("fetch_lifetime").waitHead({
-      signal, close,
+      signal, close, lookLater,
       read: () => native.hostFetchHead(handle),
+      wants: () => native.hostWants(handle, false),
       error: () => hostError(handle, "fetch failed"),
       add: addWaiter,
       remove: (waiter) => waiters.delete(waiter),
     });
   }
 
-  // Readable stream over a host handle's bytes (fetch bodies, sockets).
+  // Readable stream over the bytes of a fetch's body.
   function handleStream(handle, onEnd, signal) {
     return internal.require("fetch_body").stream({
-      handle, onEnd, signal, read: native.hostRead, error: hostError, addWaiter, again: AGAIN,
+      handle, onEnd, signal, read: native.hostRead, wants: native.hostWants, error: hostError, addWaiter, again: AGAIN,
     });
   }
 
@@ -141,6 +169,13 @@
     return req;
   }
 
+  // What Bun says of itself unless the caller does.
+  const ownHeaders = [
+    ["user-agent", `Bun/${native.platformInfo?.version}`],
+    ["accept", "*/*"],
+    ["accept-encoding", "gzip, deflate, br, zstd"],
+  ];
+
   // `target` is where to send it when that differs from the request's URL (a host:port
   // without a scheme goes over http).
   async function fetch(input, init = {}, target = undefined) {
@@ -149,8 +184,7 @@
     const signal = "signal" in init ? init.signal : req.signal;
     if (signal && signal.aborted) throw signal.reason;
     const headers = Array.from(req.headers);
-    // Like Bun, identify as Bun unless the caller set a user agent.
-    if (!req.headers.has("user-agent")) headers.push(["user-agent", `Bun/${native.platformInfo.version}`]);
+    for (const [name, value] of ownHeaders) if (!req.headers.has(name)) headers.push([name, value]);
     const meta = JSON.stringify({
       method: req.method,
       url: target || req.url,
@@ -158,8 +192,7 @@
       redirect: init.redirect || req.redirect || "follow",
     });
     const lifetime = internal.require("fetch_lifetime");
-    // A host with fetch_stream gets a stream body as it is produced; others take it whole.
-    const upload = caps.fetch_stream ? lifetime.uploadStream(req) : null;
+    const upload = lifetime.uploadStream(req);
     // A streamed request starts on the next turn, as Bun's does: an abort in this turn sends
     // nothing, and until then the stream stays unlocked. A buffered one waits for its body.
     const bytes = upload ? await new Promise(resolve => internal.realTimers.setImmediate(() => resolve(null))) : await requestBody(req, signal);
@@ -173,9 +206,12 @@
     let closed = false;
     let onAbort;
     const closeHandle = () => {
-      if (!closed) native.hostClose(handle);
+      if (closed) return;
       closed = true;
+      native.hostClose(handle);
       if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      // Another request may have waited for the place of this one.
+      lookAgain();
     };
     onAbort = closeHandle;
     if (signal) signal.addEventListener("abort", onAbort, { once: true });
@@ -184,7 +220,7 @@
     if (reader) {
       // The body stream's own failure rejects the fetch; the request is closed by then.
       const sending = lifetime.sendBody({
-        handle, reader, signal, write: native.hostWrite, end: native.hostShutdown, close: closeHandle,
+        handle, reader, signal, write: native.hostWrite, wants: native.hostWants, end: native.hostShutdown, close: closeHandle,
         add: addWaiter, remove: removeWaiter, again: AGAIN,
       });
       const failed = sending.then(() => new Promise(() => {}));
@@ -316,7 +352,9 @@
 
   // --- connections ------------------------------------------------------------
 
-  // A host connection handle with buffered, non-blocking reads and writes.
+  const NOTHING = internal.require("poll").nothing;
+
+  // A connection with buffered reads and writes that never wait.
   class Connection {
     constructor(handle) {
       this.handle = handle;
@@ -341,6 +379,8 @@
         step: () => this.ownership.valid(epoch) ? internal.runInContext(context, this.pumpRead, this, []) : true,
         fail: (err) => this.fail(err),
         ref: this.referenced !== false,
+        // A paused reader has no use for news of bytes that it leaves where they are.
+        subscriptions: () => this.canRead && !this.canRead() ? NOTHING : native.hostWants(this.handle, false),
       });
     }
     finishRead(chunk) {
@@ -369,8 +409,7 @@
         if (this.onData) this.ownership.dispatch(() => this.onData?.(chunk));
         if (this.closed || !this.ownership.valid(epoch)) return true;
       }
-      if (internal.markIoDirty) internal.markIoDirty();
-      if (native.wake) native.wake(0);
+      lookAgain();
       return progressed ? "progress" : false;
     }
     write(bytes, callback) {
@@ -411,12 +450,15 @@
     }
     waitWritable() {
       if (this.writer) return;
-      this.writer = addWaiter({ ref: this.referenced !== false, step: () => this.pumpWrite() });
+      this.writer = addWaiter({
+        ref: this.referenced !== false, step: () => this.pumpWrite(), subscriptions: () => native.hostWants(this.handle, true),
+      });
     }
     pumpWrite() {
       if (this.closed) return true;
+      const waiting = this.queue.length;
       const done = this.flush();
-      if (!done && !this.closed) return false;
+      if (!done && !this.closed) return this.queue.length < waiting ? "progress" : false;
       this.writer = null;
       if (!this.closed && this.onDrain) this.onDrain();
       return true;
@@ -480,11 +522,11 @@
   // Accept connections on a listener until stopped.
   function acceptLoop(listener, onConnection) {
     return addWaiter({
+      subscriptions: () => native.hostWants(listener, false),
       step() {
         let progressed = false;
         for (;;) {
           const handle = native.hostAccept(listener);
-          if (handle === AGAIN) return progressed ? "progress" : false;
           if (handle < 0) return progressed ? "progress" : false;
           progressed = true;
           onConnection(new Connection(handle));
@@ -520,8 +562,7 @@
       const chunked = (header(head.headers, "transfer-encoding") || "").toLowerCase().includes("chunked");
       const length = Number(header(head.headers, "content-length") || 0);
       if (!chunked && !(length > 0)) return null;
-      const onDemand = () => { if (internal.markIoDirty) internal.markIoDirty(); if (native.wake) native.wake(0); };
-      const body = new (uploads().RequestUpload)(chunked, length, onDemand, maxBody);
+      const body = new (uploads().RequestUpload)(chunked, length, lookAgain, maxBody);
       return Object.assign(head, { body: internal.require("body_streams").markNetwork(body.stream), streamed: true, chunked, trailers: [], length: buffer.length, upload: body, initial: buffer.subarray(head.headLength) });
     }
     function declaredTooLarge() {
@@ -894,7 +935,7 @@
       return runRequest(request, conn, keepAlive, null, null);
     }
 
-    async function runRequest(request, conn, keepAlive, snapshot, releaseOnAbort) {
+    const runRequest = async function __bunwasm_runtime__runRequest(request, conn, keepAlive, snapshot, releaseOnAbort) {
       const host = header(request.headers, "host") || `${displayHost}:${port}`;
       const url = `http://${host}${request.target.startsWith("/") ? request.target : "/" + request.target}`;
       // As in Bun, a request without bytes (no body, Content-Length: 0) has a null body;
@@ -906,9 +947,9 @@
         return respondToRequest(request, conn, keepAlive, req, url, snapshot);
       });
       return result === UPGRADED ? result : result && !stopped;
-    }
+    };
 
-    async function respondToRequest(request, conn, keepAlive, req, url, snapshot) {
+    const respondToRequest = async function __bunwasm_runtime__respondToRequest(request, conn, keepAlive, req, url, snapshot) {
       const selectError = () => snapshot ? snapshot.error : errorHandler;
       if (req.signal.aborted) return false;
       let cookies;
@@ -958,7 +999,7 @@
         if (developmentHtml && snapshot?.development) fallback = await developmentHtml.decorate(req, fallback, snapshot.stamp);
         return writeResponse(conn, fallback, request.method, responseKeepAlive);
       }
-    }
+    };
 
     let accepting = acceptLoop(listener, (conn) => {
       connections.add(conn);
@@ -1000,15 +1041,14 @@
 
   function closeNodeServer(server, callback, http) {
     const running = server.listening || server._closing;
-    if (typeof callback === "function" && running) server.once("close", server._pipeName === undefined ? callback : () => callback(server._closeError));
+    if (typeof callback === "function" && running) server.once("close", callback);
     if (typeof callback === "function" && !running) internal.nextTick(() => callback(Object.assign(new Error("Server is not running."), { code: "ERR_SERVER_NOT_RUNNING" })));
     if (server.listening) {
       waiters.delete(server._accepting);
       waiters.delete(server._starting);
       server._accepting = null;
       server._starting = null;
-      if (server._pipeName === undefined) native.hostClose(server._listener);
-      else internal.require("net_path").close(server, hostError, typeof callback === "function");
+      native.hostClose(server._listener);
       server.listening = false;
       server._closing = true;
     }
@@ -1097,7 +1137,8 @@
       }
     }
 
-    class ServerResponse extends EventEmitter {
+    const { OutgoingMessage, asOutgoingMessage } = internal.require("http_outgoing");
+    class ServerResponse extends OutgoingMessage {
       constructor(conn, req, keepAlive, done) {
         super();
         this._conn = conn;
@@ -1105,21 +1146,15 @@
         this._keepAlive = keepAlive;
         this.shouldKeepAlive = keepAlive;
         this._done = done;
-        this._headers = new Map();
-        this._header = null;
-        this._trailers = [];
         this._headersFlushed = false;
         this._chunked = false;
         this._bodyless = req.method === "HEAD";
         this._completed = false;
         this.statusCode = 200;
         this.statusMessage = undefined;
-        this.headersSent = false;
-        this.finished = false;
         this.writableEnded = false;
         this.writableFinished = false;
         this.closed = false;
-        this.destroyed = false;
         this._writableLength = 0;
         this._pendingWrites = 0;
         this._needDrain = false;
@@ -1128,60 +1163,7 @@
         this.req = req;
       }
       get writableLength() { return this._writableLength; }
-      setHeader(name, value) {
-        if (this.headersSent) {
-          const error = new Error("Cannot set headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = validateHeaderName(name).toLowerCase();
-        validateHeaderValue(name, value);
-        this._headers.set(key, [String(name), value]);
-        return this;
-      }
-      getHeader(name) {
-        const hit = this._headers.get(String(name).toLowerCase());
-        return hit ? hit[1] : undefined;
-      }
-      getHeaders() {
-        const out = Object.create(null);
-        for (const [k, [, v]] of this._headers) out[k] = v;
-        return out;
-      }
-      getHeaderNames() {
-        return Object.keys(Object.fromEntries(this._headers));
-      }
-      getRawHeaderNames() {
-        return Object.keys(Object.fromEntries(this._headers)).map(key => this._headers.get(key)[0]);
-      }
-      hasHeader(name) {
-        return this._headers.has(String(name).toLowerCase());
-      }
-      removeHeader(name) {
-        if (this.headersSent) {
-          const error = new Error("Cannot remove headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = String(name).toLowerCase();
-        this._headers.delete(key);
-        if (key === "date") this.sendDate = false;
-      }
-      appendHeader(name, value) {
-        if (this.headersSent) {
-          const error = new Error("Cannot set headers after they are sent to the client");
-          error.code = "ERR_HTTP_HEADERS_SENT";
-          throw error;
-        }
-        const key = validateHeaderName(name).toLowerCase();
-        validateHeaderValue(name, value);
-        const hit = this._headers.get(key);
-        if (!hit) return this.setHeader(name, value);
-        const previous = Array.isArray(hit[1]) ? hit[1] : [hit[1]];
-        const next = Array.isArray(value) ? value : [value];
-        hit[1] = previous.concat(next);
-        return this;
-      }
+      get writableNeedDrain() { return this._needDrain; }
       _implicitHeader() {
         if (this.headersSent) return;
         this._implicitHead = true;
@@ -1268,19 +1250,12 @@
       setTimeout() {
         return this;
       }
-      addTrailers(headers) {
-        this._trailers = [];
-        const pairs = Array.isArray(headers) ? headers : Object.entries(headers);
-        for (const [name, value] of pairs) {
-          validateHeaderName(name);
-          validateHeaderValue(name, value);
-          for (const item of Array.isArray(value) ? value : [value]) this._trailers.push([name, String(item)]);
-        }
-        return this;
-      }
       writeContinue(callback) {
         this._conn.write(encoder.encode("HTTP/1.1 100 Continue\r\n\r\n"), callback);
       }
+      writeInformation(status, headers, callback) { return internal.require("http_information").writeInformation(this, status, headers, callback); }
+      writeEarlyHints(hints, callback) { internal.require("http_information").writeEarlyHints(this, hints, callback); }
+      writeProcessing(callback) { return internal.require("http_information").writeProcessing(this, callback); }
       _flushHeaders(streaming, finalLength = 0, send = true) {
         if (this._headersFlushed) return;
         if (this._headBytes) {
@@ -1393,7 +1368,7 @@
         this._host = opts.host || "::";
         this.listening = true;
         internal.require("net_listener").start(this, {
-          addWaiter, hostError,
+          addWaiter,
           accept: () => acceptLoop(this._listener, (conn) => this._onConnection(conn)),
         });
         return this;
@@ -1466,6 +1441,11 @@
       [Symbol.asyncDispose]() {
         return disposeNodeServer(this, false);
       }
+      getConnections(callback) {
+        const count = this._connections.size;
+        internal.nextTick(() => callback(null, count));
+        return this;
+      }
       closeAllConnections() {
         for (const c of Array.from(this._connections)) c.destroy();
       }
@@ -1510,6 +1490,7 @@
         const host = options.hostname || options.host || "localhost";
         validateHeaderValue("Host", host);
         this.host = host;
+        this.protocol = options.protocol || protocol;
         if (!this.hasHeader("host") && options.setHost !== false && options.setDefaultHeaders !== false) {
           const defaultPort = protocol === "https:" || options.protocol === "https:" ? 443 : 80;
           const port = options.port || defaultPort;
@@ -1646,6 +1627,7 @@
         else this._touchTimeout();
         return this;
       }
+      clearTimeout(callback) { this.setTimeout(0, callback); }
       _clearTimeout() {
         if (this._timeoutTimer !== null) clearTimeout(this._timeoutTimer);
         this._timeoutTimer = null;
@@ -1968,6 +1950,8 @@
       }
     }
 
+    asOutgoingMessage(ClientRequest);
+
     function normalizeRequestArgs(input, options, callback) {
       if (typeof options === "function") {
         callback = options;
@@ -1995,26 +1979,28 @@
       return req;
     }
 
-    const STATUS_CODES = internal.builtinFactories["node:http"] ? undefined : undefined;
-    void STATUS_CODES;
     class Agent extends EventEmitter {
       constructor(options) {
         super();
-        this.options = options || {};
-        this.keepAlive = Boolean(this.options.keepAlive);
+        Object.assign(this, internal.require("http_agent").settings(options, protocol === "https:"));
         this._pool = new (internal.require("http_agent").SocketPool)(this.options);
         this.sockets = this._pool.sockets;
         this.freeSockets = this._pool.freeSockets;
       }
       get totalSocketCount() { return this._pool.size; }
-      getName(options) { if (options.socketPath !== undefined) return `unix:${options.socketPath}`; return `${options.host || "localhost"}:${options.port || 80}:${options.localAddress || ""}${options.family ? ":" + options.family : ""}`; }
+      getName(options = {}) {
+        const { plainName, secureName } = internal.require("http_agent_name");
+        return protocol === "https:" ? secureName(options) : plainName(options);
+      }
       destroy() { this._pool.destroy(); }
     }
+    Agent.defaultMaxSockets = Infinity;
     const globalAgent = new Agent({ keepAlive: true, timeout: 5000 });
     return {
       createServer: (options, handler) => new Server(options, handler),
       Server,
       IncomingMessage,
+      OutgoingMessage,
       ServerResponse,
       ClientRequest,
       request,
@@ -2034,7 +2020,7 @@
 
   const WebSocket = internal.require("websocket").clientClass(Connection);
   return {
-    fetch, serve, nodeHttp, nodeNet, bunTcp, caps, WebSocket,
+    fetch, serve, nodeHttp, nodeNet, bunTcp, WebSocket,
     addWaiter, removeWaiter, cancelIoWaiters, hostError,
   };
 })

@@ -14,7 +14,7 @@ before JavaScript applies the requested encoding. JavaScript owns the async oper
 queue, callback timing, Dirent construction, iteration and explicit disposal.
 Closing drops the active native cursor and pending traversal paths. `FinalizationRegistry`
 releases abandoned native IDs through an idempotent native release. Its unregister
-token is separate from the owner, because the pinned QuickJS stores tokens strongly.
+token is separate from the owner, because a token must not retain the owner.
 Runtime shutdown clears the remaining cursor table after user exit listeners, including when the host
 retains the wasm instance. The browser engine also clears it in `EngineHost.exit`
 before notifying the host. This covers `reallyExit`, abort, self-kill and fatal

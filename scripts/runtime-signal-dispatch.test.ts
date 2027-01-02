@@ -9,14 +9,20 @@ const sources = join(import.meta.dir, "../crates/bunwasm-runtime/src/js");
 function runtime(pending: number[], reject: Record<number, number> = {}, guestEvents = false) {
   let dequeues = 0;
   const signals: [number, number][] = [];
+  const kills: [number, number][] = [];
   const native = {
     platformInfo: {}, env: () => ({}), argv: () => [], execArgv: () => [], processIdentity: () => [47, 7], execPath: () => "/bin/bun",
-    hostSignal(signal: number, mode: number) {
+    signalDisposition(signal: number, mode: number) {
       signals.push([signal, mode]);
-      if (signal in reject) return reject[signal];
-      if (signal !== 0 || mode !== 0) return 0;
+      return reject[signal] ?? 0;
+    },
+    nextSignal() {
       dequeues++;
       return pending.shift() ?? 0;
+    },
+    procKill(pid: number, signal: number) {
+      kills.push([pid, signal]);
+      return reject[signal] ?? 0;
     },
   };
   /** The internal object the process module receives; it installs the signal pump and listener hook. */
@@ -38,11 +44,11 @@ function runtime(pending: number[], reject: Record<number, number> = {}, guestEv
     },
   };
   const process = internal.require("process");
-  return { internal, process, signals, dequeues: () => dequeues };
+  return { internal, process, signals, kills, dequeues: () => dequeues };
 }
 
 // Pending deliveries need published handlers: the runtime's own EventEmitter publishes them, and
-// the pump polls the host only while some signal is handled.
+// the pump asks the kernel only while some signal is handled.
 test("every signal pump serializes handlers, including a nested broken-pipe pump", () => {
   const { internal, process, dequeues } = runtime([2, 15], {}, true);
   const calls: string[] = [];
@@ -67,7 +73,7 @@ test("ordinary event-loop pump still dequeues and consumes once before callback"
   expect(internal.pumpSignals!()).toBe(true);
   expect(internal.pumpSignals!()).toBe(false);
   expect(calls).toEqual(["handled"]);
-  // The first pump drains the queue; once its handler is gone, the second never asks the host.
+  // The first pump drains the queue; once its handler is gone, the second never asks the kernel.
   expect(dequeues()).toBe(2);
 });
 
@@ -82,25 +88,23 @@ test("throwing handler propagates to the runtime's ordinary uncaught-error path"
   expect(calls).toEqual(["after-error"]);
 });
 
-test("registration and self-kill failures carry the canonical WASI errno as Node errors", () => {
-  const { internal, process } = runtime([], { 1: -58, 2: -28, 19: -58, 32: -28, 15: -5 });
+test("registration and kill failures carry the canonical WASI errno as Node errors", () => {
+  const { internal, process } = runtime([], { 1: -63, 2: -28, 32: -28, 15: -5, 10: -71 });
   const failure = (run: () => void) => { try { run(); } catch (error) { return error; } };
-  expect(failure(() => { process.on("SIGHUP", () => {}); internal.listenerChanged!(process, "SIGHUP"); })).toMatchObject({ code: "ENOTSUP", errno: -95, syscall: "uv_signal_start", message: "uv_signal_start ENOTSUP" });
+  expect(failure(() => { process.on("SIGHUP", () => {}); internal.listenerChanged!(process, "SIGHUP"); })).toMatchObject({ code: "EPERM", errno: -1, syscall: "uv_signal_start", message: "uv_signal_start EPERM" });
   expect(failure(() => { process.on("SIGINT", () => {}); internal.listenerChanged!(process, "SIGINT"); })).toMatchObject({ code: "EINVAL", errno: -22, syscall: "uv_signal_start" });
   expect(failure(() => process.kill(process.pid, 32))).toMatchObject({ code: "EINVAL", errno: -22, syscall: "kill", message: "kill EINVAL" });
-  expect(failure(() => process.kill(process.pid, 19))).toMatchObject({ code: "ENOTSUP", errno: -95, syscall: "kill" });
+  expect(failure(() => process.kill(99, "SIGUSR1"))).toMatchObject({ code: "ESRCH", errno: -3, syscall: "kill" });
   // Any other negative result is an I/O failure, never a generic message.
   expect(failure(() => process.kill(process.pid, 15))).toMatchObject({ code: "EIO", syscall: "kill" });
 });
 
 test("a rejected signal registration leaves no listener and no disposition change", () => {
-  const { internal, process } = runtime([], { 1: -58, 2: -28 }, true);
-  const calls: [number, number][] = [];
-  const original = internal.native.hostSignal;
-  internal.native.hostSignal = (signal: number, mode: number) => { calls.push([signal, mode]); return original(signal, mode); };
+  const { process, signals } = runtime([], { 1: -63, 2: -28 }, true);
+  signals.length = 0; // What the process does with SIGPIPE at its start.
   const ok = () => {};
   process.on("SIGTERM", ok);
-  expect(calls).toEqual([[15, 2]]);
+  expect(signals).toEqual([[15, 2]]);
   const failure = (run: () => void) => { try { run(); } catch (error) { return error as { code: string }; } };
   const adders: [string, (name: string, listener: () => void) => void][] = [
     ["on", (name, listener) => process.on(name, listener)],
@@ -111,7 +115,7 @@ test("a rejected signal registration leaves no listener and no disposition chang
   ];
   for (const [, add] of adders) {
     // First listener of an event: the event must not exist afterwards.
-    expect(failure(() => add("SIGHUP", () => {}))?.code).toBe("ENOTSUP");
+    expect(failure(() => add("SIGHUP", () => {}))?.code).toBe("EPERM");
     expect(process.listenerCount("SIGHUP")).toBe(0);
     expect(process.eventNames()).not.toContain("SIGHUP");
   }
@@ -120,7 +124,7 @@ test("a rejected signal registration leaves no listener and no disposition chang
   expect(process.listenerCount("SIGTERM")).toBe(1);
   expect(process.eventNames()).toEqual(["SIGTERM"]);
   // The rejected registrations changed no disposition: SIGTERM's was the only one published.
-  expect(calls.filter(([, mode]) => mode === 2).map(([signal]) => signal).toSorted()).toEqual([1, 1, 1, 1, 1, 15, 2]);
+  expect(signals.filter(([, mode]) => mode === 2).map(([signal]) => signal).toSorted()).toEqual([1, 1, 1, 1, 1, 15, 2]);
 });
 
 test("a failing publication restores single and multiple listener states exactly", () => {
@@ -171,18 +175,18 @@ const namedSignals: Record<string, number> = {
 };
 
 test("every standard signal name and accepted alias reaches its canonical number", () => {
-  const { process, signals } = runtime([], {}, true);
+  const { process, kills } = runtime([], {}, true);
   for (const [name, number] of Object.entries(namedSignals)) {
     expect(process.kill(process.pid, name)).toBe(true);
-    expect(signals.at(-1)).toEqual([number, 3]);
+    expect(kills.at(-1)).toEqual([47, number]);
     expect(process.kill(process.pid, name.toLowerCase())).toBe(true);
-    expect(signals.at(-1)).toEqual([number, 3]);
+    expect(kills.at(-1)).toEqual([47, number]);
   }
 });
 
 test("all supported named listeners publish handlers and dispatch their own event once", () => {
   for (const [name, number] of Object.entries(namedSignals)) {
-    if (number === 9 || (number >= 19 && number <= 22)) continue;
+    if (number === 9) continue;
     const { internal, process, signals } = runtime([number], {}, true);
     const calls: string[] = [];
     process.on(name, (signal: string) => calls.push(signal));
@@ -230,50 +234,33 @@ test("alias listeners share one disposition without losing or duplicating events
   }
 });
 
-test("unsupported stop registrations roll back every guest EventEmitter adder", () => {
-  const { process, signals } = runtime([], { 19: -58, 20: -58, 21: -58, 22: -58 }, true);
+test("the kernel refuses a handler for SIGSTOP in every guest EventEmitter adder, as Linux does", () => {
+  const { process, signals } = runtime([], { 19: -28 }, true);
   process.on("ordinary", () => {});
-  for (const name of ["SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU"]) {
-    for (const method of ["on", "addListener", "once", "prependListener", "prependOnceListener"]) {
-      let error: unknown;
-      try { process[method](name, () => {}); } catch (caught) { error = caught; }
-      expect(error).toMatchObject({ code: "ENOTSUP", errno: -95, syscall: "uv_signal_start", message: "uv_signal_start ENOTSUP" });
-      expect(process.listenerCount(name)).toBe(0);
-      expect(process.eventNames()).toEqual(["ordinary"]);
-    }
-    let error: unknown;
-    try { process.kill(process.pid, name); } catch (caught) { error = caught; }
-    expect(error).toMatchObject({ code: "ENOTSUP", errno: -95, syscall: "kill" });
-    const signal = namedSignals[name];
-    if (signal === undefined) throw new Error(`Missing signal ${name}`);
-    expect(signals.at(-1)).toEqual([signal, 3]);
+  for (const method of ["on", "addListener", "once", "prependListener", "prependOnceListener"]) {
+    expect(() => process[method]("SIGSTOP", () => {})).toThrow(expect.objectContaining({ code: "EINVAL", errno: -22, syscall: "uv_signal_start", message: "uv_signal_start EINVAL" }));
+    expect(process.listenerCount("SIGSTOP")).toBe(0);
+    expect(process.eventNames()).toEqual(["ordinary"]);
   }
   process.removeAllListeners();
   expect(process.eventNames()).toEqual([]);
   expect(signals.filter(([, mode]) => mode === 0)).toEqual([]);
 });
 
-test("numeric bounds and unsupported names retain their existing validation", () => {
-  const { process, signals } = runtime([], { 32: -28, 33: -28 }, true);
-  for (const number of Array.from({ length: 64 }, (_, index) => index + 1)) {
-    if (number === 32 || number === 33) {
-      let error: unknown;
-      try { process.kill(process.pid, number); } catch (caught) { error = caught; }
-      expect(error).toMatchObject({ code: "EINVAL", errno: -22, syscall: "kill" });
-    } else {
-      expect(process.kill(process.pid, number)).toBe(true);
-    }
-    expect(signals.at(-1)).toEqual([number, 3]);
+test("a number outside of the signals and an unknown name never reach the kernel", () => {
+  const { process, signals, kills } = runtime([], { 32: -28, 33: -28 }, true);
+  for (const number of Array.from({ length: 65 }, (_, index) => index)) {
+    if (number === 32 || number === 33) expect(() => process.kill(process.pid, number)).toThrow(expect.objectContaining({ code: "EINVAL", errno: -22, syscall: "kill" }));
+    else expect(process.kill(process.pid, number)).toBe(true);
+    expect(kills.at(-1)).toEqual([47, number]);
   }
-  const beforeProbe = signals.length;
-  expect(process.kill(process.pid, 0)).toBe(true);
-  expect(signals.length).toBe(beforeProbe);
+  const sent = kills.length, published = signals.length;
   for (const value of [-1, 65, 1.5, NaN, Infinity, "SIGUNKNOWN", "SIGCLD", "SIGUNUSED", "SIGRTMIN", "SIGRTMAX", "34"]) {
     expect(() => process.kill(process.pid, value)).toThrow("Unknown signal:");
-    expect(signals.length).toBe(beforeProbe);
   }
   process.on("SIGUNKNOWN", () => {});
-  expect(signals.length).toBe(beforeProbe);
+  expect(kills).toHaveLength(sent);
+  expect(signals).toHaveLength(published);
 });
 
 test("a prepended once alias keeps handling after its canonical listener is removed", () => {

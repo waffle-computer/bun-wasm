@@ -18,7 +18,8 @@ use bun_resolver::options::{
 };
 use bun_resolver::package_json::ConditionsMap;
 
-use crate::host;
+use crate::data_url;
+use crate::realpath::realpath;
 
 /// Remembered require() targets; the cache starts over when it reaches this many.
 const REQUIRED_LIMIT: usize = 4096;
@@ -42,6 +43,20 @@ pub enum Resolved {
 /// Node built-ins we know by name. Some are only stubs that throw on use, but
 /// every one of them can be imported.
 pub const NODE_BUILTINS: &[&str] = &[
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
     "assert",
     "assert/strict",
     "async_hooks",
@@ -63,6 +78,7 @@ pub const NODE_BUILTINS: &[&str] = &[
     "http2",
     "https",
     "inspector",
+    "inspector/promises",
     "module",
     "net",
     "os",
@@ -76,6 +92,7 @@ pub const NODE_BUILTINS: &[&str] = &[
     "readline",
     "readline/promises",
     "repl",
+    "sqlite",
     "stream",
     "stream/consumers",
     "stream/promises",
@@ -98,6 +115,9 @@ pub const NODE_BUILTINS: &[&str] = &[
     "zlib",
 ];
 
+/// Found only as `node:test` and `node:sqlite`. The bare names belong to packages, as in Bun and Node.
+const PREFIX_ONLY: &[&str] = &["sqlite", "test"];
+
 const BUN_BUILTINS: &[&str] = &[
     "bun",
     "bun:jsc",
@@ -118,6 +138,9 @@ const BUN_BUILTINS: &[&str] = &[
 pub fn builtin_name(spec: &str) -> Option<String> {
     if spec.starts_with("bun:plugin:") || BUN_BUILTINS.contains(&spec) {
         return Some(spec.to_owned());
+    }
+    if PREFIX_ONLY.contains(&spec) {
+        return None;
     }
     let bare = spec.strip_prefix("node:").unwrap_or(spec);
     NODE_BUILTINS
@@ -585,12 +608,14 @@ impl Resolver {
         if spec.starts_with("bun:") {
             return Err(format!("Cannot find module '{spec}' from '{from}'"));
         }
-        if spec.starts_with("data:") && !spec[5..].contains(',') {
-            return Err(format!(
-                "Cannot resolve invalid data URL '{spec}' from '{from}'"
-            ));
+        if data_url::is_data_url(spec) {
+            return if data_url::is_valid(spec) {
+                Ok(Resolved::File(spec.to_owned()))
+            } else {
+                Err(data_url::invalid(spec, from))
+            };
         }
-        let from_dir = normalize(directory_of(from));
+        let from_dir = importing_directory(from);
         if kind == Kind::Import {
             return self.resolve_in(spec, from, &from_dir, kind);
         }
@@ -620,7 +645,7 @@ impl Resolver {
     ) -> Result<Resolved, String> {
         let resolved = self.resolve_in_raw(spec, from, from_dir, kind)?;
         Ok(match resolved {
-            Resolved::File(path) => Resolved::File(host::realpath(&path).unwrap_or(path)),
+            Resolved::File(path) => Resolved::File(realpath(&path).unwrap_or(path)),
             Resolved::Builtin(name) => Resolved::Builtin(name),
         })
     }
@@ -654,7 +679,7 @@ impl Resolver {
 
         // If `from_dir` passes through a symlink, retry from its canonical directory so
         // sibling isolated-store dependencies resolve from the real package root.
-        if let Ok(real_dir) = host::realpath(from_dir)
+        if let Ok(real_dir) = realpath(from_dir)
             && real_dir != from_dir
             && let Some(resolved) =
                 self.resolve_upstream(&real_dir, &target_spec, import_kind, kind)
@@ -732,6 +757,17 @@ enum MockTarget {
     Name(String),
 }
 
+/// Where the imports of `from` start. A `data:` URL has no folder: its imports start at the
+/// program's current one, as in Bun.
+fn importing_directory(from: &str) -> String {
+    if data_url::is_data_url(from)
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        return normalize(&cwd.to_string_lossy());
+    }
+    normalize(directory_of(from))
+}
+
 /// The directory a specifier is relative to: `from` itself when it ends in `/` (the entry
 /// point or eval code), otherwise the file's directory.
 fn directory_of(from: &str) -> &str {
@@ -775,6 +811,10 @@ mod tests {
         assert_eq!(builtin_name("node:fs"), Some("node:fs".into()));
         assert_eq!(builtin_name("bun:test"), Some("bun:test".into()));
         assert_eq!(builtin_name("lodash"), None);
+        assert_eq!(builtin_name("node:test"), Some("node:test".into()));
+        assert_eq!(builtin_name("test"), None);
+        assert_eq!(builtin_name("node:sqlite"), Some("node:sqlite".into()));
+        assert_eq!(builtin_name("sqlite"), None);
     }
 }
 

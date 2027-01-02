@@ -1,0 +1,4 @@
+ArrayBuffer resizable construction and resize work
+ArrayBuffer fixed allocation works
+SharedArrayBuffer fixed allocation works
+guest survived

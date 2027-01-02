@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.scripts.json",
+  "include": [
+    "site/*.ts",
+    "site/generated/*.d.ts"
+  ]
+}

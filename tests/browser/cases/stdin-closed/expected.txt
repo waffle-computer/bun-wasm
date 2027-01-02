@@ -1,0 +1,5 @@
+stdin end
+readline close
+stdin close
+reader true
+console ends

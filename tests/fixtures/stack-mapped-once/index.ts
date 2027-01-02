@@ -15,8 +15,7 @@ function outer() {
   return inner();
 }
 const site = outer();
-// Engines with native raw CallSites may expose generated coordinates. JSC's
-// adapter has already mapped this getter to the original call at 15:10.
+// A mapped getter must keep the original location after formatting.
 console.log('mapped once', site.getLineNumber() !== 15 || site.toString().endsWith(':15:10)'));
 globalThis.padding = 1;
 globalThis.padding = 2;

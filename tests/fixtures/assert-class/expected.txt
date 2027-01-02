@@ -1,0 +1,31 @@
+keys [ "Assert,AssertionError,CallTracker,deepEqual,deepStrictEqual,doesNotMatch,doesNotReject,doesNotThrow,equal,fail,ifError,match,notDeepEqual,notDeepStrictEqual,notEqual,notStrictEqual,ok,partialDeepStrictEqual,rejects,strict,strictEqual,throws",
+  "Assert,AssertionError,CallTracker,deepEqual,deepStrictEqual,doesNotMatch,doesNotReject,doesNotThrow,equal,fail,ifError,match,notDeepEqual,notDeepStrictEqual,notEqual,notStrictEqual,ok,partialDeepStrictEqual,rejects,strict,strictEqual,throws",
+  "fail,ok,equal,notEqual,deepEqual,notDeepEqual,deepStrictEqual,notDeepStrictEqual,strictEqual,notStrictEqual,partialDeepStrictEqual,throws,rejects,doesNotThrow,doesNotReject,ifError,match,doesNotMatch",
+  true, 1
+]
+call throws TypeError ERR_CONSTRUCT_CALL_REQUIRED "Class constructor Assert cannot be invoked without `new`" undefined
+new [
+  [ "AssertionError", "equal", "deepEqual", "notEqual", "notDeepEqual" ], true, "function",
+  true
+]
+eq throws AssertionError ERR_ASSERTION "Expected values to be strictly equal:\n\n1 !== '1'\n" true
+eq undefined
+deq throws AssertionError ERR_ASSERTION "Expected values to be loosely deep-equal:\n\n{\n  a: 1\n}\n\nshould loosely deep-equal\n\n{\n  a: '1'\n}" true
+deq throws AssertionError ERR_ASSERTION "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   a: 1\n-   a: '1'\n  }\n" true
+proto throws AssertionError ERR_ASSERTION "Expected values to be strictly deep-equal:\n+ actual - expected\n\n+ A {\n- B {\n    x: 1\n  }\n" true
+proto undefined
+proto undefined
+proto throws AssertionError ERR_ASSERTION "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  [\n+   A {\n+     x: 1\n-   {\n-     x: 2\n    }\n  ]\n" true
+proto throws AssertionError ERR_ASSERTION "Expected \"actual\" not to be strictly deep-equal to:\n\nA {\n  x: 1\n}\n" true
+proto undefined
+diff throws TypeError ERR_INVALID_ARG_VALUE "The property 'options.diff' must be one of: 'simple', 'full'. Received 'x'" undefined
+diff throws AssertionError ERR_ASSERTION "Expected values to be strictly equal:\n\n'a\\nb' !== 'a\\nc'\n" true
+diff throws AssertionError ERR_ASSERTION "Expected values to be strictly deep-equal:\n+ actual - expected\n... Skipped lines\n\n  [\n    0,\n    1,\n    2,\n    3,\n...\n    29,\n+   30,\n-   -1,\n    31,\n    32,\n    33,\n    34,\n    35,\n" true
+ok throws AssertionError ERR_ASSERTION "0 == true" true
+ok throws AssertionError ERR_ASSERTION "No value argument passed to `assert.ok()`" true
+fail throws AssertionError ERR_ASSERTION "x" false
+throws throws AssertionError ERR_ASSERTION "Missing expected exception." false
+dest throws AssertionError ERR_ASSERTION "Expected values to be strictly equal:\n\n1 !== 2\n" true
+match throws AssertionError ERR_ASSERTION "The input did not match the regular expression /b/. Input:\n\n'a'\n" true
+iferr throws AssertionError ERR_ASSERTION "ifError got unwanted exception: q" false
+rej Missing expected rejection.

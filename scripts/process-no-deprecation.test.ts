@@ -20,7 +20,7 @@ function loadCurrent(): GuestProcess {
     execArgv: () => [], processIdentity: () => [46, 7],
     execPath: () => "/bin/bun",
     writeStderr(text: string) { stderr.push(text); },
-    hostSignal() { return 0; },
+    signalDisposition() { return 0; },
     memoryUsage: () => ({ rss: 0 }),
     now: () => 0,
   };

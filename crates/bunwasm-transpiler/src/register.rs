@@ -20,7 +20,9 @@
 //! one binding when linking. The first `next()` registers the getters of those locals,
 //! the second binds the dependencies' binding views (named imports) and namespace
 //! objects (`import * as`), and the rest is evaluation; every later `yield` is a
-//! top-level `await`. The generator gets the runtime's top-level frame name
+//! top-level `await`. A generator cannot hold `await using`: a module that declares one
+//! outside of blocks hands every resource it declares there to `<api>.u(value, isAsync)`,
+//! and the loader disposes them when the body ends. The generator gets the runtime's top-level frame name
 //! (`__bunwasm_cjs__`) from its property key, so the name binds nothing in the body.
 //! Every identifier the record adds (`api`, namespace bindings, the global `arguments`
 //! placeholder, the printer's `for await` temporaries) is allocated by [`Names`] so it
@@ -31,6 +33,8 @@
 //! without a receiver. `record_fixup` reads a module's global `arguments` through the
 //! loader. In module form the record is `export default (…)`.
 //! `crates/bunwasm-runtime/src/js/esm_loader.ts` links and evaluates the records.
+
+mod completion;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -59,6 +63,9 @@ pub struct Module {
     /// with the function itself (see [`export_default`]).
     default_function: Option<String>,
     has_tla: bool,
+    completion: Option<String>,
+    /// The parameter list after the record API, only for an inline CommonJS body.
+    commonjs_parameters: Option<String>,
     /// `import * as ns` bindings and their import records, so `export { ns }`
     /// re-exports the namespace.
     star_imports: Vec<(Ref, u32)>,
@@ -351,12 +358,43 @@ fn alias_to_namespace(
         }));
 }
 
+/// A CommonJS parameter and a `var` share a binding, even if the injected
+/// `import.meta` made Bun's parser give them separate symbols. Leave other
+/// declarations their names and use a fresh parameter in that position.
+fn commonjs_parameters(ast: &js_ast::Ast<'_>, names: &mut Names<'_>) -> String {
+    let mut parameter = |name: &str| {
+        let shadows = ast
+            .module_scope
+            .members
+            .get(name.as_bytes())
+            .is_some_and(|member| {
+                ast.symbols[member.ref_.inner_index() as usize].kind
+                    != js_ast::symbol::Kind::Hoisted
+            });
+        if shadows {
+            return names.fresh("__bunwasm_unused");
+        }
+        name.to_owned()
+    };
+    format!(",{},{}", parameter("module"), parameter("exports"))
+}
+
 /// Rewrite the module's top-level statements in place (see the module docs). `source` is
 /// the text the module was parsed from.
-pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module {
+pub fn prepare(
+    ast: &mut js_ast::Ast<'_>,
+    arena: &Arena,
+    source: &str,
+    inline: bool,
+    print: bool,
+) -> Module {
     let mut names = Names::new(ast, source);
     let mut module = Module {
         has_tla: ast.top_level_await_keyword.len > 0,
+        commonjs_parameters: (inline
+            && ast.export_keyword.len == 0
+            && ast.top_level_await_keyword.len == 0)
+            .then(|| commonjs_parameters(ast, &mut names)),
         names: RecordNames {
             api: names.fresh("__bunwasm_m"),
             arguments: names.fresh("__bunwasm_arguments"),
@@ -365,10 +403,17 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
         },
         ..Module::default()
     };
+    if print {
+        let name = names.fresh("__bunwasm_completion");
+        let symbol = new_symbol(ast, arena, &name);
+        completion::capture(ast, arena, symbol);
+        module.completion = Some(name);
+    }
     let statements = ast.parts.iter().flat_map(|part| part.stmts.slice());
     for stmt in statements {
         record_import_bindings(&mut module, *stmt);
     }
+    hand_over_resources(ast, arena, &module.names.api);
     rename_global_arguments(ast, arena, &module.names.arguments);
     for part in 0..ast.parts.len() {
         let stmts = ast.parts[part].stmts.slice_mut();
@@ -377,6 +422,67 @@ pub fn prepare(ast: &mut js_ast::Ast<'_>, arena: &Arena, source: &str) -> Module
         }
     }
     module
+}
+
+/// The method of the loader's API that keeps a resource until the module's body has ended.
+const KEEP_RESOURCE: &[u8] = b"u";
+
+/// `await using x = value` outside of blocks becomes `const x = <api>.u(value, 1)`. The
+/// module's `using` declarations follow it then (`<api>.u(value, 0)`), because all of them
+/// are disposed in one order.
+fn hand_over_resources(ast: &mut js_ast::Ast<'_>, arena: &Arena, api: &str) {
+    let has_async = local_declarations(ast).any(|st| st.kind == js_ast::LocalKind::KAwaitUsing);
+    if !has_async {
+        return;
+    }
+    let api = new_symbol(ast, arena, api);
+    for mut st in local_declarations(ast).filter(|st| st.kind.is_using()) {
+        let is_async = st.kind == js_ast::LocalKind::KAwaitUsing;
+        st.kind = js_ast::LocalKind::KConst;
+        for decl in st.decls.iter_mut() {
+            decl.value = decl.value.map(|value| kept(arena, api, value, is_async));
+        }
+    }
+}
+
+fn local_declarations<'ast>(
+    ast: &'ast js_ast::Ast<'_>,
+) -> impl Iterator<Item = js_ast::StoreRef<S::Local>> + 'ast {
+    let statements = ast.parts.iter().flat_map(|part| part.stmts.slice());
+    statements.filter_map(|stmt| match stmt.data {
+        StmtData::SLocal(st) => Some(st),
+        _ => None,
+    })
+}
+
+fn new_symbol(ast: &mut js_ast::Ast<'_>, arena: &Arena, name: &str) -> Ref {
+    let name: &[u8] = arena.alloc_slice_copy(name.as_bytes());
+    let index = u32::try_from(ast.symbols.len()).expect("a module has fewer symbols");
+    ast.symbols.push(js_ast::Symbol {
+        original_name: js_ast::StoreStr::new(name),
+        ..Default::default()
+    });
+    Ref::new(index, ast.module_ref.source_index(), js_ast::RefTag::Symbol)
+}
+
+fn kept(arena: &Arena, api: Ref, value: js_ast::Expr, is_async: bool) -> js_ast::Expr {
+    let loc = value.loc;
+    let keep = js_ast::E::Dot {
+        target: js_ast::Expr::init_identifier(api, loc),
+        name: js_ast::StoreStr::new(KEEP_RESOURCE),
+        name_loc: loc,
+        ..Default::default()
+    };
+    let is_async = js_ast::E::Number::new(f64::from(u8::from(is_async)));
+    let mut args = bun_alloc::AstAlloc::vec();
+    args.push(value);
+    args.push(js_ast::Expr::allocate(arena, is_async, loc));
+    let call = js_ast::E::Call {
+        target: js_ast::Expr::allocate(arena, keep, loc),
+        args,
+        ..Default::default()
+    };
+    js_ast::Expr::allocate(arena, call, loc)
 }
 
 /// A module's `arguments` is the global binding, but a record body runs in a generator,
@@ -608,7 +714,15 @@ fn const_declaration(arena: &Arena, local: Ref, value: js_ast::Expr, loc: js_ast
 /// `({ default: value }).default`: the anonymous function or class gets the name
 /// `"default"` through NamedEvaluation, as `export default` gives it natively.
 fn named_default(arena: &Arena, value: js_ast::Expr, loc: js_ast::Loc) -> js_ast::Expr {
-    let key: &[u8] = b"default";
+    named_expression(arena, value, loc, b"default")
+}
+
+fn named_expression(
+    arena: &Arena,
+    value: js_ast::Expr,
+    loc: js_ast::Loc,
+    key: &'static [u8],
+) -> js_ast::Expr {
     let mut properties = bun_alloc::AstAlloc::vec();
     properties.push(js_ast::G::Property {
         key: Some(js_ast::Expr::allocate(
@@ -687,7 +801,7 @@ fn json(s: &str) -> String {
 /// A record printed around its body: `header`, the body, then `footer`.
 pub struct Assembled {
     pub header: String,
-    pub footer: &'static str,
+    pub footer: Cow<'static, str>,
 }
 
 /// The registration record for `module` around its printed body. The header stays on
@@ -749,8 +863,9 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         .default_function
         .as_ref()
         .map_or_else(String::new, |local| format!("{local}={local}();"));
-    let header = format!(
-        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},f:{{__bunwasm_cjs__:function*({api}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
+    let parameters = module.commonjs_parameters.as_deref().unwrap_or_default();
+    let mut header = format!(
+        "{}({{r:[{}],i:[{}],x:[{}],s:[{}],e:[{}],a:{},{}f:{{__bunwasm_cjs__:function*({api}{parameters}){{\"use strict\";{default_function}{api}.l({{{}}});yield;{bind}yield;",
         if as_module { "export default " } else { "" },
         requests.join(","),
         imports.join(","),
@@ -758,12 +873,21 @@ pub fn assemble(module: &Module, as_module: bool) -> Assembled {
         stars.join(","),
         exports.join(","),
         module.has_tla,
+        if module.commonjs_parameters.is_some() {
+            "c:true,"
+        } else {
+            ""
+        },
         getters.join(","),
     );
-    Assembled {
-        header,
-        footer: "\n}}.__bunwasm_cjs__})",
-    }
+    const END: &str = "\n}}.__bunwasm_cjs__})";
+    let footer = if let Some(name) = &module.completion {
+        header.push_str(&format!("let {name};"));
+        Cow::Owned(format!("\n;{api}.meta.__bunwasm_print({name});{END}"))
+    } else {
+        Cow::Borrowed(END)
+    };
+    Assembled { header, footer }
 }
 
 #[cfg(test)]
@@ -816,7 +940,7 @@ mod tests {
     fn module_records_default_export_the_record_and_map_through_the_prefix() {
         let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let source = "export const n = 1;\nthrow new Error('mapped');\n";
-        let record = crate::register_module(source, "/mapped.mjs", Loader::Js).unwrap();
+        let record = crate::register_module("", source, "/mapped.mjs", None, false).unwrap();
         assert!(
             record.code.starts_with("export default ({r:[]"),
             "{}",
@@ -858,6 +982,43 @@ mod tests {
             record.contains("return (0, __bunwasm_ns0_0.a)();"),
             "{record}"
         );
+    }
+
+    #[test]
+    fn a_module_hands_its_resources_to_the_loader() {
+        let record = register_one(
+            "using early = a();\nawait using x = b(), y = c();\nexport const v = x;\nexport default class {}\nasync function f() { await using z = d(); }\n",
+            "/m.mjs",
+        );
+        for expected in [
+            "const early = __bunwasm_m.u(a(), 0);",
+            "const x = __bunwasm_m.u(b(), 1), y = __bunwasm_m.u(c(), 1);",
+            "const v = x;",
+            "await using z = d();",
+            "a:true",
+        ] {
+            assert!(record.contains(expected), "{expected}: {record}");
+        }
+        assert_eq!(record.matches("using").count(), 1, "{record}");
+    }
+
+    #[test]
+    fn a_block_disposes_its_async_resources_itself() {
+        let record = register_one(
+            "{ await using x = a(); x.use(); }\nfor (await using y of b()) y.use();\nif (c) { using z = d(); }\n",
+            "/m.mjs",
+        );
+        assert!(!record.contains("await"), "{record}");
+        assert!(record.contains("using z = d();"), "{record}");
+        assert!(record.contains(r#"r:["bun:wrap"]"#), "{record}");
+        assert_eq!(record.matches("finally").count(), 2, "{record}");
+        assert_eq!(record.matches("(yield ").count(), 2, "{record}");
+    }
+
+    #[test]
+    fn a_module_without_async_resources_keeps_its_using() {
+        let record = register_one("using x = a();\nawait x.ready;\n", "/m.mjs");
+        assert!(record.contains("using x = a();"), "{record}");
     }
 
     #[test]
@@ -1374,8 +1535,11 @@ mod tests {
     fn fixture_records_are_current() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/esm-loader");
+        // Files beside the cases are notes for the browser runner.
         for case in std::fs::read_dir(&root).unwrap().flatten() {
-            check_fixture_records(&case.path());
+            if case.path().is_dir() {
+                check_fixture_records(&case.path());
+            }
         }
     }
 

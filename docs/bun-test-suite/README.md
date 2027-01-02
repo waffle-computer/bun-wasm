@@ -1,6 +1,6 @@
 # Bun upstream test-suite records
 
-Measurement records for the [compatibility page](../compatibility.md). This directory is tool-owned, not hand-written documentation. `scripts/bun-suite.sh` runs the suite, `scripts/bun-suite-report.py` and `bun scripts/refresh-compatibility-docs.ts` write the reports and tables here, and the scripts hard-code these paths. `dependencies/` is a live install tree used by CI and tests.
+These results are from October 2026, before Bun was a program of the kernel: upstream's suite at `cd95fa7a13b3` with QuickJS and JavaScriptCore inside Wasm on the native launcher, and with the browser's engine in Node. The tools that made them are gone, and nothing runs the suite at the moment. `dependencies/` stays, because `scripts/generate-ws.sh` takes the package `ws` from it.
 
 - [results.md](results.md): measured scope, provenance, per-directory tables, commands, and limits. Start here.
 - [triage.md](triage.md) and [failures.tsv](failures.tsv): first blocker of every failing file.

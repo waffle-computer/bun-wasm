@@ -51,7 +51,7 @@ beforeAll(() => {
   const eventBase = commit("old main");
 
   git(["checkout", "-qb", "feature", eventBase]);
-  writeFileSync(join(fixture, "feature.fixture"), "feature change\n");
+  writeFileSync(join(fixture, "FEATURE.md"), "feature change\n");
   commit("feature before main advances");
 
   git(["checkout", "-q", "main"]);
@@ -134,7 +134,8 @@ test("stale PR BASE is recorded but resolved parent 1 drives both selectors and 
     "Feature PR changes version records",
   );
   expect(verifyFeatureVersions(result.base, result.head, fixture)).toHaveLength(2);
-  expect(select(result.base, result.head)).toContain("rust=false");
+  expect(select(result.base, result.head)).toBe("programs=false");
+  expect(select(refs.eventBase, refs.mergeHead)).toBe("programs=true");
 });
 
 test("a real feature version change still fails against verified merge parent 1", () => {
@@ -186,7 +187,6 @@ test("workflow uses the validated ref outputs and preserves gate exceptions", ()
   expect(workflow).toContain('run: bun scripts/ci-refs.ts >> "$GITHUB_OUTPUT"');
   expect(workflow).toContain("BASE: ${{ steps.refs.outputs.base }}");
   expect(workflow).toContain("HEAD: ${{ steps.refs.outputs.head }}");
-  expect(workflow).toContain("PR_HEAD: ${{ github.event_name == 'pull_request' && needs.selection.outputs.head || '' }}");
   expect(workflow).toContain("!contains(github.event.pull_request.labels.*.name, 'release')");
   expect(workflow).toContain("!contains(github.event.pull_request.labels.*.name, 'consumer-pin')");
   expect(workflow).not.toContain("BASE: ${{ github.event.pull_request.base.sha }}");

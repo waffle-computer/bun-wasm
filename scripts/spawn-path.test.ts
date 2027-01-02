@@ -6,92 +6,36 @@ import { load, service } from "./spawn-runtime-proc-fixture";
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
 
-function fixture(entries: Readonly<Record<string, number>>) {
+/** `programs` are the files that may be run. */
+function fixture(programs: readonly string[]) {
   const fake = service();
-  const queries: Array<[string, string]> = [];
-  fake.native.procAccess = (path: string, cwd: string) => { queries.push([path, cwd]); return entries[path] ?? -44; };
-  const state = load(fake);
-  return { ...state, fake, queries };
+  const asked: string[] = [];
+  fake.native.procCanRun = (path: string) => { asked.push(path); return programs.includes(path); };
+  return { which: load(fake).module.which, asked };
 }
 
-test("Bun.which and spawn select the same first executable in PATH", () => {
-  const f = fixture({ "/opt/bun/quickjs/bin/bun": 0, "/bin/bun": 0 });
-  const PATH = "/opt/bun/quickjs/bin:/bin";
-  expect(f.module.which("bun", { PATH })).toBe("/opt/bun/quickjs/bin/bun");
-  f.module.spawn(["bun", "-e", "0"], { env: { PATH } });
-  const child = Array.from(f.fake.children.values())[0]!;
-  expect(child.request.executable).toBe(f.module.which("bun", { PATH }));
-  expect(child.request.env).toEqual({ PATH });
-  f.fake.exit(child, 0);
+test("Bun.which takes the first match in PATH that may be run", () => {
+  const { which, asked } = fixture(["/opt/bun/bin/bun", "/bin/bun"]);
+  expect(which("bun", { PATH: "/blocked:/opt/bun/bin:/bin" })).toBe("/opt/bun/bin/bun");
+  expect(asked).toEqual(["/blocked/bun", "/opt/bun/bin/bun"]);
+  expect(which("bun", { PATH: "/blocked" })).toBeNull();
+  expect(which("")).toBeNull();
 });
 
-test("PATH lookup skips earlier non-executable and non-directory matches", () => {
-  const f = fixture({ "/blocked/bun": -2, "/not-a-directory/bun": -54, "/bin/bun": 0 });
-  const PATH = "/blocked:/not-a-directory:/bin";
-  expect(f.module.which("bun", { PATH })).toBe("/bin/bun");
-  expect(f.queries.map(query => query[0])).toEqual(["/blocked/bun", "/not-a-directory/bun", "/bin/bun"]);
-  f.module.spawn(["bun"], { env: { PATH } });
-  const child = Array.from(f.fake.children.values())[0]!;
-  expect(child.request.executable).toBe("/bin/bun");
-  f.fake.exit(child, 0);
+for (const directory of ["/missing/../bin", "/bin/bun/..", "missing/../bin"]) test(`Bun.which leaves the components of ${directory} to the kernel`, () => {
+  const { which, asked } = fixture(["/bin/bun"]);
+  expect(which("bun", { PATH: directory })).toBeNull();
+  expect(asked).toEqual([`${directory.startsWith("/") ? "" : "/work/"}${directory}/bun`]);
 });
 
-for (const [directory, errno] of [["/missing/../bin", -44], ["/bin/bun/..", -54], ["missing/../bin", -44]] as const) {
-  const candidate = `${directory.startsWith("/") ? directory : `/work/${directory}`}/bun`;
-  test(`PATH admission preserves intermediate components in ${directory}`, () => {
-    const f = fixture({ [candidate]: errno, "/bin/bun": 0 });
-    expect(f.module.which("bun", { PATH: directory })).toBeNull();
-    expect(f.queries).toEqual([[candidate, "/work"]]);
-    expect(() => f.module.spawn(["bun"], { env: { PATH: directory } })).toThrow("ENOENT");
-    expect(f.fake.children.size).toBe(0);
-    expect(f.fake.open()).toBe(0);
-    f.queries.length = 0;
-    f.module.spawn(["bun"], { env: { PATH: `${directory}:/bin` } });
-    expect(f.queries).toEqual([[candidate, "/work"], ["/bin/bun", "/work"]]);
-    const child = Array.from(f.fake.children.values())[0]!;
-    expect(child.request.executable).toBe("/bin/bun");
-    f.fake.exit(child, 0);
-  });
-}
-
-for (const [command, errno, code] of [["/missing/../bin/bun", -44, "ENOENT"], ["/bin/bun/../node", -54, "ENOTDIR"], ["missing/../bin/bun", -44, "ENOENT"]] as const) {
-  test(`explicit command admission preserves intermediate components in ${command}`, () => {
-    const f = fixture({ [command]: errno, "/bin/bun": 0, "/bin/node": 0 });
-    expect(f.module.which(command, { PATH: "/bin" })).toBeNull();
-    expect(f.queries).toEqual([[command, "/work"]]);
-    expect(() => f.module.spawn([command], { env: { PATH: "/bin" } })).toThrow(code);
-    expect(f.queries).toEqual([[command, "/work"], [command, "/work"]]);
-    expect(f.fake.children.size).toBe(0);
-    expect(f.fake.open()).toBe(0);
-  });
-}
-
-test("missing commands preserve ENOENT while denied PATH matches preserve EACCES", () => {
-  for (const [entries, code] of [[{}, "ENOENT"], [{ "/blocked/bun": -2 }, "EACCES"]] as const) {
-    const f = fixture(entries);
-    expect(f.module.which("bun", { PATH: "/blocked:/missing" })).toBeNull();
-    try { f.module.spawn(["bun"], { env: { PATH: "/blocked:/missing" } }); throw new Error("spawn succeeded"); }
-    catch (error) { expect(error).toMatchObject({ code, path: "bun" }); }
-    expect(f.fake.children.size).toBe(0);
-    expect(f.fake.open()).toBe(0);
-  }
+test("an empty PATH entry means the working directory, and a name with a slash is not looked for in PATH", () => {
+  const { which } = fixture(["/work/bun", "/bin/bun", "/work/./bun"]);
+  expect(which("bun", { PATH: ":/bin" })).toBe("/work/bun");
+  expect(which("./bun", { PATH: "/missing" })).toBe("/work/bun");
+  expect(which("/bin/bun", { PATH: "/missing" })).toBe("/bin/bun");
 });
 
-test("empty PATH entries mean cwd and explicit paths bypass PATH", () => {
-  const f = fixture({ "/work/bun": 0, "/bin/bun": 0, "./bun": 0, "/not-directory/bun": -54 });
-  expect(f.module.which("bun", { PATH: ":/bin" })).toBe("/work/bun");
-  expect(f.module.which("./bun", { PATH: "/missing" })).toBe("/work/bun");
-  f.queries.length = 0;
-  f.module.spawn(["/bin/bun"], { env: { PATH: "/missing" } });
-  expect(f.queries).toEqual([["/bin/bun", "/work"]]);
-  const child = Array.from(f.fake.children.values())[0]!;
-  expect(child.request.executable).toBe("/bin/bun");
-  f.fake.exit(child, 0);
-  expect(() => f.module.spawn(["/not-directory/bun"])).toThrow("ENOTDIR");
-  expect(f.module.which("")).toBeNull();
-});
-
-test("package command normalization precedes the shared PATH lookup", () => {
+test("a package command is normalized before the start", () => {
   const fake = service();
   const seen: unknown[] = [];
   const f = load(fake, { spawnArguments(argv, cwd) { seen.push([argv, cwd]); return ["bun", "x"].concat(argv.slice(1)); } });
@@ -99,11 +43,11 @@ test("package command normalization precedes the shared PATH lookup", () => {
   const child = Array.from(fake.children.values())[0]!;
   expect(seen).toEqual([[["bunx", "package-name"], "/tmp"]]);
   expect(child.request.argv).toEqual(["bun", "x", "package-name"]);
-  expect(child.request.executable).toBe("/bin/bun");
+  expect(child.request.file).toBe("bun");
   fake.exit(child, 0);
 });
 
-for (const executable of ["bunx", "/bunx"]) test(`real package normalization expands ${executable} before executable admission`, () => {
+for (const executable of ["bunx", "/bunx"]) test(`the package commands expand ${executable} before the start`, () => {
   const source = readFileSync(new URL("../crates/bunwasm-runtime/src/js/package_scripts.ts", import.meta.url), "utf8");
   const factory = runInNewContext(new Bun.Transpiler({ loader: "ts" }).transformSync(`globalThis.packageFactory = ${source}`));
   const packages = factory({ primordials: { Boolean }, native: {}, require() { return {}; } });
@@ -112,7 +56,7 @@ for (const executable of ["bunx", "/bunx"]) test(`real package normalization exp
   api.spawn([executable, "package-name", "argument"]);
   const child = Array.from(fake.children.values())[0]!;
   expect(child.request.argv).toEqual(["bun", "x", "package-name", "argument"]);
-  expect(child.request.executable).toBe("/bin/bun");
+  expect(child.request.file).toBe("bun");
   fake.exit(child, 0);
 });
 

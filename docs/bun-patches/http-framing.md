@@ -50,7 +50,7 @@ before informational, upgrade or bodyless-response dispatch.
 The Streams main integration keeps HTTP transport work in Writable lifecycle
 hooks. The original TCP adapter defers socket-destroy completion to the check
 phase so the completed request stream closes before its socket, as in Node.
-`net-http-close-order` compares this order unchanged on Node and all engines.
+`net-http-close-order` compares this order unchanged on Node and in the browser.
 
 The server streaming code is original typed adapters for Bun response
 streaming and fetch-body abort cleanup. Bun Response streams send headers and
@@ -176,8 +176,8 @@ accepted writes cannot emit drain after destruction.
 `scripts/net-http-flow.test.ts` covers blocked write/end cancellation, exact error
 and return identities, repeated destruction, falsy optional errors, queued end
 completion, and the actual HTTP server connection cleanup.
-`scripts/http-response-lifecycle.test.ts` runs the shared cases in
-`tests/fixtures/http-response-lifecycle/scenarios.ts` on a real Node server and on
+`scripts/http-response-lifecycle.test.ts` runs the exchanges of
+`scripts/fixtures/http-response-lifecycle/scenarios.ts` on a real Node server and on
 the runtime's `net.js` server over the modeled host ABI, then requires equal wire
 bytes, events, response state, callbacks, `clientError` reports, keep-alive reuse
 and recovery on a new connection. It covers destruction before and after headers,

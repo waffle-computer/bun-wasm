@@ -8,12 +8,10 @@ function source(path: string): string {
 
 const runtime = source("crates/bunwasm-runtime/src/lib.rs");
 const natives = source("crates/bunwasm-runtime/src/natives.rs");
-const split = source("crates/bunwasm-runtime/src/split.rs");
 const tls = source("crates/bunwasm-runtime/src/tls.rs");
 const bindings = source("crates/bunwasm-runtime/src/tls/bindings.rs");
 const trust = source("crates/bunwasm-runtime/src/tls/trust.rs");
 const bootstrap = source("crates/bunwasm-runtime/src/js/bootstrap.js");
-const launcher = source("crates/bunwasm-host/src/main.rs");
 
 function fieldIndex(text: string, field: string, start = 0): number {
   const index = text.indexOf(field, start);
@@ -49,7 +47,6 @@ describe("process-owned TLS registry source contract", () => {
     expect(trust).toContain(".take(MAX_MATERIAL as u64)");
     expect(trust).toContain("bytes.len() > MAX_MATERIAL");
     expect(runtime).toContain("tls::new_shared_registry(tls::snapshot_startup_extras())");
-    expect(launcher).not.toContain("NODE_EXTRA_CA_CERTS");
   });
 
   test("disposal releases all native TLS ownership and blocks later allocation", () => {
@@ -64,8 +61,7 @@ describe("process-owned TLS registry source contract", () => {
 
   test("terminal edges dispose without changing the normal browser handoff", () => {
     expect(runtime).toContain("self.dispose_tls();\n        self.directories.borrow_mut().close_all();");
-    expect(split).toContain("let code = run(1);\n    state.dispose_tls();");
-    const exit = bootstrap.slice(fieldIndex(bootstrap, "function emitExit"), fieldIndex(bootstrap, "internal.emitExit = emitExit"));
+    const exit = bootstrap.slice(fieldIndex(bootstrap, "const emitExit = "), fieldIndex(bootstrap, "internal.emitExit = emitExit"));
     const dispose = fieldIndex(exit, "native.tlsDispose();");
     const cancel = exit.lastIndexOf("internal.cancelIoWaiters();", dispose);
     const workerExit = fieldIndex(exit, "internal.workerExit");
@@ -86,8 +82,8 @@ function terminalFixture() {
     finalizeWorkerChildren() { order.push("children"); },
     workerExit(code: number) { order.push(`worker:${code}`); },
   };
-  const native = { tlsDispose() { order.push("tls"); }, closeAllDirs() { order.push("directories"); } };
-  const start = fieldIndex(bootstrap, "function emitExit");
+  const native = { tlsDispose() { order.push("tls"); }, closeAllDirs() { order.push("directories"); }, restoreTerminal() {} };
+  const start = fieldIndex(bootstrap, "const emitExit = ");
   const end = fieldIndex(bootstrap, "internal.emitExit = emitExit");
   const run: unknown = runInNewContext(bootstrap.slice(start, end).concat("\nemitExit;"), {
     process, internal, native, printError(error: unknown) { errors.push(error); },

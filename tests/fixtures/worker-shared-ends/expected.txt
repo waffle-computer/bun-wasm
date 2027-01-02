@@ -1,0 +1,3 @@
+a worker leaves: 300 messages
+workers are killed: the next one shares memory
+three generations: one memory

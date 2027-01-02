@@ -1,6 +1,6 @@
 # bun-wasm
 
-Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun test`, `bun build`, `bun install` and `Bun.serve` in a browser worker or under the native Wasmtime launcher. Read `docs/concepts/architecture.md` before changing crate boundaries or the host interface.
+Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun test`, `bun build`, `bun install` and `Bun.serve` as a program of the Waffle kernel in a browser page. Read `docs/concepts/architecture.md` before changing crate boundaries or the host interface.
 
 ## Environment
 
@@ -11,18 +11,17 @@ Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun
 
 ## Commands
 
-- Build guests: `scripts/sync-bun.sh`, then `scripts/build.sh` (`dist/bun.wasm`), `scripts/build-bun-browser.sh`, `scripts/build-jsc.sh` then `scripts/build-bun-jsc.sh`, `scripts/build-bun-tools.sh`, `scripts/build-bun-pm.sh`. Build the launcher with `cargo build -j 4 --release -p bunwasm-host`.
-- Run a guest with the launcher (`$CARGO_TARGET_DIR/release/bun-wasm --wasm dist/bun.wasm ...`). Plain `wasmtime run` fails because the guest imports `runtime_proc`.
-- Fixtures: `scripts/test.sh [--engine quickjs|jsc|browser] [name...]`. A runtime change must pass on all three engines.
-- Browser host: `scripts/test-web.sh`. Package: `bun run check && bun test ./tests/package/*.test.ts`. Lint, types, Rust: `bun run quality`.
+- Build Bun's programs: `scripts/sync-bun.sh`, then `scripts/build-bun-browser.sh`, `scripts/build-bun-pm.sh`, and `scripts/build-yarr.sh` with `scripts/build-bun-tools.sh`.
+- Programs in a page: `bun tests/browser/run.ts --programs dist/programs [--browser firefox] [name...]`, after `bun scripts/base-programs.ts dist/programs`. A runtime change must pass in Chromium, Firefox and WebKit.
+- Page side: `scripts/test-web-host.sh --unit`. Package: `bun run check && bun test ./tests/package/*.test.ts`. Lint, types, Rust: `bun run quality`.
 - `docs/development.md` has the full setup.
 
 ## Rules
 
-- **Upstream Bun first (owner, 2026-11-28):** Reuse as much of upstream `vendor/bun` as possible without sacrificing browser cold-start speed or Wasm size. Stop extending custom rewrites that later get deleted; get speed and size from platform boundaries (browser native JIT default, lazy optional engines and PM/tool binaries, browser `fetch()`, and Waffle VFS/OS seams). See `docs/upstream-vs-ours.md` before adding or extending runtime, resolver, or installer behavior.
+- **Upstream Bun first (owner, 2026-11-28):** Reuse as much of upstream `vendor/bun` as possible without sacrificing browser cold-start speed or Wasm size. Stop extending custom rewrites that later get deleted; get speed and size from platform boundaries (browser native JIT, lazy installer and tools, browser `fetch()`, and Waffle VFS/OS seams). See `docs/upstream-vs-ours.md` before adding or extending runtime, resolver, or installer behavior.
 - Write new code in TypeScript. Do not hand-write JavaScript or check in compiled JavaScript unless a build step forces it (owner, 2026-10-16).
 - Use Rust for native work: fs, sockets, crypto, compression, parsing. Prefer Bun's own `src/js` modules through the builtin loader over writing new ones.
-- Keep engine-specific behavior behind the `Engine` trait (`crates/bunwasm-runtime/src/engine.rs`).
+- Run JavaScript in the browser Worker. Keep the value bridge in `crates/bunwasm-runtime/src/engine_host.rs` and `web/src/engine-host.js`.
 - Every new or changed upstream patch, copied file, or adapted implementation gets its own classified Markdown record under `docs/bun-patches/` in the same PR. Update an existing record when it owns that patch or adapter. Do not append rows or sections to the stable `docs/bun-patches.md` entrypoint. This covers Bun, Node, WebKit and other upstreams, including source outside vendor directories. Record the upstream path and revision, the local changes, and the reasons. List original adapters separately.
 - Patch Bun in `vendor/bun` on branch `wasm` as commits, then run `scripts/export-patches.sh`. `vendor/bun` is git-ignored and `scripts/sync-bun.sh` re-creates it. Keep patches minimal: add `target_os = "wasi"` arms, do not rewrite.
 - Open no GitHub issues. The repo is public at github.com/waffle-computer/bun-wasm. The site deploys from `site/` with `bun run deploy`.
@@ -35,7 +34,7 @@ Bun compiled to WebAssembly: one `wasm32-wasip1` guest that runs `bun run`, `bun
 ## Docs
 
 - Public docs live in `README.md` and `docs/`. Plans, measurement dumps and working notes live in `.internal/`. Never link `.internal/` from the README or `docs/`.
-- `docs/app-matrix/` and `docs/bun-test-suite/` are tool-owned: scripts write and read them at those paths. Edit the generated tables only through `bun scripts/refresh-compatibility-docs.ts`, and run it with `--check` after any change in those directories.
+- `docs/app-matrix/` and `docs/bun-test-suite/` hold results of earlier versions. Leave them as they are: the projects that count now are the cases of `tests/browser/sandbox/`.
 - Source and scripts cite `docs/host-abi.md`, `docs/engine-browser.md`, `docs/stack-limits.md` and `docs/bun-patches.md` by path. Keep those paths.
 
 ## Direction (owner, 2026-10-15)

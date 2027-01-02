@@ -1,4 +1,4 @@
-import { expandedCiWorkflow } from "./fixtures/ci-jsc-workflow";
+import { expandedCiWorkflow } from "./fixtures/ci-workflow";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -55,8 +55,8 @@ test("build tool setup requires explicit runner-owned paths before doing work", 
   expect(run.stderr).toContain("Set WASM_TOOLS and GITHUB_PATH");
 });
 
-test("every JSC stamp and sysroot job installs the pinned tools before identifying or using them", () => {
-  for (const id of ["native-quality", "ordinary-build", "rust"]) {
+test("every YARR stamp and sysroot job installs the pinned tools before identifying or using them", () => {
+  for (const id of ["native-quality", "guests", "runtime"]) {
     const steps = workflow.jobs[id]!.steps;
     const install = steps.findIndex(step => step.name === installName);
     expect(install, id).toBeGreaterThan(0);
@@ -70,7 +70,7 @@ test("every JSC stamp and sysroot job installs the pinned tools before identifyi
     expect(save.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build-tools-cache.outputs.cache-hit != 'true'");
     expect((save.with as Step).path).toBe(paths);
     expect(steps[install]!.run).toBe("bun scripts/ci-build-tools.ts");
-    const users = steps.flatMap((step, index) => /jsc\/common\.sh|build-wasi-sysroot\.ts|ci-native-handoff\.ts|cargo |id: host-tools/.test(typeof step.run === "string" ? step.run : "") || step.id === "host-tools" ? [index] : []);
+    const users = steps.flatMap((step, index) => /yarr\/common\.sh|build-wasi-sysroot\.ts|cargo |id: host-tools/.test(typeof step.run === "string" ? step.run : "") || step.id === "host-tools" ? [index] : []);
     expect(users.length, id).toBeGreaterThan(0);
     for (const index of users) expect(index, `${id}: ${String(steps[index]!.name)}`).toBeGreaterThan(install);
   }
@@ -84,10 +84,10 @@ function stub(path: string, output: string): void {
 }
 function fixture(root: string, pinned: boolean): void {
   const tools = join(root, "wasm-tools");
-  mkdirSync(join(tools, "wasi-sdk"), { recursive: true });
-  writeFileSync(join(tools, "wasi-sdk/VERSION"), "34.0\n");
-  for (const name of ["clang", "clang++", "llvm-ar", "llvm-nm", "llvm-ranlib"]) stub(join(tools, "wasi-sdk/bin", name), `${name} version 21 (wasi-sdk)`);
-  for (const overlay of ["include/c++", "include/wasm32-wasip1/noeh", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk/share/wasi-sysroot", overlay), { recursive: true });
+  mkdirSync(join(tools, "wasi-sdk-35"), { recursive: true });
+  writeFileSync(join(tools, "wasi-sdk-35/VERSION"), "35.0+m\n");
+  for (const name of ["clang", "clang++", "llvm-ar", "llvm-nm", "llvm-ranlib"]) stub(join(tools, "wasi-sdk-35/bin", name), `${name} version 21 (wasi-sdk)`);
+  for (const overlay of ["include/c++", "lib/wasm32-wasip1/noeh"]) mkdirSync(join(tools, "wasi-sdk-35/share/wasi-sysroot", overlay), { recursive: true });
   stub(join(tools, "binaryen/bin/wasm-opt"), "wasm-opt version 133 (version_133)");
   mkdirSync(join(tools, "bun-wasm-sysroot-patched"), { recursive: true });
   writeFileSync(join(tools, "bun-wasm-sysroot-patched/bun-wasm-sysroot.json"), '{"receipt":true}');
@@ -99,17 +99,12 @@ function fixture(root: string, pinned: boolean): void {
     stub(join(tools, "cmake/bin/cmake"), "cmake version 4.4.5");
     stub(join(tools, "ninja/ninja"), "1.13.2");
   }
-  mkdirSync(join(root, "waffle/scripts"), { recursive: true });
-  mkdirSync(join(root, "waffle/patches/wasi-libc"), { recursive: true });
-  writeFileSync(join(root, "waffle/scripts/build-wasi-libc.sh"), "exit 0\n");
-  writeFileSync(join(root, "waffle/patches/wasi-libc/preopen-scan.patch"), "patch\n");
-  writeFileSync(join(root, "waffle/patches/wasi-libc/command-cwd-startup.patch"), "cwd-patch\n");
 }
 function job(root: string, image: string, script: string) {
   const env: Record<string, string> = {
     PATH: `${join(root, image)}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: root, TMPDIR: join(root, "tmp"),
     WASM_TOOLS: join(root, "wasm-tools"), BUN_WASM_SYSROOT: join(root, "wasm-tools/bun-wasm-sysroot-patched"), CARGO_HOME: join(root, "cargo"), RUSTUP_HOME: join(root, "rustup"),
-    CARGO_TARGET_DIR: join(root, "target"), JSC_BUILD_DIR: join(root, "jsc"), CAGE: "", JOBS: "2", FIXTURE: root,
+    CARGO_TARGET_DIR: join(root, "target"), YARR_BUILD_DIR: join(root, "yarr"), CAGE: "", JOBS: "2", FIXTURE: root,
   };
   mkdirSync(env.TMPDIR!, { recursive: true });
   return spawnSync("bash", ["--noprofile", "--norc", "-c", script], { cwd: repo, env, encoding: "utf8", timeout: 20000 });
@@ -117,17 +112,16 @@ function job(root: string, image: string, script: string) {
 // The producer writes the real inputs stamp; the consumer recomputes it and runs the real check.
 // The check's later WebKit Git identity step cannot be faked here, so only the inputs comparison
 // that failed in hosted run 41803538617 decides these cases.
-const produce = 'source jsc/common.sh; copy_jsc_config_inputs; mkdir -p "$(dirname "$JSC_INPUTS_STAMP")"; jsc_inputs_hash > "$JSC_INPUTS_STAMP"';
-const consume = 'source jsc/common.sh; [[ "$(jsc_inputs_hash)" == "$(cat "$JSC_INPUTS_STAMP")" ]] && echo inputs-match; check_jsc_inputs_stamp';
-const sysroot = `source env.sh; bun -e 'const { wasiSysrootInputs } = await import(process.cwd() + "/scripts/build-wasi-sysroot.ts"); const inputs = await wasiSysrootInputs({ waffle: process.env.FIXTURE + "/waffle", sdk: process.env.WASI_SDK_PATH }); console.log(JSON.stringify(inputs.tools.slice(4)))'`;
-const inputsError = "was built from different JSC inputs";
+const produce = 'source yarr/common.sh; copy_yarr_config_inputs; mkdir -p "$(dirname "$YARR_INPUTS_STAMP")"; yarr_inputs_hash > "$YARR_INPUTS_STAMP"';
+const consume = 'source yarr/common.sh; [[ "$(yarr_inputs_hash)" == "$(cat "$YARR_INPUTS_STAMP")" ]] && echo inputs-match; check_yarr_inputs_stamp';
+const inputsError = "was built from different YARR inputs";
 
 for (const pinned of [false, true]) {
-  test(`the real JSC stamp ${pinned ? "accepts" : "rejects"} a producer on another runner image ${pinned ? "with" : "without"} pinned CMake and Ninja`, () => withRoot(root => {
+  test(`the real YARR stamp ${pinned ? "accepts" : "rejects"} a producer on another runner image ${pinned ? "with" : "without"} pinned CMake and Ninja`, () => withRoot(root => {
     fixture(root, pinned);
     const produced = job(root, "image-new", produce);
     expect(produced.status, produced.stderr).toBe(0);
-    expect(readFileSync(join(root, "jsc/build/jsc/.bunwasm-inputs"), "utf8")).toMatch(/^[0-9a-f]{64}\n$/);
+    expect(readFileSync(join(root, "yarr/build/yarr/.bunwasm-inputs"), "utf8")).toMatch(/^[0-9a-f]{64}\n$/);
     const same = job(root, "image-new", consume);
     expect(same.stdout).toContain("inputs-match");
     expect(same.stderr).not.toContain(inputsError);
@@ -140,16 +134,5 @@ for (const pinned of [false, true]) {
     expect(other.stdout).not.toContain("inputs-match");
     expect(other.status).toBe(1);
     expect(other.stderr).toContain(inputsError);
-  }));
-
-  test(`the real sysroot receipt inputs ${pinned ? "match" : "differ"} across runner images ${pinned ? "with" : "without"} pinned CMake and Ninja`, () => withRoot(root => {
-    fixture(root, pinned);
-    const [newer, older] = ["image-new", "image-old"].map(image => {
-      const result = job(root, image, sysroot);
-      expect(result.status, result.stderr).toBe(0);
-      return result.stdout.trim();
-    });
-    if (pinned) expect(older).toBe(newer!);
-    else expect(older).not.toBe(newer!);
   }));
 }

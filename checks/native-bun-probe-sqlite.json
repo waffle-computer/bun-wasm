@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/bun-probe-sqlite",
-  "engines": ["quickjs", "jsc", "browser"]
-}

@@ -9,12 +9,15 @@ export function isSafari(userAgent: string): boolean {
 
 type Previews = Parameters<typeof linkLocalUrls>[1];
 
-function registeredPreview(uri: string, previews: Previews, ports: ReadonlySet<number>): boolean {
+/** The ports with a preview, as the keys of a map or a set. */
+export interface PreviewPorts { keys(): Iterable<number> }
+
+function registeredPreview(uri: string, previews: Previews, ports: PreviewPorts): boolean {
   let url: URL;
   try { url = new URL(uri); } catch { return false; }
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
   if (url.username || url.password) return false;
-  for (const port of ports) {
+  for (const port of ports.keys()) {
     if (!previews.serves(port)) continue;
     const base = new URL(previews.url(port));
     if (url.origin === base.origin && url.pathname.startsWith(base.pathname)) return true;
@@ -27,7 +30,7 @@ function registeredPreview(uri: string, previews: Previews, ports: ReadonlySet<n
 }
 
 /** Both xterm link sources share one owned in-page presentation on Safari. */
-export function installPreviewLinks(term: Terminal, previews: Previews, ports: ReadonlySet<number>, returnToEditor: () => void): () => void {
+export function installPreviewLinks(term: Terminal, previews: Previews, ports: PreviewPorts, returnToEditor: () => void): () => void {
   const lifetime = new AbortController();
   const embedded = isSafari(navigator.userAgent);
   let current: { url: string; pane: HTMLElement; frame: HTMLIFrameElement; lifetime: AbortController } | undefined;

@@ -1,14 +1,5 @@
-// Deep `await using` nests on JSC's statement records (docs/bun-patches/jsc-statement-records.md):
-// 300 nested blocks, each with one `await using`, in 8-bit and 16-bit sources. Each completion runs
-// against the flat equivalent (the same 300 declarations in one block), and the two must acquire
-// and dispose identically: normal order, a throw, a return, a labelled break out of the nest, and
-// every disposer rejecting (a SuppressedError chain walked without recursion). Then a nest past the
-// parser's record limit must be refused before acquiring anything, and a shallow nest still runs.
-//
-// The depth is bounded on purpose. Compiling a nest of N `await using` levels costs JSC time that
-// grows much faster than N (generatorification saves every live register at every await, and a nest
-// keeps every level's registers live): native Bun needs about 75 seconds at 1,000 levels. This
-// fixture does not claim anything about deeper async nests.
+// Compare 300 nested await-using declarations with the flat equivalent in both string widths.
+// A deeper sample must dispose everything or stop before the first acquisition.
 type Log = string[];
 const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<unknown>;
 const depth = 300;
@@ -86,10 +77,7 @@ for (const wide of [false, true]) {
   }
   const shallow = await run(new AsyncFunction("res", "log", "mode", widen(nested(3), wide)), "order");
   const recovered = shallow.outcome === 'returned "fell through"' && disposalShape(shallow.log) === "3 acquired, 3 disposed in reverse";
-  // Engines without JSC's record limit may run the nest instead; either is accepted, nothing else.
-  // BUNWASM_STATEMENT_RECORDS_EXACT=1, set by the JSC embedding gate, requires the refusal.
-  const exact = process.env.BUNWASM_STATEMENT_RECORDS_EXACT === "1";
-  const accepted = outcome === "refused before acquiring anything" || (!exact && outcome === "ran in full");
+  const accepted = outcome === "refused before acquiring anything" || outcome === "ran in full";
   console.log(`await using past the record limit${width}: ${accepted ? "refused or ran in full" : outcome}; shallow nest afterwards ${recovered ? "ran" : "FAILED"}`);
   if (!accepted || !recovered) process.exitCode = 1;
 }

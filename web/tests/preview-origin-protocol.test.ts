@@ -65,7 +65,8 @@ test("a build's domain wins, and the query parameter works only on a loopback or
   expect(resolvePreviewOriginConfig(local)).toEqual({ domain: "localhost:4173" });
   expect(resolvePreviewOriginConfig({ ...local, search: "?preview-origin=bunwasm.localhost:4173" })).toEqual({ domain: "bunwasm.localhost:4173" });
   expect(resolvePreviewOriginConfig({ ...local, search: "?preview-origin=http://example.test:4173" })).toEqual({ domain: "example.test:4173", scheme: "http" });
-  expect(resolvePreviewOriginConfig({ ...local, search: "" })).toBeNull();
+  expect(resolvePreviewOriginConfig({ ...local, search: "" })).toEqual({ domain: "localhost:4173" });
+  expect(resolvePreviewOriginConfig({ hostname: "bun.example.test", port: "", search: "" })).toBeNull();
   expect(resolvePreviewOriginConfig({ ...local, search: "?preview-origin=evil.dev/x" })).toBeNull();
   expect(resolvePreviewOriginConfig({ hostname: "ide.app.localhost", port: "80", search: "?preview-origin=app.localhost" })).toEqual({ domain: "app.localhost" });
   expect(resolvePreviewOriginConfig({ hostname: "bun.example.test", port: "", search: "?preview-origin=example.test" })).toEqual({ domain: "example.test" });

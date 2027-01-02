@@ -1,0 +1,22 @@
+localhost::
+localhost::::::::::::::::::::::
+a:1:
+a:1:::::::::b::::::::::::
+localhost::
+localhost:::x:c:::k,z::false::TLSv1.2::::true:::0::"a":::certFile="/x":allowPartialTrustChain
+localhost::
+localhost:::::::::q:r:s:t::::::::::::::
+localhost::
+localhost::::::::::::::::::::::
+localhost::l:4:/s
+localhost::l:4:/s::::::::::::::::::::
+localhost::
+localhost::::::::::::::::::::::
+localhost::::::::::::::::::::::
+agentKeepAliveTimeoutBuffer=1000 defaultPort=80 keepAliveMsecs=1000 maxFreeSockets=256 maxSockets=Infinity maxTotalSockets=Infinity protocol=http: scheduling=lifo keepAlive=true maxCachedSessions=undefined totalSocketCount=0
+agentKeepAliveTimeoutBuffer=1000 defaultPort=443 keepAliveMsecs=1000 maxFreeSockets=256 maxSockets=Infinity maxTotalSockets=Infinity protocol=https: scheduling=lifo keepAlive=true maxCachedSessions=100 totalSocketCount=0
+agentKeepAliveTimeoutBuffer=1000 defaultPort=80 keepAliveMsecs=1000 maxFreeSockets=256 maxSockets=Infinity maxTotalSockets=Infinity protocol=http: scheduling=lifo keepAlive=false maxCachedSessions=undefined totalSocketCount=0
+agentKeepAliveTimeoutBuffer=1000 defaultPort=443 keepAliveMsecs=5 maxFreeSockets=4 maxSockets=3 maxTotalSockets=9 protocol=https: scheduling=fifo keepAlive=true maxCachedSessions=100 totalSocketCount=0
+TypeError ERR_INVALID_ARG_VALUE The argument 'scheduling' must be one of: 'fifo', 'lifo'. Received 'x'
+TypeError ERR_INVALID_ARG_TYPE The "maxTotalSockets" argument must be of type number. Received type string ('x')
+RangeError ERR_OUT_OF_RANGE The value of "maxTotalSockets" is out of range. It must be >= 1. Received 0

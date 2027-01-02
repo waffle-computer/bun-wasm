@@ -11,8 +11,7 @@ intercept ordinary or attributed imports. Import arguments and their order stay
 unchanged. Existing printer source-map accounting includes the replacement.
 
 The original adapter in `crates/bunwasm-runtime/src/js/function.ts` installs that
-non-writable, non-configurable helper on JSC as well as the other engines.
-JSC still keeps its native function constructors. No VM interface changes.
+non-writable, non-configurable helper in the Worker.
 The Browser store and CommonJS adapters in `web/src/engine-host.js` and
 `crates/bunwasm-runtime/src/engine_host.rs` use the same helper for their dynamic
 import substitutions. The Browser metadata prologue uses a separate

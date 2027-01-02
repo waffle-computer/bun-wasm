@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { types } from "node:util";
 import { createContext, runInContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const runtimeRoot = new URL("../crates/bunwasm-runtime/src/js/", import.meta.url);
 const fixtures = new URL("../tests/fixtures/", import.meta.url);
@@ -16,7 +17,7 @@ function runtime(isProxy = types.isProxy) {
     console: { log: (line: string) => lines.push(line) }, Bun: { version: "test", revision: "test" } });
   const evaluate = (source: string) => runInContext(transpiler.transformSync(source), context);
   const factory = (name: string) => evaluate(`(function(){return (${readFileSync(new URL(name, runtimeRoot), "utf8").replace(/;\s*$/, "")});})()`);
-  const modules: Record<string, unknown> = { path, inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" } };
+  const modules: Record<string, unknown> = { path, lazy_exports: runtimeModule("lazy_exports"), inspect: { bunInspect: Bun.inspect, formatError: (error: unknown) => String(error) + "\n" } };
   let stderr = "";
   let load = (_file: string) => {};
   const internal = {
@@ -25,12 +26,13 @@ function runtime(isProxy = types.isProxy) {
     promiseState: (value: Promise<unknown>) => Bun.peek.status(value),
     promiseThen: (value: Promise<unknown>, pass: (value: unknown) => unknown, fail?: (error: unknown) => unknown) => Promise.prototype.then.call(value, pass, fail),
     realTimers: { setTimeout, clearTimeout, setImmediate }, fakeTimers: { api: {} },
+    rejectionsReported: async () => {},
     // No async context in this harness: every frame is empty and runs its callback directly.
     runInContext: (_context: unknown, fn: (...args: unknown[]) => unknown, receiver: unknown, args: unknown[]) => Reflect.apply(fn, receiver, args),
-    native: { now: () => performance.now(), cwd: () => "/", stat: () => ({ mode: 0o100644 }),
+    native: { now: () => performance.now(), cwd: () => "/", preloads: () => [], stat: () => ({ mode: 0o100644 }),
       getAsyncContext: () => undefined,
       writeStdout() {}, writeStderr: (value: string) => { stderr += value; } },
-    require: (name: string) => modules[name], importModule: async (file: string) => load(file),
+    require: (name: string) => modules[name], preloadPath: (file: string) => file, importModule: async (file: string) => load(file),
   };
   const util = factory("util.ts")(internal);
   modules.util = util;
@@ -86,7 +88,7 @@ test("snapshot file identity permits hooks and asynchronous same-file use", asyn
     const body = control.source(readFileSync(new URL(path.basename(file), fixture), "utf8"));
     control.evaluate(`(function(){${body}\n})()`);
   });
-  await control.runner.run(["/same-file.test.ts"]);
+  await control.runner.run(["--", "/same-file.test.ts"]);
   expect(control.process.exitCode, control.stderr()).toBe(0);
   expect(control.stderr()).toContain("3 pass");
 });
@@ -99,7 +101,7 @@ test("cached expectations retain file identity through modifiers before snapshot
     const body = control.source(readFileSync(new URL(path.basename(file), fixture), "utf8"));
     control.evaluate(`(function(){${body}\n})()`);
   });
-  await control.runner.run(["/first.ts", "/second.ts"]);
+  await control.runner.run(["--", "/first.ts", "/second.ts"]);
   expect(control.process.exitCode, control.stderr()).toBe(0);
   expect(control.stderr()).toContain("8 pass");
   expect(control.stderr()).not.toContain("Snapshot storage reached");

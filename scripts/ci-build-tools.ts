@@ -5,7 +5,7 @@ import { createReadStream } from "node:fs";
 import { appendFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-// The JSC inputs stamp and the sysroot receipt fingerprint CMake and Ninja. Hosted runner
+// The YARR inputs stamp and the sysroot receipt fingerprint CMake and Ninja. Hosted runner
 // images roll out gradually, so the jobs of one run can get different preinstalled versions
 // (run 41803538617: cmake 4.4.5 in the producer, 4.4.4 in its consumer). Every job that
 // produces or checks those fingerprints installs these exact bytes where env.sh looks first.

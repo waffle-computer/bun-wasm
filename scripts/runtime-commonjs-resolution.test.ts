@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { createContext, runInContext } from "node:vm";
+import { runtimeModule } from "./runtime-module";
 
 const directory = mkdtempSync(join(tmpdir(), "bun-wasm-cjs-resolution-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -36,7 +37,7 @@ const runtime = bootstrap({
   mainPath: () => filename,
   moduleFormat: () => "json",
   modulePath: (name: string) => name,
-  readFileUtf8: (path: string) => readFileSync(path, "utf8"),
+  moduleText: (path: string) => readFileSync(path, "utf8"),
   resolve(specifier: string, from: string) {
     const resolved = createRequire(from).resolve(specifier);
     const canonical = nodeBuiltins.has(resolved) ? `node:${resolved}` : resolved;
@@ -48,7 +49,8 @@ const runtime = bootstrap({
     if (name === "process") return () => process;
     if (name === "console") return () => console;
     if (name === "bun") return () => Bun;
-    if (name === "web" || name === "crypto") return () => () => {};
+    if (["node_module", "lazy_exports"].includes(name)) return (internal: object) => runtimeModule(name, internal);
+    if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
     return () => ({});
   },
 });
@@ -129,7 +131,8 @@ function moduleHookScenario(program: string): unknown {
       if (name === "process") return () => realm.process;
       if (name === "console") return () => console;
       if (name === "bun") return () => Bun;
-      if (name === "web" || name === "crypto") return () => () => {};
+      if (["node_module", "lazy_exports"].includes(name)) return (internal: object) => runtimeModule(name, internal);
+      if (["web", "crypto", "global_events"].includes(name)) return () => () => {};
       return () => ({});
     },
   });

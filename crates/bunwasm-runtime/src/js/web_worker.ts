@@ -1,6 +1,7 @@
 (function (internal: BunWasm.Internal) {
   "use strict";
   const { Boolean } = internal.primordials;
+  const { CloseEvent, DOMException, ErrorEvent, Event, EventTarget, MessageEvent } = internal.web;
   const threads = internal.require("worker_threads");
   const process = internal.require("process");
   type Phase = "running" | "terminating" | "closed";
@@ -13,7 +14,8 @@
   function transferList(value: unknown): unknown[] {
     if (value == null) return [];
     if (typeof value !== "object" && typeof value !== "function") throw new TypeError("Type error");
-    const sequence = Symbol.iterator in value ? value : "transfer" in value ? value.transfer : [];
+    let sequence: unknown = value;
+    if (!(Symbol.iterator in value)) sequence = "transfer" in value ? value.transfer : [];
     if (sequence === null || (typeof sequence !== "object" && typeof sequence !== "function") || !(Symbol.iterator in sequence)) {
       throw new TypeError("Value is not a sequence");
     }
@@ -38,7 +40,7 @@
     if (item instanceof ArrayBuffer) {
       if (seen.has(item)) throw cloneError("Transfer list contains duplicate ArrayBuffer");
       try { new DataView(item); } catch { throw cloneError(); }
-      if (internal.isWasmMemoryBuffer?.(item) || internal.native.isWasmMemoryBuffer?.(item)) throw new TypeError("Cannot transfer a WebAssembly.Memory");
+      if (internal.native.isWasmMemoryBuffer?.(item)) throw new TypeError("Cannot transfer a WebAssembly.Memory");
       return;
     }
     if (!internal.isMessagePort?.(item)) throw cloneError();
@@ -73,9 +75,9 @@
     if (specifier.startsWith("blob:")) {
       const blob = internal.require("object_urls").resolveObjectURL(specifier);
       if (!blob) return entryFailure(`ModuleNotFound resolving "${specifier}" (entry point)`);
-      const path = blob instanceof File ? blob.name : /typescript/.test(blob.type) ? "worker.ts" : "worker.js";
-      try { return { filename: internal.native.workerSource(new TextDecoder().decode(blob._bytes()), path), eval: true }; }
-      catch (error) { return { filename: `throw new SyntaxError(${JSON.stringify(error instanceof Error ? error.message : String(error))});`, eval: true }; }
+      const file = blob instanceof File ? blob.name : undefined;
+      const entry = { url: specifier, file, mime: blob.type };
+      return { filename: new TextDecoder().decode(blob._bytes()), eval: true, entry };
     }
     const path = filePath(specifier);
     const resolved = resolveEntry(path);
@@ -107,7 +109,7 @@
         env: "env" in options ? options.env : undefined,
         execArgv: "execArgv" in options ? options.execArgv : undefined,
         workerData: "data" in options ? options.data : undefined,
-        eval: entry.eval, _web: { name, preload },
+        eval: entry.eval, _blob: "entry" in entry ? entry.entry : undefined, _web: { name, preload },
       });
       this.threadId = this.#worker.threadId;
       this.#worker.on("online", () => { if (this.#phase === "running") this.dispatchEvent(new Event("open")); });

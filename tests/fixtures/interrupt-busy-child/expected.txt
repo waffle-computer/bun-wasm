@@ -1,0 +1,2 @@
+child ready
+interrupt 143 SIGTERM false

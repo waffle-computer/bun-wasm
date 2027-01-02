@@ -9,7 +9,9 @@ declare namespace BunWasm {
     /** Local exports: [export name, local binding]. */
     e: [string, string][];
     a: boolean;
-    f: (api: RegistrationApi) => RecordBody;
+    /** Inline CommonJS entry with module.exports as its receiver. */
+    c?: boolean;
+    f: (api: RegistrationApi, module?: object, exports?: unknown) => RecordBody;
   };
   type RegistrationApi = {
     l(getters: Record<string, Getter>): void;
@@ -17,6 +19,7 @@ declare namespace BunWasm {
     ns(request: number): object;
     readonly meta: object;
     import(specifier: unknown, options?: unknown): Promise<object>;
+    u(value: unknown, isAsync: 0 | 1): unknown;
     ga(): unknown;
     gt(): string;
   };
@@ -26,13 +29,6 @@ declare namespace BunWasm {
     resolveImport?(specifier: string, referrer: string, mode: BunWasm.ImportMode): string;
     load(name: string): { record: ModuleRecord } | { namespace: unknown; default: unknown };
     initMeta(name: string, meta: object): void;
-    /** Hermes's private promises carry ownership through adoption. */
-    owned?: {
-      create<T>(): Promise<T>;
-      forward(source: Promise<void>, onFulfilled: () => object, result: Promise<object>): void;
-      reject(promise: Promise<unknown>, reason: unknown): void;
-      resolve(promise: Promise<unknown>, value: unknown): void;
-    };
     /** False once the process has exited: nothing new loads, links, evaluates or resumes. */
     active?(): boolean;
     /** Keeps the host's event loop alive while a loader-started dynamic import is pending. */
@@ -125,7 +121,7 @@ declare namespace BunWasm {
     mapPosition(name: string, line: number, column: number): [number, number] | undefined;
     hotMapLookup?: Native["mapPosition"];
     randomBytes(length: number): Uint8Array;
-    runMode(): "hot" | "once";
+    runMode(): "hot" | "once" | "watch";
     hotPrepare(generation: number, name: string): HotSource;
     hotDigest(path: string): string;
     hotMapPosition(record: string | undefined, map: string | undefined, shift: number, offset: number, line: number, column: number): [number, number];

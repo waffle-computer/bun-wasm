@@ -1,0 +1,21 @@
+letters: "a" a "a", "Z" z shift "Z", "9" 9 "9", " " space " ", "?" - "?"
+control: "\u0001" a ctrl "\u0001", "\u0003" c ctrl "\u0003", "\u0004" d ctrl "\u0004", "\u001a" z ctrl "\u001a", "\u0000" ` ctrl "\u0000"
+editing: "\r" return "\r", "\n" enter "\n", "\t" tab "\t", "\b" backspace "\b", "" backspace ""
+arrows: undefined up "\u001b[A", undefined down "\u001b[B", undefined right "\u001b[C", undefined left "\u001b[D"
+arrows of an application: undefined up "\u001bOA", undefined down "\u001bOB", undefined right "\u001bOC", undefined left "\u001bOD"
+home and end: undefined home "\u001b[H", undefined end "\u001b[F", undefined home "\u001b[1~", undefined end "\u001b[4~"
+the rest of that block: undefined insert "\u001b[2~", undefined delete "\u001b[3~", undefined pageup "\u001b[5~", undefined pagedown "\u001b[6~"
+function keys: undefined f1 "\u001bOP", undefined f5 "\u001b[15~", undefined f12 "\u001b[24~"
+with modifiers: undefined right ctrl "\u001b[1;5C", undefined up shift "\u001b[1;2A", undefined left meta "\u001b[1;3D", undefined tab shift "\u001b[Z", undefined b meta "\u001bb"
+an unknown sequence: undefined undefined "\u001b[99z"
+two in one piece: undefined up "\u001b[A", undefined down "\u001b[B"
+a sequence in two pieces: undefined up "\u001b[A"
+a sequence in three pieces: undefined right ctrl "\u001b[1;5C"
+a character in two pieces: "€" - "€"
+an emoji in four pieces: "👍" - "👍"
+Japanese and an emoji: "日" - "日", "本" - "本", "👍" - "👍", "é" - "é"
+a pasted text in brackets: undefined paste-start "\u001b[200~", "t" t "t", "w" w "w", "o" o "o", "\n" enter "\n", "l" l "l", "i" i "i", "n" n "n", "e" e "e", "s" s "s", undefined paste-end "\u001b[201~"
+escape: undefined escape meta "\u001b"
+escape twice: nothing
+nobody listens: nothing
+somebody listens again: again undefined

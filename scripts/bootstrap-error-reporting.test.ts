@@ -1,45 +1,41 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { bootstrapFailure } from "../web/src/bootstrap-failure";
 
-// Tests here start real processes or browsers. The limit only catches a hang.
-setDefaultTimeout(120_000);
+const source = readFileSync(new URL("../web/src/engine-host.js", import.meta.url), "utf8")
+  .replace(/^import .*;\n/gm, "")
+  .replace("export function startEngineHost", "function startEngineHost");
+const EngineHost = runInNewContext(source + "\nEngineHost;", {
+  TextEncoder, TextDecoder, URL, Blob, setTimeout, clearTimeout, queueMicrotask, Atomics,
+  hostCrypto: () => undefined, bootstrapFailure,
+});
+const message = "original bootstrap failure";
+const header = "TypeError: " + message;
+const frame = "bootstrap@bun-wasm:bootstrap:42:7";
+const error = { name: "TypeError", message };
 
-test("the guest bootstrap reporter retains error properties and returns 70 before entry", () => {
-  const scratch = mkdtempSync(join(tmpdir(), "bun-wasm-bootstrap-error-"));
-  try {
-    const source = readFileSync(new URL("../crates/bunwasm-engine-quickjs/src/program.rs", import.meta.url), "utf8");
-    const start = source.indexOf("fn bootstrap_error_text");
-    const end = source.indexOf("/// The event loop:", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const input = join(scratch, "control.rs");
-    const binary = join(scratch, "control");
-    const fixture = readFileSync(new URL("../tests/controls/bootstrap-error.rs", import.meta.url), "utf8");
-    writeFileSync(input, fixture.replace("// PRODUCTION_BOOTSTRAP_REPORTER", source.slice(start, end)));
-    const compiled = Bun.spawnSync(["rustc", "--edition=2024", "-D", "warnings", input, "-o", binary], {
-      stdout: "pipe", stderr: "pipe", timeout: 30_000,
+for (const [thrown, expected] of [
+  [{ ...error, stack: frame }, header + "\n" + frame],
+  [{ ...error, stack: header + "\n    at bootstrap (bun-wasm:bootstrap:42:7)" }, header + "\n    at bootstrap (bun-wasm:bootstrap:42:7)"],
+  [error, header],
+  [{ ...error, get stack() { throw Error("stack getter"); } }, header],
+  [{ ...error, stack: frame, get message() { throw Error("message getter"); } }, "TypeError\n" + frame],
+  ["original string failure", "original string failure"],
+  [{}, "[object Object]"],
+  [null, "null"],
+] as const) {
+  test(`browser bootstrap reports ${expected} before exiting with status 70`, () => {
+    let stderr = "";
+    const host = Object.assign(Object.create(EngineHost.prototype), {
+      wasm: { describe: () => ({}) }, o: { modules: true }, buildNative: () => ({}),
+      evalPolyfill: () => () => { throw thrown; },
+      transfer: (value: unknown) => { expect(value).toBe(thrown); return false; },
+      writeErr: (text: string) => { stderr += text; },
+      exit: (code: number) => code,
     });
-    expect(compiled.stderr.toString()).toBe("");
-    expect(compiled.exitCode).toBe(0);
-    const cases: readonly [string, string][] = [
-      ["jsc", "TypeError: original bootstrap failure\nbootstrap@bun-wasm:bootstrap:42:7"],
-      ["quickjs", "TypeError: original bootstrap failure\n    at bootstrap (bun-wasm:bootstrap:42:7)"],
-      ["no-stack", "TypeError: original bootstrap failure"],
-      ["throwing-stack", "TypeError: original bootstrap failure"],
-      ["throwing-message", "TypeError: \nbootstrap@bun-wasm:bootstrap:42:7"],
-      ["string", 'Str("original string failure")'],
-      ["object", "Object([])"],
-      ["null", "Null"],
-    ];
-    for (const [scenario, expected] of cases) {
-      const result = Bun.spawnSync([binary, scenario], { stdout: "pipe", stderr: "pipe", timeout: 5_000 });
-      expect(result.stdout.toString()).toBe("original exception retained; entry not reached\n");
-      expect(result.stderr.toString()).toBe(`bun-wasm: bootstrap failed: ${expected}\n`);
-      expect(result.exitCode).toBe(70);
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
-}, 65_000);
+    expect(host.start()).toBe(70);
+    expect(stderr).toBe(`bun-wasm: bootstrap failed: ${expected}\n`);
+    expect(host.internal).toBeUndefined();
+  });
+}

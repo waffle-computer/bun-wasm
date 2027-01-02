@@ -9,16 +9,13 @@ await mkdir(out, { recursive: true });
 const result = await Bun.build({
   entrypoints: [
     join(import.meta.dir, "src/index.ts"),
-    join(import.meta.dir, "src/worker-entry.ts"),
-    join(import.meta.dir, "src/notification-worker-entry.ts"),
-    join(import.meta.dir, "src/assets.ts"),
-    join(import.meta.dir, "src/engine-kind.ts"),
+    join(import.meta.dir, "web/src/program-adapter.ts"),
     join(import.meta.dir, "src/preview-origins.ts"),
   ],
   outdir: out,
   format: "esm",
   target: "browser",
-  external: ["waffle", "waffle/*", "@waffle-os/relay"],
+  external: ["waffle", "waffle/*"],
   splitting: true,
   naming: { entry: "[name].js", chunk: "chunks/[name]-[hash].js" },
   minify: { whitespace: true, syntax: true, identifiers: false },

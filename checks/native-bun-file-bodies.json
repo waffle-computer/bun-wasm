@@ -1,5 +1,0 @@
-{
-  "owner": "native",
-  "path": "tests/fixtures/bun-file-bodies",
-  "engines": ["quickjs", "jsc", "browser"]
-}

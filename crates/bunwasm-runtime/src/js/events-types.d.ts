@@ -64,6 +64,8 @@ declare namespace BunWasm.Events {
     return(): Promise<Item>;
     throw(error: unknown): Promise<never>;
     [Symbol.asyncIterator](): Iterator;
+    /** What Node's streams and tests look at. */
+    readonly [watermarkData: symbol]: object;
   }
   interface AsyncEmitter extends BunWasm.NodeEmitter {
     readonly asyncId: number;

@@ -35,7 +35,7 @@ function fixture(moduleUrls: "blob" | "data" = "blob") {
   }
   const context = createContext({
     TextEncoder, TextDecoder, URL: ObservedURL, Blob, setTimeout, clearTimeout, queueMicrotask,
-    SLOT_NAMES: [], createModuleRecords: (host: RecordHost) => host,
+    createModuleRecords: (host: RecordHost) => host,
   });
   const prototype: unknown = runInContext(source + "\nEngineHost.prototype;", context, {
     async importModuleDynamically(url: string) {
@@ -58,6 +58,7 @@ function fixture(moduleUrls: "blob" | "data" = "blob") {
   const paths = new Map<string, string>();
   const owner = {
     o: { moduleUrls }, paths, native: {}, evalPolyfill() {},
+    nameAddress: Reflect.get(prototype, "nameAddress"),
     url(code: string, key: string): unknown { return Reflect.apply(makeURL, this, [code, key]); },
   };
   const records: unknown = Reflect.apply(createRecords, owner, []);

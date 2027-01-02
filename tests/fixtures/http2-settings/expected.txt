@@ -1,0 +1,16 @@
+default {"headerTableSize":4096,"enablePush":true,"maxConcurrentStreams":4294967295,"initialWindowSize":65535,"maxFrameSize":16384,"maxHeaderListSize":65535,"maxHeaderSize":65535,"enableConnectProtocol":false}
+packed ["",{}]
+packed ["000100000001000200000000000300000003000400000002000500004000000600000004000800000001",{"headerTableSize":1,"enablePush":false,"maxConcurrentStreams":3,"initialWindowSize":2,"maxFrameSize":16384,"maxHeaderListSize":4,"maxHeaderSize":4,"enableConnectProtocol":true}]
+packed ["000600000009",{"maxHeaderListSize":9,"maxHeaderSize":9}]
+packed ["270f00000007",{"customSettings":{"9999":7}}]
+bad throws RangeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "headerTableSize": -1
+bad throws RangeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "maxFrameSize": 1
+bad throws RangeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "initialWindowSize": 4294967296
+bad throws TypeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "enablePush": 1
+bad throws TypeError ERR_INVALID_ARG_TYPE The "settings" argument must be of type object. Received type number (5)
+bad throws RangeError ERR_HTTP2_INVALID_SETTING_VALUE Invalid value for setting "maxConcurrentStreams": x
+unpacked throws RangeError ERR_HTTP2_INVALID_PACKED_SETTINGS_LENGTH Packed settings length must be a multiple of six
+unpacked {"customSettings":{"0":0}}
+unpacked throws TypeError ERR_INVALID_ARG_TYPE The "buf" argument must be an instance of Buffer or TypedArray. Received type string ('x')
+unpacked {"maxConcurrentStreams":1}
+symbol Symbol(nodejs.http2.sensitiveHeaders)

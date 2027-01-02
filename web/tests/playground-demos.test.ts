@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { examples } from "../src/examples";
 import { demo, demos } from "../src/playground/demos";
 import { copy } from "../src/playground/showcase-copy";
-import { orderFiles } from "../src/playground/editor-pane";
+import { orderFiles } from "../src/playground/files";
 import { launchCommand, visibleLength, wrapWords } from "../src/playground/playground";
 
 test("every demo runs a seeded example and restores only seeded files", () => {

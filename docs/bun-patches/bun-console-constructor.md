@@ -33,7 +33,7 @@ at the top of the generated factory. The constructor body is unchanged.
 The original `src/js/bun.js` adapter now derives `Bun.enableANSIColors` from
 FORCE_COLOR, NO_COLOR, and stderr's TTY state. Bun's Console reads this flag
 when automatic color mode encounters FORCE_COLOR; the old constant false
-prevented forced colors on every engine.
+prevented forced colors in the browser.
 
 The generated constructor also embeds Bun's
 `src/js/internal/util/debuglog.ts` time formatter, with its default export

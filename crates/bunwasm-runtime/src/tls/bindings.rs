@@ -1,3 +1,4 @@
+use super::trust;
 use super::{
     Allowance, CaMode, ConnectionId, ConnectionOptions, ContextId, ContextOptions, Counts, Event,
     Failure, Outcome, PeerInfo, Release, SharedRegistry, Step, TlsRegistry, VerifyMode, Wait,
@@ -12,6 +13,16 @@ impl From<Failure> for NativeError {
 }
 
 pub fn install(table: &mut Table, registry: SharedRegistry) {
+    // The bundled roots in DER, for tls.rootCertificates.
+    table.add("tlsRoots", |_| {
+        let roots = trust::bundle_slices(trust::BUNDLE)?;
+        Ok(Val::Array(
+            roots
+                .into_iter()
+                .map(|der| Val::Bytes(der.to_vec()))
+                .collect(),
+        ))
+    });
     let create = registry.clone();
     table.add("tlsCreateContext", move |args| {
         create_context(args, &mut create.borrow_mut())

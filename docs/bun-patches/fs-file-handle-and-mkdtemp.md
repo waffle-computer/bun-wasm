@@ -4,13 +4,14 @@
 
 | Source | Class | Change |
 | --- | --- | --- |
-| `crates/bunwasm-runtime/src/js/fs_file_handle.ts` | Port | `FileHandle` from Bun's `src/js/node/fs.promises.ts`: EventEmitter base, reference counting and deferred `close()`, `readableWebStream`, `createReadStream`, `createWriteStream`, `pull`, `pullSync` and `writer`, over the synchronous fs natives. |
+| `crates/bunwasm-runtime/src/js/fs_file_handle.ts` | Port | `FileHandle` from Bun's `src/js/node/fs.promises.ts`: EventEmitter base, reference counting and deferred `close()`, `readableWebStream`, `createReadStream`, `readLines`, `createWriteStream`, `pull`, `pullSync` and `writer`, over the synchronous fs natives. |
 | `crates/bunwasm-runtime/src/js/fs_stream_constructors.ts` | Port | `options.fd` may be a FileHandle, as in Bun's `src/js/internal/fs/streams.ts` (`fileHandleStreamFs`, `streamFileHandleClose`). |
 | `crates/bunwasm-runtime/src/js/node_fs.js` | Original adapter | `mkdtemp` encoding option, empty prefix and error shape; FileHandle arguments to `promises.readFile`, `writeFile` and `appendFile`; lazy FileHandle module. |
 | `crates/bunwasm-runtime/src/js/uv_errors.ts` | Original adapter | libuv's error table for `process.binding("uv")` and fs error messages. |
+| `mkdtempDisposable`, `mkdtempDisposableSync` and `_toUnixTimestamp` in `crates/bunwasm-runtime/src/js/node_fs.js` | Port | Bun's functions over the runtime's `mkdtemp` and `rm`. |
 | `crates/bunwasm-runtime/src/js/process.ts` | Original adapter | `process.binding("uv")`. |
 
-Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`. Behaviour was
+Upstream revision: Bun `9510e74152073d850a18758ca41114d8f214ffa6`, and `a7733435cf40429e3b35c36072769df2052b80f1` for `readLines`. Behaviour was
 compared with native Bun 1.4.4. No upstream file is patched.
 
 ## FileHandle
@@ -48,6 +49,14 @@ parent reports the native error code with syscall `mkdtemp` and the generated pa
 in Bun's key order. Creation retries on `EEXIST` instead of checking existence first.
 The `encoding` option re-encodes the UTF-8 path or returns a Buffer.
 
+## Disposable folders and names of node:fs
+
+From Bun's `src/js/node/fs.ts` and `src/js/node/fs.promises.ts` at `a7733435cf40429e3b35c36072769df2052b80f1`:
+`mkdtempDisposableSync` and `promises.mkdtempDisposable` return the path with `remove()` and the method that `using` or
+`await using` calls. The full path is taken when the folder is made, as in Bun, so a later `chdir` changes nothing.
+`_toUnixTimestamp`, `promises.lchmod`, which Linux doesn't have either, and the further constants are of the same
+revision. Local change: the functions are methods over the runtime's own `mkdtemp` and `rm`.
+
 ## uv binding
 
 `process.binding("uv")` returns one cached object: `errname`, a `UV_` constant for each
@@ -55,4 +64,4 @@ libuv error in Bun's order, and `getErrorMap`, which returns a new map on each c
 `errname` does not validate its argument, as in Bun.
 
 The fixtures `tests/fixtures/fs-mkdtemp` and `tests/fixtures/fs-file-handle-streams`
-cover these against native Bun output on QuickJS, JavaScriptCore and the browser engine.
+cover these against native Bun output on the browser.

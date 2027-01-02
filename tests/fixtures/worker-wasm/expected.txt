@@ -1,0 +1,1 @@
+wasm-transfer-ok wait=ok/not-equal/timed-out notify=1 aliases=both-directions emnapi=loaded/started bytes=65536

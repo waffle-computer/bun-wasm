@@ -1,0 +1,41 @@
+"" false
+"//" false
+"{" SyntaxError
+"a b" SyntaxError
+"return 1" SyntaxError
+"throw 1" false
+"var a = 1; let b = 2; function made() {}" false
+"let x; let x" SyntaxError
+"'use strict'; with (a) {}" SyntaxError
+"with (a) {}" false
+"import 'x'" SyntaxError
+"import('x')" false
+"export let a" SyntaxError
+"#!/bin/x\n1" false
+"await 1" SyntaxError
+"new.target" SyntaxError
+"super()" SyntaxError
+"html <!-- x\n1" false
+"/* header */ 'use strict'; with({}){}" SyntaxError
+"// header\n'use strict'; with({}){}" SyntaxError
+"'directive'; 'use strict'; delete abc" SyntaxError
+"#!/bin/x\n'use strict'; with({}){}" SyntaxError
+"'use strict' + ''; with({}){}" false
+"('use strict'); with({}){}" false
+"1; 'use strict'; with({}){}" false
+"'use str\\ict'; with({}){}" false
+"function f() { 'use strict'; with({}){} }" SyntaxError
+"function f() { 'use strict' } with({}){}" false
+"'use strict'; return 1" SyntaxError
+"'use strict'; new.target" SyntaxError
+"'use strict'; 010" SyntaxError
+"'use strict'; }, function () {" SyntaxError
+"const __parsed = 1" false
+"const code = 1" false
+"let evaluate, text, error" false
+"var code; function code() {}" false
+"code; throw 0" false
+"let arguments" false
+undefined undefined
+1 2
+x.map undefined 0 undefined

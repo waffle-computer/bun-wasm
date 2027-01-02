@@ -1,7 +1,6 @@
 // Runs every tests/fixtures/esm-loader case through the loader on a script
 // engine and diffs its output with Node's (expected.txt). Usage:
 //   bun scripts/esm-loader-run.ts [engine command…]   (default: bun)
-//   bun scripts/esm-loader-run.ts /work/tmp/hermes-esm-build/host/bin/hermes -Xmicrotask-queue
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

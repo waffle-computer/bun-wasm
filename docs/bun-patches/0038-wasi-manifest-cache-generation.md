@@ -13,12 +13,13 @@ older adapted entry, so releases an earlier adapter dropped stay unresolvable af
 the adapter changes.
 
 The patch gives WASI guests their own 49-byte header,
-`bun-npm-manifest-v0.0.8-wasi2`, used on both read and write. An entry with any
+`bun-npm-manifest-v0.0.8-wasi3`, used on both read and write. An entry with any
 other header is treated as absent and fetched unconditionally. Native builds keep
-the upstream header. Bump the `wasiN` generation whenever the adapter changes which
-releases it keeps:
+the upstream header. Bump the `wasiN` generation whenever the adapter changes what
+it keeps:
 
 - `wasi2`: releases are no longer dropped over URLs in their `devDependencies`.
+- `wasi3` (set by [0044](0044-page-lockfile.md)): dependencies are kept as published, because `bun.lock` records them.
 
 ## Classification
 

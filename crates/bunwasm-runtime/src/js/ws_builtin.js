@@ -2878,5 +2878,7 @@ WebSocket.WebSocket = WebSocket;
 WebSocket.WebSocketServer = WebSocket.Server;
 module.exports = WebSocket;
 
+  module.exports.extension = require_extension();
+  module.exports.subprotocol = require_subprotocol();
   return module.exports;
 })

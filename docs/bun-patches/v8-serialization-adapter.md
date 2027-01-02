@@ -1,7 +1,7 @@
 ## V8 serialization adapter
 
 `crates/bunwasm-runtime/src/js/v8.ts` is an original adapter for the
-`node:v8` `serialize` and `deserialize` pair. No upstream code was copied.
+`serialize` and `deserialize` of `bun:jsc`, which Bun's own `node:v8` calls. No upstream code was copied.
 The behavior comparison is Bun's `src/js/node/v8.ts` at revision
 `9510e74152073d850a18758ca41114d8f214ffa6` and native Bun 1.4.4.
 
@@ -11,9 +11,16 @@ graph as UTF-8 bytes in a Buffer. Its format marker identifies bun-wasm data.
 It does not read or produce V8 or JavaScriptCore wire bytes, negotiate formats,
 or fall back to a second serializer. Both fork processes use the same adapter.
 
+Reading accepts what Bun accepts: an ArrayBuffer, a SharedArrayBuffer, which is what `bun:jsc` writes by default,
+and views of either. Shared bytes are copied first, because some browsers decode no text from shared memory. No bytes
+read as `null`. `tests/fixtures/jsc-serialize` compares both modules with Bun on Linux.
+
 The graph preserves cycles, repeated object identity, undefined, NaN, negative
 zero, BigInt, Maps, Sets, typed arrays, and Error type and message. Serialization
-does not transfer or detach ArrayBuffers. MessagePorts remain unsupported and
+does not transfer or detach ArrayBuffers. `value_codec.ts` holds the codec with its hooks. Advanced messages of
+[child processes](child-process-ipc.md) use the same one. The memory of a process means nothing to another, so a
+SharedArrayBuffer becomes an ArrayBuffer with the same bytes, as in Bun, and a Buffer over one stays a Buffer. A DOMException keeps its class and name.
+Objects that only have state inside, like `URL`, `Headers` and iterators, throw as in Bun. MessagePorts remain unsupported and
 throw rather than becoming empty objects. Deserialization rejects invalid UTF-8, validates the marker and graph, and
 respects a byte view's offset and length.
 
@@ -55,7 +62,7 @@ controls alone do not establish either result.
 
 | Patch or source | Class | Change |
 | --- | --- | --- |
-| `v8.ts` and `builtins.js` node:v8 entry | Host feature | Original byte serializer using the worker graph. |
+| `v8.ts`, `value_codec.ts` and `builtins.js` node:v8 entry | Host feature | Original byte serializer using the worker graph. |
 | `worker_codec.ts` Buffer and validation helpers, `worker_protocol.d.ts` tuple and optional hook | Host feature | Original opt-in Buffer alias preservation and graph validation without changing default worker encoding. |
 | `runtime.d.ts` | Host feature | Typed Buffer identity and serializer module contracts. |
 

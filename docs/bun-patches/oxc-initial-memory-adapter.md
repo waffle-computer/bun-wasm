@@ -60,7 +60,7 @@ initial allocation leaves a separate reservation cost.
 The shared flag, worker settings, imports, exports, package files, and binaries remain unchanged.
 Equal-width numeric replacements preserve all source positions. The adapter
 runs at the existing file-module preparation boundary before transpilation and
-source caching, for both Browser and in-guest engines.
+source caching in the Worker.
 
 Hashing reads each binary through one transient 64 KiB heap buffer
 (`modules::binary_digest::file_sha256`, shared with the Rolldown adapter), so a
@@ -87,8 +87,6 @@ stock Node async parser and transform currently fail in Emnapi's worker setup.
 Native Bun 1.4.4 fails loading the stock bindings because its WASI object lacks
 `initialize`. The controls preserve and expose those baseline limitations.
 
-The separate real-consumer driver accepts JSC, QuickJS and SpiderMonkey shared
-profiles and preserves the Browser-engine and production Browser-host controls.
 It installs frozen official 0.94.0 packages with the guest, then checks public
 package selection and direct WASI binding calls separately. Parser checks decode
 the direct JSON AST envelope. Transform checks use a TypeScript filename and

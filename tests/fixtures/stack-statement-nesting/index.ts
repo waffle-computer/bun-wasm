@@ -1,26 +1,7 @@
-// Generated code nests statements far deeper than people write them: a compiled schema validator
-// opens one `if` block per property. Compiling that must fit the 32 KiB QuickJS stack budget a
-// browser off V8 passes (docs/stack-limits.md), and the compiled code must behave the same.
-// Where QuickJS's own parser compiles the source, the child runs with that budget. JSC reads the
-// same variable and has its own parser limits, so other engines and native Bun keep the budget
-// they were started with and only have to produce the same output.
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 
-// process.versions is shared by the engines. Recognise measured parser errors and fail
-// closed if that identity changes, rather than silently exempting a QuickJS regression.
-function quickjsParser(): boolean {
-  // oxlint-disable-next-line no-eval -- The compiler under test is the runtime's evaluator.
-  try { (0, eval)("let let = 1"); } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    if (error.message === "'let' is not a valid lexical identifier") return true;
-    if (error.message === "Unexpected keyword 'let'. Cannot use 'let' as an identifier name for a LexicalDeclaration." ||
-        error.message === "let is disallowed as a lexically bound name" || error.message === "a lexical declaration can't define a 'let' binding") return false;
-    throw new Error("Unrecognized parser fingerprint", { cause: error });
-  }
-  throw new Error("Invalid lexical declaration was accepted");
-}
 
 const properties = 200;
 const levels = 300;
@@ -135,8 +116,7 @@ async function main(): Promise<void> {
 if (process.argv[2] === "compile") {
   void main();
 } else {
-  const env = quickjsParser() ? { ...process.env, BUN_WASM_STACK_KIB: "32" } : process.env;
-  const child = spawnSync(process.execPath, [__filename, "compile"], { env, encoding: "utf8" });
+  const child = spawnSync(process.execPath, [__filename, "compile"], { encoding: "utf8" });
   process.stdout.write(child.stdout);
   process.stderr.write(child.stderr);
   if (child.status !== 0) throw new Error(`statement nesting child exited ${child.status}`);

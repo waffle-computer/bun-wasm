@@ -3,12 +3,12 @@ const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "cookie", "c
 
 export type PackageRequestKind = "metadata" | "tarball";
 
-export interface PackageRequest {
+interface PackageRequest {
   readonly url: string;
   readonly kind: PackageRequestKind;
 }
 
-export interface PackageRewriteResult {
+interface PackageRewriteResult {
   readonly url: string | URL;
   /**
    * Fetch credentials mode for the rewritten request. Pass `"omit"` for a public/anonymous

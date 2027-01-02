@@ -4,7 +4,7 @@ Class **Host feature**. The registration pass and loader are original bun-wasm a
 
 The Browser host tracks dynamic imports to keep the event loop alive. That tracking observes rejection, so the original host adapter returns a separate promise through a captured fulfillment reaction. An ignored failed import then reaches the normal unhandled-rejection reporting and exits with failure; an explicitly caught import remains handled. This covers registration-record imports and the module-store hook used by CommonJS and eval. The feature-owned `browser-guest-import-rejections` check exercises both paths with the real Browser guest. Vite's bin starts its CLI through an unawaited import, so startup failures must remain visible on that path.
 
-`crates/bunwasm-transpiler/src/register.rs` removes import and export statements from the parsed module. Imported names print as live namespace reads. Each exported local becomes one getter, an own property even when named `__proto__`, and the record lists every local export with its local binding (`e`), so the loader resolves two export names of one local to one binding. Re-exports and star exports become record data. Every identifier the record adds is allocated against the module's own declarations, references and text ([0021](0021-registration-record-names.md)). The optional [0017 printer mode](0017-module-registration-printing.md) prints the body as a generator, with top-level await expressed as yield. A parse error or module early error is reported as a syntax error, which the browser host throws as a `SyntaxError`.
+`crates/bunwasm-transpiler/src/register.rs` removes import and export statements from the parsed module. Imported names print as live namespace reads. Each exported local becomes one getter, an own property even when named `__proto__`, and the record lists every local export with its local binding (`e`), so the loader resolves two export names of one local to one binding. Re-exports and star exports become record data. Every identifier the record adds is allocated against the module's own declarations, references and text ([0021](0021-registration-record-names.md)). The optional [0017 printer mode](0017-module-registration-printing.md) prints the body as a generator, with top-level await expressed as yield. A top-level `await using` becomes a call of the loader, which disposes at the end of the body ([0043](0043-await-using-in-registration-records.md)). A parse error or module early error is reported as a syntax error, which the browser host throws as a `SyntaxError`.
 
 `crates/bunwasm-runtime/src/js/esm_loader.ts` links and evaluates the records. It tracks cycle roots, pending async dependencies, and async parents in evaluation order. Its factory accepts `resolve`, `load`, and `initMeta` callbacks. A loaded module is either a record or a synthetic namespace. Synthetic named exports snapshot enumerable values, while the host supplies the default export separately. Virtual eval names bypass resolution. Dynamic imports from classic scripts use the non-enumerable `__bunwasm_import` hook.
 
@@ -63,7 +63,7 @@ separately in `0022-reexport-loader-selectors.md`.
 
 `import_requests.ts` normalizes dynamic specifiers and options synchronously inside
 a fresh import promise, before any deferred load. The bootstrap initializes the
-record loader's captured helper without adding a Hermes factory-native method.
+record loader's captured helper during initialization.
 Browser record graph preparation and linking both use import-only resolution.
 Default CommonJS resolution and the native module-host interface are unchanged.
 
@@ -92,3 +92,20 @@ import resolver preserves the existing options-aware process request boundary.
 The hot controller omits settle-only host tracking because cancellation may
 intentionally leave an import promise pending. This does not change ordinary
 loader tracking. See [same-realm hot runs](server-hot-run.md).
+
+Inline programs share one registration pass. Bun's parser leaves the body
+unwrapped so the generator can run it directly. For CommonJS, the generator takes
+`module` and `exports` as parameters and receives `module.exports` as `this`.
+Bun's parser tells us which `var` declarations share those parameters and which
+declarations shadow them. An entry with an export or top-level await gets
+neither parameter. The parser [rejects a top-level return](0047-inline-return.md)
+before the body enters the generator.
+
+For `bun -p`, the registration pass keeps the value of the last expression in a fresh
+local. Bun's parser still sees a TSX module, so imports, top-level await and relative
+`require` work as they do with `-e`. The original adapter in `print_eval.ts` prints that
+value when the event loop drains or an uncaught error ends the process. It observes promises without keeping the loop alive
+and uses Bun's inspector for non-string values. The control is Bun's
+`src/cli/run_command.rs` at `a7733435cf40429e3b35c36072769df2052b80f1`.
+Bun gets the completion from JavaScriptCore. The browser's module API only returns
+the namespace, so `register/completion.rs` records it while the body runs.

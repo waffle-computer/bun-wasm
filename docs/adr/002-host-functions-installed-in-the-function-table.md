@@ -1,6 +1,6 @@
 # 002. Install network functions into the function table instead of importing them
 
-Status: accepted
+Status: replaced by [006](006-bun-is-a-program-of-the-kernel.md)
 Date: 2026-10-15
 
 ## Context

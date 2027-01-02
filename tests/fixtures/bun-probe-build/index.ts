@@ -1,5 +1,5 @@
 // Bun.build as a Bun author tries it first: minify, splitting, define, external, sourcemaps,
-// HTML entries and the CLI (docs/bun-api-probe.md). Each check prints one line. Plugins are not
+// HTML entries and the CLI. Each check prints one line. Plugins are not
 // supported yet and are left out.
 
 async function check(name: string, body: () => unknown): Promise<void> {

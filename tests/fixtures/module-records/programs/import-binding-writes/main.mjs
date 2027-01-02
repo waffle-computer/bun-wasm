@@ -1,0 +1,1 @@
+const m = await import('./importer.mjs'); for (const name of ['writeImport', 'updateImport', 'writeNamespace', 'neverCalled']) { try { m[name](); console.log(name, 'ok'); } catch (error) { console.log(name, error.constructor.name); } }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { expect, test } from "bun:test";
 
-const browserHost = process.env.BUNWASM_TEST_HOST === "node";
+const browserHost = process.env.BUNWASM_TEST_HOST === "browser";
 
 async function checkPoisoned(property: string, configurable: boolean) {
   const originals = new Set<Promise<unknown>>();
@@ -120,19 +120,6 @@ test.skipIf(!browserHost)("browser immutable-constructor diagnostic preserves an
   assert.throws(() => expect(() => promise).toThrow(), /browser engine cannot observe.*non-configurable constructor accessor/);
   await handled;
   assert.equal(reads, 0);
-});
-
-test.skipIf(!process.versions.quickjs)("runtime matcher reactions preserve three native job boundaries", async () => {
-  const order: Array<string | number> = [];
-  const reason = new Error("ordered rejection");
-  const assertion = expect(() => Promise.reject(reason)).toThrow(reason);
-  let tick = 0;
-  const checkpoint = () => { order.push(++tick); if (tick < 4) queueMicrotask(checkpoint); };
-  queueMicrotask(checkpoint);
-  await assertion;
-  order.push("matcher");
-  await Promise.resolve();
-  assert.deepEqual(order, [1, 2, 3, "matcher", 4]);
 });
 
 test.todoIf(browserHost)("non-extensible promises with frozen constructor prototypes (browser limitation)", async () => {

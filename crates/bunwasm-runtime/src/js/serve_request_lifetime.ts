@@ -25,7 +25,7 @@
     }
   }
 
-  async function run<T>(connection: Connection, handle: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const run = async function __bunwasm_runtime__run<T>(connection: Connection, handle: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const controller = new internal.web.AbortController();
     const previousClose = connection.onClose;
     const previousEnd = connection.onEnd;
@@ -45,6 +45,6 @@
       if (connection.onClose === close) connection.onClose = previousClose;
       if (connection.onEnd === end) connection.onEnd = previousEnd;
     }
-  }
+  };
   return { run };
 })

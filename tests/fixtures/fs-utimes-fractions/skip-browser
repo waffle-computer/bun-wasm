@@ -1,1 +1,0 @@
-The Browser fixture host is Node's WASI, which stores only whole seconds when setting file times.

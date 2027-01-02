@@ -3,17 +3,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverChecks } from "./test-checks";
 
 // Tests here start real processes or browsers. The limit only catches a hang.
 setDefaultTimeout(120_000);
-
-test("host-key fixture uses the existing no-build native owner", () => {
-  const path = "tests/fixtures/runtime-ts-host-crypto-keys";
-  expect(discoverChecks().filter(check => check.path === path)).toEqual([
-    { owner: "native", path, localRuntime: false, batch: "default" },
-  ]);
-});
 
 for (const failRoot of [false, true]) {
   test(`fresh host-suite setup installs root test tools before applications, root failure=${failRoot}`, () => {

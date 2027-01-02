@@ -1,5 +1,5 @@
 //! Bun's package version from the vendored `package.json`, exported to the crate being built
-//! as `BUNWASM_BUN_VERSION`. Shared by the runtime and JSC build scripts.
+//! as `BUNWASM_BUN_VERSION`.
 use std::path::Path;
 
 /// Emits the rerun directive and `BUNWASM_BUN_VERSION`; unreadable metadata yields `0.0.0`.

@@ -1,0 +1,36 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "app",
+      "dependencies": {
+        "esbuild": "^0.1.0",
+        "lightningcss": "^1.0.0",
+        "next": "^16.0.0",
+        "rolldown": "^1.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@esbuild/linux-x64": ["@esbuild/linux-x64@0.1.0", "http://127.0.0.1:4874/@esbuild/linux-x64/-/linux-x64-0.1.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-UZ8CXvBriIcnceVkyq/igIpqhNHcKGgJWTWjer8QKw4Ik1cXSEZIbi9PBG4vGPnxH/kBArG9p90X9Bbs1/Tkzw=="],
+
+    "@next/swc-linux-x64": ["@next/swc-linux-x64@16.0.0", "http://127.0.0.1:4874/@next/swc-linux-x64/-/swc-linux-x64-16.0.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-0mcGVnkNz8PWXwBATE3BN0KB+BB/NqYTRk3zZZmBWNlFwdgudJdvIY30IoDaoTmbBJDFxBCTUGqqno9Igyw+wg=="],
+
+    "@rolldown/binding-linux-x64": ["@rolldown/binding-linux-x64@1.0.0", "http://127.0.0.1:4874/@rolldown/binding-linux-x64/-/binding-linux-x64-1.0.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-Yv1UskWd8Te0qaxsBslwoOCGVz+oL69neTUnNxYqlxFZNu4dFhPTuv3Fobc7cLHXkRijXyvolGNrhJ2A24EdIA=="],
+
+    "@rolldown/binding-wasm32-wasi": ["@rolldown/binding-wasm32-wasi@1.0.0", "http://127.0.0.1:4874/@rolldown/binding-wasm32-wasi/-/binding-wasm32-wasi-1.0.0.tgz", { "dependencies": { "helper": "^1.0.0" }, "cpu": "none" }, "sha512-7yR0WoG+kqnKzxt/BjP3lRk6VtRsm7//OC+RrrddPbdXSIhiPnoC1mmOxUNht1758Sa9ixqtyMSTVXZqfIxdRQ=="],
+
+    "esbuild": ["esbuild@0.1.0", "http://127.0.0.1:4874/esbuild/-/esbuild-0.1.0.tgz", { "optionalDependencies": { "@esbuild/linux-x64": "0.1.0" }, "hasInstallScript": true }, "sha512-3y+KZZz1K3Hdko1RW/v/1yMb23ED3E+J/LuQpAilMwnuS6CWEvbf3Nf2aeosp6NyWoQTJk9LgofzQ1RR4ZV/2g=="],
+
+    "helper": ["helper@1.0.0", "http://127.0.0.1:4874/helper/-/helper-1.0.0.tgz", {}, "sha512-r93WPDPPBqYr1NBhmb0Y4OtQNkzCgkuSK2yE4YDdMtGXHcVfuOfdxsVEQe8iqbDKivsisii7sfQRcswRGhPK1g=="],
+
+    "lightningcss": ["lightningcss@1.0.0", "http://127.0.0.1:4874/lightningcss/-/lightningcss-1.0.0.tgz", { "optionalDependencies": { "lightningcss-linux-x64": "1.0.0" } }, "sha512-DPy/ZO54x3/bvEmCJDSZULQdk9YonGuEmyf3EVTzIWcmSMTR/Ew0J59uM+shWI469eQJ95nh1PFH1t9Upp/D+A=="],
+
+    "lightningcss-linux-x64": ["lightningcss-linux-x64@1.0.0", "http://127.0.0.1:4874/lightningcss-linux-x64/-/lightningcss-linux-x64-1.0.0.tgz", { "os": "linux", "cpu": "x64" }, "sha512-KkRwNcgr4J94Or879fht2H5ZmYwJ9UU5u3iY4/U5VhFn6KRoWL+OE0eGV6AJPGMQ+ih+JlcFi6kQEzBMJZZP9A=="],
+
+    "next": ["next@16.0.0", "http://127.0.0.1:4874/next/-/next-16.0.0.tgz", { "optionalDependencies": { "@next/swc-linux-x64": "16.0.0" } }, "sha512-20QMBc9V+NRBCEIyTmCSFkn25o/aosBcnPPPgUgiNO05sZuBKxXhRfy4A3zuFykYr3wx8P6sQB8We1BfseD1ow=="],
+
+    "rolldown": ["rolldown@1.0.0", "http://127.0.0.1:4874/rolldown/-/rolldown-1.0.0.tgz", { "optionalDependencies": { "@rolldown/binding-linux-x64": "1.0.0", "@rolldown/binding-wasm32-wasi": "1.0.0" } }, "sha512-R5HtX0lh1TWmn0UIRvRgP8jVieHhO+QcIBrbxpDJ8TWq2hGfIH+i8JDHRWUHPLKbSXlHSaiHTSvnH1fjsleeeA=="],
+  }
+}

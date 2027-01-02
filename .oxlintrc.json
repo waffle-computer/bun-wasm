@@ -10,15 +10,9 @@
     "dist/**",
     "**/dist/**",
     "**/generated/**",
-    "src/guest-asset.generated.ts",
     "tests/fixtures/**",
-    "tests/hermes/fixtures/next-jest-worker/**",
-    "tests/build/**",
-    "tests/jsc/**",
     "tests/transpiler-hooks/expected.mjs",
     "crates/bunwasm-runtime/src/js/temporal.js",
-    "crates/bunwasm-runtime/src/js/intl.js",
-    "crates/bunwasm-runtime/src/js/streams_polyfill.js",
     "crates/bunwasm-runtime/src/js/node_stream_core.js",
     "crates/bunwasm-runtime/src/js/ws_builtin.js",
     "crates/bunwasm-runtime/src/js/bun_console_constructor.js"
@@ -174,11 +168,7 @@
     },
     {
       "files": [
-        "web/src/hosted-previews.ts",
-        "web/src/playground/**/*",
-        "web/src/preview-owner-*.ts",
-        "web/src/runner.ts",
-        "web/src/sw-routing.ts"
+        "web/src/playground/**/*"
       ],
       "rules": {
         "no-restricted-globals": [
@@ -192,14 +182,6 @@
     },
     {
       "files": [
-        "spidermonkey/emoji-sequences.ts"
-      ],
-      "rules": {
-        "no-implicit-coercion": "off"
-      }
-    },
-    {
-      "files": [
         "crates/bunwasm-runtime/src/js/node_stream_web.js"
       ],
       "rules": {
@@ -209,8 +191,6 @@
     {
       "files": [
         "tests/stack-depth.js",
-        "tests/wasm-tables/corrections.ts",
-        "tests/wasm-tables/lifetime.ts",
         "sandbox/template-qwik/src/main.tsx"
       ],
       "rules": {

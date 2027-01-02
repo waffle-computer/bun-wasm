@@ -1,0 +1,110 @@
+Performance PerformanceEntry PerformanceMark PerformanceMeasure PerformanceNodeTiming PerformanceObserver PerformanceObserverEntryList PerformanceResourceTiming constants createHistogram default eventLoopUtilization monitorEventLoopDelay performance timerify
+Performance EventTarget length,name,prototype | Symbol(Symbol.toStringTag)-,clearMarks,clearMeasures,clearResourceTimings,constructor-,eventLoopUtilization-,getEntries,getEntriesByName,getEntriesByType,mark,markResourceTiming,measure,nodeTiming-,onresourcetimingbufferfull=,setResourceTimingBufferSize,timeOrigin~,timerify-,timing~,toJSON | EventTarget
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceEntry  length,name,prototype | Symbol(Symbol.toStringTag)-,Symbol(nodejs.util.inspect.custom)-,constructor-,duration~,entryType~,name~,startTime~,toJSON | Object
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceMark PerformanceEntry length,name,prototype | Symbol(Symbol.toStringTag)-,constructor-,detail~,toJSON- | PerformanceEntry
+  TypeError Not enough arguments ERR_MISSING_ARGS
+PerformanceMeasure PerformanceEntry length,name,prototype | Symbol(Symbol.toStringTag)-,constructor-,detail~,toJSON- | PerformanceEntry
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceObserver  length,name,prototype,supportedEntryTypes | Symbol(Symbol.toStringTag)-,constructor-,disconnect,observe,takeRecords | Object
+  TypeError Not enough arguments ERR_MISSING_ARGS
+PerformanceObserverEntryList  length,name,prototype | Symbol(Symbol.toStringTag)-,constructor-,getEntries,getEntriesByName,getEntriesByType | Object
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceResourceTiming PerformanceEntry length,name,prototype | Symbol(Symbol.toStringTag)-,connectEnd~,connectStart~,constructor-,decodedBodySize~,domainLookupEnd~,domainLookupStart~,encodedBodySize~,fetchStart~,initiatorType~,nextHopProtocol~,redirectEnd~,redirectStart~,requestStart~,responseEnd~,responseStart~,secureConnectionStart~,serverTiming~,toJSON,transferSize~,workerStart~ | PerformanceEntry
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceServerTiming  length,name,prototype | Symbol(Symbol.toStringTag)-,constructor-,description~,duration~,name~,toJSON | Object
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+PerformanceTiming  length,name,prototype | Symbol(Symbol.toStringTag)-,connectEnd~,connectStart~,constructor-,domComplete~,domContentLoadedEventEnd~,domContentLoadedEventStart~,domInteractive~,domLoading~,domainLookupEnd~,domainLookupStart~,fetchStart~,loadEventEnd~,loadEventStart~,navigationStart~,redirectEnd~,redirectStart~,requestStart~,responseEnd~,responseStart~,secureConnectionStart~,toJSON,unloadEventEnd~,unloadEventStart~ | Object
+  TypeError Illegal constructor ERR_ILLEGAL_CONSTRUCTOR
+mark [
+  PerformanceMark {
+  name: 'a',
+  entryType: 'mark',
+  startTime: 5,
+  duration: 0,
+  detail: { x: 1 }
+}, true, true, [], "{\"name\":\"a\",\"entryType\":\"mark\",\"startTime\":5,\"duration\":0,\"detail\":{\"x\":1}}",
+  {
+    x: 1,
+  }
+]
+new mark {"name":"b","entryType":"mark","startTime":7,"duration":0,"detail":null}
+mark neg throws TypeError | Type error | undefined
+mark none throws TypeError | Not enough arguments | ERR_MISSING_ARGS
+measure [
+  PerformanceMeasure {
+  name: 'ac',
+  entryType: 'measure',
+  startTime: 5,
+  duration: 4,
+  detail: null
+}, true, null, "{\"name\":\"ac\",\"entryType\":\"measure\",\"startTime\":5,\"duration\":4,\"detail\":null}"
+]
+measure opts {"name":"o","entryType":"measure","startTime":1,"duration":4,"detail":"d"}
+measure opts2 {"name":"o","entryType":"measure","startTime":6,"duration":4,"detail":null}
+measure bad throws TypeError | Type error | undefined
+measure empty true
+entries omeasure,omeasure,amark,acmeasure,omeasure,cmark
+byname 1,0
+clear c
+supported [
+  [ "mark", "measure", "resource" ], [ "dns", "function", "http", "http2", "mark", "measure", "net",
+    "quic", "resource"
+  ]
+]
+tag [ "[object Performance]", "[object PerformanceMark]", true, true, "[object Performance]" ]
+own [
+  [ "timeOrigin", "timing" ]
+]
+observer bad throws TypeError | Not enough arguments | ERR_MISSING_ARGS
+observe none throws TypeError | no type or entryTypes were provided | undefined
+observe empty throws TypeError | no type or entryTypes were provided | undefined
+observe both throws TypeError | either entryTypes or type must be provided | undefined
+observe unknown undefined
+observed [[["p1:mark","p2:measure"],1,1,true,true,true],[["p3:mark"],1,0,true,true,true]] []
+buffered 1
+take [
+  [ "tr" ], 0
+]
+timerify [ 3, "timerified add", 2 ]
+elu {
+  idle: 0,
+  active: 0,
+  utilization: 0,
+}
+elu type [ "number", "node", true ]
+hist [ 9223372036854776000, 9223372036854775807n, 0, NaN, NaN, 0, 0, 0, [
+    [ 100, 0n ]
+  ] ]
+hist2 [
+  1, 1000000, 333850.623, 298429.0084118715, 1000, 1000n, 250111, 998399, 1000447n,
+  "0,1,50,250111,75,562687,87.5,765951,93.75,880127,96.875,939007,98.4375,970239,99.21875,986111,99.609375,994303,99.8046875,998399,99.90234375,1000447,100,1000447",
+  12
+]
+hist3 [
+  [ 3, 1, 3, 999, 335.3333333333333, 468.5768050407769, 5, "0,3,50,5,75,999,100,999" ], 969, 0, NaN, 0
+]
+hist4 [ 47530.5, 42322.76879824854, 77777, "0,1,50,12345,75,77777,87.5,99999,100,99999" ]
+r0 throws RangeError | value is out of range (must be >= 1) | ERR_OUT_OF_RANGE
+r1 throws TypeError | The "value" argument must be of type number or BigInt. Received type string ('x') | ERR_INVALID_ARG_TYPE
+r2 throws TypeError | record requires at least one argument | ERR_MISSING_ARGS
+p0 throws RangeError | The value of "percentile" is out of range. It must be > 0 && <= 100. Received 0 | ERR_OUT_OF_RANGE
+p1 throws RangeError | The value of "percentile" is out of range. It must be >= 0 && <= 100. Received 101 | ERR_OUT_OF_RANGE
+p2 throws TypeError | The "percentile" argument must be of type number. Received type string ('1') | ERR_INVALID_ARG_TYPE
+p3 throws TypeError | percentile requires an argument | ERR_MISSING_ARGS
+a throws TypeError | The "argument" argument must be of type Histogram. Received an instance of Object | ERR_INVALID_ARG_TYPE
+a0 throws TypeError | add requires at least one argument | ERR_MISSING_ARGS
+c throws TypeError | The "options" argument must be of type object. Received type number (5) | ERR_INVALID_ARG_TYPE
+c1 throws RangeError | The value of "options.lowest" is out of range. It must be >= 1 && <= 9007199254740991. Received 0 | ERR_OUT_OF_RANGE
+c2 throws RangeError | The value of "options.highest" is out of range. It must be >= 20 && <= 9007199254740991. Received 11 | ERR_OUT_OF_RANGE
+c3 throws RangeError | The value of "options.figures" is out of range. It must be >= 1 && <= 5. Received 6 | ERR_OUT_OF_RANGE
+g throws TypeError | Can only call Histogram.record on instances of Histogram | ERR_INVALID_THIS
+g2 throws TypeError | Can only call Histogram.count on instances of Histogram | ERR_INVALID_THIS
+hist tag [ "[object RecordableHistogram]", "Histogram", 3, "Symbol(Symbol.toStringTag),add,constructor,count,countBigInt,exceeds,exceedsBigInt,max,maxBigInt,mean,min,minBigInt,percentile,percentileBigInt,percentiles,percentilesBigInt,record,recordDelta,reset,stddev" ]
+ctor [ true, 0, 9223372036854776000, 9223372036854775807n, 0, 0n, 0n, NaN, [
+    [ 100, 0n ]
+  ] ]
+mon [ true, false ]
+mon2 [ true, false, true, true, true, true ]
+mon3 throws RangeError | The value of "options.resolution" is out of range. It must be >= 1 && <= 9007199254740991. Received 0 | ERR_OUT_OF_RANGE

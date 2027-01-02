@@ -39,6 +39,7 @@ declare namespace BunWasm.Tls {
     step(): boolean | "progress";
     fail(error: unknown): void;
     cancel(): void;
+    subscriptions?(): Uint8Array;
   }
   interface Raw {
     handle: number; closed: boolean; readEnded: boolean; reading: boolean; referenced?: boolean;
@@ -136,6 +137,8 @@ declare namespace BunWasm.Tls {
     createPrivateKey(options: { key: Uint8Array; passphrase: string | Uint8Array }): { export(options: { format: "pem"; type: "pkcs8" }): string | Uint8Array };
   }
   interface Internal {
+    require(name: "tls_certificates"): BunWasm.TlsCertificates;
+    require(name: "lazy_exports"): BunWasm.LazyExports;
     readonly primordials: BunWasm.Primordials;
     native: Native;
     nextTick(callback: () => void): void;

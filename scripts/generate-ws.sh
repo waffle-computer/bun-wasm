@@ -19,5 +19,6 @@ bun build "$package/index.js" --target=node --format=cjs --external=bufferutil -
   const require = name => internal.builtin(name.startsWith("node:") ? name : "node:" + name);
 HEADER
   cat "$scratch/ws.cjs"
-  printf '\n  return module.exports;\n})\n'
+  # Bun's ws names these two as well, which the package's own index.js leaves out.
+  printf '\n  module.exports.extension = require_extension();\n  module.exports.subprotocol = require_subprotocol();\n  return module.exports;\n})\n'
 } > "$output"

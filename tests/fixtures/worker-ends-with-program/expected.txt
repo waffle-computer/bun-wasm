@@ -1,0 +1,9 @@
+SIGKILL: workers had begun: true, all have ended: true, none writes
+SIGKILL while it is busy: workers had begun: true, all have ended: true, none writes
+SIGTERM: workers had begun: true, all have ended: true, none writes
+an error: workers had begun: true, all have ended: true, none writes
+process.exit: workers had begun: true, all have ended: true, none writes
+its last line: workers had begun: true, all have ended: true, none writes
+SIGKILL at once: all have ended: true
+an ordinary child goes on: true
+until it ends by itself: true

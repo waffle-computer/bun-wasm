@@ -1,0 +1,30 @@
+ADDRCONFIG ADDRGETNETWORKPARAMS ALL BADFAMILY BADFLAGS BADHINTS BADNAME BADQUERY BADRESP BADSTR CANCELLED CONNREFUSED DESTRUCTION EOF FILE FORMERR LOADIPHLPAPI NODATA NOMEM NONAME NOTFOUND NOTIMP NOTINITIALIZED REFUSED Resolver SERVFAIL TIMEOUT V4MAPPED default getDefaultResultOrder getServers lookup lookupService promises resolve resolve4 resolve6 resolveAny resolveCaa resolveCname resolveMx resolveNaptr resolveNs resolvePtr resolveSoa resolveSrv resolveTxt reverse setDefaultResultOrder setServers
+ADDRGETNETWORKPARAMS BADFAMILY BADFLAGS BADHINTS BADNAME BADQUERY BADRESP BADSTR CANCELLED CONNREFUSED DESTRUCTION EOF FILE FORMERR LOADIPHLPAPI NODATA NOMEM NONAME NOTFOUND NOTIMP NOTINITIALIZED REFUSED Resolver SERVFAIL TIMEOUT default getDefaultResultOrder getServers lookup lookupService resolve resolve4 resolve6 resolveAny resolveCaa resolveCname resolveMx resolveNaptr resolveNs resolvePtr resolveSoa resolveSrv resolveTxt reverse setDefaultResultOrder setServers
+ADDRCONFIG ALL V4MAPPED getCacheStats getServers lookup lookupService prefetch resolve resolveAny resolveCaa resolveCname resolveMx resolveNaptr resolveNs resolvePtr resolveSoa resolveSrv resolveTxt reverse setServers
+true true
+resolve BOGUS throws TypeError | The property "record" is invalid. Expected one of: A, AAAA, ANY, CAA, CNAME, MX, NAPTR, NS, PTR, SOA, SRV, TXT, received type string ('BOGUS') | ERR_INVALID_ARG_VALUE |  |  | 
+resolve 5 throws TypeError | The "rrtype" argument must be of type string. Received type number (5) | ERR_INVALID_ARG_TYPE |  |  | 
+lookup all [{"address":"127.0.0.1","family":4}]
+lookup throws TypeError | The "options" argument must be of type object or integer. Received type string ('x') | ERR_INVALID_ARG_TYPE |  |  | 
+lookup throws TypeError | The "hostname" argument must be of type string. Received type number (3) | ERR_INVALID_ARG_TYPE |  |  | 
+lookup throws TypeError | The argument 'family' must be one of 0, 4 or 6. Received 5 | ERR_INVALID_ARG_VALUE |  |  | 
+lookup throws TypeError | The argument 'hints' is invalid. Received 3 | ERR_INVALID_ARG_VALUE |  |  | 
+lookup throws TypeError | The argument 'order' is invalid. Received 'x' | ERR_INVALID_ARG_VALUE |  |  | 
+lookup throws TypeError | The "options.all" property must be of type boolean. Received type number (1) | ERR_INVALID_ARG_TYPE |  |  | 
+r true
+r true
+cancel undefined
+bad throws TypeError | Invalid IP address: x | ERR_INVALID_IP_ADDRESS |  |  | 
+bad throws TypeError | The "options.timeout" property must be of type number. Received type string ('x') | ERR_INVALID_ARG_TYPE |  |  | 
+bad throws TypeError | The "callback" argument must be of type function. Received undefined | ERR_INVALID_ARG_TYPE |  |  | 
+bad throws TypeError | The "hostname" argument must be of type string. Received type number (1) | ERR_INVALID_ARG_TYPE |  |  | 
+local undefined
+local throws TypeError | The "ipv4" argument must be of type string. Received type number (1) | ERR_INVALID_ARG_TYPE |  |  | 
+local throws TypeError | Invalid IP address: "bad" | ERR_INVALID_IP_ADDRESS |  |  | 
+order "ipv4first"
+order throws TypeError | The argument 'order' is invalid. Received 'x' | ERR_INVALID_ARG_VALUE |  |  | 
+rp true
+prefetch undefined
+reverse throws DNSException | getHostByAddr ENOTIMP x | ENOTIMP | 5 | getHostByAddr | x
+service throws TypeError | The argument 'address' is invalid. Received 'x' | ERR_INVALID_ARG_VALUE |  |  | 
+service throws RangeError | port should be >= 0 and < 65536. Received 99999 | ERR_SOCKET_BAD_PORT |  |  | 

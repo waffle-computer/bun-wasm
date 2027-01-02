@@ -1,9 +1,6 @@
 import fs, { closeSync, lstatSync, openSync, promises, statSync, utimesSync, writeFileSync } from "node:fs";
 
-// utimes, lutimes and futimes set the times they are given, as Bun's time_like.rs reads
-// them: seconds, Dates, numeric strings, and a negative number for now. Whole seconds
-// only: the browser fixture host (Node's WASI) drops fractions; fs-utimes-fractions
-// covers them on the other engines.
+// Cover whole seconds here and fractional timestamps in fs-utimes-fractions.
 writeFileSync("f.txt", "x");
 const times = (path: string) => {
   const stats = statSync(path);

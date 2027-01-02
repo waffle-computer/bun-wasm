@@ -1,0 +1,6 @@
+~/terminal $ bun --watch --no-clear-screen edited.ts; echo status $?
+first is ready
+first has "k"
+second is ready
+^Cstatus 0
+~/terminal $

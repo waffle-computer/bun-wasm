@@ -17,8 +17,9 @@ declare namespace BunWasm {
   interface AssertionCallTrackerConstructor {
     new(): AssertionCallTracker;
   }
+  type AssertionDetailLevel = "simple" | "full";
   interface AssertionOptions {
-    actual?: unknown; expected?: unknown; message?: unknown; operator?: string; stackStartFn?: Function; details?: readonly AssertionDetail[];
+    actual?: unknown; expected?: unknown; message?: unknown; operator?: string; stackStartFn?: Function; details?: readonly AssertionDetail[]; diff?: AssertionDetailLevel;
   }
   type AssertionDiff = [operation: "nop" | "insert" | "delete", line: string];
   interface UtilityModule {
@@ -27,7 +28,7 @@ declare namespace BunWasm {
     bunDeepEquals(a: unknown, b: unknown, strict?: boolean): boolean;
     expectEquals(a: unknown, b: unknown, strict: boolean, asymmetric: AsymmetricComparison, isAsymmetric: (value: unknown) => boolean): EqualityResult;
     deprecate<Fn extends Function>(fn: Fn, msg: string, code?: string): Fn;
-    isDeepStrictEqual(a: unknown, b: unknown): boolean;
+    isDeepStrictEqual(a: unknown, b: unknown, skipPrototype?: unknown): boolean;
     types: { isRegExp(value: unknown): value is RegExp; isNativeError(value: unknown): value is Error };
   }
   interface ConsoleInspector {
@@ -80,4 +81,4 @@ declare namespace BunWasm {
   }
 }
 interface String { toWellFormed(): string }
-declare const Float16Array: Function;
+declare const Float16Array: Function & (new(buffer: ArrayBufferLike, byteOffset?: number, length?: number) => ArrayBufferView);

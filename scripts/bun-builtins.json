@@ -6,15 +6,33 @@
     "internal:streams/fast-utf8-stream",
     "node:querystring",
     "node:punycode",
+    "node:readline",
+    "node:readline/promises",
     "node:stream/iter",
+    "node:tty",
     "node:wasi",
     "node-fetch",
     "undici",
     "isomorphic-fetch",
-    "vercel_fetch"
+    "vercel_fetch",
+    "internal:shared",
+    "internal:validators",
+    "node:dns",
+    "node:dns/promises",
+    "node:domain",
+    "node:inspector/promises",
+    "node:perf_hooks",
+    "node:v8",
+    "node:diagnostics_channel",
+    "node:test",
+    "node:timers",
+    "internal:cluster/Worker"
   ],
   "runtimeProvided": [
+    "internal:assert/utils",
     "internal:errors",
+    "internal:fs/streams",
+    "internal:repl/node-shims",
     "internal:streams/add-abort-signal",
     "internal:streams/destroy",
     "internal:streams/duplex",
@@ -22,7 +40,7 @@
     "internal:streams/readable",
     "internal:streams/writable",
     "internal:tls",
-    "internal:validators",
+    "internal:util/inspect",
     "internal:webstreams_adapters"
   ]
 }

@@ -39,6 +39,8 @@ type PreparedRecord = { format: "esm"; record: string } | { format: string; reco
 interface Handoff {
   value: unknown;
   default: unknown;
+  /** Names of a built-in module whose value loads something: each is read when the program first does. */
+  late?: ReadonlySet<string>;
 }
 
 /** Promise reactions as the host captured them. */
@@ -85,7 +87,8 @@ export type LoaderFactory = (native: LoaderNative) => {
 
 export interface ModuleRecords {
   /** Imports the module `key` (a resolved path or built-in name). */
-  importKey(key: string): Promise<object>;
+  /** `started` hears when the module has run up to its first wait. */
+  importKey(key: string, started?: () => void): Promise<object>;
   /** `import(specifier)` from `referrer` (CommonJS and eval code). */
   importFrom(specifier: unknown, referrer: string, options?: unknown): Promise<object>;
 }
@@ -146,9 +149,12 @@ export function createModuleRecords(host: RecordHost, factory: LoaderFactory, th
     track: operation => host.track(operation),
     prepare,
   });
-  const importKey = (key: string): Promise<object> => new NativePromise<object>((resolve, reject) => {
+  const importKey = (key: string, started?: () => void): Promise<object> => new NativePromise<object>((resolve, reject) => {
     if (!host.active()) return;
-    then(prepare(key), scope => { then(loader.importName(key, scope), resolve, reject); }, reject);
+    then(prepare(key), scope => {
+      then(loader.importName(key, scope), resolve, reject);
+      started?.();
+    }, reject);
   });
   return {
     importKey,
@@ -281,10 +287,19 @@ function nonModuleRecord(host: RecordHost, key: string, format: string): ModuleR
   const handoff = host.handoff(key, format);
   const keys = host.keys(handoff.value);
   const values: unknown[] = [];
+  const { late } = handoff;
   let done = false;
   const binding = (index: number, name: string) => () => {
     if (!done) throw new NativeReferenceError(`Cannot access '${name}' before initialization.`);
     return index < 0 ? handoff.default : values[index];
+  };
+  const lateBinding = (name: string) => {
+    let read = () => {
+      const value = source[name];
+      read = () => value;
+      return value;
+    };
+    return () => read();
   };
   const getters: Record<string, () => unknown> = create(null);
   const exports: [string, string][] = [];
@@ -292,16 +307,17 @@ function nonModuleRecord(host: RecordHost, key: string, format: string): ModuleR
     defineProperty(getters, name, { __proto__: null, value: getter, enumerable: true } as PropertyDescriptor);
     arrayPush(exports, [name, name]);
   };
-  for (let index = 0; index < keys.length; index++) local(keys[index]!, binding(index, keys[index]!));
-  local("default", binding(-1, "default"));
   const source = handoff.value as Record<string, unknown>;
+  const isLate = (name: string) => late !== undefined && setHas(late as Set<string>, name);
+  for (let index = 0; index < keys.length; index++) local(keys[index]!, isLate(keys[index]!) ? lateBinding(keys[index]!) : binding(index, keys[index]!));
+  local("default", binding(-1, "default"));
   return {
     r: [], i: [], x: [], s: [], e: exports, a: false,
     f: function* (api) {
       api.l(getters);
       yield;
       yield;
-      for (let index = 0; index < keys.length; index++) values[index] = source[keys[index]!];
+      for (let index = 0; index < keys.length; index++) if (!isLate(keys[index]!)) values[index] = source[keys[index]!];
       done = true;
     },
   };

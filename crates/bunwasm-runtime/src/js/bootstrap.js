@@ -6,10 +6,10 @@
 
   const apply = Reflect.apply;
   // Runtime modules load lazily, after user code can replace globals. They take these captures.
-  const { Boolean } = globalThis;
+  const { Boolean, FinalizationRegistry } = globalThis;
 
   const uncurry = method => Function.prototype.call.bind(method);
-  const internal = { native, sharedObjects: native.sharedObjects, primordials: Object.freeze({ Boolean }),
+  const internal = { native, sharedObjects: native.sharedObjects, primordials: Object.freeze({ Boolean, FinalizationRegistry, objectEntries: Object.entries }),
     stringIsWellFormed: uncurry(String.prototype.isWellFormed),
     // node:path's POSIX operations run on these before user code can replace them.
     stringIntrinsics: { slice: uncurry(String.prototype.slice), indexOf: uncurry(String.prototype.indexOf),
@@ -54,25 +54,20 @@
   internal.describeReceived = internal.require("received_value").describeReceived;
 
   // --- stack traces ---------------------------------------------------------
-  //
-  // QuickJS-ng supports V8's Error.prepareStackTrace. We use it to print
-  // frames in QuickJS's own format, but with positions mapped back to the
-  // file on disk (source maps for transpiled code, the injected ESM
-  // prologue), and without the Error subclass constructor frames that JSC
-  // doesn't show either.
 
   function isErrorConstructor(fn) {
     return typeof fn === "function" && (fn === Error || fn.prototype instanceof Error);
   }
 
   internal.hasNativeStackTrace = internal.require("stack_capability");
+  internal.formatsEveryStack = internal.hasNativeStackTrace;
 
   // V8 (the host engine in Chromium/Node): eval'd code (CommonJS) names its
   // file through //# sourceURL, and strict-mode frames hide their function,
   // so top-level code is recognised by its enclosing position (1:1).
   // Host JavaScriptCore captures text but ignores prepareStackTrace. Probe before
   // installing our formatter so native V8 CallSites stay native.
-  const isV8 = native.engine === "host" && internal.hasNativeStackTrace;
+  const isV8 = internal.hasNativeStackTrace;
   function v8TopLevel(site) {
     return typeof site.getEnclosingLineNumber === "function" && site.getEnclosingLineNumber() === 1 && site.getEnclosingColumnNumber() === 1;
   }
@@ -98,6 +93,7 @@
   }
 
   function formatPosition(file, line, col) {
+    if (internal.workerEntryUrl && file === internal.mainPath) file = internal.workerEntryUrl;
     if (typeof line !== "number") return file;
     if (typeof col !== "number") return `${file}:${line}`;
     return `${file}:${line}:${col}`;
@@ -186,28 +182,33 @@
     return !isV8 && site.getFunction() === undefined && !name && file;
   }
 
-  function formatCallSite(site, keepIdentity = false, anonymousFunction = false) {
+  // Where the program's own source has the call: the file of a module or an evaluated script, and
+  // the position before Bun's transpiler.
+  function callSiteLocation(site, rawFile = callSiteFile(site)) {
     // The host engine loads modules from blob:/data: URLs; show their paths.
-    const rawFile = (typeof site.getScriptNameOrSourceURL === "function" && site.getScriptNameOrSourceURL()) || site.getFileName() || evalOriginFile(site);
-    const generated = native.engine === "host" && native.preparedSourceName(rawFile) !== undefined;
-    const hotName = typeof rawFile === "string" && rawFile.startsWith("bunwasm:hot:");
     const file = callSiteName(rawFile, site);
+    const line = site.getLineNumber();
+    const column = site.getColumnNumber();
+    if (typeof line !== "number" || typeof column !== "number" || !file || internal.mappedCallSites?.has(site)) return { file, line, column };
+    const generated = native.preparedSourceName(rawFile) !== undefined;
+    const [mappedLine, mappedColumn] = native.mapPosition(generated ? rawFile : file, line, column) ?? [line, column];
+    return { file, line: mappedLine, column: isV8 && !generated ? pastNew(file, mappedLine, mappedColumn) : mappedColumn };
+  }
+  internal.callSiteLocation = callSiteLocation;
+
+  function formatCallSite(site, keepIdentity = false, anonymousFunction = false) {
+    const rawFile = callSiteFile(site) || evalOriginFile(site);
+    const hotName = typeof rawFile === "string" && rawFile.startsWith("bunwasm:hot:");
+    const { file, line, column: col } = callSiteLocation(site, rawFile);
     const name = site.getFunctionName();
-    let line = site.getLineNumber();
-    let col = site.getColumnNumber();
     // A syntax error's location: no function, just file and any known position.
     if (!anonymousFunction && syntaxCallSite(site, name, file)) return formatPosition(file, line, col);
-    const hasCompletePosition = typeof line === "number" && typeof col === "number";
-    if (hasCompletePosition && file && !internal.mappedCallSites?.has(site)) {
-      const mapped = native.mapPosition(generated ? rawFile : file, line, col);
-      if (mapped) [line, col] = mapped;
-      if (isV8 && !generated) col = pastNew(file, line, col);
-    }
     const shown = !keepIdentity && hotName ? internal.hotDisplayName?.(file) || file : file;
     // Module and script top-level code prints bare, like JSC.
     const topLevel = isV8 ? !name && v8TopLevel(site) : isTopLevel(site.getFunction());
     if (!anonymousFunction && (!name || name === "__bunwasm_cjs__") && file && typeof line === "number" && (topLevel || name === "__bunwasm_cjs__")) return formatPosition(shown, line, col);
-    const label = name || "<anonymous>";
+    // Bun marks a function that waits for the one below it. Text stacks have the word in the name.
+    const label = (isV8 && site.isAsync() ? "async " : "") + (name || "<anonymous>");
     if (site.isNative()) return `${label} (native)`;
     if (file === null || file === undefined) {
       const evalFrame = typeof site.isEval === "function" && site.isEval();
@@ -216,14 +217,11 @@
     return `${label} (${formatPosition(shown, line, col)})`;
   }
 
-  // CommonJS wrappers (registered by wrapperArguments) and ES module bodies,
-  // which QuickJS represents as nameless functions printing as native code.
   const topLevelFunctions = new WeakSet();
   internal.topLevelFunctions = topLevelFunctions;
   function isTopLevel(fn) {
     if (typeof fn !== "function") return false;
-    if (topLevelFunctions.has(fn)) return true;
-    return Function.prototype.toString.call(fn).startsWith("function () {\n    [native code]");
+    return topLevelFunctions.has(fn);
   }
 
   // The first line of Bun's error.stack: JavaScriptCore's sanitized "name: message", which
@@ -270,19 +268,36 @@
   }
   internal.stackWithoutHeader = stackWithoutHeader;
 
+  // V8 and Firefox count the runtime's own frames against Error.stackTraceLimit, which are left out of the
+  // text afterwards. So an error that the runtime makes is captured with room for them, as in Node's
+  // captureLargerStackTrace(), and the text is cut to the program's limit.
+  const runtimeFrameRoom = 16;
+  const programLimits = new WeakMap();
+  const withStackRoom = function __bunwasm_runtime__withStackRoom(make) {
+    const limit = internal.formatsEveryStack ? Object.getOwnPropertyDescriptor(Error, "stackTraceLimit") : undefined;
+    if (!limit?.writable || typeof limit.value !== "number" || !(limit.value >= 1)) return make();
+    Error.stackTraceLimit = limit.value + runtimeFrameRoom;
+    try {
+      const error = make();
+      programLimits.set(error, Math.trunc(limit.value));
+      return error;
+    } finally {
+      Error.stackTraceLimit = limit.value;
+    }
+  };
+  internal.withStackRoom = withStackRoom;
+  internal.programStackLimit = error => programLimits.get(error);
+
   Error.prepareStackTrace = function prepareStackTrace(error, callsites) {
     let start = 0;
     while (start < callsites.length - 1 && isErrorConstructorFrame(callsites[start])) start++;
     let out = stackHeader(error);
     let raw = "";
     const hidden = showRuntimeFrames() ? undefined : hiddenCallSites(callsites);
-    // QuickJS captures past Error.stackTraceLimit, so hidden frames leave room for the program's.
-    const limit = internal.capturedStackLimit?.(callsites);
-    let shown = 0;
-    for (let i = start; i < callsites.length; i++) {
+    let left = programLimits.get(error) ?? callsites.length;
+    for (let i = start; i < callsites.length && left > 0; i++) {
       if (hidden?.[i] === true) continue;
-      if (shown === limit) break;
-      shown++;
+      left--;
       if (hidden?.[i] === tickPass) {
         out += `\n    at ${tickPassFrame}`;
         if (internal.hotRun) raw += `    at ${tickPassFrame}\n`;
@@ -302,6 +317,8 @@
   }
 
   internal.formatCallSite = formatCallSite;
+  internal.isRuntimeCallSite = isRuntimeCallSite;
+  internal.isNativeCallSite = isNativeCallSite;
   internal.mappedCallSites = new WeakSet();
 
   // --- small path helpers (the full node:path lives in path.js) ------------
@@ -321,6 +338,7 @@
     // encodeURI leaves a few characters that URL paths must escape.
     return "file://" + encodeURI(path).replace(/[?#]/g, encodeURIComponent);
   }
+  const isDataUrl = name => name.startsWith("data:");
   internal.dirname = dirname;
   internal.basename = basename;
   internal.pathToFileHref = pathToFileHref;
@@ -336,6 +354,11 @@
     }
   }
   internal.defineHidden = defineHidden;
+
+  // Safari writes no more than `name@` for a function of an evaluated script, which the runtime's
+  // scripts and the program's CommonJS modules both are. The functions of the runtime that call
+  // the program begin with this, so that inspect.js can tell them from the program's.
+  internal.runtimeFrameMark = "__bunwasm_runtime__";
   internal.require("stack_trace");
 
   function defineGlobal(name, value) {
@@ -367,12 +390,8 @@
 
   // --- async context ----------------------------------------------------------
   //
-  // QuickJS (patched in third_party/rquickjs-sys) keeps an async-context value
-  // that promise reactions capture at then/await time and restore when they
-  // run. Timers, ticks and immediates do the same here, so AsyncLocalStorage
-  // follows the logical flow of a program.
 
-  function runInContext(context, fn, thisArg, args) {
+  const runInContext = function __bunwasm_runtime__runInContext(context, fn, thisArg, args) {
     const previous = native.getAsyncContext();
     native.setAsyncContext(context);
     try {
@@ -383,7 +402,7 @@
     } finally {
       native.setAsyncContext(previous);
     }
-  }
+  };
   internal.runInContext = runInContext;
   // The context of the last callback an error escaped, for Bun's uncaught exception dispatch:
   // its handlers read the store current when the error goes uncaught, which is the outermost
@@ -433,7 +452,7 @@
   // immediate queued at the start of an iteration (VirtualMachine::is_event_loop_alive); an
   // iteration that ran immediates still waits for and runs the next timer.
   let unclaimedErrors = 0;
-  // Whether an immediate ran since runTimers last found nothing due.
+  // Whether an immediate ran since runTimers last began with due timers or found none.
   let immediateRan = false;
   // Set when nothing was due after immediates ran: the loop then waits for the next timer,
   // through as many bounded waits as that takes. A timer that runs clears it.
@@ -690,7 +709,7 @@
   // Like Node's listOnTimeout, a repeating timer is re-armed after its
   // callback from the time it fired, overriding refresh() or _idleStart writes
   // made inside the callback, so it can never become due again in this phase.
-  function runOneTimer(now) {
+  const runOneTimer = function __bunwasm_runtime__runOneTimer(now) {
     const timer = timerQueue.shift();
     timer._queued = false;
     timerWait = false;
@@ -699,7 +718,7 @@
     } finally {
       finishTimer(timer, now);
     }
-  }
+  };
 
   function finishTimer(timer, start) {
     if (!timer._repeat || !timer._active) {
@@ -714,14 +733,14 @@
   // next immediate, even one an earlier timer in the phase queued.
   let timerPhaseEnd = null;
 
-  function runDueTimer() {
+  const runDueTimer = function __bunwasm_runtime__runDueTimer() {
     if (timerQueue.length === 0 || timerQueue[0]._when > timerPhaseEnd) {
       timerPhaseEnd = null;
       return false;
     }
     runOneTimer(native.now());
     return true;
-  }
+  };
 
   function reportCallbackError(err) {
     if (internal.exitStarted || native.isExecutionUnwind?.(err)) throw err;
@@ -732,16 +751,25 @@
     }
   }
 
-  // Called by the Rust event loop. Runs at most one callback so microtasks
+  const hasTimerOrPortRef = () => refedTimers > 0 || internal.messagePortRefs.size > 0;
+  // Immediates precede the poll in Bun's auto_tick_active. Timers end that iteration.
+  // Check for work again after the last timer's microtasks, before starting another poll.
+  internal.canPoll = () => timerPhaseEnd === null || hasTimerOrPortRef() || Boolean(immediates?.length) ||
+    internal.pendingIo > 0 || internal.ioPending() > 0;
+
+  // Runs at most one callback so microtasks
   // drain between callbacks. Returns 0 when another turn is ready, the delay in ms
   // until the next timer, -1 when nothing keeps the process alive, or -2 (LOOP_STOPPED)
   // when an unclaimed error stops the loop without 'beforeExit' (loopStopped above).
-  internal.runTimers = function runTimers() {
+  internal.runTimers = function __bunwasm_runtime__runTimers() {
     const workerProgress = internal.workerPump && internal.workerPump();
     if (timerPhaseEnd !== null && runDueTimer()) return 0;
     // Immediates first: like Bun, setImmediate callbacks queued by the
     // main script run before even a due setTimeout(0).
-    if (immediateBatchRemaining === null) immediateBatchRemaining = immediates?.length || 0;
+    if (immediateBatchRemaining === null) {
+      immediateBatchRemaining = immediates?.length || 0;
+      if (immediateBatchRemaining > 0) internal.immediateBatches++;
+    }
     let batchThrew = false;
     while (immediateBatchRemaining > 0 && immediates && immediates.length > 0) {
       immediateBatchRemaining--;
@@ -770,18 +798,30 @@
     if (batchThrew) return 0;
     const now = native.now();
     if (timerQueue.length > 0 && timerQueue[0]._when <= now) {
+      // Bun looks at the count before an iteration, so a timer that came due meanwhile is left too.
+      if (unclaimedErrors > 0 && !immediateRan && !timerWait && !internal.entryPending) return -2;
+      immediateRan = false;
       timerPhaseEnd = now;
       runOneTimer(now);
       return 0;
     }
     if (immediates?.length || workerProgress || internal.pendingIo > 0) return 0;
-    const idle = refedTimers <= 0 && !internal.messagePortRefs.size;
+    const idle = !hasTimerOrPortRef();
     if (loopStopped(idle)) return -2;
     if (idle) return -1;
     // Unref'd timers at the front don't keep us alive but still fire if a
     // ref'd one is pending later.
     return timerQueue.length ? Math.max(0.01, timerQueue[0]._when - now) : 1000;
   };
+  internal.immediateBatches = 0;
+  internal.callbacksLeft = () => {
+    if (immediateBatchRemaining > 0) return true;
+    if (timerPhaseEnd === null) return false;
+    return immediates?.length > 0 || (timerQueue.length > 0 && timerQueue[0]._when <= timerPhaseEnd);
+  };
+  // The delay in ms until the next timer, with a reference or without, or -1 when there is none. A loop
+  // that something else keeps alive waits for this one after runTimers has answered -1.
+  internal.untilNextTimer = () => timerQueue.length ? Math.max(0.01, timerQueue[0]._when - native.now()) : -1;
   internal.pendingIo = 0;
   internal.messagePortRefs = new Set();
   internal.loopState = () => ({
@@ -841,6 +881,9 @@
       }
     });
   }
+
+  // Only Safari takes this name of the tick pass for its stacks. A program's formatter gets Bun's name.
+  defineHidden(internal.runTicks, { displayName: internal.runtimeFrameMark + internal.runTicks.name });
 
   defineGlobal("setTimeout", setTimeout);
   defineGlobal("setInterval", setInterval);
@@ -924,8 +967,12 @@
     return Object.prototype.hasOwnProperty.call(internal.builtinFactories, id) || id.startsWith("node:") || id === "bun" || id.startsWith("bun:");
   }
 
+  // The bare names belong to packages; the built-in ones are only `node:test` and `node:sqlite` (resolve.rs PREFIX_ONLY).
+  const prefixOnlyBuiltins = ["sqlite", "test"];
+  internal.prefixOnlyBuiltins = prefixOnlyBuiltins;
+
   function isRegisteredBuiltin(spec) {
-    if (typeof spec !== "string") return false;
+    if (typeof spec !== "string" || prefixOnlyBuiltins.includes(spec)) return false;
     const factories = internal.builtinFactories;
     if (Object.prototype.hasOwnProperty.call(factories, spec)) return true;
     return !spec.startsWith("node:") && Object.prototype.hasOwnProperty.call(factories, "node:" + spec);
@@ -942,7 +989,7 @@
   }
 
   // The entry points outside require(): the main module and ES module imports.
-  function evaluateModule(mod, path, kind) {
+  const evaluateModule = function __bunwasm_runtime__evaluateModule(mod, path, kind) {
     try {
       const wrapper = moduleWrapper(mod, path, kind);
       if (wrapper) apply(wrapper, mod.exports, wrapperArguments(mod, wrapper, path));
@@ -952,7 +999,7 @@
       throw err;
     }
     mod.loaded = true;
-  }
+  };
 
   function selectCommonJsExport(mod) {
     const namespace = mod.exports;
@@ -967,7 +1014,7 @@
   // nested require (docs/stack-limits.md).
   function moduleWrapper(mod, path, kind) {
     if (kind === "json") {
-      mod.exports = JSON.parse(native.readFileUtf8(path));
+      mod.exports = JSON.parse(native.moduleText(path));
       return undefined;
     }
     if (kind === "html") {
@@ -975,7 +1022,7 @@
       return undefined;
     }
     if (kind === "text") {
-      mod.exports = native.readFileUtf8(path);
+      mod.exports = native.moduleText(path);
       return undefined;
     }
     if (kind !== "esm") return native.compileCjs(path);
@@ -1012,9 +1059,6 @@
     return internal.builtin("node:module")._resolveFilename(spec, parent, false, options);
   }
 
-  // Method dispatch preserves hook receivers without a native Reflect.apply reentry on
-  // QuickJS. The loader runs the module body directly; preparatory calls return before it.
-  // See docs/stack-limits.md for the separate native and ordinary bytecode frame budgets.
   function requireFunction(owner) {
     return function require(spec) {
       if (owner) return owner.require(spec);
@@ -1022,9 +1066,6 @@
       if (typeof spec === "string" && spec.startsWith("internal/") && globalThis.process.env.BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING === "1") {
         const exposed = internal.require("node_stream_internals").modules;
         if (Object.prototype.hasOwnProperty.call(exposed, spec)) return exposed[spec];
-        // Group lane ledger counts for the shared-group fixtures; read only.
-        const lanes = internal.sharedObjects?.groupLanes;
-        if (spec === "internal/bunwasm/group-lanes" && lanes) return { census: () => lanes.census() };
       }
       const resolved = typeof spec === "string" && spec.startsWith("node:")
         ? native.resolve(spec, parent.filename, true)
@@ -1053,6 +1094,12 @@
 
   function makeRequire(fromPath, mod) {
     const parent = mod || new Module(fromPath, undefined);
+    if (!mainModule && native.evalEntry && fromPath === internal.mainPath) {
+      mainModule = parent;
+      mainModule.id = ".";
+      mainModule.loaded = true;
+      moduleCache[fromPath] = mainModule;
+    }
     const require = requireFunction(parent);
     require.resolve = function resolve(spec, options) {
       const resolved = mockedTarget(resolveFrom(spec, parent, options));
@@ -1075,6 +1122,7 @@
   internal.moduleCache = moduleCache;
   internal.Module = Module;
   internal.isBuiltinId = isBuiltinId;
+  internal.isRegisteredBuiltin = isRegisteredBuiltin;
 
   // ESM importing a non-ES module. Returns [namespace source, default export].
   internal.importNonEsm = function importNonEsm(path, format) {
@@ -1088,13 +1136,16 @@
 
   internal.initImportMeta = function initImportMeta(meta, path, isMain) {
     path = native.modulePath(path);
+    // As in Bun, a module from an address says that it is a file of the root folder.
+    const file = isDataUrl(path) ? "/" + path : path;
+    if (isMain && native.printEval) defineHidden(meta, { __bunwasm_print: internal.require("print_eval") });
     defineHidden(meta, {
-      url: pathToFileHref(path),
-      dir: dirname(path),
-      dirname: dirname(path),
-      path,
-      filename: path,
-      file: basename(path),
+      url: pathToFileHref(file),
+      dir: dirname(file),
+      dirname: dirname(file),
+      path: file,
+      filename: file,
+      file: basename(file),
       main: isMain,
       require: makeRequire(path, undefined),
       requireNamespace(spec) {
@@ -1121,33 +1172,73 @@
     });
   };
 
-  internal.runMain = function runMain(requested) {
+  function plainError(message) {
+    return Object.assign(new Error(message), { __bunwasmPlain: true });
+  }
+
+  internal.preloadPath = (name) => {
+    try {
+      return native.resolveImport(name, native.cwd() + "/", "inferred");
+    } catch {
+      if (isDataUrl(name)) throw plainError(`InvalidDataURL resolving preload ${JSON.stringify(name)}`);
+      throw plainError(`preload not found ${JSON.stringify(name)}`);
+    }
+  };
+
+  // What `--preload`, `--require` and `--import` name runs before the program, one after the other.
+  internal.afterPreloads = (start) => {
+    const names = native.preloads();
+    if (names.length === 0) return start();
+    return (async () => {
+      for (const name of names) await internal.importModule(internal.preloadPath(name));
+      return start();
+    })();
+  };
+
+  internal.runMain = function __bunwasm_runtime__runMain(requested) {
+    // Web workers wrap runMain to await their preloads outside the entry's source.
+    if (native.evalEntry && requested === internal.mainPath) return runInline(requested);
     const scripts = internal.require("package_scripts");
     const stdin = requested.endsWith("/[stdin]") && native.mainArg() === "-";
     const path = stdin ? requested : scripts.resolve(requested);
     if (native.runMode() === "hot") {
       if (typeof path !== "string" || stdin || process.env.BUNWASM_WORKER_INIT) throw new Error("--hot supports only file-based ESM server entries, not package scripts, stdin or workers");
       internal.hotRun = internal.require("hot_run");
-      return internal.hotRun.run(path);
+      return internal.afterPreloads(() => internal.hotRun.run(path));
     }
-    if (typeof path !== "string") return scripts.run(path);
+    if (typeof path !== "string") {
+      // As in Bun, a package script runs once: the programs that it starts have flags of their own.
+      internal.watchRun?.stop();
+      return scripts.run(path);
+    }
+    if (stdin) internal.require("node_globals");
     if (!stdin && !native.exists(path)) {
       // A worker's missing entry reaches its parent as Node's require error, as in Bun.
       if (internal.workerError) throw Object.assign(new Error(`Cannot find module '${path}'`), { code: "MODULE_NOT_FOUND" });
-      const err = new Error(`Module not found "${native.mainArg() || path}"`);
-      err.code = "ERR_MODULE_NOT_FOUND";
-      err.__bunwasmPlain = true;
-      throw err;
+      throw Object.assign(plainError(`Module not found "${native.mainArg() || path}"`), { code: "ERR_MODULE_NOT_FOUND" });
     }
+    return internal.afterPreloads(() => runMainFile(path));
+  };
+
+  function runMainFile(path) {
     const format = native.moduleFormat(path);
     if (format === "html") return internal.require("html_server").start(path);
-    if (format === "esm") return internal.importModule(path);
+    if (format === "esm") return internal.importModule(path, internal.entryStarted);
     mainModule = new Module(path, null);
     mainModule.id = ".";
     moduleCache[path] = mainModule;
     evaluateModule(mainModule, path, format);
+    internal.entryStarted?.();
     return undefined;
-  };
+  }
+
+  // The code of `-e` and `-p`, and that of a worker without a file.
+  function runInline(path) {
+    // They belong to the command line: the code of a worker doesn't have them.
+    if (!internal.workerError) internal.require("node_globals");
+    return internal.afterPreloads(() => internal.importModule(path, internal.entryStarted));
+  }
+
   internal.getMainModule = () => mainModule;
 
   // `bun test [args]`: the runner lives in bun_test.js. It sets
@@ -1157,9 +1248,10 @@
     return internal.require("bun_test").run(args);
   };
   // Pending async mock.module() factories settle before a module graph links.
-  internal.importModule = (path) => {
+  // `started` hears when the module has run up to its first wait.
+  internal.importModule = (path, started) => {
     const ready = internal.mockImportReady?.(path);
-    return ready ? ready.then(() => native.importModule(path)) : native.importModule(path);
+    return ready ? ready.then(() => native.importModule(path, started)) : native.importModule(path, started);
   };
 
   // --- built-in modules -------------------------------------------------------
@@ -1185,13 +1277,17 @@
   const esmShapedBuiltins = new Set();
   internal.esmShapedBuiltins = esmShapedBuiltins;
 
-  // [exports, default] for importing a builtin. Builtins marked __esModule
+  // Names that load something at their first read (lazy_exports.ts). The host leaves them alone until the program reads one.
+  internal.lateExports = new WeakMap();
+
+  // [exports, default, late names] for importing a builtin. Builtins marked __esModule
   // name their own default export.
   internal.builtinImport = function builtinImport(id) {
     const shaped = esmShapedBuiltins.has(id);
     const exports = shaped ? internal.mockImport(id) : internal.builtin(id);
+    if (!shaped && id === "node:process") return [internal.require("process_extras").importView(exports), exports];
     const named = shaped || (exports !== null && typeof exports === "object" && exports.__esModule === true);
-    return [exports, named ? exports.default : exports];
+    return [exports, named ? exports.default : exports, internal.lateExports.get(exports)];
   };
 
   // --- uncaught errors --------------------------------------------------------
@@ -1230,7 +1326,7 @@
     return `${err.name === "Error" ? "error" : err.name}: ${err.message}\n${frames}\n`;
   }
 
-  function emitExit(code) {
+  const emitExit = function __bunwasm_runtime__emitExit(code) {
     const process = globalThis.process;
     if (!process || process._exiting) return;
     process._exiting = true;
@@ -1274,7 +1370,7 @@
         catch (err) { reportExitError(err); }
       }
     }
-  }
+  };
   internal.emitExit = emitExit;
 
   function listenerCount(event) {
@@ -1283,23 +1379,36 @@
   }
 
   // Plain messages like `Module not found "x"` print without a stack.
-  function printFatal(err) {
+  function printFatal(err, versionLine = true) {
+    internal.printEvalResult?.();
+    const version = versionLine ? `Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n` : "";
     if (err && err.name === "ResolveMessage" && Array.isArray(err.notes)) {
-      native.writeStderr(`${internal.require("resolve_message").format(err)}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(internal.require("resolve_message").format(err) + version);
       return;
     }
     if (err && typeof err.__bunwasmFormatted === "string") {
-      native.writeStderr(`${err.__bunwasmFormatted}Bun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
+      native.writeStderr(err.__bunwasmFormatted + version);
       return;
     }
     if (err && err.__bunwasmPlain) {
       native.writeStderr(`error: ${err.message}\n\nBun v${native.platformInfo.version} (WASI ${native.platformInfo.arch})\n`);
       return;
     }
-    printError(err);
+    printError(err, versionLine);
   }
 
-  internal.reportHotError = printFatal;
+  internal.reportHotError = (err) => printFatal(err);
+
+  // With --watch an error ends the program, but not the process: that waits for a change, and what
+  // the program has left behind goes on (loopStopped). As in Bun, a missing entry ends both.
+  // Answers whether it is so.
+  function survivesError(err) {
+    if (!internal.watchRun || err?.__bunwasmPlain) return false;
+    printFatal(err, false);
+    unclaimedErrors++;
+    if (native.wake) native.wake(0);
+    return true;
+  }
 
   internal.handleUncaught = function handleUncaught(err) {
     // Bun's test runner reports uncaught exceptions itself; the program's own listeners and
@@ -1313,7 +1422,7 @@
     const claimed = origin
       ? internal.runInContext(origin.context, () => dispatchUncaught(err, false), undefined, [])
       : dispatchUncaught(err, false);
-    if (claimed) return true;
+    if (claimed || survivesError(err)) return true;
     fatalExit("uncaught-exception", 1, err);
     return false;
   };
@@ -1339,6 +1448,7 @@
       return true;
     } catch (inner) {
       if (internal.exitStarted) throw inner;
+      if (survivesError(inner)) return false;
       fatalExit(reason, code, inner);
       return false;
     }
@@ -1396,6 +1506,7 @@
       }
       return true;
     }
+    if (survivesError(reason)) return true;
     if (internal.workerError) internal.workerError(reason);
     internal.traceExit("unhandled-rejection", 1, reason);
     if (!internal.workerError) printFatal(reason);
@@ -1421,6 +1532,7 @@
     // The browser engine's loop may be asleep until a later timer: have it look now.
     if (native.wake) native.wake(0);
   }
+  internal.reportError = reportListenerError;
 
   // A promise got its first handler after it left the engine's rejection queue. Bun's
   // Bun__emitHandledPromiseEvent: 'rejectionHandled' with the promise, once, and only for
@@ -1432,11 +1544,12 @@
 
   // Bun's dispatch_on_before_exit: a throw goes to the uncaught exception handlers. Returns
   // whether listeners ran. The engine then runs the microtasks and ticks they queued, and
-  // emits again only after loop work that this left alive (`loopAlive`).
+  // emits again only after loop work that this left alive.
   // The loop's own 'beforeExit' and 'exit' run outside every async context, as in Bun: an
   // enterWith() left by the entry module or a callback does not reach them.
   const outsideContext = (fn) => internal.runInContext(undefined, fn, undefined, []);
   internal.emitBeforeExit = function emitBeforeExit() {
+    internal.printEvalResult?.();
     if (listenerCount("beforeExit") === 0) return false;
     const process = globalThis.process;
     try {
@@ -1450,9 +1563,8 @@
     }
     return true;
   };
-  internal.loopAlive = () => refedTimers > 0 || Boolean(immediates?.length) || tickQueue.length > 0 || internal.ioPending() > 0;
 
-  internal.beforeExit = function beforeExit() {
+  internal.beforeExit = function __bunwasm_runtime__beforeExit() {
     const process = globalThis.process;
     if (unclaimedErrors > 0) return outsideContext(() => exitUnclaimed(process));
     const code = (process.exitCode | 0) || 0;
@@ -1475,54 +1587,21 @@
   // --- globals ----------------------------------------------------------------
 
   defineGlobal("global", globalThis);
-  defineGlobal("self", globalThis);
+  Object.defineProperty(globalThis, "self", {
+    get: () => globalThis,
+    set(value) { Object.defineProperty(globalThis, "self", { value, writable: true, enumerable: true, configurable: true }); },
+    enumerable: true,
+    configurable: true,
+  });
 
   internal.mainPath = native.mainPath();
   internal.require("web")(defineGlobal, defineLazyGlobal);
+  internal.require("global_events")(defineGlobal);
   // The ReadableStream programs construct runs its source in the stream's construction context.
   defineGlobal("ReadableStream", internal.require("stream_context").ReadableStream);
   internal.require("readable_stream_methods"); // Bun's ReadableStream text/json/bytes/blob
   internal.require("stream_inspect"); // Bun's util.inspect.custom for the web stream classes
   internal.require("crypto")(defineGlobal);
-  // process.env.TZ, once the engine applied it to local time: the Intl fallback's default zone
-  // follows the zone ID the engine resolved. A zone the fallback's data cannot use keeps the
-  // previous one; Intl never throws for it. Set before process, which applies the zone the
-  // process started with.
-  let fallbackIntl = null;
-  let intlTimeZone;
-  // The fallback's Date locale formatters by kind and locale (formatLocalDate below); they
-  // format in the zone they were made in, so a zone change drops them.
-  const localeFormats = new Map();
-  const {
-    getTime: dateGetTime, getTimezoneOffset: dateGetTimezoneOffset, getFullYear: dateGetFullYear,
-    getMonth: dateGetMonth, getDate: dateGetDate, getHours: dateGetHours, getMinutes: dateGetMinutes,
-    getSeconds: dateGetSeconds,
-  } = Date.prototype;
-  function applyIntlTimeZone() {
-    const DateTimeFormat = fallbackIntl.DateTimeFormat;
-    // FormatJS's data lacks Africa/Abidjan, which Bun knows as GMT all along (time_zone.ts).
-    DateTimeFormat.tzData["Africa/Abidjan"] ??= [[-Infinity, "GMT", 0, false]];
-    const previous = DateTimeFormat.__defaultTimeZone;
-    try {
-      DateTimeFormat.__setDefaultTimeZone(intlTimeZone);
-      if (typeof new DateTimeFormat().resolvedOptions().timeZone !== "string") throw new RangeError(intlTimeZone);
-      // FormatJS canonicalizes through its links (Asia/Kuala_Lumpur becomes Asia/Singapore);
-      // the default keeps the zone the engine resolved, whose data FormatJS has, as Bun does.
-      if (intlTimeZone !== undefined) DateTimeFormat.__defaultTimeZone = intlTimeZone;
-    } catch {
-      // Unknown to the fallback's zone data: the previous zone stays, as it was set.
-      DateTimeFormat.__defaultTimeZone = previous;
-    }
-  }
-  internal.setIntlTimeZone = zone => {
-    intlTimeZone = zone;
-    localeFormats.clear();
-    if (fallbackIntl) applyIntlTimeZone();
-  };
-  internal.fallbackIntlLoaded = intl => {
-    fallbackIntl = intl;
-    if (intlTimeZone !== undefined) applyIntlTimeZone();
-  };
   defineGlobal("process", internal.require("process"));
   // Node's setupWarningHandler: the default 'warning' listener and the warning flags.
   internal.require("process_warning");
@@ -1530,44 +1609,13 @@
   defineGlobal("console", internal.require("console"));
   defineGlobal("Bun", internal.require("bun"));
   defineLazyGlobal("Buffer", () => internal.require("buffer").Buffer);
-  function hasRealIntl() {
-    if (native.engine === "host") return true;
-    if (typeof globalThis.Intl === "undefined") return false;
-    try {
-      // JSC's WASI build has ICU but only root/English data. Check behavior,
-      // not just constructor presence, so those partial builds get FormatJS.
-      return new Intl.NumberFormat("de-DE").format(1234.5) === "1.234,5" &&
-        new Intl.PluralRules("he").select(2) === "two";
-    } catch {
-      return false;
-    }
-  }
-  const installIntlFallback = !hasRealIntl();
-  if (installIntlFallback) {
-    defineLazyGlobal("Intl", () => {
-      const intl = internal.require("intl");
-      internal.fakeTimers?.installIntl(intl);
-      internal.fallbackIntlLoaded?.(intl);
-      return intl;
-    });
-  }
   defineLazyGlobal("structuredClone", () => internal.require("structured_clone").structuredClone);
-  if (typeof globalThis.WebAssembly === "undefined") defineLazyGlobal("WebAssembly", () => internal.require("webassembly"));
-  // A group guest's workers share Module and Memory objects through its host. The polyfill
-  // owns them, so it loads only when a worker actually sends or receives one.
-  if (!internal.sharedObjects && native.wasm?.sharedMemorySupported?.()) {
-    const group = () => { internal.require("webassembly"); return internal.groupSharedObjects; };
-    internal.sharedObjects = {
-      begin: () => group().begin(),
-      // Nothing is owed before the polyfill has loaded, so this does not load it.
-      settle: () => { internal.groupSharedObjects?.settle(); },
-      read: reference => group().read(reference),
-      readWasm: reference => group().readWasm(reference),
-      wait: () => null,
-      // MessagePort frames between this group's guests travel in group memory (worker_lane.ts).
-      get groupLanes() { return internal.require("worker_lane"); },
-    };
-  }
+  for (const name of ["BuildError", "BuildMessage", "ResolveError", "ResolveMessage"]) defineLazyGlobal(name, () => internal.require("bun_messages")[name]);
+  Object.assign(globalThis, {
+    alert(_message) { return internal.require("web_prompts").alert(...arguments); },
+    confirm(_message) { return internal.require("web_prompts").confirm(...arguments); },
+    prompt(_message) { return internal.require("web_prompts").prompt(...arguments); },
+  });
   defineLazyGlobal("HTMLRewriter", () => internal.require("html_rewriter").HTMLRewriter);
   internal.require("builtins");
   internal.bunBuiltinGlobals = internal.require("bun_builtin_globals");
@@ -1575,140 +1623,8 @@
   internal.require("source_prepare");
   internal.require("function");
   internal.fakeTimers = internal.require("fake_timers");
-  // Networking factories require the installed web globals.
-  if (native.hostCaps?.lookup_start && native.hostCaps?.lookup_head) {
-    internal.require("host_lookup").install();
-  }
   if (process.env.BUNWASM_IPC_CHANNEL) internal.require("child_ipc").initialize();
   if (process.env.BUNWASM_WORKER_INIT) internal.require("worker_threads").initialize();
-
-  // QuickJS prints local time without the zone's name; Bun's JavaScriptCore appends it, as in
-  // "GMT-0500 (Eastern Standard Time)". zone_names.js holds ICU's names for every zone
-  // (scripts/generate-zone-names.ts), so printing a date never loads Intl.
-  if (installIntlFallback && native.engine === "quickjs") {
-    const nativeToString = Date.prototype.toString;
-    const nativeToTimeString = Date.prototype.toTimeString;
-    // zone_names.js lists, per zone, "minutes:dst:name:day" entries: a name for that offset and
-    // daylight flag from that day (since 1970, base 36) on; a key's first entry applies to every
-    // earlier day too. Parsed once per zone, with the latest name for each daylight flag, which
-    // an offset the table never saw (before 1970, a future rule) takes: JavaScriptCore names a
-    // date by the zone's standard or daylight name.
-    let zoneNames;
-    const zoneTables = new Map();
-    function zoneTable(zone) {
-      let table = zoneTables.get(zone);
-      if (table) return table;
-      zoneNames ??= internal.require("zone_names");
-      table = { keys: new Map(), latest: [[-1, undefined], [-1, undefined]] };
-      for (const entry of (zoneNames.zones[zone] ?? "").split(",")) {
-        if (!entry) continue;
-        const [minutes, dst, index, day] = entry.split(":");
-        const key = `${minutes}:${dst}`;
-        const from = day === "0" ? -Infinity : parseInt(day, 36);
-        const name = zoneNames.names[Number(index)];
-        if (!table.keys.has(key)) table.keys.set(key, []);
-        table.keys.get(key).push([from, name]);
-        if (from >= table.latest[dst][0]) table.latest[dst] = [from, name];
-      }
-      zoneTables.set(zone, table);
-      return table;
-    }
-    function zoneName(date) {
-      const zone = internal.localTimeZone;
-      if (zone === undefined || zone === "UTC") return "Coordinated Universal Time";
-      const time = Reflect.apply(dateGetTime, date, []);
-      const minutes = -Reflect.apply(dateGetTimezoneOffset, date, []);
-      const dst = internal.localTimeZoneDaylight?.(time) ? 1 : 0;
-      const table = zoneTable(zone);
-      const day = Math.floor(time / 864e5);
-      let name;
-      for (const [from, value] of table.keys.get(`${minutes}:${dst}`) ?? []) if (from <= day) name = value;
-      name ??= table.latest[dst][1];
-      return name || gmtName(minutes);
-    }
-    // ICU's name for an offset with no name of its own, as in "GMT-03:00" (Etc/GMT+3).
-    function gmtName(minutes) {
-      if (minutes === 0) return "GMT";
-      const abs = Math.abs(minutes);
-      return `GMT${minutes < 0 ? "-" : "+"}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
-    }
-    function withZoneName(date, text) {
-      return Number.isNaN(Reflect.apply(dateGetTime, date, [])) ? text : `${text} (${zoneName(date)})`;
-    }
-    defineHidden(Date.prototype, {
-      toString() {
-        return withZoneName(this, Reflect.apply(nativeToString, this, []));
-      },
-      toTimeString() {
-        return withZoneName(this, Reflect.apply(nativeToTimeString, this, []));
-      },
-    });
-  }
-
-  // Temporal probes Date's native locale methods during initialization. Install
-  // these wrappers last so that probe does not eagerly load the Intl bundle.
-  if (installIntlFallback) {
-    defineHidden(Number.prototype, {
-      toLocaleString(locales, options) {
-        return new globalThis.Intl.NumberFormat(locales, options).format(Number(this));
-      },
-    });
-    // Bun formats in en-US unless told otherwise, and so does the fallback Intl, so a call with
-    // no arguments is built from the local fields without loading Intl: "1/15/2024, 7:00:00 AM".
-    // Other calls keep one formatter per kind and locale until TZ changes (localeFormats).
-    // QuickJS's own toLocaleString ignores its arguments and pads ("01/15/2024, 07:00:00 AM");
-    // JavaScriptCore keeps its own.
-    const dateLocaleMethods = {
-      toLocaleDateString() {
-        return formatLocalDate(this, "date", arguments[0], arguments[1]);
-      },
-      toLocaleTimeString() {
-        return formatLocalDate(this, "time", arguments[0], arguments[1]);
-      },
-    };
-    if (native.engine === "quickjs") {
-      dateLocaleMethods.toLocaleString = function toLocaleString() {
-        return formatLocalDate(this, "any", arguments[0], arguments[1]);
-      };
-    }
-    defineHidden(Date.prototype, dateLocaleMethods);
-    function formatLocalDate(date, kind, locales, options) {
-      // A TypeError for a receiver that is not a Date, "Invalid Date" for NaN, as natively.
-      const time = Reflect.apply(dateGetTime, date, []);
-      if (Number.isNaN(time)) return "Invalid Date";
-      const year = Reflect.apply(dateGetFullYear, date, []);
-      if (locales === undefined && options === undefined && year > 0 && year < 10000) return defaultLocalDate(date, kind, year);
-      // ICU prints a narrow no-break space before AM/PM; Bun's Date methods print a space.
-      return localeFormat(kind, locales, options).format(time).replace(/ /g, " ");
-    }
-    function defaultLocalDate(date, kind, year) {
-      const day = `${Reflect.apply(dateGetMonth, date, []) + 1}/${Reflect.apply(dateGetDate, date, [])}/${year}`;
-      if (kind === "date") return day;
-      const hours = Reflect.apply(dateGetHours, date, []);
-      const minutes = String(Reflect.apply(dateGetMinutes, date, [])).padStart(2, "0");
-      const seconds = String(Reflect.apply(dateGetSeconds, date, [])).padStart(2, "0");
-      const time = `${hours % 12 || 12}:${minutes}:${seconds} ${hours < 12 ? "AM" : "PM"}`;
-      return kind === "time" ? time : `${day}, ${time}`;
-    }
-    function localeFormat(kind, locales, options) {
-      const key = options === undefined && (locales === undefined || typeof locales === "string") ? `${kind}|${locales}` : undefined;
-      let format = key === undefined ? undefined : localeFormats.get(key);
-      if (format) return format;
-      format = new globalThis.Intl.DateTimeFormat(locales, localeOptions(kind, options));
-      if (key !== undefined) localeFormats.set(key, format);
-      return format;
-    }
-    // ECMA-402 ToDateTimeOptions(options, "any", "all") for toLocaleString: the date and time
-    // defaults apply only when the options choose no field or style of their own. The date and
-    // time methods add theirs under the given options, as before.
-    const dateTimeFields = ["weekday", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits", "dateStyle", "timeStyle"];
-    function localeOptions(kind, options) {
-      if (kind === "date") return Object.assign({ year: "numeric", month: "numeric", day: "numeric" }, options);
-      if (kind === "time") return Object.assign({ hour: "numeric", minute: "2-digit", second: "2-digit" }, options);
-      if (options != null && dateTimeFields.some(field => options[field] !== undefined)) return options;
-      return Object.assign({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }, options);
-    }
-  }
 
   return internal;
 })

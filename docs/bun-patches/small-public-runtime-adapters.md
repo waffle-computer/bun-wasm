@@ -1,17 +1,10 @@
 ## Small public runtime adapters
 
 Class **Host feature**. `src/js/test_matchers.ts`, `web_brand.ts` and
-`resolve_message.ts` are original bun-wasm implementations of public contracts.
-The test adapter handles returned promises and tracks assertions through test
+`resolve_message.ts` are original bun-wasm implementations of public contracts. The test adapter handles returned promises and tracks assertions through test
 completion. An async `toThrow` returns a thenable; the runner waits for
 unawaited checks before completing the invocation. Returned values use the
-existing native promise brand and the engine reaction hook. QuickJS calls its
-embedding `JS_PromiseThen` API. `crates/bunwasm-jsc/cpp/helpers.cpp` calls
-`JSPromise::performPromiseThenExported` from WebKit's
-`Source/JavaScriptCore/runtime/JSPromise.cpp` at the pinned revision above,
-with a fresh intrinsic result promise,
-matching Bun's direct reaction registration without inspecting public `then`,
-`constructor` or species. These are original adapters to upstream embedding APIs,
+existing native promise brand and the engine reaction hook. These are original adapters to upstream embedding APIs,
 not copies of their implementations.
 
 The original browser adapter in `web/src/promise-reactions.ts` captures the
@@ -37,7 +30,7 @@ constructor before marking the original rejection handled. Consequently an
 already rejected original can still be unhandled in these documented cases.
 The host's JavaScript promise brand also cannot recognize native promises whose
 prototype chain no longer includes Promise.prototype. The fixture retains these
-cases as browser-only TODO tests; QuickJS and JSC continue to execute them.
+cases as browser-only TODO tests; the browser continue to execute them.
 The pending observer retains the original native promise. It reads the existing
 native promise state across engine checkpoints and uses native rejection events
 to distinguish unhandled errors from caught rejections. Native engine and browser

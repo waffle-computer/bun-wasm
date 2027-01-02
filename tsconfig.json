@@ -8,6 +8,9 @@
       "path": "./tsconfig.scripts.json"
     },
     {
+      "path": "./tsconfig.site.json"
+    },
+    {
       "path": "./web/tsconfig.quality.json"
     },
     {

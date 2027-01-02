@@ -938,7 +938,7 @@ fn native_table_preserves_typed_release_and_drops_its_registry() {
         &mut table,
         super::new_shared_registry(StartupExtras::Absent),
     );
-    assert_eq!(table.functions.len(), 7);
+    assert_eq!(table.functions.len(), 8);
     let call = |name, values: &[Val]| {
         table
             .functions

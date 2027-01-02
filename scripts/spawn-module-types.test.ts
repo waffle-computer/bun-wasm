@@ -18,13 +18,13 @@ for (const order of [["worker_protocol.d.ts", "bun_shell_types.d.ts"], ["bun_she
     writeFileSync(probe, `declare const internal: BunWasm.Internal;
 const module = internal.require("spawn");
 const child: BunWasm.WorkerChild = module.spawn(["bun"], {});
-const worker: BunWasm.WorkerChild = module.spawnWorker(["bun"], {}, {});
+const worker: BunWasm.WorkerChild = module.spawnWorker(["bun"], {});
 const executable: string | null = module.which("bun");
-// @ts-expect-error A primitive is not a private Worker request.
+// @ts-expect-error A worker gets nothing but its arguments and options.
 module.spawnWorker(["bun"], {}, 7);
 `);
     writeFileSync(config, JSON.stringify({ compilerOptions: {
-      target: "ES2022", module: "ESNext", strict: true, skipLibCheck: true, noEmit: true, types: [],
+      target: "ES2022", module: "ESNext", strict: true, skipLibCheck: true, noEmit: true, allowImportingTsExtensions: true, types: [],
     }, files: [join(declarations, "runtime.d.ts")].concat(order.map(name => join(declarations, name)), [probe]) }));
     const result = Bun.spawnSync([join(root, "web/node_modules/.bin/tsc"), "-p", config]);
     expect(result.stdout.toString() + result.stderr.toString()).toBe("");

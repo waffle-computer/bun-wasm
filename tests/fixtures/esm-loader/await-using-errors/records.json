@@ -1,0 +1,10 @@
+{
+ "modules": {
+  "/body.mjs": "({r:[],i:[],x:[],s:[],e:[],a:true,f:{__bunwasm_cjs__:function*(__bunwasm_m){\"use strict\";__bunwasm_m.l({});yield;yield;const failing = (name) => ({ async[Symbol.asyncDispose]() {\n  console.log(`~${name}`);\n  throw new Error(name);\n} });\nconst a = __bunwasm_m.u(failing(\"a\"), 1);\nconst b = __bunwasm_m.u(failing(\"b\"), 1);\nthrow new Error(\"body\");\n\n}}.__bunwasm_cjs__})",
+  "/dispose.mjs": "({r:[],i:[],x:[],s:[],e:[],a:true,f:{__bunwasm_cjs__:function*(__bunwasm_m){\"use strict\";__bunwasm_m.l({});yield;yield;const a = __bunwasm_m.u({ [Symbol.dispose]() {\n  console.log(\"~a\");\n} }, 0);\nconst b = __bunwasm_m.u({ async[Symbol.asyncDispose]() {\n  throw new Error(\"b\");\n} }, 1);\n\n}}.__bunwasm_cjs__})",
+  "/main.mjs": "({r:[],i:[],x:[],s:[],e:[],a:true,f:{__bunwasm_cjs__:function*(__bunwasm_m){\"use strict\";__bunwasm_m.l({});yield;yield;const told = (error) => error instanceof SuppressedError ? `(${told(error.error)} over ${told(error.suppressed)})` : error instanceof TypeError ? \"TypeError\" : error.message;\nfor (const name of [\"body\", \"dispose\", \"number\", \"method\"])\n  (yield __bunwasm_m.import(`./${name}.mjs`).then(() => console.log(name, \"fulfilled\"), (error) => console.log(name, told(error))));\n\n}}.__bunwasm_cjs__})",
+  "/method.mjs": "({r:[],i:[],x:[],s:[],e:[],a:true,f:{__bunwasm_cjs__:function*(__bunwasm_m){\"use strict\";__bunwasm_m.l({});yield;yield;const a = __bunwasm_m.u({}, 1);\nconsole.log(\"not reached\");\n\n}}.__bunwasm_cjs__})",
+  "/number.mjs": "({r:[],i:[],x:[],s:[],e:[],a:true,f:{__bunwasm_cjs__:function*(__bunwasm_m){\"use strict\";__bunwasm_m.l({});yield;yield;const a = __bunwasm_m.u({ async[Symbol.asyncDispose]() {\n  console.log(\"~a\");\n} }, 1);\nconst b = __bunwasm_m.u(1, 1);\nconsole.log(\"not reached\");\n\n}}.__bunwasm_cjs__})"
+ },
+ "cjs": {}
+}

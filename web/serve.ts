@@ -1,8 +1,8 @@
 // Local preview of web/dist. Sends COOP/COEP so the page is cross-origin isolated
 // (SharedArrayBuffer + Atomics.wait for sleeps). ISOLATE=0 previews the busy-wait fallback.
 // ROOT=<dir> serves another build (the sandbox: `ROOT=dist bun ../web/serve.ts`).
-// Cache-Control follows the build's _headers, as on Cloudflare. LATENCY_MS=<n> delays every
-// response by n milliseconds, to measure what network round trips cost a remote user.
+// Cache-Control follows the build's _headers, as on Cloudflare. The runner's policy names the address of the request.
+// LATENCY_MS=<n> delays every response by n milliseconds, to measure what network round trips cost a remote user.
 // TLS_CERT=<pem> TLS_KEY=<pem> serves HTTPS: browsers offer Brotli only there, so plain HTTP gets gzip.
 // Preview origins (docs/preview-origins.md): a request whose Host is `<id>-<port>-pv.<domain>` gets
 // the preview host's files from <root>/__preview-origin instead of the app. The domain is
@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, normalize, resolve } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 import { acceptedEncodings, type Encoding } from "../scripts/accept-encoding";
-import { PreviewOwnerHost } from "./scripts/preview-owner-host";
+import { runnerHeaders } from "../scripts/runner-policy";
 import { navigationServerListening, navigationServerLog } from "./navigation-server-log";
 import { handlePreviewOriginRequest } from "./src/preview-origin/host";
 
@@ -22,9 +22,6 @@ const isolate = process.env.ISOLATE !== "0";
 const port = Number(process.env.PORT ?? 4173);
 const latency = Number(process.env.LATENCY_MS ?? 0);
 const cacheRules = readCacheRules(join(root, "_headers"));
-const previewOwner = new PreviewOwnerHost();
-const rootPreviews = process.env.PREVIEW_ORIGINS === "1";
-if (rootPreviews && (process.env.HOST ?? "127.0.0.1") !== "127.0.0.1") throw new Error("Root previews require a loopback host");
 
 /** The Cache-Control rules of a Cloudflare _headers file: a path pattern with at most one splat. */
 function readCacheRules(path: string): { pattern: RegExp; value: string }[] {
@@ -114,13 +111,12 @@ const server = Bun.serve({
   tls,
   hostname: process.env.HOST ?? "127.0.0.1",
   idleTimeout: 60,
-  websocket: previewOwner.websocket,
   async fetch(req, server) {
     if (!process.env.BUN_WASM_NAVIGATION_LOG) return serve(req, server);
     const record = navigationServerLog(req);
     try {
       const response = await serve(req, server);
-      record("response-return", { status: response?.status ?? null });
+      record("response-return", { status: response.status });
       return response;
     } catch (error) {
       record("handler-error", String(error));
@@ -144,15 +140,14 @@ function previewOrigin(req: Request, server: { url: URL }): Promise<Response> | 
   });
 }
 
-async function serve(req: Request, server: Parameters<PreviewOwnerHost["fetch"]>[1]) {
+async function serve(req: Request, server: { url: URL }): Promise<Response> {
   const url = new URL(req.url);
   const preview = previewOrigin(req, server);
   if (preview) return preview;
-  if (rootPreviews && previewOwner.handles(url.pathname)) return previewOwner.fetch(req, server);
   if (latency > 0) await Bun.sleep(latency);
   let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
   if (path.endsWith("/")) path += "index.html";
-  const headers: Record<string, string> = { "cache-control": cacheControl(url.pathname) };
+  const headers: Record<string, string> = { "cache-control": cacheControl(url.pathname), ...runnerHeaders(path, url.origin) };
   if (isolate) {
     headers["cross-origin-opener-policy"] = "same-origin";
     headers["cross-origin-embedder-policy"] = "require-corp";
@@ -165,19 +160,4 @@ async function serve(req: Request, server: Parameters<PreviewOwnerHost["fetch"]>
 navigationServerListening(server.url);
 console.log(`serving ${root} at ${server.url} (${isolate ? "cross-origin isolated" : "not isolated"})`);
 
-
-let stopping: Promise<number> | undefined;
-function stop(): Promise<number> {
-  return stopping ??= (async () => {
-    const results = await Promise.allSettled([previewOwner.close(), server.stop(true)]);
-    let failed = false;
-    for (const result of results) {
-      if (result.status === "rejected") {
-        failed = true;
-        console.error("Preview server shutdown error:", result.reason);
-      }
-    }
-    return failed ? 1 : 0;
-  })();
-}
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => { void stop().then(code => process.exit(code)); });
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => { void server.stop(true).then(() => process.exit(0)); });

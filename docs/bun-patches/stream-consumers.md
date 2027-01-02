@@ -37,10 +37,7 @@ exports from the production Rust wrapper generator. Its controls also run agains
 Node and Bun. `checks/runtime-stream-consumers.json` selects it for runtime CI.
 
 The frozen Prisma 6.17.1 browser trace stops at this missing builtin while loading
-its CLI. Its CLI also calls `stream/consumers.text(process.stdin)` for `--stdin`.
-These source tests establish module behavior, not Prisma application acceptance.
-The independently owned QuickJS WebAssembly export-table blocker remains outside
-this change.
+its CLI. Its CLI also calls `stream/consumers.text(process.stdin)` for `--stdin`. These source tests establish module behavior, not Prisma application acceptance.
 
 The reader path was added after actual Safari 26.5 page and worker controls found
 neither Symbol.asyncIterator nor values on native or adapted ReadableStreams.
@@ -54,7 +51,7 @@ candidate and passed; they were not original-guest controls.
 including missing iteration, errors, locks, cancellation and generic iterables.
 `build-body-consumer-probe.ts` emits portable baseline and candidate page and worker
 controls without patching any host prototype. `body-reader` is the focused guest
-fixture for the same reader-backed paths across QuickJS, JSC and Browser guests.
+fixture for the same reader-backed paths across the browser guests.
 
 Generate new portable controls into an empty directory with
 `bun scripts/build-body-consumer-probe.ts OUTPUT [BASELINE_COMMIT]`.

@@ -8,9 +8,6 @@ extern crate bunwasm_posix;
 #[allow(dead_code)]
 pub(crate) mod bunx_lease;
 mod cli;
-#[path = "../../bunwasm-runtime/src/host.rs"]
-#[allow(dead_code)]
-mod host;
 mod platform_manifest;
 #[path = "../../bunwasm-cli/src/tool_args.rs"]
 #[allow(dead_code)]
@@ -51,9 +48,6 @@ pub use cli::{filter_arg, shell};
 use bun_core::Output;
 use bun_install::package_manager_real::Subcommand;
 use bun_options_types::context::ContextData;
-
-#[used]
-static KEEP_HOST_SLOTS: extern "C" fn() -> *mut host::HostSlots = host::bun_wasm_host_slots;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DispatchCommand {
@@ -571,10 +565,6 @@ fn main() {
             std::env::remove_var("BUN_WASM_BUNX_INSTALL");
         }
     }
-    if let Ok(pwd) = std::env::var("PWD") {
-        let _ = std::env::set_current_dir(&pwd);
-    }
-
     // `bun_core::argv()` splices `BUN_OPTIONS` after `argv[0]` once via upstream `argv_view_init`.
     let raw_argv = bun_core::argv();
     let argv0 = raw_argv

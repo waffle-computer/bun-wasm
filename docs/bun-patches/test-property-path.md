@@ -20,4 +20,4 @@ that is neither a string nor an array throws `Expected path must be a string or
 an array`, and a null or undefined received value has no properties.
 
 `.each` label variables (`$a.b`) keep their own lookup, which never throws. The
-`test-to-have-property-path` fixture covers these rules on every engine.
+`test-to-have-property-path` fixture covers these rules in the browser.

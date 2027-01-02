@@ -47,6 +47,5 @@ and source cache invalidation. The ordinary loading test passes its actual
 emitted source to the API controls. Those controls compare encoded map bytes,
 decoded positions, returned ownership, edits, Unicode, paths and overrides.
 
-The allocation comparison was measured previously on a historical JSC guest.
 This source integration does not qualify a changed guest, CommonJS optimization,
 a native framework build, or a cause of Safari's allocation refusal.

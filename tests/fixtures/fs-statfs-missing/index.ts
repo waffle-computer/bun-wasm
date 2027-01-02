@@ -20,3 +20,9 @@ await new Promise<void>(resolve => {
 });
 
 await statfsPromise("missing-dir").catch(show);
+
+// The same facts in every form. The numbers themselves belong to the machine.
+const found = statfsSync(".");
+console.log(String(found), Object.keys(found).join(" "), found.bsize > 0, found.bavail <= found.blocks);
+const exact = await statfsPromise(import.meta.path, { bigint: true });
+console.log(String(exact), typeof exact.blocks, exact.type === BigInt(found.type));

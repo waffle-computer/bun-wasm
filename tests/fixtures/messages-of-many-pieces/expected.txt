@@ -1,0 +1,3 @@
+worker true true true
+child true true
+exit 0

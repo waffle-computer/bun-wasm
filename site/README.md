@@ -1,16 +1,11 @@
-# Bun guest artifact publishing
+# bun.waffleos.dev
 
-Matching Bun guests are published as immutable, hash-addressed R2 objects and verified before descriptor generation.
-
-```sh
-source env.sh
-bun install --cwd site --frozen-lockfile
-```
-
-With the matching full builds and existing Cloudflare credentials configured:
+The sandbox at the root of the site, the playground below `/playground/`, and a second Worker that answers for the origins of the previews.
 
 ```sh
-bun scripts/publish-guest.ts /path/to/bun.wasm --output src/guest-asset.generated.ts
+bun install --frozen-lockfile
+bun run build     # site/dist, from the programs in dist/
+bun run deploy    # both Workers, and back to the versions before if a check fails
 ```
 
-[Publishing and cleanup](../docs/guest-publishing.md) · [Required browser acceptance](../docs/browser-package.md#required-full-build-interruption-acceptance)
+[Deploy the sandbox](../docs/sandbox-deployment.md) has the steps before and after. [Publish Bun's programs](../docs/program-publishing.md) is about the files of the package, which don't lie on this site.

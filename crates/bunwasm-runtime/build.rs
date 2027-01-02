@@ -9,8 +9,6 @@ use std::process::Command;
 mod bun_version;
 #[path = "build/polyfills.rs"]
 mod polyfills;
-#[path = "build/program_profile.rs"]
-mod program_profile;
 
 /// Google Brotli 1.2.0 (third_party/brotli), the revision Bun pins.
 fn build_brotli() {
@@ -120,8 +118,6 @@ fn build_zlib_ng() {
 }
 
 fn main() {
-    program_profile::configure();
-    println!("cargo:rustc-check-cfg=cfg(bun_wasm_transfer_fault)");
     build_brotli();
     build_zlib_ng();
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
