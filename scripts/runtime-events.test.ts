@@ -1,3 +1,4 @@
+import { installDisposalSymbols } from "../web/src/disposal-symbols";
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -462,14 +463,26 @@ for (const mode of ["native", "fallback"]) {
       (description?: string) => Symbol(description),
       { for: Symbol.for, asyncIterator: Symbol.asyncIterator },
     );
+    const expected = mode === "native" ? Symbol.dispose : Symbol.for("Symbol.dispose");
+    installDisposalSymbols(symbol);
+    installDisposalSymbols(symbol);
     const { events: EventEmitter, web } = eventTargetSource({ Symbol: symbol }, {}, emitted);
-    const key = mode === "native" ? Symbol.dispose : Symbol.for("Symbol.dispose");
+    const key = Reflect.get(symbol, "dispose");
+    expect(key).toBe(expected);
+    expect(typeof Reflect.get(symbol, "asyncDispose")).toBe("symbol");
+    if (mode === "fallback") {
+      expect(Object.getOwnPropertyDescriptor(symbol, "dispose")).toEqual({
+        value: expected, writable: false, enumerable: false, configurable: false,
+      });
+    }
     const controller = new web.AbortController();
     let count = 0;
     const handle = EventEmitter.addAbortListener(controller.signal, () => { count++; });
     expect(Reflect.ownKeys(handle)).toEqual([key]);
     expect(() => handle[Symbol("never")]()).toThrow(TypeError);
-    handle[key]();
+    const remove = handle[key];
+    remove();
+    remove();
     controller.abort();
     expect(count).toBe(0);
     const already = EventEmitter.addAbortListener(controller.signal, () => { count++; });

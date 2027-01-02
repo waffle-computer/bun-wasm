@@ -42,6 +42,7 @@
     "web/src/bootstrap-failure.ts",
     "web/src/buffer-transfer.ts",
     "web/src/content-modules.ts",
+    "web/src/disposal-symbols.ts",
     "web/src/engine-codec.ts",
     "web/src/engine-host.d.ts",
     "web/src/engine-host.js",

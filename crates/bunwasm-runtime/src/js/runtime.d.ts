@@ -1,3 +1,8 @@
+interface SymbolConstructor {
+  readonly dispose: unique symbol;
+  readonly asyncDispose: unique symbol;
+}
+
 declare namespace BunWasm {
   type FunctionKind = "normal" | "async" | "generator" | "async-generator";
   type PrepareGoal = "script" | "eval" | "wrapper";

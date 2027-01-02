@@ -1,4 +1,3 @@
-interface SymbolConstructor { readonly dispose: unique symbol }
 declare namespace BunWasm {
   type SQLiteDatabaseHandle = number & { readonly __sqliteDatabase: unique symbol };
   type SQLiteStatementHandle = number & { readonly __sqliteStatement: unique symbol };

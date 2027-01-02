@@ -2,6 +2,7 @@
  * The JavaScript that Waffle loads beside `bun.wasm`. The program's scripts run on the engine of
  * their own Worker: `bun.wasm` prepares them in `_start`, and this goes on when that has returned.
  */
+import { installDisposalSymbols } from "./disposal-symbols.ts";
 import { startEngineHost } from "./engine-host.js";
 import { openObjectPort } from "./shared-objects/program.ts";
 import { replaceConstructor } from "./shared-objects/ready-buffers.ts";
@@ -63,6 +64,7 @@ export default function makeAdapter(_memory: unknown, lane: Lane): ProgramAdapte
     imports: {},
     async after(instance) {
       if (!hasScripts(instance)) return 0;
+      installDisposalSymbols(Symbol);
       const sharedObjects = lane.port && openObjectPort(lane.port);
       if (sharedObjects) replaceConstructor(sharedObjects.stock);
       const end = endWith(lane, () => sharedObjects?.settle());
