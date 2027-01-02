@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { navigateTestPage } from "../../../web/tests/navigate-test-page.ts";
 import { DOCKED, LINKED, PROBE, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
@@ -132,7 +133,7 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     assert.equal(await tab.preview.count(), 0);
     const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4000) as string);
     const preview = await visit.context.newPage();
-    await preview.goto(link);
+    await navigateTestPage(preview, link);
     await new Previewed(preview, LINKED).says("from the terminal");
   },
 
@@ -143,7 +144,7 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
     await tab.shows("[preview] localhost:4001");
     const link = await tab.page.evaluate(() => Reflect.get(globalThis.playground!, "previews").linkUrl(4001) as string);
     const preview = await visit.context.newPage();
-    await preview.goto(link);
+    await navigateTestPage(preview, link);
     await new Previewed(preview, LINKED).says("64 taken, 0 left");
   },
 
@@ -203,9 +204,9 @@ export const cases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = 
 
   async "offers a fresh start for a workspace that is broken"(visit) {
     const tab = await visit.open();
-    await tab.page.goto(new URL("preview-frame.html", visit.url).href);
+    await navigateTestPage(tab.page, new URL("preview-frame.html", visit.url).href);
     await tab.page.evaluate(breakStoredFiles);
-    await tab.page.goto(visit.url);
+    await navigateTestPage(tab.page, visit.url);
     await tab.offers("reload");
     tab.page.on("dialog", dialog => void dialog.accept());
     // Until the page has loaded again it still shows what was wrong.

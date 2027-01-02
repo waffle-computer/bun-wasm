@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import type { RootPreviews } from "../../../web/src/preview-origin/root-previews.ts";
+import { navigateTestPage } from "../../../web/tests/navigate-test-page.ts";
 import { DOCKED, LINKED, Previewed } from "./previewed.ts";
 import { HOME, type Tab, type Visit } from "./visit.ts";
 
@@ -27,7 +28,7 @@ export const linkOf = (tab: Tab, port: number): Promise<string> =>
   tab.page.evaluate(at => Reflect.get(globalThis.playground!, "previews").linkUrl(at) as string, port);
 export async function openLink(visit: Visit, link: string): Promise<Previewed> {
   const page = await visit.context.newPage();
-  await page.goto(link);
+  await navigateTestPage(page, link);
   return new Previewed(page, LINKED);
 }
 
@@ -79,6 +80,20 @@ function watchedFrame(src: string) {
   document.body.append(frame);
   frame.src = src;
   return { frame, seen, first: first.promise };
+}
+
+/**
+ * A popup starts navigating before Playwright gives us its Page. Apply the WebKit workaround
+ * from navigateTestPage to the wrapper on this case's context before the first click.
+ */
+async function routeWebKitPopups({ context }: Visit, isWrapper: (url: URL) => boolean): Promise<string[] | undefined> {
+  if (context.browser()?.browserType().name() !== "webkit") return;
+  const requests: string[] = [];
+  await context.route(isWrapper, route => {
+    requests.push(route.request().url());
+    return route.fallback();
+  });
+  return requests;
 }
 
 export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<void>>> = {
@@ -208,8 +223,13 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     await tab.shows("[preview] localhost:3000");
     const preview = await openLink(visit, await linkOf(tab, 3000));
     await preview.shows("#name", "one");
+    const wrapper = new URL(preview.page.url());
+    const isWrapper = (url: URL) => url.origin === wrapper.origin && url.pathname === wrapper.pathname;
+    const requests = await routeWebKitPopups(visit, isWrapper);
     for (const from of ["link", "open", "window"]) {
       const [page] = await Promise.all([visit.context.waitForEvent("page"), preview.click(`#${from}`)]);
+      await page.waitForURL(isWrapper);
+      if (requests) assert.deepEqual(requests.splice(0), [page.url()], "one wrapper request per click");
       const opened = new Previewed(page, LINKED);
       await opened.shows("h1", "/report");
       assert.match(await opened.tells(() => location.search), new RegExp(`from=${from}$`));
@@ -228,7 +248,7 @@ export const previewCases: Readonly<Record<string, (visit: Visit) => Promise<voi
     const preview = await openLink(visit, await linkOf(tab, 3000));
     await preview.shows("#name", "one");
     const direct = await visit.context.newPage();
-    const answer = await direct.goto(`${await preview.tells(() => location.origin)}/direct`);
+    const answer = await navigateTestPage(direct, `${await preview.tells(() => location.origin)}/direct`);
     await direct.getByText("only works inside its IDE tab").waitFor();
     assert.equal(answer?.status(), 403);
     assert.ok(!(await preview.tells(asked, "/api/asked")).includes("one /direct"));
