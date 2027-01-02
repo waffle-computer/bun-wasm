@@ -1,13 +1,13 @@
 {
   "hostInterface": 11,
-  "url": "https://registry.npmjs.org/@waffle-os/runtime/-/runtime-0.0.214.tgz",
-  "sha256": "079c3e88cbebf60e531d3d087e80bb1c5c8824f620e617384599111db676fee8",
-  "bytes": 5237787,
-  "version": "0.0.214",
-  "sourceCommit": "37b9478126a28343080cd5a189579fbd8862242f",
-  "packageManifestSha256": "aa9eacd832685cdda60d11ebfd1088ca8327b582bfec0fb1dc9c9a957fb70499",
+  "url": "https://registry.npmjs.org/@waffle-os/runtime/-/runtime-0.0.215.tgz",
+  "sha256": "ee063657619186fd868e04c3dd852857ba104b07919a1b0d15cc020ccb1e3502",
+  "bytes": 5544675,
+  "version": "0.0.215",
+  "sourceCommit": "441297f048daf161cfedee778050b9cf4f7c242d",
+  "packageManifestSha256": "c06f1cffd52f715b67fbebf2707bc1300432509cb306d5c6e728e964b56ae778",
   "files": {
     "scripts/build-wasi-libc.sh": "2a8da5f555b6c8c7e8a0425d96b64ad9bffd4d1bc694886773cf46a7a1408d62",
-    "scripts/wasi-libc.json": "f4f079977991c24b3118d296d7969453aa36e81788be31ffdb425914c2f3e810"
+    "scripts/wasi-libc.json": "2d55049239c8fc3c6c9df19352e5e942d153e4b28930cd337303d3c050b1726e"
   }
 }
