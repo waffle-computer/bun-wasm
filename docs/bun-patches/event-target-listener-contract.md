@@ -54,3 +54,8 @@ worker forwarding. Native Bun 1.4.4 is the oracle. Its Node worker parentPort
 supports the base-method checks; its web-worker parentPort rejects those base
 calls, so the corresponding web initializer contract is exercised directly
 against the actual guest factories instead.
+
+The original worker adapter in `web/src/disposal-symbols.ts` supplies missing
+`Symbol.dispose` and `Symbol.asyncDispose` keys before the guest loads its builtins.
+It preserves native keys. The events adapter and its callers both use
+`Symbol.dispose` when registering and removing an abort listener.

@@ -684,13 +684,11 @@
     checkListener(listener);
     if (signal.aborted) {
       queueMicrotask(() => listener());
-      const symbol: SymbolConstructor & { dispose?: symbol } = Symbol;
-      return { [symbol.dispose || Symbol.for("Symbol.dispose")]() {} };
+      return { [Symbol.dispose]() {} };
     }
     const remove = listenForAbort(signal, listener);
-    const symbol: SymbolConstructor & { dispose?: symbol } = Symbol;
     return {
-      [symbol.dispose || Symbol.for("Symbol.dispose")]() {
+      [Symbol.dispose]() {
         remove();
       },
     };
