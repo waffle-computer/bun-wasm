@@ -36,5 +36,5 @@ const ticked = new Promise<void>(resolve => {
 
 Promise.all([promised, slept, ticked]).then(() => {
   console.log(order.concat(ticks).join("\n"));
-  setTimeout(() => console.log("unref'd timer kept the process alive"), 1000).unref();
+  setTimeout(() => console.log("unref'd timer kept the process alive"), 10_000).unref();
 });
